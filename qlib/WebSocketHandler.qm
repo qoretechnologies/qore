@@ -140,6 +140,20 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_8 Version 2.8
+    - the extensions that @ref WebSocketHandler::WebSocketHandler::handleRequest() "handleRequest()" negotiates for a
+      connection are released when the server abandons its handoff (see
+      @ref WebSocketHandler::WebSocketHandler::upgradeAbandoned() "upgradeAbandoned()"); they were kept for a
+      connection that never started
+      (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
+    - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
+      ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3 (including the
+      client's close answer when the server initiates the close via @ref WebSocketHandler::WebSocketConnection::stop()
+      "WebSocketConnection::stop()", where 2.x stopped reading after sending its close frame); for control
+      frames, the frame is handled first (the automatic pong is already sent in C++ and the close response is already
+      queued), the return value is ignored (so @ref WSC_Continue does not skip the automatic pong or the close and
+      @ref WSC_Break does not close the connection for a ping or pong), and any exception other than
+      \c OBJECT-ALREADY-DELETED is logged; for fragmented data messages it is called once with the reassembled payload
+      and \c fin set (<a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
     - @ref WebSocketHandler::WebSocketHandler::handleRequest() "handleRequest()" opens a WebSocket only on a \c GET
       request (HTTP/1.1) or an extended \c CONNECT (HTTP/2 and HTTP/3); a request of any other method that carries the
       upgrade headers gets <tt>405 Method Not Allowed</tt> (see
@@ -1132,15 +1146,25 @@ public class WebSocketConnection {
     gotMessage(binary msg) {
     }
 
-    #! Called for each reassembled data message dispatched to this connection over HTTP/1.1, HTTP/2, or HTTP/3
-    /** @param msg the raw message information before incoming extension transforms
+    #! Called for each reassembled data message and each control frame (ping, pong, or close) dispatched to this connection over HTTP/1.1, HTTP/2, or HTTP/3
+    /** @param msg the raw frame or message information before incoming extension transforms; for control frames,
+        \c fin and \c masked are @ref True, and for @ref WebSocketUtil::WSOP_Close "WSOP_Close" \c close holds the
+        close status code (@ref WebSocketUtil::WSCC_NoStatusRcvd "WSCC_NoStatusRcvd" when no status code was sent) and
+        \c msg holds the UTF-8 close reason or @ref nothing if none was provided
 
-        @return see @ref WSHandlerRawCallbackReturnCodes for values and meanings
+        @return see @ref WSHandlerRawCallbackReturnCodes for values and meanings; the return value is honored for data
+        messages and ignored for control frames
 
-        @note The base class returns @ref WSC_Process. Returning @ref WSC_Break starts the close handshake with
-        @ref WebSocketUtil::WSCC_NormalClosure "WSCC_NormalClosure" (1000). If the callback throws
-        \c OBJECT-ALREADY-DELETED, dispatch stops. For other exceptions, the handler logs the error,
-        drops that message, and continues with the next one.
+        @note The base class returns @ref WSC_Process. For data messages, returning @ref WSC_Break starts the close
+        handshake with @ref WebSocketUtil::WSCC_NormalClosure "WSCC_NormalClosure" (1000). For control frames
+        (@ref WebSocketUtil::WSOP_Ping "WSOP_Ping", @ref WebSocketUtil::WSOP_Pong "WSOP_Pong",
+        @ref WebSocketUtil::WSOP_Close "WSOP_Close"), the frame is handled before this method is called (the automatic
+        pong for a ping is already sent in C++, and the close response for a close frame is already queued), so the
+        return value is ignored and cannot suppress the automatic pong or the close, nor close the connection for a
+        ping or pong. When the server initiates the close (for example via @ref stop()), this method also receives
+        the client's close answer frame. If the callback throws \c OBJECT-ALREADY-DELETED, dispatch stops (for a
+        close frame, connection teardown still completes). For other exceptions, the handler logs the error, drops
+        the data message if applicable, and continues with the next frame.
 
         @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
@@ -2310,7 +2334,8 @@ class WebSocketStreamProcessor {
                     # section 3)
                     # the client starts the close, or answers the server's: the first close recorded is the
                     # connection's (issue #5861)
-                    wsc.setCloseInfo(frame.code ?? WSCC_NoStatusRcvd, frame.reason);
+                    int code = frame.code ?? WSCC_NoStatusRcvd;
+                    wsc.setCloseInfo(code, frame.reason);
                     bool answer;
                     {
                         AutoLock cl(close_lock);
@@ -2320,6 +2345,13 @@ class WebSocketStreamProcessor {
                     if (!answer || !wsc.answerStreamClose(ctx, frame.code ?? WSCC_NormalClosure)) {
                         endStream(ctx);
                     }
+                    callGotRawMessageControl(<WsMsgInfo>{
+                        "op": WSOP_Close,
+                        "fin": True,
+                        "masked": True,
+                        "close": code,
+                        "msg": frame.reason.val() ? frame.reason : NOTHING,
+                    });
                     markClosedOnce();
                     return;
                 }
@@ -2328,7 +2360,16 @@ class WebSocketStreamProcessor {
                     continue;
                 }
                 if (type == "ping" || type == "pong") {
-                    # Auto-pong is already done in C++; nothing to do
+                    # Auto-pong is already done in C++; notify gotRawMessage() and ignore its return value
+                    if (!callGotRawMessageControl(<WsMsgInfo>{
+                        "op": type == "ping" ? WSOP_Ping : WSOP_Pong,
+                        "fin": True,
+                        "masked": True,
+                        "close": 0,
+                        "msg": frame.data,
+                    })) {
+                        return;
+                    }
                     continue;
                 }
                 if (type == "error") {
@@ -2449,6 +2490,22 @@ class WebSocketStreamProcessor {
             handler.logError("H2/H3 WebSocket stream error: %s: %s", ex.err, ex.desc);
             markClosedOnce();
         }
+    }
+
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
+    #! exception; returns False if the connection was already deleted
+    private bool callGotRawMessageControl(hash<WsMsgInfo> raw) {
+        try {
+            wsc.gotRawMessage(raw);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED") {
+                return False;
+            }
+            try {
+                handler.logError("H2/H3 WebSocket gotRawMessage() error: %s", get_exception_string(ex));
+            } catch () {}
+        }
+        return True;
     }
 
     #! Records the code and reason of a close frame that the client sent before the processing of the frames stopped
@@ -3519,17 +3576,38 @@ handler.setCloseTimeout(2s);
 
         @return @ref True "True" if the connection is managed externally (see @ref startImpl())
 
+        @throw WEBSOCKET-HANDLER-ERROR the connection is already being set up; the handler was not started, and
+        @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" has been called with
+        \c cx before the error is raised
+
         @since WebSocketHandler 2.8
     */
     final bool startAsyncWebSocketForRequest(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock,
             HttpServer::HttpWebSocketPollOperationHandle ws_poll_op) {
         softstring cid = cx.id;
+        *string dup_err;
         {
             AutoLock al(request_poll_ops_lock);
             if (request_poll_ops{cid}) {
-                throw "WEBSOCKET-HANDLER-ERROR", sprintf("the WebSocket connection %y is already being set up", cid);
+                dup_err = sprintf("the WebSocket connection %y is already being set up", cid);
+            } else {
+                request_poll_ops{cid} = ws_poll_op;
             }
-            request_poll_ops{cid} = ws_poll_op;
+        }
+        if (dup_err) {
+            # the server reports no handoff once it has called this method: the handler is not started, which it
+            # reports itself, once, outside the lock (qore#9111)
+            try {
+                upgradeAbandoned(cx, dup_err);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s: %s", get_ex_pos(ex),
+                        ex.err, ex.desc);
+                } catch () {
+                    # a logError() of a subclass that raises an error does not replace the error below
+                }
+            }
+            throw "WEBSOCKET-HANDLER-ERROR", dup_err;
         }
         # a startImpl() of a subclass that does not call this class's does not take it; only this call's entry is
         # removed
@@ -3540,6 +3618,37 @@ handler.setCloseTimeout(2s);
             }
         }
         return start(lid, cx, hdr, sock);
+    }
+
+    #! Releases what handleRequest() reserved for a WebSocket connection whose handoff the server abandoned
+    /** handleRequest() keeps the extensions that it negotiated for the connection until the connection starts; when
+        the handoff is abandoned (see @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"), they are removed here, so that they are not kept for a
+        connection that never starts.  On an HTTP/1.1 connection that @ref startAsyncWebSocketForRequest() is already
+        setting up (a second handoff of the same connection, which that call refuses), nothing is removed: the
+        extensions stored under its ID belong to the setup in progress.
+
+        A subclass that implements this method calls this one as well.
+
+        @param cx the context of the request
+        @param reason a description of why the handoff was abandoned, for logging only
+
+        @since WebSocketHandler 2.8
+    */
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        # an HTTP/2 or HTTP/3 extended CONNECT reserves them by the ID of its stream (see handleRequest())
+        if (exists cx."header-info".stream_id) {
+            remove pending_extensions{sprintf("%y:%d", cx.id, cx."header-info".stream_id)};
+            return;
+        }
+        string cid = cx.id.toString();
+        {
+            AutoLock al(request_poll_ops_lock);
+            if (request_poll_ops{cid}) {
+                return;
+            }
+        }
+        remove pending_extensions{cid};
     }
 
     #! Takes the poll operation that the server keeps for the connection, if any (see startAsyncWebSocketForRequest())

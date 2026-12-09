@@ -61,6 +61,7 @@
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QoreNetInternal.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -115,17 +116,42 @@ constexpr unsigned max_nonblock_ops = 32;
 
 static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 
-// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()); returns false if
-// the value has a type that is not sent
-static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
+// gives a string value of an HTTP/2 or HTTP/3 field as UTF-8 text, as the fields are checked when they are submitted
+// (q_check_http_fields(); qore#9022): in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC,
+// UTF-7), a CR, LF or NEL character is another byte.  The conversion is made without an exception sink, so that it
+// raises nothing (no cancellation either, which a later call raises).  A string that cannot be converted is refused,
+// as by the HTTP/1.1 check: the error of the first one is given in text_error, which the caller raises before
+// anything is sent.  A string in UTF-8 is given as its bytes, also bytes that are not valid UTF-8 (obs-text), as over
+// HTTP/1.1
+static void qore_get_http_utf8_value(const char* key, const QoreValue& v, std::string& out,
+        std::string& text_error) {
+    assert(v.getType() == NT_STRING);
+    // a string can be held in inline short string storage, which has no QoreStringNode and is always in UTF-8; the
+    // helper reads it in place, without a copy
+    QoreStringDataHelper str(v);
+    if (str.getEncoding() != QCS_UTF8) {
+        QoreString utf8(QCS_UTF8);
+        if (!qore_string_private::convert_encoding_intern(str.c_str(), str.size(), str.getEncoding(), utf8,
+                QCS_UTF8, nullptr, false)) {
+            out.assign(utf8.c_str(), utf8.size());
+            return;
+        }
+        if (text_error.empty()) {
+            q_http_header_text_error(text_error, key, strlen(key), str.getEncoding());
+        }
+    }
+    out.assign(str.c_str(), str.size());
+}
+
+// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), a string as UTF-8
+// text, and a date value as the HTTP/1.1 client writes it; returns false if the value has a type that is not sent
+static bool qore_get_http_header_value(const char* key, const QoreValue& v, std::string& out,
+        std::string& text_error) {
     QoreString str;
     switch (v.getType()) {
-        case NT_STRING: {
-            // a string can be held in inline short string storage, which has no QoreStringNode
-            QoreStringDataHelper data(v);
-            out.assign(data.c_str(), data.size());
+        case NT_STRING:
+            qore_get_http_utf8_value(key, v, out, text_error);
             return true;
-        }
         case NT_INT:
             str.sprintf(QLLD, v.getAsBigInt());
             break;
@@ -140,6 +166,12 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
         case NT_BOOLEAN:
             str.sprintf("%d", (int)v.getAsBool());
             break;
+        case NT_DATE: {
+            // as the HTTP/1.1 client writes a date value (Http1ClientPollOperationPriv::submitRequest())
+            QoreStringValueHelper date(v);
+            out.assign(date->c_str(), date->size());
+            return true;
+        }
         default:
             return false;
     }
@@ -148,17 +180,20 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
 }
 
 static void qore_append_http_header(const char* key, QoreValue value, qore_http_header_pairs_t& out,
-        bool strings_only = false) {
+        std::string& text_error, bool strings_only = false) {
     auto append = [&](QoreValue v) {
         if (strings_only) {
             if (v.getType() == NT_STRING) {
-                // Protocol controls are passed to nghttp2 as C strings.
-                out.emplace_back(key, QoreStringDataHelper(v).c_str());
+                // a protocol control is kept whole, so that a NUL character in it is refused when the request is
+                // submitted (see q_check_http_fields()) and does not cut it
+                std::string field;
+                qore_get_http_utf8_value(key, v, field, text_error);
+                out.emplace_back(key, std::move(field));
             }
             return;
         }
         std::string field;
-        if (qore_get_http_header_value(v, field)) {
+        if (qore_get_http_header_value(key, v, field, text_error)) {
             out.emplace_back(key, std::move(field));
         }
     };
@@ -172,13 +207,28 @@ static void qore_append_http_header(const char* key, QoreValue value, qore_http_
     }
 }
 
-void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out) {
+void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out,
+        std::string& text_error) {
     if (headers) {
         ConstHashIterator hi(headers);
         while (hi.next()) {
-            qore_append_http_header(hi.getKey(), hi.get(), out);
+            qore_append_http_header(hi.getKey(), hi.get(), out, text_error);
         }
     }
+}
+
+int qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out, ExceptionSink* xsink) {
+    std::string text_error;
+    qore_get_http_header_pairs(headers, out, text_error);
+    return qore_raise_http_header_text_error(text_error, xsink);
+}
+
+int qore_raise_http_header_text_error(const std::string& text_error, ExceptionSink* xsink) {
+    if (text_error.empty()) {
+        return 0;
+    }
+    xsink->raiseExceptionArg("HTTP-HEADER-ERROR", EINVAL, new QoreStringNode(text_error));
+    return -1;
 }
 
 int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& method, std::string& path,
@@ -189,12 +239,13 @@ int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& met
     }
 
     out.reserve(headers->size() + 4);
+    std::string text_error;
     ConstHashIterator hi(headers);
     while (hi.next()) {
         const char* key = hi.getKey();
         // Pseudo-headers are protocol controls and retain their string-only semantics.
         size_t first = out.size();
-        qore_append_http_header(key, hi.get(), out, key[0] == ':');
+        qore_append_http_header(key, hi.get(), out, text_error, key[0] == ':');
         if (key[0] == ':') {
             std::string* control = !strcmp(key, ":method") ? &method : (!strcmp(key, ":path") ? &path : nullptr);
             if (control) {
@@ -205,6 +256,9 @@ int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& met
                 }
             }
         }
+    }
+    if (qore_raise_http_header_text_error(text_error, xsink)) {
+        return -1;
     }
     if (method.empty() || path.empty()) {
         xsink->raiseException("HTTP2-ERROR", "HTTP/2 request '%s' header is missing or empty",
@@ -2024,9 +2078,10 @@ private:
 class QoreSocketControllerDeferredPollOperation : public SocketPollOperationBase {
 public:
     DLLLOCAL QoreSocketControllerDeferredPollOperation(QoreSocket* sock, const QoreEncoding* enc,
-            bool to_string, bool capture_output, const char* active_state, const char* done_state)
+            bool to_string, bool capture_output, const char* active_state, const char* done_state,
+            bool track_text_encoding = true)
             : sock(sock), enc(enc), to_string(to_string), capture_output(capture_output),
-            active_state(active_state), done_state(done_state) {
+            track_text_encoding(track_text_encoding), active_state(active_state), done_state(done_state) {
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -2066,7 +2121,10 @@ public:
                     qore_socket_raise_recv_string_memory_error(xsink, len);
                 } else {
                     nbuf[len] = '\0';
-                    data = new QoreStringNode(nbuf, len, len + 1, enc);
+                    const QoreEncoding* str_enc = track_text_encoding
+                        ? qore_socket_private::get(*sock)->resolveRecvStringEncoding(enc, nbuf, len)
+                        : enc;
+                    data = new QoreStringNode(nbuf, len, len + 1, str_enc);
                 }
             } else {
                 data = bin.release();
@@ -2103,6 +2161,7 @@ private:
     const QoreEncoding* enc;
     bool to_string;
     bool capture_output;
+    bool track_text_encoding;
     bool done = false;
     const char* active_state;
     const char* done_state;
@@ -2161,8 +2220,8 @@ public:
     DLLLOCAL QoreSocketControllerRecvPollOperation(QoreSocket* sock, const char* pattern, size_t pattern_size,
             bool to_string, const char* active_state, const char* done_state, const char* limit_what = nullptr)
             : QoreSocketControllerDeferredPollOperation(sock, sock->getEncoding(), to_string, true,
-                active_state, done_state), action(Action::RecvUntilBytes), pattern(pattern, pattern_size),
-                limit_what(limit_what) {
+                active_state, done_state, limit_what == nullptr), action(Action::RecvUntilBytes),
+                pattern(pattern, pattern_size), limit_what(limit_what) {
     }
 
 protected:
@@ -3453,6 +3512,13 @@ public:
             return nullptr;
         }
 
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
+            return nullptr;
+        }
+
         qore_socket_private* priv = qore_socket_private::get(*sock);
         Http2SessionPtr h2_ref = priv->h2_session.get();
         Http2Session* h2 = h2_ref.get();
@@ -3528,12 +3594,14 @@ public:
     }
 
 private:
-    DLLLOCAL static void setHeaders(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-        qore_get_http_header_pairs(headers, out);
+    DLLLOCAL void setHeaders(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
+        qore_get_http_header_pairs(headers, out, text_error);
     }
 
     QoreSocket* sock;
     Action action;
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
     int32_t stream_id = 0;
     int status_code = 0;
     std::string method;
@@ -4831,8 +4899,10 @@ static void qore_socket_exec_set_http_chunk_prefix(QoreString& prefix, size_t si
 
 static int qore_socket_exec_send_http_chunked_body_trailer(QoreSocket* s, const QoreHashNode* trailer,
         int source, int timeout_ms, ExceptionSink* xsink) {
-    // the values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(trailer, "SOCKET-SEND-ERROR", xsink)) {
+    // a trailer section is checked as over HTTP/2 and HTTP/3 (q_check_http_trailers()): a name that is not a token
+    // or a value with a CR or LF would end it and start another message, and a field that frames or routes the
+    // message, is specific to the connection, or is processed before the content cannot be in it
+    if (q_check_http_trailers(trailer, "SOCKET-SEND-ERROR", xsink)) {
         return -1;
     }
     qore_socket_private* priv = qore_socket_private::get(*s);
@@ -5824,7 +5894,8 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
         concat_target(*desc, addr);
     } else {
         if (host && host[0]) {
-            desc->sprintf(" (target: %s", host);
+            // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
+            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -5888,7 +5959,8 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
         concat_target(*desc, addr);
     } else {
         if (host) {
-            desc->sprintf(" (target: %s", host);
+            // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
+            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -5920,7 +5992,7 @@ void concat_target(QoreString& str, const struct sockaddr *addr, const char* typ
     q_addr_to_string2(addr, host);
     if (!host.empty()) {
         int port = q_get_port_from_addr(addr);
-        str.sprintf(" (%s: %s", type, host.c_str());
+        str.sprintf(" (%s: %s", type, qore_msg_text(host).c_str());
         if (port != -1) {
             str.sprintf(":%d", port);
         }
@@ -6937,6 +7009,83 @@ bool my_socket_priv::getHttpFieldsAtTopLevel() const {
     return socket->priv->http_fields_at_top_level.load(std::memory_order_relaxed);
 }
 
+const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
+        const QoreEncoding*& resolved_enc, const char* data, size_t len) {
+    if (!target_enc) {
+        return target_enc;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*target_enc);
+    if (ep->iconv_source_code.empty()) {
+        return target_enc;
+    }
+    if (started) {
+        return resolved_enc ? resolved_enc : target_enc;
+    }
+    if (!len) {
+        return target_enc;
+    }
+    size_t bom_len = 0;
+    const QoreEncoding* bom_enc = ep->getBomEncoding(target_enc, data, len, bom_len);
+    started = true;
+    if (bom_enc) {
+        resolved_enc = bom_enc;
+        // First chunk still carries the leading BOM: keep the generic tag so conversion resolves and strips it.
+        return target_enc;
+    }
+    resolved_enc = ep->getFragmentEncoding(target_enc);
+    return resolved_enc;
+}
+
+const QoreEncoding* qore_socket_private::resolveRecvStringEncoding(const QoreEncoding* target_enc, const char* data,
+        size_t len) {
+    if (!target_enc) {
+        return target_enc;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*target_enc);
+    if (ep->iconv_source_code.empty()) {
+        return target_enc;
+    }
+    bool started = false;
+    const QoreEncoding* resolved = nullptr;
+    uint64_t gen = 0;
+    bool stale = false;
+    // Fast path: already started (check under leaf lock)
+    {
+        AutoLocker al(recv_text_enc_m);
+        if (enc.load(std::memory_order_acquire) != target_enc) {
+            stale = true;
+        } else if (recv_text_started) {
+            return recv_text_enc ? recv_text_enc : target_enc;
+        } else if (!len) {
+            return target_enc;
+        } else {
+            started = recv_text_started;
+            resolved = recv_text_enc;
+            gen = recv_text_enc_gen;
+        }
+    }
+    // Resolve BOM / default BE outside recv_text_enc_m via the single free helper
+    // (getBomEncoding/findCreate may take QEM's lock)
+    const QoreEncoding* chunk_enc = qore_socket_resolve_text_encoding(target_enc, started, resolved, data, len);
+    if (stale) {
+        return chunk_enc;
+    }
+    AutoLocker al(recv_text_enc_m);
+    if (recv_text_enc_gen != gen || enc.load(std::memory_order_acquire) != target_enc) {
+        return chunk_enc;
+    }
+    if (recv_text_started) {
+        return recv_text_enc ? recv_text_enc : target_enc;
+    }
+    recv_text_started = started;
+    recv_text_enc = resolved;
+    return chunk_enc;
+}
+
+const QoreEncoding* my_socket_priv::resolveRecvStringEncoding(const char* data, size_t len) const {
+    return socket->priv->resolveRecvStringEncoding(socket->getEncoding(), data, len);
+}
+
 void my_socket_priv::startHttpChunkedBodyRead() const {
     socket->priv->startHttpChunkedBodyRead();
 }
@@ -7365,7 +7514,8 @@ int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, in
     if (xsink) {
         if (rc == VERIFY_HOST_ERROR) {
             xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
-                "as the host that the certificate of the peer must be valid for", mname, target.c_str());
+                "as the host that the certificate of the peer must be valid for", mname,
+                qore_msg_text(target.c_str()).c_str());
         } else {
             sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
                 : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
@@ -8456,7 +8606,8 @@ int QoreCaresAddrInfoResolver::restart(ExceptionSink* xsink) {
         done = true;
         xsink->raiseException("QOREADDRINFO-GETINFO-ERROR", "ares_getaddrinfo(node: '%s', service: '%s', "
             "address_family: %d='%s') error: the resolver lost the lookup's query %u times",
-            has_host ? host.c_str() : "", has_service ? service.c_str() : "", family, q_af_to_str(family),
+            has_host ? qore_msg_text(host.c_str()).c_str() : "",
+            has_service ? qore_msg_text(service.c_str()).c_str() : "", family, q_af_to_str(family),
             QORE_CARES_MAX_LOST_QUERY_RESTARTS);
         return -1;
     }
@@ -9036,8 +9187,8 @@ int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
     // exist) from a failure that might not happen again (such as ETIMEOUT or ESERVFAIL)
     xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(status),
         "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') error: %s",
-        has_host ? host.c_str() : "", has_service ? service.c_str() : "", family, q_af_to_str(family),
-        ares_strerror(status));
+        has_host ? qore_msg_text(host.c_str()).c_str() : "", has_service ? qore_msg_text(service.c_str()).c_str() : "",
+        family, q_af_to_str(family), ares_strerror(status));
     return -1;
 }
 
@@ -10435,7 +10586,7 @@ int SocketConnectInetHappyEyeballsPollState::continueProxyTargetCheck(ExceptionS
     const std::vector<SocketResolvedAddrInfo>& via_addrs = resolver->getAddresses();
     if (via_addrs.empty()) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "cannot check proxy destination '%s' against the sandbox: "
-            "the host name has no addresses", via_host.c_str());
+            "the host name has no addresses", qore_msg_text(via_host.c_str()).c_str());
         return -1;
     }
     for (const SocketResolvedAddrInfo& ai : via_addrs) {
@@ -10479,7 +10630,8 @@ int SocketConnectInetHappyEyeballsPollState::finishResolve(ExceptionSink* xsink)
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
             "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') returned no addresses",
-            host.c_str(), service.c_str(), family, q_af_to_str(family));
+            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str(), family,
+            q_af_to_str(family));
         return -1;
     }
 
@@ -10885,7 +11037,8 @@ SocketConnectUnixPollState::SocketConnectUnixPollState(ExceptionSink* xsink, qor
 
     int fd = create_nonblocking_socket(AF_UNIX, sock_type, protocol);
     if (fd == QORE_SOCKET_ERROR) {
-        xsink->raiseErrnoException("SOCKET-CONNECT-ERROR", errno, "error connecting to UNIX socket: '%s'", name);
+        xsink->raiseErrnoException("SOCKET-CONNECT-ERROR", errno, "error connecting to UNIX socket: '%s'",
+            qore_msg_path(name).c_str());
         return;
     }
 #ifdef DEBUG
@@ -13323,8 +13476,9 @@ int EventStreamAction::nextFrameLocked(size_t& off, bool& pushed, ExceptionSink*
         }
         std::string name(reinterpret_cast<const char*>(p + hpos), name_len);
         if (headers->existsKey(name.c_str())) {
+            // the name that the peer sent is given valid in the default encoding (qore#9064)
             failAtLocked(off, "AWS-EVENT-STREAM-FORMAT-ERROR", new QoreStringNodeMaker("duplicate event header: %s",
-                name.c_str()), xsink);
+                qore_msg_text(name.c_str()).c_str()), xsink);
             return -1;
         }
         hpos += name_len;
@@ -14230,7 +14384,7 @@ const QoreEncoding* QoreSocket::getEncoding() const {
 }
 
 void QoreSocket::setEncoding(const QoreEncoding* id) {
-    priv->enc = id;
+    priv->setEncoding(id);
 }
 
 bool QoreSocket::isOpen() const {
@@ -15630,7 +15784,7 @@ int qore_socket_check_unix_path(const char* path, const char* err, ExceptionSink
     if (len >= sizeof(((struct sockaddr_un*)nullptr)->sun_path)) {
         sock_set_raw_error(ENAMETOOLONG);
         xsink->raiseException(err, "UNIX socket path is %d bytes long; the maximum is %d bytes: '%s'", (int)len,
-            (int)sizeof(((struct sockaddr_un*)nullptr)->sun_path) - 1, path);
+            (int)sizeof(((struct sockaddr_un*)nullptr)->sun_path) - 1, qore_msg_path(path).c_str());
         return -1;
     }
     return 0;
@@ -15698,13 +15852,14 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (rc) {
         // the error of the operation, as without a policy
         sock_set_raw_error(errno);
-        xsink->raiseErrnoException(err, errno, "error %s UNIX socket '%s'", bind ? "binding" : "connecting to", path);
+        xsink->raiseErrnoException(err, errno, "error %s UNIX socket '%s'", bind ? "binding" : "connecting to",
+            qore_msg_path(path).c_str());
         return -1;
     }
     if (pin.alias) {
         qore_socket_set_sandbox_denied_error();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias is not a UNIX "
-            "socket path", path);
+            "socket path", qore_msg_path(path).c_str());
         return -1;
     }
     addr = {};
@@ -15718,7 +15873,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (faccessat(AT_FDCWD, procfd, X_OK, 0)) {
         qore_socket_set_sandbox_denied_error();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path cannot be pinned without "
-            "procfs", path);
+            "procfs", qore_msg_path(path).c_str());
         return -1;
     }
     int n;
@@ -15743,11 +15898,11 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
             if (e == ELOOP) {
                 qore_socket_set_sandbox_denied_error();
                 xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it "
-                    "was checked", path);
+                    "was checked", qore_msg_path(path).c_str());
                 return -1;
             }
             sock_set_raw_error(e);
-            xsink->raiseErrnoException(err, e, "error connecting to UNIX socket '%s'", path);
+            xsink->raiseErrnoException(err, e, "error connecting to UNIX socket '%s'", qore_msg_path(path).c_str());
             return -1;
         }
         upin.fd = fd;
@@ -15755,7 +15910,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         if (!fstat(fd, &sbuf) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
-                "checked", path);
+                "checked", qore_msg_path(path).c_str());
             return -1;
         }
         n = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%d", procfd, upin.fd);
@@ -15763,7 +15918,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (n < 0 || (size_t)n >= sizeof(addr.sun_path)) {
         sock_set_raw_error(ENAMETOOLONG);
         xsink->raiseException(err, "the UNIX socket path '%s' cannot be reached through its pinned directory: the "
-            "name of the socket file is too long", path);
+            "name of the socket file is too long", qore_msg_path(path).c_str());
         return -1;
     }
     return 0;
@@ -15781,13 +15936,13 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
 #endif
         sock_set_raw_error(ENAMETOOLONG);
 #ifdef __FreeBSD__
-        xsink->raiseException(err, "UNIX socket name '%s' is too long", pin.leaf.c_str());
+        xsink->raiseException(err, "UNIX socket name '%s' is too long", qore_msg_path(pin.leaf.c_str()).c_str());
 #else
         if (thread_cwd) {
-            xsink->raiseException(err, "UNIX socket name '%s' is too long", pin.leaf.c_str());
+            xsink->raiseException(err, "UNIX socket name '%s' is too long", qore_msg_path(pin.leaf.c_str()).c_str());
         } else {
-            xsink->raiseException(err, "the canonical path of UNIX socket '%s' is too long: '%s'", path,
-                pin.canon.c_str());
+            xsink->raiseException(err, "the canonical path of UNIX socket '%s' is too long: '%s'",
+                qore_msg_path(path).c_str(), qore_msg_path(pin.canon.c_str()).c_str());
         }
 #endif
         return -1;
@@ -15798,7 +15953,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
-                "checked", path);
+                "checked", qore_msg_path(path).c_str());
             return -1;
         }
     }
@@ -15819,7 +15974,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     // rather than raced
     qore_socket_set_sandbox_denied_error();
     xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: UNIX socket paths cannot be pinned on "
-        "this system", path);
+        "this system", qore_msg_path(path).c_str());
     return -1;
 #endif
 }
@@ -16826,6 +16981,12 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     if (::listen(lfd, 1) == QORE_SOCKET_ERROR) {
         return -1;
     }
+    // non-blocking, as every socket that the library accepts on: without accept4() (macOS) the accept holds the
+    // close-on-exec window, which must never wait for a connection (qore_accept_cloexec_fallback(), qore#8844)
+    int lflags = fcntl(lfd, F_GETFL);
+    if (lflags == -1 || fcntl(lfd, F_SETFL, lflags | O_NONBLOCK) == -1) {
+        return -1;
+    }
     int cfd = qore_socket_cloexec_internal(family, SOCK_STREAM, 0);
     if (cfd == QORE_INVALID_SOCKET) {
         return -1;
@@ -17109,8 +17270,8 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     if (addrs.empty()) {
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
-            "ares_getaddrinfo(node: '%s', service: '%s') returned no addresses", name ? name : "",
-            service ? service : "");
+            "ares_getaddrinfo(node: '%s', service: '%s') returned no addresses",
+            name ? qore_msg_text(name).c_str() : "", service ? qore_msg_text(service).c_str() : "");
         qore_socket_set_bind_no_address_error();
         return -1;
     }
@@ -21618,7 +21779,11 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
                 ok = false;
             } else {
                 nbuf[len] = '\0';
-                b->data = new QoreStringNode(nbuf, len, len + 1, b->sock->getEncoding());
+                const QoreEncoding* str_enc = (dynamic_cast<const SocketRecvHttpLinePollOperation*>(b)
+                        || dynamic_cast<const SocketReadHttpHeaderPollOperation*>(b))
+                    ? b->sock->getEncoding()
+                    : b->sock->priv->resolveRecvStringEncoding(nbuf, len);
+                b->data = new QoreStringNode(nbuf, len, len + 1, str_enc);
             }
         } else {
             b->data = d.release();
@@ -24378,8 +24543,11 @@ SocketHttp2SendResponsePollOperation::SocketHttp2SendResponsePollOperation(Excep
         : SocketPollSocketOperationBase(sock), h2_session(h2_session_param), stream_id(stream_id),
           status_code(status_code), is_connect(is_connect) {
 
-    // Build headers as vector of pairs to support duplicate header names (e.g., set-cookie)
-    qore_get_http_header_pairs(headers, hdr_pairs);
+    // Build headers as vector of pairs to support duplicate header names (e.g., set-cookie); a value that cannot be
+    // converted to UTF-8 is refused before anything is sent
+    if (qore_get_http_header_pairs(headers, hdr_pairs, xsink)) {
+        return;
+    }
 
     init(xsink, defer_init);
     if (*xsink) {
@@ -24628,7 +24796,9 @@ SocketHttp2SendStreamingResponsePollOperation::SocketHttp2SendStreamingResponseP
     // Build headers map; extract Content-Length for short-stream detection
     // so EOF before the declared length can be reported to the peer via
     // RST_STREAM (matching the H1 "server closes the connection" behavior).
-    qore_get_http_header_pairs(headers, header_pairs);
+    if (qore_get_http_header_pairs(headers, header_pairs, xsink)) {
+        return;
+    }
     if (const std::string* cl_val = qore_find_http_header(header_pairs, "content-length")) {
         const char* str_val = cl_val->c_str();
         char* endptr = nullptr;
@@ -25957,7 +26127,7 @@ int SocketSendToPollOperation::startSendToPollState(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("SOCKET-SENDTO-ERROR", "could not resolve destination address '%s:%s'",
-            host.c_str(), service.c_str());
+            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 
@@ -26080,3 +26250,9 @@ int64 qore_socket_private::getUnacknowledgedBytes(int fd) {
     return 0;
 #endif
 }
+
+#ifndef _Q_WINDOWS
+int q_socket_cloexec(int family, int type, int protocol) {
+    return qore_socket_cloexec(family, type, protocol);
+}
+#endif

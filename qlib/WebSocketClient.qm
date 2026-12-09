@@ -382,6 +382,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
+      scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
       @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), such as an empty string, \c 0.0 or
       an empty list, raises \c WEBSOCKET-ERROR when the client is created
@@ -389,9 +391,25 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - a host can close a client and know when its last callback has returned: each run of the client is registered
       with the host's \c "register_producer_close" capability (see @ref websocketclient_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+    - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, which it is called for
+      on every protocol (for a close frame after the close has been processed), so @ref WSC_Continue no longer skips
+      the automatic pong or the close handling, and @ref WSC_Break no longer stops the I/O thread for them (they
+      were honored in version 2.3)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
+    - the \c raw_callback is called once for a fragmented message, with its frames joined and \c fin set, so
+      @ref WSC_Continue skips the whole message (version 2.3 called it for each frame)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
+    - an exception that an extension raises for a message received (a payload that does not decompress) fails the
+      connection on HTTP/1.1, HTTP/2 and HTTP/3: \c WEBSOCKET-EXTENSION-ERROR with
+      @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007), any other exception with
+      @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011), as for
+      \c WEBSOCKET-MESSAGE-TOO-BIG; the exception is logged, the frames received before the failing one are
+      delivered, and no later frame is processed; an exception of an extension for a message sent is raised to the
+      caller of the send method, and the connection stays open
+      (<a href="https://github.com/qoretechnologies/qore/issues/8791">issue 8791</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
     - the client and the connection take the \c ssl_pinned_cert option, which pins the certificate of the server
@@ -723,6 +741,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 #! the WebSocketClient namespace contains all the definitions in the WebSocketClient module
 public namespace WebSocketClient {
+#! The types of the module's own client classes, with their namespace paths (see
+#! WebSocketClient::getConnectionRawCallback())
+const ModuleClientTypes = {
+    "object<::WebSocketClient::WebSocketClient>": True,
+    "object<::WebSocketClient::WebSocketClientWithSerialization>": True,
+};
+
 #! known websocket schemes
 public const WsSchemes = {
     "ws": {
@@ -776,6 +801,57 @@ bool sub ws_client_text_valid(auto msg) {
     }
     return msg.typeCode() != NT_STRING || msg.isEncodingValid();
 }
+
+#! Returns the close code and reason for a failure of an incoming extension transform (qore#8791)
+/** The transform is applied to the payload that the peer sent, so a failure of it is a failure of that payload: the
+    connection fails (RFC 6455 section 7.1.7).  The exception \c WEBSOCKET-EXTENSION-ERROR, which an extension raises
+    for data that it cannot process (a payload that does not decompress), fails it with
+    @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007, RFC 6455 section 7.4.1); any other exception is
+    an unexpected condition of the extension, and fails it with
+    @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011).  The reason is fixed text: the
+    exception's text, which can name the payload or the code, is only logged
+
+    @param ex the exception that the transform raised
+
+    @return a hash with the keys \c code and \c reason
+*/
+hash<auto> sub ws_client_transform_failure(hash<ExceptionInfo> ex) {
+    return ex.err == "WEBSOCKET-EXTENSION-ERROR"
+        ? {"code": WSCC_InvalidData, "reason": "Invalid frame payload data"}
+        : {"code": WSCC_InternalServerError, "reason": "Internal error"};
+}
+
+#! @cond nodoc
+#! the frame of a close frame, as ws_read_message() gives it: the close code, and the reason, if any, as the message
+hash<WsMsgInfo> sub wsc_get_close_event(int code, *string reason) {
+    return <WsMsgInfo>{
+        "op": WSOP_Close,
+        "fin": True,
+        "masked": False,
+        "close": code,
+        "msg": reason.val() ? reason : NOTHING,
+    };
+}
+
+#! Calls the raw frame callback for a control frame (a ping, a pong or a close frame), whose return value is ignored
+/** The frame is delivered before the callback is called, and the C++ frame state has already sent the automatic pong
+    for a ping, so the return value cannot skip it or the handling of a close (see qore#8735, qore#8795).  An
+    exception that the callback raises is passed to \a log_error, not propagated.
+
+    @param raw_callback the raw frame callback
+    @param evt the frame
+    @param log_error called with a format string and its arguments to log an error
+
+    @since WebSocketClient 2.5
+*/
+sub wsc_call_raw_callback_control(code raw_callback, hash<WsMsgInfo> evt, code log_error) {
+    try {
+        raw_callback(evt);
+    } catch (hash<ExceptionInfo> ex) {
+        log_error("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+    }
+}
+#! @endcond
 
 #! The threads a WebSocketClient starts for itself; internal to WebSocketClient
 /** Not for use outside of @ref WebSocketClient::WebSocketClient "WebSocketClient" and its subclasses; it may change
@@ -2401,15 +2477,25 @@ WebSocketClient ws(\event(), {
           applied to the decompressed payload with permessage-deflate; 0 (default) uses the 16 MiB frame limit
           and the extension's decompression limit
         - \c extensions: a list of @ref WebSocketUtil::AbstractWebSocketExtension "AbstractWebSocketExtension" instances
-          to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression)
+          to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression); an exception
+          of an extension's @ref WebSocketUtil::AbstractWebSocketExtension::transformIncoming() "transformIncoming()"
+          fails the connection: with 1007 for \c WEBSOCKET-EXTENSION-ERROR, 1011 for any other exception (see
+          @ref wsc_v2_5)
         - \c logger: an optional @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
         - \c max_request_retries: the number of times that a connect retries a connection that could not be
           established, all within the \c timeout (default: 3; 0 disables the retries)
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
-          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
-          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
-          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
+          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; on all
+          protocols it is called once for every message (a fragmented message once, with its frames joined and
+          \c fin set) and for every ping, pong and close frame (also for the server's answer to a close that the
+          client started), and its return value is ignored for a control frame (a ping, a pong or a close frame: the
+          automatic pong is always sent and the close is always processed); an exception that it raises is logged
+          with the \c logger, and a data message is skipped (as with @ref WSC_Continue); for a close frame it is
+          called after the close has been processed: on HTTP/2 and HTTP/3 the close is reported (ex: to
+          disconnect()) only after it returns, and on HTTP/1.1 it may still run when disconnect() has returned; with
+          a host (see @ref websocketclient_close) it is not called once the run of the client has ended or is
+          closing, which can happen as soon as the close has been processed when the connection is not reconnected
         - \c async_io: compatibility option; socket I/O always uses the global
           @ref AsyncSocketIo::AsyncSocketIoController, and @ref False is ignored (default @ref True)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
@@ -3588,6 +3674,10 @@ ws.connect();
         @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009) when a message was larger than the maximum
         message size configured by the receiving endpoint. Called in the closing callback, it
         returns the code of the connection being reported closed, even when a new connection was started meanwhile.
+        Note that if @ref disconnect() is called from the raw frame callback (\c raw_callback / \c eventRaw(), the
+        thread processing the connection's frames), it does not wait for the close handshake, so \c getCloseCode() in
+        the closing callback still returns the pre-handshake value (\c 0 on HTTP/2 and HTTP/3, or the pre-handshake
+        default or client-sent code on HTTP/1.1).
 
         @return the close status code; 0 if no connection was closed
 
@@ -4020,7 +4110,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendText(str);
         wakeAsyncIo();
@@ -4067,7 +4157,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendBinary(bin);
         wakeAsyncIo();
@@ -4098,7 +4188,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendRaw(msg, op, fin);
         wakeAsyncIo();
@@ -4168,7 +4258,7 @@ ws.setEventQueue();
             } else {
                 # as send(): without a connection the message cannot be sent (issue #5894)
                 throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                    "connected to %y (the connection was closed or was never opened)", url);
+                    "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
             }
         }
         int rsv_bits = 0;
@@ -4298,7 +4388,9 @@ ws.setEventQueue();
             hash<auto> sh = getSchemes();
             *hash<auto> ph = sh{uh.protocol};
             if (!ph) {
-                raiseError("schema %y is unknown in %y; known schemes: %y", uh.protocol, http_opts.url, sh.keys());
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
+                    get_masked_url(http_opts.url), sh.keys());
             }
             # replace websocket scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -4453,9 +4545,17 @@ ws.setEventQueue();
         }
         *hash<WscAsyncIoResources> res = closeConnectionUnlocked(cmd);
         if (res) {
-            m.unlock();
-            on_exit m.lock();
-            waitCloseHandshake(res);
+            {
+                m.unlock();
+                on_exit m.lock();
+                waitCloseHandshake(res);
+            }
+            # Refresh close info after the handshake completes: detachAsyncIo() ran before waitCloseHandshake(), so
+            # res.close_code/res.close_reason/res.close_cause (and async_close_*) may hold pre-handshake values until
+            # the server's close frame or close timeout is processed (qore#9049).  Update async_close_* only when no
+            # newer connection was published while m was released.
+            bool is_latest = !res.conn || conn_seq == res.conn.seq;
+            captureCloseInfoUnlocked(\res, is_latest);
         }
         return res;
     }
@@ -4832,8 +4932,20 @@ ws.setEventQueue();
         return WSEDC_CONTINUE;
     }
 
-    #! Handles raw messages
-    private int eventRaw(hash<WsMsgInfo> event) {
+    #! Handles raw messages and control frames
+    /** Called for every message and for every ping, pong and close frame, as the \c raw_callback option is (see
+        @ref WebSocketClient::constructor()); a subclass can override it, as in WebSocketClient 2.3.  The default
+        implementation calls the \c raw_callback option, if any.  The return value is honored for a message (see
+        @ref WSClientRawCallbackReturnCodes), and ignored for a ping, a pong or a close frame; as with the option, a
+        message is skipped when this method throws an exception or does not return an integer (both are logged).  The frames are
+        passed to this method only in a subclass of the client (see getConnectionRawCallback()).
+
+        @param event the message or the frame
+
+        @return the action to take (one of @ref WSClientRawCallbackReturnCodes; the return value of the \c raw_callback
+        option as it is, which a ping, a pong or a close frame may leave out)
+    */
+    private auto eventRaw(hash<WsMsgInfo> event) {
         if (raw_callback) {
             return raw_callback(event);
         }
@@ -5246,23 +5358,8 @@ ws.setEventQueue();
         res.close_sent = async_close_sent;
         if (op) {
             op.clearCallbacks();
-            # Capture the close cause before releasing the poll op so
-            # closingConnection() can surface it to observers on EVENT_WS_CLOSED.
-            try {
-                string cause = call_object_method(op, "getCloseCause");
-                if (cause.val()) {
-                    async_close_cause = cause;
-                    res.close_cause = cause;
-                }
-            } catch () {}
-            # the close's status code and reason, for the closing callback (issue #5861)
-            try {
-                res.close_code = call_object_method(op, "getCloseCode") ?? 0;
-                res.close_reason = call_object_method(op, "getCloseReason") ?? "";
-                async_close_code = res.close_code;
-                async_close_reason = res.close_reason;
-            } catch () {}
             res.op = op;
+            captureCloseInfoUnlocked(\res, True);
         }
         # async_owner is not cleared here, so concurrent callers may both cancel; cancelByOwner() is idempotent
         if (async_owner.val()) {
@@ -5271,6 +5368,42 @@ ws.setEventQueue();
         res.mgr = remove hcio_mgr;
         res.stream = remove hcio_stream;
         return res;
+    }
+
+    #! Captures the close code, reason, and cause from a detached poll operation into \a res; must be called with \c m held
+    /** Called from @ref detachAsyncIo() and again from @ref closeAndWaitUnlocked() after @ref waitCloseHandshake()
+        completes, because the poll operation only records the server's close code and reason (or close timeout) once
+        the close handshake ends (qore#9049).
+
+        @param res the detached resources whose \c op is inspected and whose close fields are updated
+        @param update_client @ref True to also update @ref async_close_code, @ref async_close_reason, and
+        @ref async_close_cause (only when no newer connection has been published since \a res.conn)
+    */
+    private captureCloseInfoUnlocked(reference<hash<WscAsyncIoResources>> res, bool update_client) {
+        *object op = res.op;
+        if (!op) {
+            return;
+        }
+        # Capture the close cause so closingConnection() can surface it to observers on EVENT_WS_CLOSED.
+        try {
+            string cause = call_object_method(op, "getCloseCause");
+            if (cause.val()) {
+                res.close_cause = cause;
+                if (update_client) {
+                    async_close_cause = cause;
+                }
+            }
+        } catch () {}
+        # the close's status code and reason, for the closing callback and getCloseCode()/getCloseReason()
+        # (issues #5861, #9049)
+        try {
+            res.close_code = call_object_method(op, "getCloseCode") ?? 0;
+            res.close_reason = call_object_method(op, "getCloseReason") ?? "";
+            if (update_client) {
+                async_close_code = res.close_code;
+                async_close_reason = res.close_reason;
+            }
+        } catch () {}
     }
 
     #! Releases the async I/O resources taken from the client with detachAsyncIo()
@@ -5922,11 +6055,17 @@ ws.setEventQueue();
 
     #! Returns the raw callback of a connection: in the connection's run, not called once the client's host is
     #! closing the run (the frame is then skipped) (qore#8815)
-    /** @param c the connection
+    /** A subclass of the client gets the frames through eventRaw(), which it can override (WebSocketClient 2.3 called
+        it for every frame); a client that is not subclassed calls the \c raw_callback option directly, which is what
+        the default eventRaw() does, so the frames of the common client cost nothing more.  The client is not
+        subclassed only when its class is one of the module's own, which its type with the namespace path tells: a
+        subclass that has the name of one in another namespace is a subclass.
+
+        @param c the connection
         @return the raw callback for the connection's operation, if any
     */
     private:internal *code getConnectionRawCallback(WscConnection c) {
-        *code cb = raw_callback;
+        *code cb = ModuleClientTypes{self.fullType(True)} ? raw_callback : \eventRaw();
         *ProducerClose::ProducerCloseRun run = c.getRun();
         if (!cb || !run) {
             return cb;
@@ -6979,25 +7118,25 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
-                "request; expecting '101 Switching Protocols'", http_opts.url, status_code);
+                "request; expecting '101 Switching Protocols'", get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", http_opts.url);
+                "response header", get_masked_url(http_opts.url));
         }
         string expected_key = ws_get_response_key(key);
         if (rhdr."sec-websocket-accept" != expected_key) {
             raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                "%y; expecting %y", http_opts.url, rhdr."sec-websocket-accept", expected_key);
+                "%y; expecting %y", get_masked_url(http_opts.url), rhdr."sec-websocket-accept", expected_key);
         }
 
         processExtensions(rhdr);
@@ -7051,17 +7190,26 @@ ws.setEventQueue();
         }
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo CONNECT to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         # Validate status code BEFORE setting protocol flags — if validation
         # fails, the flags must remain False so fallback to H1 works correctly
         int status_code = rh.status_code ?? rh.headers.":status".toInt();
+        if (!status_code) {
+            if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+                raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                    "WebSocket CONNECT request (%s: %s)", is_h3 ? "HTTP/3" : "HTTP/2",
+                    get_masked_url(http_opts.url), rh.error.err, rh.error.desc);
+            }
+            raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+        }
         # any 2xx response to CONNECT establishes the tunnel (RFC 9110 section 9.3.6)
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
                 "CONNECT request; expecting a 2xx status",
-                is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url, status_code);
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept only if the server sent it.  Per RFC 8441
@@ -7089,7 +7237,8 @@ ws.setEventQueue();
         checkHandshakeCanceled();
         if (stream.isDone()) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but ended the stream with its "
-                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url);
+                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
+                get_masked_url(http_opts.url));
         }
         Queue frame_queue();
         # an HTTP/2 stream's queue is registered before the frame state is installed, as the poll operation did:
@@ -7101,8 +7250,8 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url, ex.err,
-                ex.desc);
+                "the resource is not a WebSocket endpoint, or the server reset the stream after accepting the CONNECT",
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later
@@ -7184,28 +7333,28 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'",
-                http_opts.url, status_code);
+                get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", http_opts.url);
+                "response header", get_masked_url(http_opts.url));
         }
 
         {
             string expected_key = ws_get_response_key(key);
             if (rhdr."sec-websocket-accept" != expected_key) {
                 raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                    "%y; expecting %y", http_opts.url,
+                    "%y; expecting %y", get_masked_url(http_opts.url),
                     rhdr."sec-websocket-accept", expected_key);
             }
         }
@@ -7266,9 +7415,16 @@ class MyObserver inherits Observer {
         - \c raise_ping_events: if @ref True then events will be raised when pings are received
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
-          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
-          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
-          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
+          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; on all
+          protocols it is called once for every message (a fragmented message once, with its frames joined and
+          \c fin set) and for every ping, pong and close frame (also for the server's answer to a close that the
+          client started), and its return value is ignored for a control frame (a ping, a pong or a close frame: the
+          automatic pong is always sent and the close is always processed); an exception that it raises is logged
+          with the \c logger, and a data message is skipped (as with @ref WSC_Continue); for a close frame it is
+          called after the close has been processed: on HTTP/2 and HTTP/3 the close is reported (ex: to
+          disconnect()) only after it returns, and on HTTP/1.1 it may still run when disconnect() has returned; with
+          a host (see @ref websocketclient_close) it is not called once the run of the client has ended or is
+          closing, which can happen as soon as the close has been processed when the connection is not reconnected
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
         - \c yield: an options @ref closure "closure" or @ref call_reference "call reference" for yielding the
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
@@ -9239,6 +9395,9 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                 "code": frame.code ?? WSCC_NormalClosure,
                 "reason": frame.reason ?? "",
             });
+            if (raw_callback) {
+                callRawCallbackControl(wsc_get_close_event(frame.code ?? WSCC_NormalClosure, frame.reason));
+            }
             return;
         }
 
@@ -9252,13 +9411,20 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             return;
         }
 
-        # Ping/pong — just pass through (C++ auto-pongs already)
-        if (frame_type == "ping") {
-            recv_channel.send({"type": "ping", "msg": frame, "data": frame.data});
-            return;
-        }
-        if (frame_type == "pong") {
-            recv_channel.send({"type": "pong", "msg": frame, "data": frame.data});
+        # Ping/pong: the C++ frame state sends the automatic pong; the frame is delivered to the consumer as a
+        # hash<WsMsgInfo>, as on HTTP/2 and HTTP/3, and then passed to the raw callback, whose return value is ignored
+        if (frame_type == "ping" || frame_type == "pong") {
+            hash<WsMsgInfo> evt = <WsMsgInfo>{
+                "op": frame_type == "ping" ? WSOP_Ping : WSOP_Pong,
+                "fin": True,
+                "masked": False,
+                "close": 0,
+                "msg": frame.data,
+            };
+            recv_channel.send({"type": frame_type, "msg": evt, "data": frame.data});
+            if (raw_callback) {
+                callRawCallbackControl(evt);
+            }
             return;
         }
 
@@ -9326,11 +9492,17 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                         processed = active_extensions[i].transformIncoming(processed, ctx);
                     }
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                        rethrow;
-                    }
                     failed_for_error = True;
-                    WebSocketClientPollOperationBase::sendClose(WSCC_MessageTooBig, "Message too big");
+                    if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                        WebSocketClientPollOperationBase::sendClose(WSCC_MessageTooBig, "Message too big");
+                        return;
+                    }
+                    # the failure of a transform ends neither the round that drains the frames nor the thread
+                    # (qore#8791)
+                    logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
+                        get_ex_pos(ex), ex.err, ex.desc);
+                    hash<auto> fail = ws_client_transform_failure(ex);
+                    WebSocketClientPollOperationBase::sendClose(fail.code, fail.reason);
                     return;
                 }
             }
@@ -9390,6 +9562,16 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                 ex.desc);
         }
         return WSC_Continue;
+    }
+
+    #! Calls the raw frame callback for a control frame (a ping, a pong or a close frame), whose return value is
+    #! ignored; an exception that it raises is logged
+    /** @param evt the frame
+
+        @since WebSocketClient 2.5
+    */
+    private:internal callRawCallbackControl(hash<WsMsgInfo> evt) {
+        wsc_call_raw_callback_control(raw_callback, evt, \logError());
     }
 
     private logError(string fmt, ...) {
@@ -9880,6 +10062,9 @@ public class WebSocketClientHcioPollOp {
                 }
             }
             markClosedAndEnqueue(code, reason, cause.val() ? cause : NOTHING);
+            if (raw_callback) {
+                callRawCallbackControl(wsc_get_close_event(code, reason));
+            }
             return;
         }
 
@@ -10012,11 +10197,17 @@ public class WebSocketClientHcioPollOp {
                     processed = active_extensions[i].transformIncoming(processed, ctx);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                    rethrow;
-                }
                 failed_for_error = True;
-                sendClose(WSCC_MessageTooBig, "Message too big");
+                if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                    sendClose(WSCC_MessageTooBig, "Message too big");
+                    return;
+                }
+                # the failure of a transform ends neither the round that drains the frames nor the thread
+                # (qore#8791)
+                logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
+                    get_ex_pos(ex), ex.err, ex.desc);
+                hash<auto> fail = ws_client_transform_failure(ex);
+                sendClose(fail.code, fail.reason);
                 return;
             }
         }
@@ -10376,7 +10567,7 @@ public class WebSocketClientHcioPollOp {
     }
 
     bool goalReached() {
-        return closed;
+        return isClosed();
     }
 
     #! @cond nodoc
@@ -10495,20 +10686,14 @@ public class WebSocketClientHcioPollOp {
         return WSC_Continue;
     }
 
-    #! Calls the raw frame callback for a control frame (a ping or a pong), whose return value is ignored; an exception
-    #! that it raises is logged
-    /** The frame is delivered before the callback is called (see callRawCallback(), qore#8735).
-
-        @param evt the frame
+    #! Calls the raw frame callback for a control frame (a ping, a pong or a close frame), whose return value is
+    #! ignored; an exception that it raises is logged
+    /** @param evt the frame
 
         @since WebSocketClient 2.5
     */
     private:internal callRawCallbackControl(hash<WsMsgInfo> evt) {
-        try {
-            raw_callback(evt);
-        } catch (hash<ExceptionInfo> ex) {
-            logError("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
-        }
+        wsc_call_raw_callback_control(raw_callback, evt, \logError());
     }
 
     private logError(string fmt, ...) {

@@ -656,6 +656,41 @@ static bool is_followed_redirect_status(int code) {
     return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 }
 
+// returns a URL or request target for an error message with every value of its query and fragment parameters
+// replaced by "<masked>": a parameter value ends at the next '&', ';' or '#', an empty value is kept, and a
+// parameter without a '=' is replaced as a whole; the query can carry credentials (an access token, an OAuth code,
+// the signature of a presigned URL), and the library has no list of the parameter names that are sensitive, so every
+// value is masked (qore#9001); the result is valid in the default encoding as qore_msg_text() gives it, as a URL
+// (a redirect location) can have bytes that are not (qore#9064)
+static std::string mask_url_query_values(const std::string& url) {
+    size_t pos = url.find_first_of("?#");
+    if (pos == std::string::npos) {
+        return qore_msg_text(url.c_str());
+    }
+    std::string rv(url, 0, pos);
+    while (pos < url.size()) {
+        // the separator that starts the parameter
+        rv += url[pos++];
+        size_t end = url.find_first_of("&;#", pos);
+        if (end == std::string::npos) {
+            end = url.size();
+        }
+        if (end > pos) {
+            size_t eq = url.find('=', pos);
+            if (eq != std::string::npos && eq < end) {
+                rv.append(url, pos, eq + 1 - pos);
+                if (end > eq + 1) {
+                    rv += "<masked>";
+                }
+            } else {
+                rv += "<masked>";
+            }
+        }
+        pos = end;
+    }
+    return qore_msg_text(rv.c_str());
+}
+
 // returns true if both connections address the same origin (RFC 6454: scheme, host, and port)
 static bool is_same_origin(const con_info& a, const con_info& b) {
     if (a.ssl != b.ssl || a.is_unix != b.is_unix || a.port != b.port) {
@@ -692,10 +727,141 @@ static std::string get_request_url(const con_info& c, const std::string& target)
     return rv;
 }
 
+// returns the ASCII lower-case form of an HTTP header name (locale-independent per RFC 9110)
+static std::string lower_header_name(const char* name, size_t len) {
+    std::string out;
+    out.reserve(len);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(name[i]);
+        out.push_back(static_cast<char>((c >= 'A' && c <= 'Z') ? (c + ('a' - 'A')) : c));
+    }
+    return out;
+}
+
+// the single definition of the request header names that carry credentials, in lower case; used for the
+// redaction of diagnostics and connection information (Qore::HttpCredentialHeaders) and to bind credentials to the
+// origin of a request on redirects
+static const char* const http_credential_headers[] = {
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "api-key",
+    "apikey",
+    "x-auth-token",
+    "x-amz-security-token",
+    "unstructured-api-key",
+    "ocp-apim-subscription-key",
+    "x-key",
+};
+
+// a header name containing any of these lower-case strings carries credentials; this is the case-insensitive
+// regular expression QORE_HTTP_CREDENTIAL_HEADER_PATTERN: "api-?key" is "api-key" or "apikey"
+static const char* const http_credential_header_substrings[] = {
+    "token",
+    "secret",
+    "api-key",
+    "apikey",
+    "password",
+    "auth",
+};
+
+const char* QORE_HTTP_CREDENTIAL_HEADER_PATTERN = "token|secret|api-?key|password|auth";
+
+//! An immutable set of the lower-case names of additional sensitive headers, shared by the requests that use it
+/** A declaration replaces the set of the client with a new one, so a request takes the names that apply when it
+    starts by copying the pointer, not the set
+*/
+typedef std::shared_ptr<const std::set<std::string>> http_sensitive_header_set_t;
+
+// returns the ASCII lower-case form of a character of an HTTP header name (locale-independent per RFC 9110)
+static inline char lower_header_char(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+}
+
+// returns true if the header name equals the lower-case string without regard to ASCII case
+static bool header_name_equals(const char* name, size_t len, const char* lname) {
+    size_t i = 0;
+    for (; i < len; ++i) {
+        if (!lname[i] || lower_header_char(name[i]) != lname[i]) {
+            return false;
+        }
+    }
+    return !lname[i];
+}
+
+// returns true if the header name contains the lower-case string without regard to ASCII case
+static bool header_name_contains(const char* name, size_t len, const char* lsub) {
+    size_t sublen = strlen(lsub);
+    if (sublen > len) {
+        return false;
+    }
+    for (size_t start = 0, end = len - sublen; start <= end; ++start) {
+        size_t i = 0;
+        while (i < sublen && lower_header_char(name[start + i]) == lsub[i]) {
+            ++i;
+        }
+        if (i == sublen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// returns true if the header name carries credentials; the name is compared without regard to ASCII case and is not
+// copied, as this is checked for every header of every request
+static bool is_credential_header_name(const char* name, size_t len) {
+    for (const char* h : http_credential_headers) {
+        if (header_name_equals(name, len, h)) {
+            return true;
+        }
+    }
+    for (const char* sub : http_credential_header_substrings) {
+        if (header_name_contains(name, len, sub)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// returns true if the header name is bound to the origin of a request: Host, which names it, and every credential
+// header except Proxy-Authorization, which authenticates the proxy rather than the origin (RFC 9110 section 11.7.2),
+// plus the names in the given set of additional lower-case names declared sensitive; the name is lower-cased in a
+// copy only to look it up in a non-empty set of declared names
+static bool is_origin_bound_name(const char* name, size_t len, const std::set<std::string>* extra) {
+    if (header_name_equals(name, len, "host")) {
+        return true;
+    }
+    if (header_name_equals(name, len, "proxy-authorization")) {
+        return false;
+    }
+    if (is_credential_header_name(name, len)) {
+        return true;
+    }
+    return extra && !extra->empty() && extra->find(lower_header_name(name, len)) != extra->end();
+}
+
 // the request headers that name or authenticate the origin of the original request; they are sent only to that
 // origin, so a redirect can never forward credentials or a Host override to another server
-static bool is_origin_bound_header(const char* name) {
-    return !strcasecmp(name, "authorization") || !strcasecmp(name, "cookie") || !strcasecmp(name, "host");
+static bool is_origin_bound_header(const char* name, const std::set<std::string>* extra = nullptr) {
+    return is_origin_bound_name(name, strlen(name), extra);
+}
+
+bool qore_http_is_credential_header(const char* name, size_t len) {
+    return is_credential_header_name(name, len);
+}
+
+bool qore_http_is_origin_bound_header(const char* name, size_t len) {
+    return is_origin_bound_name(name, len, nullptr);
+}
+
+QoreHashNode* qore_http_get_credential_headers() {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(boolTypeInfo), nullptr);
+    for (const char* h : http_credential_headers) {
+        rv->setKeyValue(h, true, nullptr);
+    }
+    return rv.release();
 }
 
 // the request headers that describe request content; removed when a redirect turns the request into one without
@@ -705,7 +871,8 @@ static bool is_content_header(const char* name) {
 }
 
 // removes all headers matching the given predicate from a request header hash
-static void remove_request_headers(QoreHashNode& h, bool (*match)(const char*), ExceptionSink* xsink) {
+template <typename Pred>
+static void remove_request_headers(QoreHashNode& h, Pred match, ExceptionSink* xsink) {
     std::vector<std::string> keys;
     ConstHashIterator hi(&h);
     while (hi.next()) {
@@ -761,13 +928,17 @@ struct HttpRedirectChain {
     QoreListNode* hops = nullptr;
     //! The origin-bound headers of the original request
     QoreHashNode* origin_headers = nullptr;
+    //! Additional lower-case names of sensitive headers bound to the original origin, if any
+    http_sensitive_header_set_t extra_origin_headers;
 
-    DLLLOCAL HttpRedirectChain(const con_info& origin) : origin(origin), credential_origin(origin) {
+    DLLLOCAL HttpRedirectChain(const con_info& origin, http_sensitive_header_set_t extra_origin_headers = {})
+            : origin(origin), credential_origin(origin), extra_origin_headers(std::move(extra_origin_headers)) {
     }
 
     //! Creates a chain whose request targets an origin other than the one that configured its credentials
-    DLLLOCAL HttpRedirectChain(const con_info& origin, const con_info& credential_origin) : origin(origin),
-            credential_origin(credential_origin) {
+    DLLLOCAL HttpRedirectChain(const con_info& origin, const con_info& credential_origin,
+            http_sensitive_header_set_t extra_origin_headers = {}) : origin(origin),
+            credential_origin(credential_origin), extra_origin_headers(std::move(extra_origin_headers)) {
     }
 
     DLLLOCAL HttpRedirectChain(const HttpRedirectChain&) = delete;
@@ -784,11 +955,16 @@ struct HttpRedirectChain {
         }
     }
 
+    //! Returns true if the header is bound to the original origin
+    DLLLOCAL bool isOriginBound(const char* name) const {
+        return is_origin_bound_header(name, extra_origin_headers.get());
+    }
+
     //! Saves the origin-bound headers of the original request
     DLLLOCAL void init(const QoreHashNode& request_headers, ExceptionSink* xsink) {
         ConstHashIterator hi(&request_headers);
         while (hi.next()) {
-            if (!is_origin_bound_header(hi.getKey())) {
+            if (!isOriginBound(hi.getKey())) {
                 continue;
             }
             if (!origin_headers) {
@@ -801,7 +977,7 @@ struct HttpRedirectChain {
     //! Sets the origin-bound headers of a request in the chain according to its target
     DLLLOCAL void applyOriginPolicy(const con_info& target, QoreHashNode& request_headers,
             ExceptionSink* xsink) const {
-        remove_request_headers(request_headers, is_origin_bound_header, xsink);
+        remove_request_headers(request_headers, [this](const char* k) { return isOriginBound(k); }, xsink);
         if (!origin_headers || !is_same_origin(origin, target)) {
             return;
         }
@@ -1844,7 +2020,80 @@ struct qore_httpclient_priv {
     int timeout = HTTPCLIENT_DEFAULT_TIMEOUT;
     header_map_t default_headers;
     static header_map_t& static_default_headers;
+    //! Protects @ref sensitive_headers across concurrent requests and addSensitiveHeaders() calls
+    mutable std::mutex sensitive_headers_lock;
+    //! Lower-case names of additional sensitive headers bound to the client's origin, if any; replaced, never changed
+    http_sensitive_header_set_t sensitive_headers;
     int connect_timeout_ms = HTTPCLIENT_DEFAULT_CONNECT_TIMEOUT;
+
+    //! Returns the additional sensitive header names declared for the client when it is called
+    /** The set is shared and never changed: a later declaration replaces it (see addSensitiveHeaderNames())
+    */
+    DLLLOCAL http_sensitive_header_set_t copySensitiveHeaders() const {
+        std::lock_guard<std::mutex> lg(sensitive_headers_lock);
+        return sensitive_headers;
+    }
+
+    //! Declares additional sensitive header names, given in lower case
+    /** The set of the client is replaced with a new one if a name is new, so that the requests that took the set
+        keep it unchanged
+    */
+    DLLLOCAL void addSensitiveHeaderNames(const std::vector<std::string>& names) {
+        if (names.empty()) {
+            return;
+        }
+        std::lock_guard<std::mutex> lg(sensitive_headers_lock);
+        std::shared_ptr<std::set<std::string>> new_set = sensitive_headers
+            ? std::make_shared<std::set<std::string>>(*sensitive_headers)
+            : std::make_shared<std::set<std::string>>();
+        size_t size = new_set->size();
+        new_set->insert(names.begin(), names.end());
+        if (new_set->size() != size) {
+            sensitive_headers = std::move(new_set);
+        }
+    }
+
+    //! Validates and normalizes sensitive header names (a non-empty string or list of non-empty strings with no
+    //! control characters)
+    DLLLOCAL static int parseSensitiveHeaders(const QoreValue n, std::vector<std::string>& out,
+            ExceptionSink* xsink) {
+        auto add_one = [&](const QoreValue v) -> int {
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("SENSITIVE-HEADER-ERROR",
+                    "a sensitive header name must be a non-empty string; got type '%s'", v.getTypeName());
+                return -1;
+            }
+            // QoreStringDataHelper safely handles both heap QoreStringNode and inline short strings
+            QoreStringDataHelper s(v);
+            if (s.empty()) {
+                xsink->raiseException("SENSITIVE-HEADER-ERROR",
+                    "a sensitive header name must be a non-empty string");
+                return -1;
+            }
+            // a header name never contains a control character such as NUL, CR, or LF (RFC 9110 section 5.1)
+            for (size_t i = 0, e = s.size(); i < e; ++i) {
+                unsigned char c = static_cast<unsigned char>(s.c_str()[i]);
+                if (c < 0x20 || c == 0x7f) {
+                    xsink->raiseException("SENSITIVE-HEADER-ERROR",
+                        "a sensitive header name must not contain control characters; found character code %d "
+                        "at offset %d", static_cast<int>(c), static_cast<int>(i));
+                    return -1;
+                }
+            }
+            out.push_back(lower_header_name(s.c_str(), s.size()));
+            return 0;
+        };
+        if (n.getType() == NT_LIST) {
+            ConstListIterator li(n.get<const QoreListNode>());
+            while (li.next()) {
+                if (add_one(li.getValue())) {
+                    return -1;
+                }
+            }
+            return 0;
+        }
+        return add_one(n);
+    }
 
     method_map_t additional_methods_map;
 
@@ -2004,6 +2253,16 @@ struct qore_httpclient_priv {
         }
         if (max_response_body_size) {
             h->setKeyValueIntern("max_response_body_size", max_response_body_size);
+        }
+        {
+            http_sensitive_header_set_t sh_set = copySensitiveHeaders();
+            if (sh_set && !sh_set->empty()) {
+                ReferenceHolder<QoreListNode> sh(new QoreListNode(stringTypeInfo), nullptr);
+                for (const std::string& name : *sh_set) {
+                    sh->push(new QoreStringNode(name), nullptr);
+                }
+                h->setKeyValueIntern("sensitive_headers", sh.release());
+            }
         }
         if (!connection.password.empty()) {
             h->setKeyValueIntern("password", new QoreStringNode(connection.password));
@@ -2273,7 +2532,7 @@ struct qore_httpclient_priv {
             event_sink->setId(active->getObjectIDForEvents());
             std::swap(active->assume_http_encoding, old->assume_http_encoding);
             std::swap(active->assume_http_encoding_resolved, old->assume_http_encoding_resolved);
-            active->enc.store(old->enc.load());
+            active->setEncoding(old->enc.load());
 
             proxy_connected = false;
             persistent = false;
@@ -2480,7 +2739,12 @@ struct qore_httpclient_priv {
     DLLLOCAL int setRedirectOriginUnlocked(const char* str, con_info& connection, ExceptionSink* xsink) {
         QoreURL url(str);
         if (!url.isValid() || !url.getHost()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "redirect location origin '%s' cannot be parsed", str);
+            // the origin is not given: it is built from the authority of a reference without its user information,
+            // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
+            // host, where q_mask_url_password() cannot find it; the caller appends the reference as
+            // q_url_message_text() gives it: with its password masked, or "<masked>" if the URL parser refuses it
+            // (qore#8912, qore#8959)
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "the origin of the URL cannot be parsed");
             return -1;
         }
 
@@ -2515,6 +2779,38 @@ struct qore_httpclient_priv {
         return 0;
     }
 
+    //! How a URI reference is named in an error message of resolveRequestTargetUnlocked()
+    /** The text is built only when an error is raised, as the password of the reference is masked in it, which needs
+        a parse of the reference that a reference that is resolved does not need (qore#8912)
+    */
+    struct HttpRefName {
+        //! the reference as given, in UTF-8
+        const char* ref_str;
+        //! the length of the reference in bytes
+        size_t ref_len;
+        //! the URL of the request that received a redirect response, or nullptr for the URL of a request
+        const std::string* request_url;
+        //! the status code of the redirect response
+        int code;
+
+        //! Returns the name of the reference with any password masked, or \c "<masked>" for a reference that the URL
+        //! parser refuses (qore#8959), and with the values of the query of the reference and of the request URL
+        //! masked (qore#9001)
+        DLLLOCAL std::string get() const {
+            std::string rv = request_url ? "redirect location '" : "request URL '";
+            rv += mask_url_query_values(q_url_message_text(std::string(ref_str, ref_len)));
+            rv += '\'';
+            if (request_url) {
+                rv += " from '";
+                rv += mask_url_query_values(*request_url);
+                rv += "' (code ";
+                rv += std::to_string(code);
+                rv += ')';
+            }
+            return rv;
+        }
+    };
+
     //! Resolves a URI reference against the URL of a request and returns the target it names
     /** RFC 3986 section 5.2 resolution, shared by redirects and by a request that selects its own target, so
         that both reach the same target for the same reference.  Everything works on octets: percent-encoded
@@ -2527,7 +2823,7 @@ struct qore_httpclient_priv {
         @param xsink exception sink
         @param err the error code raised for a reference that cannot be used
         @param what how to name the reference in an error message, e.g. \c "redirect location 'x' from 'y'
-        (code 302)" or \c "request URL 'x'"; the messages read \c "<what> has no host"
+        (code 302)" or \c "request URL 'x'", built only for an error; the messages read \c "<what> has no host"
         @param ref_str the reference, in UTF-8
         @param ref_len the length of the reference in bytes
         @param base_conn the connection the reference is resolved against
@@ -2538,7 +2834,7 @@ struct qore_httpclient_priv {
 
         @return 0 if the reference was resolved, -1 if an exception was raised
     */
-    DLLLOCAL int resolveRequestTargetUnlocked(ExceptionSink* xsink, const char* err, const std::string& what,
+    DLLLOCAL int resolveRequestTargetUnlocked(ExceptionSink* xsink, const char* err, const HttpRefName& what,
             const char* ref_str, size_t ref_len, const con_info& base_conn, const std::string& base_target,
             con_info& conn, std::string& target) {
         // the base URI is the URI of the request the reference is resolved against (RFC 9110 section 10.2.2)
@@ -2576,22 +2872,22 @@ struct qore_httpclient_priv {
                 authority.erase(0, at + 1);
             }
             if (authority.empty()) {
-                xsink->raiseException(err, "%s has no host", what.c_str());
+                xsink->raiseException(err, "%s has no host", what.get().c_str());
                 return -1;
             }
             // the host is sent in the Host header and, through a proxy, in the request line
             if (!QoreUriReference::isValidAuthority(authority)) {
-                xsink->raiseException(err, "%s has an invalid host", what.c_str());
+                xsink->raiseException(err, "%s has an invalid host", what.get().c_str());
                 return -1;
             }
             std::string origin = resolved.scheme + "://" + authority + "/";
             if (setRedirectOriginUnlocked(origin.c_str(), conn, xsink)) {
-                xsink->appendLastDescription(": while processing %s", what.c_str());
+                xsink->appendLastDescription(": while processing %s", what.get().c_str());
                 return -1;
             }
             for (unsigned char c : conn.host) {
                 if (c <= 0x20 || c == 0x7f) {
-                    xsink->raiseException(err, "%s has an invalid host", what.c_str());
+                    xsink->raiseException(err, "%s has an invalid host", what.get().c_str());
                     return -1;
                 }
             }
@@ -2600,7 +2896,7 @@ struct qore_httpclient_priv {
             // retrieved from one
             if (conn.is_unix && !base_conn.is_unix) {
                 xsink->raiseException(err, "%s names a UNIX domain socket; only a request on a UNIX domain "
-                    "socket can select one as its target", what.c_str());
+                    "socket can select one as its target", what.get().c_str());
                 return -1;
             }
         }
@@ -2633,8 +2929,10 @@ struct qore_httpclient_priv {
         std::string base_path = connection.path.empty()
             ? (default_path.empty() ? std::string("/") : default_path)
             : connection.path;
-        QoreStringMaker what("request URL '%s'", q_mask_url_password(str->c_str()).c_str());
-        return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what.c_str(), str->c_str(),
+        // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
+        // the message always did, while the reference is resolved with its whole size
+        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
+        return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
             str->size(), connection, base_path, rv.conn, rv.target);
     }
 
@@ -2668,9 +2966,9 @@ struct qore_httpclient_priv {
 
         std::string request_url = get_request_url(conn, target);
 
-        QoreStringMaker what("redirect location '%s' from '%s' (code %d)", loc->c_str(), request_url.c_str(),
-            code);
-        if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what.c_str(), loc->c_str(),
+        // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
+        HttpRefName what{loc->c_str(), loc->size(), &request_url, code};
+        if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what, loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target)) {
             return -1;
         }
@@ -2691,8 +2989,8 @@ struct qore_httpclient_priv {
         }
         if (!next.drop_body && !body_replayable) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
-                "the %s request body was streamed and cannot be sent again", code, request_url.c_str(),
-                target_url.c_str(), method);
+                "the %s request body was streamed and cannot be sent again", code,
+                mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
             return -1;
         }
 
@@ -2733,13 +3031,18 @@ struct qore_httpclient_priv {
     }
 
     DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink) {
-        QoreURL url(str);
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, str, 0);
 
         if (!url.isValid()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL '%s' cannot be parsed",
-                q_mask_url_password(str).c_str());
+            // a URL that is refused is not given in any form, also not with its password masked, as the credentials
+            // in it cannot be found reliably; a URL whose text before "://" is not a scheme is not read as a URL
+            // without a scheme, which would connect without TLS to the host after the "://" (qore#8959); the
+            // parser's message, which gives no text of the URL, says why it is refused (qore#8827)
+            q_raise_url_refused(xsink, "HTTP-CLIENT-URL-ERROR", "", parse_sink);
             return -1;
         }
+        assert(!parse_sink);
 
         con_info next;
         bool port_set = false;
@@ -2751,6 +3054,9 @@ struct qore_httpclient_priv {
         if (tmp) {
             prot_map_t::const_iterator i = prot_map.find(tmp->c_str());
             if (i == prot_map.end()) {
+                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
+                // cannot hold the user information (qore#8912, qore#8959)
+                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
                 xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
                     tmp->c_str());
                 return -1;
@@ -2789,13 +3095,16 @@ struct qore_httpclient_priv {
     }
 
     DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink) {
-        QoreURL url(pstr);
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, pstr, 0);
 
         if (!url.isValid()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL '%s' cannot be parsed",
-                q_mask_url_password(pstr).c_str());
+            // a proxy URL that is refused is not given in any form, as for setUrlUnlocked() (qore#8959); the parser's
+            // message, which gives no text of the URL, says why it is refused (qore#8827)
+            q_raise_url_refused(xsink, "HTTP-CLIENT-URL-ERROR", "proxy ", parse_sink);
             return -1;
         }
+        assert(!parse_sink);
 
         // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
         con_info next;
@@ -2807,6 +3116,9 @@ struct qore_httpclient_priv {
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
+                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
+                // cannot hold the user information (qore#8912, qore#8959)
+                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
                 xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
                     "proxies, only 'http' and 'https'", tmp->c_str());
                 return -1;
@@ -3065,7 +3377,7 @@ struct qore_httpclient_priv {
             if (p) {
                 xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains at least one unencoded character "
                     "('%%%02X'), when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
-                    "encoding", mpath, *p);
+                    "encoding", mask_url_query_values(mpath).c_str(), *p);
                 return nullptr;
             }
             pstr.concat(mpath);
@@ -3136,7 +3448,8 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL QoreHashNode* getRequestHeaders(ExceptionSink* xsink, const QoreHashNode* headers,
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
-            bool& host_override, bool suppress_configured_origin_headers = false) {
+            bool& host_override, bool suppress_configured_origin_headers = false,
+            const std::set<std::string>* extra_origin_headers = nullptr) {
         // a header value would be sent cut at a NUL character, or corrupt the message
         if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink)) {
             return nullptr;
@@ -3194,7 +3507,8 @@ struct qore_httpclient_priv {
         // add default headers if they weren't overridden
         for (auto& hdri : default_headers) {
             // a default header that names or authenticates the client's origin belongs to that origin only
-            if (suppress_configured_origin_headers && is_origin_bound_header(hdri.first.c_str())) {
+            if (suppress_configured_origin_headers
+                    && is_origin_bound_header(hdri.first.c_str(), extra_origin_headers)) {
                 continue;
             }
             // look in original headers to see if the key was already given
@@ -3648,6 +3962,19 @@ struct qore_httpclient_priv {
         return hex.c_str();
     }
 
+    //! Escapes a string for a quoted-string of an authorization parameter (RFC 9110 section 5.6.4)
+    static std::string quoteString(const std::string& str) {
+        std::string rv;
+        rv.reserve(str.size());
+        for (char c : str) {
+            if (c == '"' || c == '\\') {
+                rv += '\\';
+            }
+            rv += c;
+        }
+        return rv;
+    }
+
     //! Compute Digest auth response per RFC 7616
     /** @param method HTTP method
         @param uri request URI
@@ -3725,7 +4052,8 @@ struct qore_httpclient_priv {
         // Build the header value
         QoreStringNode* hdr = new QoreStringNode;
         hdr->sprintf("Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", response=\"%s\"",
-            username, realm.c_str(), nonce.c_str(), uri, response.c_str());
+            quoteString(username).c_str(), quoteString(realm).c_str(), quoteString(nonce).c_str(),
+            quoteString(uri).c_str(), response.c_str());
         if (has_qop) {
             hdr->sprintf(", qop=auth, nc=%s, cnonce=\"%s\"", nc, cnonce.c_str());
         }
@@ -3734,7 +4062,7 @@ struct qore_httpclient_priv {
         }
         auto opaque_it = ac.params.find("opaque");
         if (opaque_it != ac.params.end()) {
-            hdr->sprintf(", opaque=\"%s\"", opaque_it->second.c_str());
+            hdr->sprintf(", opaque=\"%s\"", quoteString(opaque_it->second).c_str());
         }
         return hdr;
     }
@@ -3780,6 +4108,14 @@ struct qore_httpclient_priv {
             return false;
         }
         SimpleRefHolder<QoreStringNode> auth_holder(auth_value);
+
+        // the header is built after the headers of the request were checked, from the credentials and from the
+        // challenge of the peer: it is checked as every other header value (qore#9093); the value is not shown, as
+        // it carries credentials; the caller ends the request when an exception was raised
+        if (q_check_http_string(*auth_holder, auth_hdr, "authorization headers", "HTTP-CLIENT-HEADER-ERROR", true,
+                xsink)) {
+            return true;
+        }
 
         // credentials that were already sent and rejected are not sent again: the request would be rejected again,
         // and the peer may have closed the connection after rejecting it
@@ -3940,7 +4276,8 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
             return;
         }
         QoreStringDataHelper value(it.getValue());
-        if (q_check_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
+        // the origin is a URL, which can have a password: it is not given (qore#8912)
+        if (q_check_secret_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
@@ -4045,18 +4382,23 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
             return 0;
 
         case NT_STRING: {
-            // in UTF-8, which is ASCII-compatible, for the parser
-            QoreStringValueHelper str(n, QCS_UTF8, xsink);
-            if (*xsink) {
-                return -1;
+            // a string that is not valid in its encoding is not a boolean value: it is not converted, so that the
+            // error is the option error and not that of the conversion (qore#8875); the value can be an inline short
+            // string, which has no node (qore#7038)
+            QoreStringValueHelper val(n);
+            if (qore_string_encoding_valid(**val)) {
+                // in UTF-8, which is ASCII-compatible, for the parser
+                QoreStringValueHelper str(n, QCS_UTF8, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+                if (!qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+                    return 0;
+                }
             }
-            if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
-                xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is "
-                    "not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
-                    "\"0\"", key);
-                return -1;
-            }
-            return 0;
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is not a "
+                "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", key);
+            return -1;
         }
 
         default:
@@ -4095,7 +4437,15 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                         "missing or zero", hi.getKey());
                     return -1;
                 }
-                need_ssl = vh->getKeyValue("ssl").getAsBool();
+                // the ssl key must be a boolean value, as ssl_verify_cert (qore#9017); without it, the protocol
+                // does not use TLS
+                QoreValue ssl = vh->getKeyValue("ssl");
+                if (!ssl.isNothing()) {
+                    QoreStringMaker key("protocols.%s.ssl", hi.getKey());
+                    if (qore_http_client_get_bool_option(ssl, key.c_str(), need_ssl, xsink)) {
+                        return -1;
+                    }
+                }
             }
             http_priv->prot_map[hi.getKey()] = make_protocol(need_port, need_ssl);
         }
@@ -4115,11 +4465,28 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // check if proxy is true
     n = opts->getKeyValue("proxy");
     if (n.getType() == NT_STRING) {
-        QoreStringValueHelper str(n);
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1
+        // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
+        std::string str;
+        bool converted;
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
+                    "encoding");
+            }
+            return -1;
+        }
+        if (!converted) {
+            str.assign(val->c_str(), val->size());
+        }
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
-        if (q_check_http_text(str->c_str(), str->size(), "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink)
-            || http_priv->setProxyUrlUnlocked(str->c_str(), xsink)) {
+        if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink)) {
             return -1;
         }
     }
@@ -4127,11 +4494,27 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // parse url option if present
     n = opts->getKeyValue("url");
     if (n.getType() == NT_STRING) {
-        QoreStringValueHelper str(n);
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1
+        // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
+        std::string str;
+        bool converted;
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+            }
+            return -1;
+        }
+        if (!converted) {
+            str.assign(val->c_str(), val->size());
+        }
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
-        if (q_check_http_text(str->c_str(), str->size(), "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink)
-            || http_priv->setUrlUnlocked(str->c_str(), xsink)) {
+        if (q_check_http_string(**val, "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+            || http_priv->setUrlUnlocked(str.c_str(), xsink)) {
             return -1;
         }
     }
@@ -4144,11 +4527,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             if (p.getType() == NT_STRING) {
                 QoreStringValueHelper user(n);
                 QoreStringValueHelper pass(p);
-                // they are sent as C strings, which would be cut at a NUL character; the password is not shown
-                if (q_check_no_nul(user->c_str(), user->size(), "user name", "user names", "HTTP-CLIENT-OPTION-ERROR",
-                        xsink)
-                    || q_check_secret_no_nul(pass->c_str(), pass->size(), "password", "passwords",
-                        "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+                // they are sent as C strings, which would be cut at a NUL character, and are written to the header of
+                // an authorization (qore#9093); the password is not shown
+                if (q_check_http_string(*user, "user name", "user names", "HTTP-CLIENT-OPTION-ERROR", false, xsink)
+                    || q_check_http_string(*pass, "password", "passwords", "HTTP-CLIENT-OPTION-ERROR", true,
+                        xsink)) {
                     return -1;
                 }
                 http_priv->setUserPassword(user->c_str(), pass->c_str());
@@ -4232,6 +4615,15 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             return -1;
         }
         addDefaultHeaders(n.get<const QoreHashNode>());
+    }
+
+    n = opts->getKeyValue("sensitive_headers");
+    if (!n.isNothing()) {
+        std::vector<std::string> parsed;
+        if (qore_httpclient_priv::parseSensitiveHeaders(n, parsed, xsink)) {
+            return -1;
+        }
+        http_priv->addSensitiveHeaderNames(parsed);
     }
 
     n = opts->getKeyValue("event_queue");
@@ -6129,12 +6521,15 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         timeout_ms = timeout;
     }
 
+    // Snapshot the declared sensitive headers under lock before building request headers and redirect chain
+    http_sensitive_header_set_t effective_sensitive_headers = copySensitiveHeaders();
+
     // Build request headers
     bool keep_alive = true;
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -6152,7 +6547,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // Redirect + auth retry loop; the headers the request carries are bound to the origin it targets, while the
     // credentials configured on the client stay bound to the origin of the client's URL
-    HttpRedirectChain chain(this_connection, connection);
+    HttpRedirectChain chain(this_connection, connection, std::move(effective_sensitive_headers));
     chain.init(**nh, xsink);
     if (*xsink) {
         return nullptr;
@@ -7708,9 +8103,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 location = nullptr;
             }
             if (!location) {
-                const char* msg = mess_node ? mess_node->c_str() : "<no message>";
+                // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+                std::string msg = mess_node ? qore_msg_text(*mess_node) : std::string("<no message>");
                 xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR",
-                    "no redirect location given for status code %d: message: '%s'", code, msg);
+                    "no redirect location given for status code %d: message: '%s'", code, msg.c_str());
                 return nullptr;
             }
 
@@ -7780,14 +8176,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // Check for max redirects exceeded
     if (followsRedirect(code)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         if (!location) {
             location = "<no location>";
         }
+        // the location is given with any password and query values masked (qore#8912, qore#9001), and not at all if
+        // the parser refuses it (qore#8959)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, location, msg);
+            max_redirects, code, mask_url_query_values(q_url_message_text(location)).c_str(), msg.c_str());
         return nullptr;
     }
 
@@ -7884,15 +8283,16 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // guard at the bottom of the legacy send_internal.
     if (!error_passthru && !recv_callback && !os && !*xsink
             && (code < 100 || code >= 300)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         assert(!*xsink);
         // the response is given as the caller gets one, without the fields at its top level if the option is off
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg);
+            "HTTP status code %d received: message: %s", code, msg.c_str());
         return nullptr;
     }
 
@@ -7918,11 +8318,12 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         return nullptr;
     }
 
+    http_sensitive_header_set_t effective_sensitive_headers = copySensitiveHeaders();
     bool keep_alive = true;
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -8137,15 +8538,16 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     if (!error_passthru && !*xsink && (code < 100 || code >= 300)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         assert(!*xsink);
         // the response is given as the caller gets one, without the fields at its top level if the option is off
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg);
+            "HTTP status code %d received: message: %s", code, msg.c_str());
         return nullptr;
     }
 
@@ -8440,7 +8842,8 @@ public:
         QoreSandboxContext sandbox_context;
 
         //! Created by initRequest() on the thread that starts the request
-        DLLLOCAL RequestState(const con_info& origin) : chain(origin), conn(origin) {
+        DLLLOCAL RequestState(const con_info& origin, http_sensitive_header_set_t extra_origin_headers = {})
+                : chain(origin, std::move(extra_origin_headers)), conn(origin) {
             // the redirect task raises into task_xsink on a callback worker, and the thread that drives the operation
             // takes the exceptions from it: they are counted on no thread while they are held here (see
             // ExceptionSink::markExternallyManaged()), and counted on the driving thread when it takes them
@@ -8767,9 +9170,9 @@ public:
             const char* target, const char* method, const char* http_version, QoreHashNode* headers,
             BinaryNode* body, bool follow, int max_redirects, bool streaming_response,
             bool encoding_passthru, int64 max_response_body_size, const QoreEncoding* body_enc, QoreProgram* pgm,
-            ExceptionSink* xsink) {
+            http_sensitive_header_set_t extra_origin_headers, ExceptionSink* xsink) {
         assert(!request);
-        request.reset(new RequestState(origin));
+        request.reset(new RequestState(origin, std::move(extra_origin_headers)));
         request->headers = headers;
         request->mgr = std::move(mgr);
         request->target = target && target[0] ? target : "/";
@@ -8939,7 +9342,7 @@ public:
             if (installRedirectConnection(conn, next_phase, xsink)) {
                 if (!*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
-                        "'%s'", get_request_url(request->conn, request->target).c_str());
+                        "'%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
                 }
                 done = true;
                 phase = Phase::DONE;
@@ -9560,7 +9963,9 @@ public:
             ? QoreStringNodeValueHelper(smv).getReferencedValue()
             : new QoreStringNode(qore_http_client_object_ops::getHttpStatusMessage(code)));
         const QoreStringNode* status_message = *derived_message;
-        const char* msg = status_message && !status_message->empty() ? status_message->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        std::string msg = status_message && !status_message->empty() ? qore_msg_text(*status_message)
+            : std::string("<no message>");
 
         SimpleRefHolder<QoreStringNode> loc(resp_headers
             ? get_string_header_node_ref(xsink, *resp_headers, "location")
@@ -9570,13 +9975,17 @@ public:
         }
         if (!loc || loc->empty()) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR",
-                "no redirect location given for status code %d: message: '%s'", code, msg);
+                "no redirect location given for status code %d: message: '%s'", code, msg.c_str());
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
+            // the location is given with any password and query values masked (qore#8912, qore#9001), and not at
+            // all if the parser refuses it (qore#8959)
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-                request->max_redirects, code, loc->c_str(), msg);
+                request->max_redirects, code,
+                mask_url_query_values(q_url_message_text(std::string(loc->c_str(), loc->size()))).c_str(),
+                msg.c_str());
             return -1;
         }
 
@@ -9834,7 +10243,7 @@ public:
         request->task_xsink.assimilate(task_xsink);
         if (!conn && !request->task_xsink) {
             request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot acquire a connection for the "
-                "redirect to '%s'", get_request_url(request->conn, request->target).c_str());
+                "redirect to '%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
         }
         request->task_done = true;
         notifier->notify();
@@ -9849,7 +10258,7 @@ public:
         }
         request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow the redirect to '%s': the "
             "async I/O dispatcher cannot run the task that acquires the connection",
-            get_request_url(request->conn, request->target).c_str());
+            mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
         request->task_done = true;
         notifier->notify();
     }
@@ -10054,12 +10463,14 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
     con_info this_connection = connection;
 
+    http_sensitive_header_set_t effective_sensitive_headers = copySensitiveHeaders();
+
     // Build request headers — pass body encoding so the charset parameter is
     // appended to a string body's Content-Type, matching the sync send path.
     bool keep_alive = true;
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
-        body_enc, (data && size), false, keep_alive, host_override), xsink);
+        body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -10429,7 +10840,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // request sends the body again
     poller->initRequest(mgr_holder, this_connection, msgpath, method, http11 ? "1.1" : "1.0",
         request_headers.release(), redirect_passthru ? nullptr : body_node_ref(), !redirect_passthru, max_redirects,
-        streaming_response, encoding_passthru, max_response_body_size, getAssumedHttpEncoding(), getProgram(), xsink);
+        streaming_response, encoding_passthru, max_response_body_size, getAssumedHttpEncoding(), getProgram(),
+        std::move(effective_sensitive_headers), xsink);
     if (*xsink) {
         release_local_conn_ref();
         return nullptr;
@@ -11387,6 +11799,29 @@ void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, Exception
     qore_httpclient_priv::closeReferencedSocket(close_priv);
     b->http_priv->getEventSink()->clear(xsink);
     b->priv->socket->cleanup(xsink);
+}
+
+void qore_http_client_object_ops::addSensitiveHeadersImpl(QoreHttpClientObject* b, const QoreListNode* names,
+        ExceptionSink* xsink) {
+    if (!names) {
+        return;
+    }
+    std::vector<std::string> parsed;
+    if (qore_httpclient_priv::parseSensitiveHeaders(QoreValue(const_cast<QoreListNode*>(names)), parsed, xsink)) {
+        return;
+    }
+    b->http_priv->addSensitiveHeaderNames(parsed);
+}
+
+QoreListNode* qore_http_client_object_ops::getSensitiveHeadersImpl(const QoreHttpClientObject* b) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
+    http_sensitive_header_set_t sh_set = b->http_priv->copySensitiveHeaders();
+    if (sh_set) {
+        for (const std::string& name : *sh_set) {
+            rv->push(new QoreStringNode(name), nullptr);
+        }
+    }
+    return rv.release();
 }
 
 void QoreHttpClientObject::lock() {

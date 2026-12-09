@@ -537,8 +537,9 @@ static mongoc_stream_t* qore_socket_stream_new(int fd) {
 /** @return the connected socket, or -1 with errno set (\c EINTR if the thread was cancelled or interrupted)
 */
 static int qore_mongo_connect(const struct sockaddr* sa, mongoc_socklen_t addrlen, int32_t timeout_msec) {
-    // the module's own socket: never on a standard descriptor number (qore#8540)
-    int fd = q_move_from_standard_descriptor(socket(sa->sa_family, SOCK_STREAM, IPPROTO_TCP));
+    // the module's own socket: close-on-exec from its creation on, so that no program that another thread starts
+    // inherits it (qore#8844), and never on a standard descriptor number (qore#8540)
+    int fd = q_socket_cloexec(sa->sa_family, SOCK_STREAM, IPPROTO_TCP);
     if (fd < 0) {
         return -1;
     }
@@ -554,10 +555,8 @@ static int qore_mongo_connect(const struct sockaddr* sa, mongoc_socklen_t addrle
         }
     } holder{fd};
 
-    int fdflags = fcntl(fd, F_GETFD);
-    int flflags = fdflags < 0 ? -1 : fcntl(fd, F_GETFL);
-    if (flflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0
-        || fcntl(fd, F_SETFL, flflags | O_NONBLOCK) < 0) {
+    int flflags = fcntl(fd, F_GETFL);
+    if (flflags < 0 || fcntl(fd, F_SETFL, flflags | O_NONBLOCK) < 0) {
         return -1;
     }
     int one = 1;

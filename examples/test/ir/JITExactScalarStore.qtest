@@ -1,0 +1,1024 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the JIT's LLVM lowering of local stores and its native compilation budget
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITExactScalarStoreTest
+
+#! the code of the stores of a value that the local's type stores unchanged (qore#8143)
+/** A store of a value of the local's own scalar base type (int, float, bool, number, date, binary, string; or T, *T
+    or NOTHING to a local of type *T) needs no assignment coercion: the JIT emits no qore_rt_coerce_value() and no
+    qore_rt_take_store_value() call for it, so that the code of such a store does not grow with a coercion per level.
+    A store whose value the local's type converts (an int stored to a float, number or softint local, a float stored
+    to a number local, an int stored to a *float local) keeps its coercion.  The compiled code grows linearly with
+    the number of stores, and a top-level function of 500 such stores stays on the IR tier as it did before the
+    stores lost their coercion: the native compilation budget measures the code with the coercion, also in a function
+    whose only size reduction is its stores, which the lowering reports (QoreIRToLLVM::getSizeReductions()).
+*/
+class JITExactScalarStoreTest inherits QUnit::Test {
+    public {
+        #! the types whose stores need no coercion, with the value stored: type, value expression
+        const ExactTypes = (
+            ("int", "-7"),
+            ("float", "-0.0"),
+            ("bool", "True"),
+            ("number", "12345678901234567890.5n"),
+            ("date", "2026-01-02T03:04:05+05:00"),
+            ("binary", "<0102ff>"),
+            ("string", "\"äbc\""),
+        );
+
+        #! stores whose value the local's type converts: local type, type of the value, value expression
+        const ConvertedStores = (
+            ("float", "int", "3"),
+            ("number", "int", "3"),
+            ("number", "float", "1.5"),
+            ("softint", "int", "3"),
+            ("*float", "int", "3"),
+        );
+
+        #! the runtime helpers of the coercion of a store
+        const CoercionHelpers = ("qore_rt_coerce_value", "qore_rt_take_store_value");
+
+        #! the shapes of try blocks of testSizeReferenceGateDecisions() (see getTryCode())
+        const TryShapes = ("try-only-exact", "try-rethrow", "try-args", "try-returns");
+
+        #! the shapes of testSizeReferenceOwnEdgeReleases() (see getPredicateCode()): the code, whether the edges of
+        #! the size reference mode's own checks release temporaries that the lowered code's edges do not (extra), and
+        #! the budgets of the inline releases of the release sequences (QORE_JIT_TEMP_CODE_BUDGET) in which the lowered
+        #! code starts releasing them inline (at 29 at top level, at 48 and 36 in the subs, with a debug build, LLVM 21)
+        const OwnEdgeShapes = (
+            {"site": "top", "local": "float", "n": 4, "extra": True, "range": (20, 40)},
+            {"site": "sub", "local": "number", "n": 12, "extra": True, "range": (38, 58)},
+            {"site": "sub", "local": "number", "n": 4, "extra": False, "range": (24, 40)},
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("JIT exact scalar store", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libqore_dir) + " DYLD_LIBRARY_PATH=" + quote(libqore_dir) + " ";
+        # a case for each type, so that each one fails or passes on its own
+        foreach list<string> t in (ExactTypes) {
+            list<string> type = t;
+            addTestCase(sprintf("stores of %s to a local of type %s need no coercion", type[0], type[0]),
+                sub () { testExactStores(type); });
+            addTestCase(sprintf("stores to a local of type *%s need no coercion", type[0]),
+                sub () { testOrNothingStores(type); });
+        }
+        addTestCase("converted stores keep their coercion", \testConvertedStores());
+        addTestCase("the compiled code grows linearly with the stores", \testLinearGrowth());
+        addTestCase("the native compilation budget measures the code with the coercion", \testTierNeutral());
+        addTestCase("a function whose only size reduction is its stores is checked on the code with the coercion",
+            \testOnlyReduction());
+        addTestCase("exact stores across qore#8411 guard budget skip re-lowering at default budget and pass strict size-reference checks",
+            \testSizeReferenceWithExactStoresAndGuardBudget());
+        addTestCase("the size reference mode makes the exit cleanup decisions of the lowered code",
+            \testSizeReferenceExitDecisions());
+        addTestCase("the size reference mode makes the big-fn decisions of the lowered code",
+            \testSizeReferenceBigFunctionDecisions());
+        foreach hash<auto> spec in (cleanupTableSpecs()) {
+            hash<auto> table_spec = spec;
+            addTestCase(sprintf("the size reference mode makes the %s decisions of the lowered code: %s",
+                table_spec.kind, table_spec.label), sub () { testSizeReferenceCleanupTableDecisions(table_spec); });
+        }
+        foreach hash<auto> s in (OwnEdgeShapes) {
+            hash<auto> shape = s;
+            foreach bool nd in ((False, True)) {
+                bool no_debugging = nd;
+                addTestCase(sprintf("the size reference mode makes the decisions of the lowered code where the edges "
+                    "of its own checks release temporaries: map predicate %s, %d %s stores%s",
+                    shape.site == "top" ? "at top level" : "in a sub", shape.n, shape.local,
+                    no_debugging ? " without debugger hooks" : ""),
+                    sub () { testSizeReferenceOwnEdgeReleases(shape, no_debugging); });
+            }
+        }
+        foreach string kind in (TryShapes) {
+            string try_kind = kind;
+            foreach bool nd in ((False, True)) {
+                bool no_debugging = nd;
+                addTestCase(sprintf("the size reference mode gates the exit cleanup calls of the lowered code: %s %s%s",
+                    try_kind, try_kind == "try-args" ? "at top level" : "in a sub",
+                    no_debugging ? " without debugger hooks" : ""),
+                    sub () { testSizeReferenceGateDecisions(try_kind, no_debugging); });
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! stores of a value of type \a t[0] (the value \a t[1]) to locals of the same type, at top level and in a sub
+    testExactStores(list<string> t) {
+        foreach bool in_sub in ((False, True)) {
+            string label = sprintf("%s%s", t[0], in_sub ? " in a sub" : "");
+            hash<string, int> small = countCoercions(getFlatCode(t[0], t[0], t[1], 50, in_sub), in_sub, label);
+            hash<string, int> large = countCoercions(getFlatCode(t[0], t[0], t[1], 100, in_sub), in_sub, label);
+            foreach string helper in (CoercionHelpers) {
+                assertEq(small{helper}, large{helper}, label + ": calls of " + helper + " per store");
+            }
+        }
+    }
+
+    #! stores of a value of type \a t[0], of its or-nothing type and NOTHING to locals of the or-nothing type, at top
+    #! level and in a sub
+    testOrNothingStores(list<string> t) {
+        foreach list<string> v in ((t[0], t[1]), ("*" + t[0], t[1]), ("*" + t[0], "NOTHING")) {
+            foreach bool in_sub in ((False, True)) {
+                # in a sub, the value is the parameter, and the read of a parameter of an or-nothing type is not
+                # proven assigned for every type (NOTHING passed to it included), so its store can keep the coercion;
+                # a value of the base type is covered in a sub as well
+                if (in_sub && v[0] == "*" + t[0]) {
+                    continue;
+                }
+                string label = sprintf("*%s <- %s %s%s", t[0], v[0], v[1], in_sub ? " in a sub" : "");
+                hash<string, int> small = countCoercions(getFlatCode("*" + t[0], v[0], v[1], 50, in_sub), in_sub,
+                    label);
+                hash<string, int> large = countCoercions(getFlatCode("*" + t[0], v[0], v[1], 100, in_sub), in_sub,
+                    label);
+                foreach string helper in (CoercionHelpers) {
+                    assertEq(small{helper}, large{helper}, label + ": calls of " + helper + " per store");
+                }
+            }
+        }
+        # direct NOTHING literal stores (exercises the value_ti == nothingTypeInfo && Unassigned branch directly)
+        foreach bool in_sub in ((False, True)) {
+            string label = sprintf("*%s <- NOTHING literal%s", t[0], in_sub ? " in a sub" : "");
+            hash<string, int> small = countCoercions(getDirectNothingCode("*" + t[0], 50, in_sub), in_sub, label);
+            hash<string, int> large = countCoercions(getDirectNothingCode("*" + t[0], 100, in_sub), in_sub, label);
+            foreach string helper in (CoercionHelpers) {
+                assertEq(small{helper}, large{helper}, label + ": calls of " + helper + " per store");
+            }
+        }
+    }
+
+    testConvertedStores() {
+        foreach list<string> c in (ConvertedStores) {
+            string label = sprintf("%s <- %s %s", c[0], c[1], c[2]);
+            hash<string, int> small = countCoercions(getFlatCode(c[0], c[1], c[2], 50, False), False, label);
+            hash<string, int> large = countCoercions(getFlatCode(c[0], c[1], c[2], 100, False), False, label);
+            # one coercion per store
+            assertEq(50, large.qore_rt_coerce_value - small.qore_rt_coerce_value, label + ": coercions per store");
+        }
+    }
+
+    testLinearGrowth() {
+        foreach list<string> t in (("int", "-7"), ("string", "\"äbc\"")) {
+            foreach bool in_sub in ((False, True)) {
+                string label = sprintf("%s%s", t[0], in_sub ? " in a sub" : "");
+                hash<string, int> small = getShape(getFlatCode(t[0], t[0], t[1], 50, in_sub), in_sub, label);
+                hash<string, int> large = getShape(getFlatCode(t[0], t[0], t[1], 100, in_sub), in_sub, label);
+                foreach string key in (keys small) {
+                    assertTrue(small{key} > 0, label + ": " + key + " counted");
+                    # a merge of a value per store at a shared exit (qore#7905) grows quadratically: about 3.8x
+                    float ratio = large{key}.toFloat() / small{key};
+                    assertTrue(ratio <= 2.1, sprintf("%s: %s grows %.2fx from 50 to 100 stores (%d -> %d)", label,
+                        key, ratio, small{key}, large{key}));
+                }
+            }
+        }
+    }
+
+    testTierNeutral() {
+        # 500 int stores at top level: over the default LLVM budget (52000 at -O3) with the coercion, under it without;
+        # assert the premise from the size-reference trace (lowered <= limit < reference) so that a future budget or
+        # lowering change cannot turn this into a vacuous check
+        string code = getFlatCode("int", "int", "-7", 500, False);
+        hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv);
+        *list<*string> ref_m;
+        *list<*string> skip_m;
+        foreach string line in (r.trace) {
+            if (!ref_m) {
+                ref_m = line.regexExtract("^\\[JIT\\] size reference lowering of '_toplevel@[^']*': ([0-9]+) LLVM "
+                    "instructions, ([0-9]+) as lowered");
+            }
+            if (!skip_m) {
+                skip_m = line.regexExtract("^\\[JIT\\] skipped native compilation of '_toplevel@[^']*' \\("
+                    "(?:LLVM|compilation) budget exceeded; ([0-9]+) LLVM instructions; limit ([0-9]+)\\)");
+            }
+        }
+        assertTrue(exists ref_m, "size reference trace present: " + r.trace.join("\n"));
+        assertTrue(exists skip_m, "stays on the IR tier: " + r.trace.join("\n"));
+        if (ref_m && skip_m) {
+            int reference = ref_m[0].toInt();
+            int lowered = ref_m[1].toInt();
+            int limit = skip_m[1].toInt();
+            assertEq(reference, skip_m[0].toInt(), "budget checked against reference size");
+            assertTrue(lowered <= limit, sprintf("premise: lowered (%d) <= limit (%d)", lowered, limit));
+            assertTrue(reference > limit, sprintf("premise: reference (%d) > limit (%d)", reference, limit));
+        }
+        assertEq(getAstOutput(code), r.stdout, "results");
+    }
+
+    testOnlyReduction() {
+        # no debugging (no step events) and few locals and exits (no release with the cleanup table): the stores are
+        # the only reduction of the size of the code, which the budget must not let more functions compile natively
+        # with (qore#8143, qore#8186); 4 stores make the code smaller (about 780 to 570 LLVM instructions in a debug
+        # build, LLVM 21)
+        string code = "%modern\n%no-debugging\n" + getFlatCode("int", "int", "-7", 4, False).substr(8);
+        # measure both the reference and lowered sizes with QORE_JIT_CHECK_SIZE_REFERENCE=1
+        hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+            + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
+        *list<*string> m;
+        foreach string line in (r.trace) {
+            m = line.regexExtract("^\\[JIT\\] size reference lowering of '_toplevel@[^']*': ([0-9]+) LLVM "
+                "instructions, ([0-9]+) as lowered");
+            if (m) {
+                break;
+            }
+        }
+        assertTrue(exists m, "the code is lowered again in the size reference mode: " + r.trace.join("\n"));
+        if (!m) {
+            return;
+        }
+        int reference = m[0].toInt();
+        int reduced = m[1].toInt();
+        assertTrue(reference > reduced, sprintf("the stores make the code smaller: %d -> %d", reference, reduced));
+        # a budget between the two sizes: the function stays on the IR tier, checked on its reference size
+        r = runJit(code, ExecModeHarness::TraceEnv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + reduced);
+        assertEq(1, (select r.trace, regex($1, "^\\[JIT\\] skipped native compilation of '_toplevel@[^']*' \\(LLVM budget "
+            "exceeded; " + reference + " LLVM instructions")).size(), "stays on the IR tier: " + r.trace.join("\n"));
+        assertEq(getAstOutput(code), r.stdout, "results on the IR tier");
+        # with its reference size as the budget, it compiles natively
+        r = runJit(code, ExecModeHarness::TraceEnv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + reference);
+        assertEq(1, (select r.trace, ExecModeHarness::is_native_compilation($1)).size(), "compiled: "
+            + r.trace.join("\n"));
+        assertEq(getAstOutput(code), r.stdout, "results");
+        # with the default budget (far above the upper bound), the small function compiles natively without a
+        # redundant size reference re-lowering (unless QORE_JIT_CHECK_SIZE_REFERENCE forces one)
+        r = runJit(code, ExecModeHarness::TraceEnv);
+        if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
+            assertEq(0, (select r.trace, $1.equalPartial("[JIT] size reference lowering of '_toplevel@")).size(),
+                "small function far below default budget skips reference re-lowering: " + r.trace.join("\n"));
+        }
+        assertEq(1, (select r.trace, ExecModeHarness::is_native_compilation($1)).size(), "compiled at default budget: "
+            + r.trace.join("\n"));
+        assertEq(getAstOutput(code), r.stdout, "results at default budget");
+    }
+
+    #! returns a script of \a n direct NOTHING literal stores to locals of type \a local_type
+    private static string getDirectNothingCode(string local_type, int n, bool in_sub) {
+        string body = "";
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("y%d = NOTHING;\n", i);
+        }
+        body += sprintf("printf(\"%%y %%y\\n\", y0, y%d);\n", n - 1);
+        if (in_sub) {
+            return sprintf("%%modern\nsub t() {\n%s}\nt();\n", body);
+        }
+        return "%modern\n" + body;
+    }
+
+    #! returns a script of \a n stores of a value of type \a value_type (\a value) to locals of type \a local_type
+    /** At top level, or in a sub whose parameter is the value, if \a in_sub; the locals are declared without a value
+    */
+    private static string getFlatCode(string local_type, string value_type, string value, int n, bool in_sub) {
+        string body = "";
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("y%d = x;\n", i);
+        }
+        body += sprintf("printf(\"%%y %%y\\n\", y0, y%d);\n", n - 1);
+        if (in_sub) {
+            return sprintf("%%modern\nsub t(%s x) {\n%s}\nt(%s);\n", value_type, body, value);
+        }
+        return sprintf("%%modern\n%s x = %s;\n%s", value_type, value, body);
+    }
+
+    #! runs \a code in the jit mode and returns the LLVM IR of its compiled function: the top-level code or t()
+    private string getCompiledIr(string code, bool in_sub, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv + " QORE_DUMP_LLVM_IR=1");
+        string name = in_sub ? "t" : "_toplevel";
+        *list<*string> m = regex_extract(r.stderr, "=== LLVM IR for " + name
+            + "@[^ ]* ===\n(.*?)=== END LLVM IR ===", Qore::RE_DotAll);
+        assertTrue(exists m, label + ": the IR of the compiled function is dumped");
+        return m ? m[0] : "";
+    }
+
+    #! returns the number of calls of each coercion helper in the compiled function of \a code
+    private hash<string, int> countCoercions(string code, bool in_sub, string label) {
+        string ir = getCompiledIr(code, in_sub, label);
+        hash<string, int> rv;
+        foreach string helper in (CoercionHelpers) {
+            rv{helper} = (select (ir =~ x/call [^@\n]*@(\w+)\(/g ?? ()), $1 == helper).size();
+        }
+        return rv;
+    }
+
+    #! returns the instructions, blocks and phi operands of the compiled function of \a code
+    private hash<string, int> getShape(string code, bool in_sub, string label) {
+        string ir = getCompiledIr(code, in_sub, label);
+        hash<string, int> rv = {"instructions": 0, "blocks": 0, "phi operands": 0};
+        foreach string line in (ir.split("\n")) {
+            if (line =~ /^[-A-Za-z0-9_.$]+:/) {
+                ++rv.blocks;
+            } else if (line =~ /^  [^ ;]/) {
+                ++rv.instructions;
+                if (line =~ / = phi /) {
+                    rv."phi operands" += (line =~ x/(\[)/g ?? ()).size();
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Regression test for qore#8143 fu3: a top-level block with an exact scalar store (int x = 3)
+    #! followed by 50 converted stores (number <- int, *float <- int) sits right at the qore#8411
+    #! gateExitCleanupCalls() temp-code budget (DefaultTempCodeBudget = 256): the reference mode's
+    #! extra coercion temp used to push stores over 256 and drop exit guards while lowered mode kept
+    #! them.  The size reference mode does not register the cleanup slots of the coercions that only it
+    #! makes, so both modes have the same temporaries and make the same guard decision, and the strict
+    #! per-function ref_size >= size and step_saved_min checks hold under QORE_JIT_CHECK_SIZE_REFERENCE=1
+    #! and across budgets.
+    testSizeReferenceWithExactStoresAndGuardBudget() {
+        foreach hash<auto> spec in ((
+            {"label": "number <- int (50)", "local": "number", "val_type": "int", "val": "3"},
+            {"label": "*float <- int (50)", "local": "*float", "val_type": "int", "val": "3"},
+        )) {
+            string code = getFlatCode(spec.local, spec.val_type, spec.val, 50, False);
+            string expected = getAstOutput(code);
+
+            # 1. Default budget: tightened exact_scalar_saved_max skips redundant reference re-lowering
+            hash<ExecModeHarness::ModeRunResult> def_r = runJit(code, ExecModeHarness::TraceEnv);
+            assertEq(expected, def_r.stdout, spec.label + ": default budget output");
+            assertRegex("compiled '_toplevel@[^']*'", def_r.trace.join("\n"),
+                spec.label + ": compiled natively at default budget");
+            if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
+                assertEq(0, (select def_r.trace, $1.equalPartial("[JIT] size reference lowering of '_toplevel@")).size(),
+                    spec.label + ": tightened bound skips reference re-lowering at default budget: "
+                    + def_r.trace.join("\n"));
+            }
+
+            # 2. Forced size-reference check: strict per-function and step_saved_min checks must pass
+            hash<ExecModeHarness::ModeRunResult> chk_r = runJit(code,
+                ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
+            assertEq(expected, chk_r.stdout, spec.label + ": QORE_JIT_CHECK_SIZE_REFERENCE=1 output");
+            assertRegex("size reference check of '_toplevel@[^']*': [0-9]+ functions, 0 mismatches",
+                chk_r.trace.join("\n"), spec.label + ": size reference check passes with 0 mismatches");
+
+            # 3. Budgets that force reference re-lowering without QORE_JIT_CHECK_SIZE_REFERENCE (3000..6000)
+            foreach int limit in (3000, 4000, 5000, 6000) {
+                hash<ExecModeHarness::ModeRunResult> lim_r = runJit(code,
+                    ExecModeHarness::TraceEnv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + limit);
+                assertEq(expected, lim_r.stdout, sprintf("%s: budget %d output", spec.label, limit));
+            }
+        }
+    }
+
+    #! the size reference mode makes the decisions of the exits of the lowered code (qore#8143)
+    /** The coercions of the exact stores that only the size reference mode makes add instructions, exception checks
+        and edges into the exits, but no temporary (their cleanup slots are not registered) and no block or exit edge
+        that the big-fn threshold or the exit frame slots count: the forms of the releases of the temporaries, at the
+        exits and in the release sequences (qore#8350, qore#8411), and whether the exit's allocas become frame slots
+        (qore#8382) are those of the lowered code (where they do, the size reference mode also moves the slots of its
+        own coercions that its exit reads). With the cleanup slots registered, the top-level code of 1 exact and 5
+        converted stores had 32 temporaries in the size reference mode and 30 lowered (196 releases at its exits, not
+        182); with 40 exact and 30 converted stores, the edges of the checks took the exit over
+        QORE_JIT_EXIT_FRAME_SLOT_EDGES (256) in the size reference mode only (245 lowered, 286 there).
+
+        With the default PHI operand budgets, which differ (192 for the lowered code, QORE_JIT_CLEANUP_PHI_BUDGET's
+        default of 4096 in the size reference mode: QoreIRToLLVM::getExitPhiBudget()), the fields that follow from that
+        budget can differ by design where the lowered code takes the cleanup table and the size reference mode does
+        not (which the lowering records as SizeReductions::table_exits): the inline, split and narrowed releases of the
+        temporary exit cleanup lines, and the cleanup table lines of the locals and iterators, which this case does
+        not compare; the shapes here have the same lines. With one budget for both modes, the decisions of every
+        temp-exit-cleanup, cleanup-frame, cleanup table and empty-slot-release line are the same, with and without
+        debugger hooks (testSizeReferenceCleanupTableDecisions(), testSizeReferenceGateDecisions(),
+        testSizeReferenceOwnEdgeReleases()), but for the inline and split releases of the temporaries that the exit
+        PHI operand budget of the lowered code (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS) cuts, which the size reference mode
+        leaves out by design.  The fields that count code rather than decide it can be greater in the size reference
+        mode, which has the code of its own checks too: the PHI operands of the inline forms (phi-inputs), which it
+        counts for the edges of its own checks, and, where those edges release the temporaries of their statement
+        (testSizeReferenceOwnEdgeReleases()), the releases of the release sequences (seq-inline, seq-table) and those
+        that the removal of the releases of empty slots looks at and their slots (releases, slots); the frame's users
+        and slot uses (cleanup-frame) grow with the instructions of its coercions.  checkSameDecisions() compares the
+        decisions, and those counts as at least the lowered code's
+    */
+    testSizeReferenceExitDecisions() {
+        foreach hash<auto> spec in ((
+            {"local": "float", "n": 5, "k": 1, "exact_first": False, "in_sub": False},
+            {"local": "float", "n": 5, "k": 1, "exact_first": True, "in_sub": False},
+            {"local": "float", "n": 30, "k": 40, "exact_first": False, "in_sub": False},
+            {"local": "*float", "n": 48, "k": 40, "exact_first": False, "in_sub": True},
+            {"local": "number", "n": 10, "k": 5, "exact_first": True, "in_sub": True},
+        )) {
+            string label = sprintf("%s n=%d k=%d%s%s", spec.local, spec.n, spec.k,
+                spec.exact_first ? " exact first" : "", spec.in_sub ? " in a sub" : "");
+            string code = getMixedCode(spec.local, spec.n, spec.k, spec.exact_first, spec.in_sub);
+            hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1");
+            assertEq(getAstOutput(code), r.stdout, label + ": output");
+            checkSameDecisions(r.stderr, label, True);
+        }
+    }
+
+    #! the size reference mode makes the big-fn decisions of the lowered code (qore#8143)
+    /** With QORE_AOT_BIG_FN_THRESHOLD, a function whose exit releases would take it over the threshold keeps the
+        calls of the exit cleanup (kept=big-fn), and the guards of the calls count its blocks too: the blocks of the
+        exception checks that only the size reference mode makes, and the release chains of their edges, are not
+        counted there (QoreIRToLLVM::getBigFunctionBlockCount()), so that both modes decide alike at every threshold.
+        Counting them made the size reference mode alone keep the calls of number n=5 k=16 at 330.  The blocks of
+        the lowered code are counted even if only the exception edges of those checks reach them there: in code
+        without debugger hooks, the lowered code has the handler of a try block whose only checks are such checks as
+        blocks without predecessors; leaving them out, the size reference mode guarded the 66 flagged calls of
+        try-returns (float, 3 converted and 3 exact stores, a handler with 20 returns) at the thresholds 240 to 600
+        at the PHI operand budget 16, where the lowered code leaves them unguarded.  The blocks that the size
+        reference mode creates for its own checks are not counted: counting the edge blocks of try-args (float, 3
+        converted and 3 exact stores), the size reference mode alone left its 3 flagged calls unguarded at 280
+    */
+    testSizeReferenceBigFunctionDecisions() {
+        foreach hash<auto> spec in ((
+            {"local": "float", "n": 20, "k": 5, "from": 300, "to": 460},
+            {"local": "number", "n": 5, "k": 16, "from": 260, "to": 420},
+        )) {
+            string code = getMixedCode(spec.local, spec.n, spec.k, False, True);
+            string expected = getAstOutput(code);
+            # the premise: in the range, the lowered code keeps its calls at some thresholds and not at others
+            int kept = 0;
+            int inlined = 0;
+            for (int t = spec.from; t <= spec.to; t += 10) {
+                string label = sprintf("%s n=%d k=%d threshold %d", spec.local, spec.n, spec.k, t);
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_AOT_BIG_FN_THRESHOLD=" + t);
+                assertEq(expected, r.stdout, label + ": output");
+                hash<string, string> low = checkSameDecisions(r.stderr, label, False);
+                if (low.t) {
+                    if (low.t =~ / kept=big-fn/) {
+                        ++kept;
+                    } else {
+                        ++inlined;
+                    }
+                }
+            }
+            assertTrue(kept > 0 && inlined > 0, sprintf("%s n=%d k=%d: the range %d to %d has thresholds of both forms "
+                "(kept: %d, inlined: %d)", spec.local, spec.n, spec.k, spec.from, spec.to, kept, inlined));
+        }
+        # the guards of the flagged calls in code without debugger hooks, at one PHI operand budget for both modes
+        foreach hash<auto> spec in ((
+            {"kind": "try-returns", "n": 3, "k": 3, "r": 20, "from": 480, "to": 720, "step": 40, "fn": "t"},
+            {"kind": "try-args", "n": 3, "k": 3, "from": 240, "to": 320, "step": 20, "fn": "top"},
+        )) {
+            string code = getTryCode(spec.kind, "float", spec.n, spec.k, True, spec.r ?? 2);
+            string expected = getAstOutput(code);
+            int guarded = 0;
+            int unguarded = 0;
+            for (int t = spec.from; t <= spec.to; t += spec.step) {
+                string label = sprintf("%s %%no-debugging float n=%d k=%d threshold %d", spec.kind, spec.n, spec.k, t);
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0"
+                    + " QORE_JIT_CLEANUP_PHI_BUDGET=16 QORE_AOT_BIG_FN_THRESHOLD=" + t);
+                assertEq(expected, r.stdout, label + ": output");
+                hash<string, string> low = checkSameDecisions(r.stderr, label, True, True, True);
+                if (low{spec.fn} =~ / flagged=[1-9]/) {
+                    ++guarded;
+                } else if (low{spec.fn}) {
+                    ++unguarded;
+                }
+            }
+            # the premise: in the range, the lowered code guards its flagged calls at some thresholds and not at others
+            assertTrue(guarded > 0 && unguarded > 0, sprintf("%s %%no-debugging: the thresholds %d to %d have both "
+                "(guarded: %d, unguarded: %d)", spec.kind, spec.from, spec.to, guarded, unguarded));
+        }
+    }
+
+    #! the size reference mode makes the cleanup table decisions of the lowered code (qore#8143)
+    /** With one PHI operand budget for both modes (QORE_JIT_CLEANUP_PHI_BUDGET), the locals and the iterators are
+        released at the exits with the cleanup table in the size reference mode where they are in the lowered code,
+        as the exception edges of the checks of the coercions that only that mode makes, and the blocks that only
+        they reach, do not count for that choice (QoreIRToLLVM::headEdges()). Counting them, the size reference mode
+        alone took the table of the 7 locals of the top-level code of 1 exact and 5 converted stores at the budget
+        196 (30 edges, 28 lowered), the table of the 6 locals of that code in a sub at 126 (22 edges, 21 lowered),
+        and that of the iterator of a loop of 5 converted and 5 exact stores at 70 (74 exits, 68 lowered) and of its
+        18 locals at 1188 (72 edges, 66 lowered).  Each budget range has both forms in the lowered code, and every
+        exit cleanup decision of both modes is the same at every budget
+    */
+    testSizeReferenceCleanupTableDecisions(hash<auto> spec) {
+        string expected = getAstOutput(spec.code);
+        int table = 0;
+        int inlined = 0;
+        foreach int budget in (spec.budgets) {
+            string label = sprintf("%s budget %d", spec.label, budget);
+            hash<ExecModeHarness::ModeRunResult> r = runJit(spec.code, ExecModeHarness::TraceEnv
+                + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=" + budget);
+            assertEq(expected, r.stdout, label + ": output");
+            hash<string, string> low = checkSameDecisions(r.stderr, label, True, True);
+            if (low{spec.kind}) {
+                ++table;
+            } else {
+                ++inlined;
+                # the inline form counts the PHI operands of the edges of the checks that only the size reference
+                # mode makes in that mode
+                string inline_kind = regex_subst(spec.kind, "^array-", "inline-");
+                assertTrue(exists low{"phi-extra " + inline_kind}, sprintf("%s: %s: the size reference mode counts "
+                    "the PHI operands of the edges of its own checks", label, inline_kind));
+            }
+        }
+        assertTrue(table > 0 && inlined > 0, sprintf("%s: the budgets %y have both forms of %s (table: %d, "
+            "inline: %d)", spec.label, spec.budgets, spec.kind, table, inlined));
+    }
+
+    #! the size reference mode makes the decisions of the lowered code where the edges of its own checks release
+    #! temporaries (qore#8143)
+    /** An exact store in the predicate of a map, outside a try block (getPredicateCode()): the exception edge of the
+        check of its coercion, which only the size reference mode makes, restores the implicit argument
+        (QoreIRToLLVM::getImplicitContextRestoreEdge()) and then releases the temporaries of the statement in their
+        order on the way to the error return (QoreIRToLLVM::finalizeOrderedErrorReturnEdges()), in blocks of that
+        mode's own that are predecessors of the error return.  Those edges are not counted for the choice of the
+        cleanup table of the locals nor for the exit frame slots (QoreIRToLLVM::headEdges(), on the blocks that
+        QoreIRToLLVM::getRefOnlyExceptionReach() takes after those releases are added): counting them, the size
+        reference mode alone took the table of the 9 locals of the top-level code (4 converted stores) at the PHI
+        operand budget 324 (37 edges, 36 lowered), and had 37 exit edges at budget 1.  Their releases do not count
+        against the budget of the inline releases of the release sequences either (QORE_JIT_TEMP_CODE_BUDGET,
+        QoreIRToLLVM::checkTempReleaseInlineBudget()): counting them, the size reference mode alone released every
+        temporary with tables at the budgets 29 to 31 at top level and 48 in the sub (split=0, 32 lowered), and its
+        code was smaller than the lowered code's, which the Debug check of QORE_JIT_CHECK_SIZE_REFERENCE aborts on.
+        The releases are code that only the size reference mode has: its seq-inline, seq-table and releases counts
+        are greater (checkSameDecisions()), where the edges of its own checks release temporaries that those of the
+        lowered code do not (whether they do depends on the temporaries registered before them: \a shape.extra).
+        Where they are the same, the edges share the releases (the sub with 4 stores): such a release counts against
+        that budget once an edge of the lowered code enters it, as the lowered code adds it there; counting only the
+        releases that an edge adds, the size reference mode did not count those that the edge of its own check added
+        first, and kept the inline releases at the budgets 28 to 34, where the lowered code took the tables
+    */
+    testSizeReferenceOwnEdgeReleases(hash<auto> shape, bool no_debugging) {
+        string site = shape.site;
+        string code = getPredicateCode(site, shape.local, shape.n, no_debugging);
+        string expected = getAstOutput(code);
+        string fn = site == "top" ? "top" : "t";
+        string prefix = sprintf("map predicate %s %d %s%s", site, shape.n, shape.local,
+            no_debugging ? " %no-debugging" : "");
+        string env = ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1"
+            + " QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0";
+        # at the PHI operand budget 1, the locals take the cleanup table: the edges that decide it
+        hash<ExecModeHarness::ModeRunResult> r = runJit(code, env + " QORE_JIT_CLEANUP_PHI_BUDGET=1");
+        assertEq(expected, r.stdout, prefix + " budget 1: output");
+        hash<string, string> low = checkSameDecisions(r.stderr, prefix + " budget 1", True, True, True);
+        # the premise: the edges of the size reference mode's own checks release temporaries that those of the
+        # lowered code do not, or none
+        assertEq(shape.extra, exists low."counts-extra", prefix + ": the size reference mode releases temporaries on "
+            "the edges of its own checks that the lowered code does not: "
+            + (low."counts-extra" ?? "no greater count"));
+        *list<*string> m = (low{"array-exit-cleanup " + fn} ?? "").regexExtract("^slots=([0-9]+) exit-edges=([0-9]+)$");
+        assertTrue(exists m, prefix + ": the locals take the table at budget 1: " + (low{"array-exit-cleanup " + fn}
+            ?? "no table"));
+        if (!m) {
+            return;
+        }
+        # the inline form takes one PHI operand per local and edge: at that budget and above, the lowered code
+        # releases the locals inline, below it with the table
+        int boundary = m[0].toInt() * m[1].toInt();
+        foreach int budget in ((boundary - 1, boundary, 16, 256)) {
+            string label = sprintf("%s budget %d", prefix, budget);
+            r = runJit(code, env + " QORE_JIT_CLEANUP_PHI_BUDGET=" + budget);
+            assertEq(expected, r.stdout, label + ": output");
+            low = checkSameDecisions(r.stderr, label, True, True, True);
+            if (budget == boundary) {
+                assertTrue(exists low{"inline-exit-cleanup " + fn}, label + ": the locals are released inline");
+            } else if (budget == boundary - 1) {
+                assertTrue(exists low{"array-exit-cleanup " + fn}, label + ": the locals take the table");
+            }
+        }
+        # the budget of the inline releases of the release sequences: the lowered code releases every temporary
+        # with tables below a budget in the range (split=0), and not from it on, at a PHI operand budget at which its
+        # exits release the temporaries before the split inline (below it, they can keep the calls: kept=budget)
+        int tables = 0;
+        int inlined = 0;
+        list<int> range = shape.range;
+        int phi_budget = max(boundary, 256);
+        for (int tb = range[0]; tb <= range[1]; ++tb) {
+            string label = sprintf("%s budget %d temp code budget %d", prefix, phi_budget, tb);
+            r = runJit(code, env + " QORE_JIT_CLEANUP_PHI_BUDGET=" + phi_budget + " QORE_JIT_TEMP_CODE_BUDGET=" + tb);
+            assertEq(expected, r.stdout, label + ": output");
+            low = checkSameDecisions(r.stderr, label, True, True, True);
+            if (low{fn} =~ / split=0( |$)/) {
+                ++tables;
+            } else if (low{fn}) {
+                ++inlined;
+            }
+        }
+        assertTrue(tables > 0 && inlined > 0, sprintf("%s: the temp code budgets %d to %d have both splits "
+            "(tables: %d, inline: %d)", prefix, range[0], range[1], tables, inlined));
+    }
+
+    #! returns a script of an exact int store in the predicate of a map, after \a nconv stores of an int to locals of
+    #! type \a local_type, at top level (\a site \c top) or in a sub (\c sub); with \a no_debugging, without debugger
+    #! hooks
+    private static string getPredicateCode(string site, string local_type, int nconv, bool no_debugging) {
+        string body = "int e0;\nstring s = \"ab\" + x;\nlist<int> l = (1, 2, 3);\n";
+        for (int i = 0; i < nconv; ++i) {
+            body += sprintf("%s y%d = x;\n", local_type, i);
+        }
+        body += "list<auto> l1 = map s + (e0 = x) + $1, l;\nprintf(\"%y %s %y\\n\", e0, s, l1);\n";
+        string header = "%modern\n" + (no_debugging ? "%no-debugging\n" : "");
+        if (site == "sub") {
+            return sprintf("%ssub t(int x) {\n%s}\nt(3);\n", header, body);
+        }
+        return header + "int x = 3;\n" + body;
+    }
+
+    #! the size reference mode gates the exit cleanup calls of the lowered code (qore#8143)
+    /** The calls that release the temporaries at the exits are removed, narrowed to the entries that may hold a
+        value, or flagged after a forward data flow over the CFG (QoreIRToLLVM::gateExitCleanupCalls()), which in the
+        size reference mode does not follow the exception edges of the checks of the coercions that only that mode
+        makes. Following them, more temporaries could hold a value at the calls in a sub whose try blocks have such
+        checks: the size reference mode narrowed 7 calls of try-only-exact (float, 10 converted and 20 exact stores)
+        and the lowered code 9, and 6 and 7 of try-rethrow.  The blocks that the size reference mode creates for
+        those checks only are not followed either, as the lowered code has none of them: the edge block of such a
+        check, which stores the selector of the chain that releases the arguments of a call at the exception
+        (QoreIRToLLVM::getExceptionEdgeTarget()), made the slots set before the chain hold no value on every path,
+        and the size reference mode flagged 6 calls of try-args (float, 1 converted and 1 exact store) and the
+        lowered code 3.  With one PHI operand budget for both modes, and the exit PHI operand budget of the
+        temporaries off, every decision that checkSameDecisions() compares is the same in both modes, with and without
+        debugger hooks.
+
+        In code without debugger hooks (%no-debugging), a try block whose only checks are such checks has no exception
+        edge in the lowered code, which still has its handler, as a block without predecessors; the size reference
+        mode keeps its edges (only the blocks that it creates for its own checks are left out), and removes no release
+        of an empty slot in it, as the lowered code reaches none of its releases
+        (QoreIRToLLVM::removeEmptySlotReleases()): when it did, the size reference mode removed more releases and calls
+        than the lowered code, and its code was smaller than the lowered code's, which the Debug check of
+        QORE_JIT_CHECK_SIZE_REFERENCE aborts on (try-returns float, 3 converted and 3 exact stores, a handler with 2
+        returns, at budget 16: 1790 instructions in the size reference mode, 1793 lowered; try-only-exact float, 1
+        converted and 1 exact store, at budget 256: 687 and 775).  Each shape also runs with the default budgets,
+        where only the lines that do not follow from the budgets can be compared, and where the check must not abort
+        either
+    */
+    testSizeReferenceGateDecisions(string kind, bool no_debugging) {
+        int gated = 0;
+        list<hash<auto>> specs;
+        switch (kind) {
+            case "try-args":
+                specs = ({"local": "float", "n": 1, "k": 1}, {"local": "number", "n": 1, "k": 1},
+                    {"local": "float", "n": 3, "k": 3}, {"local": "number", "n": 3, "k": 3});
+                break;
+            case "try-returns":
+                specs = ({"local": "float", "n": 3, "k": 3, "r": 2}, {"local": "number", "n": 3, "k": 3, "r": 2},
+                    {"local": "float", "n": 10, "k": 1, "r": 20}, {"local": "number", "n": 6, "k": 3, "r": 2});
+                break;
+            default:
+                specs = ({"local": "float", "n": 10, "k": 20}, {"local": "number", "n": 2, "k": 40},
+                    {"local": "float", "n": 5, "k": 5}, {"local": "float", "n": 1, "k": 1},
+                    {"local": "number", "n": 3, "k": 3});
+                break;
+        }
+        foreach hash<auto> spec in (specs) {
+            string code = getTryCode(kind, spec.local, spec.n, spec.k, no_debugging, spec.r ?? 2);
+            string expected = getAstOutput(code);
+            # 0: the default budgets
+            foreach int budget in ((0, 16, 256)) {
+                string label = sprintf("%s%s %s n=%d k=%d%s budget %s", kind, no_debugging ? " %no-debugging" : "",
+                    spec.local, spec.n, spec.k, spec.r ? sprintf(" r=%d", spec.r) : "", budget ?: "default");
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1"
+                    + (budget
+                        ? " QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0 QORE_JIT_CLEANUP_PHI_BUDGET=" + budget
+                        : ""));
+                assertEq(expected, r.stdout, label + ": output");
+                if (!budget) {
+                    # the size check passed (runJit() checks the exit status)
+                    continue;
+                }
+                hash<string, string> low = checkSameDecisions(r.stderr, label, True, True, True);
+                if ((low{kind == "try-args" ? "top" : "t"} ?? "") =~ / gated=1 /) {
+                    ++gated;
+                }
+            }
+            # the edges of the checks in the try block of try-args release the arguments of their calls in the
+            # chains of the handler (QoreIRToLLVM::getExceptionEdgeTarget()); at budgets of the inline releases of
+            # the release sequences (QORE_JIT_TEMP_CODE_BUDGET) that the releases of the function reach, the chains
+            # of the size reference mode's own checks must not count against it, nor continue the chains that the
+            # later checks of the lowered code continue
+            if (kind == "try-args") {
+                foreach list<int> b in ((256, 24), (256, 32), (256, 48), (16, 24)) {
+                    string label = sprintf("%s%s %s n=%d k=%d budget %d temp code budget %d", kind,
+                        no_debugging ? " %no-debugging" : "", spec.local, spec.n, spec.k, b[0], b[1]);
+                    hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                        + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0"
+                        + " QORE_JIT_CLEANUP_PHI_BUDGET=" + b[0] + " QORE_JIT_TEMP_CODE_BUDGET=" + b[1]);
+                    assertEq(expected, r.stdout, label + ": output");
+                    checkSameDecisions(r.stderr, label, True, True, True);
+                }
+            }
+        }
+        # the premise: the calls of the sub (of the top-level code for try-args) are gated in some of the runs
+        assertTrue(gated > 0, sprintf("%s: the exit cleanup calls are gated in %d runs", kind, gated));
+    }
+
+    #! returns a script (of a sub but for \c try-args) with \a n int stores to locals of type \a local_type and \a k
+    #! exact int stores, in a try block of shape \a kind: \c try-only-exact (the converted stores before a try block
+    #! of the exact stores, whose handler returns) or \c try-rethrow (all stores in a try block whose handler
+    #! rethrows); \c try-args is top-level code whose stores are arguments of calls with a temporary argument, in a
+    #! try block whose handler rethrows; \c try-returns is try-only-exact with a handler with \a nreturns returns
+    #! before it rethrows; with \a no_debugging, the script has no debugger hooks (\c %no-debugging)
+    private static string getTryCode(string kind, string local_type, int n, int k, bool no_debugging = False,
+            int nreturns = 2) {
+        string header = "%modern\n" + (no_debugging ? "%no-debugging\n" : "");
+        if (kind == "try-args") {
+            string code = header + "int x = 3;\n";
+            for (int i = 0; i < k; ++i) {
+                code += sprintf("int e%d;\n", i);
+            }
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("%s y%d;\n", local_type, i);
+            }
+            code += "string s = \"ab\" + x;\ntry {\n";
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("printf(\"%%s %%y\\n\", s + \"c%d\", y%d = x);\n", i, i);
+            }
+            for (int i = 0; i < k; ++i) {
+                code += sprintf("printf(\"%%s %%y\\n\", s + \"d%d\", e%d = x);\n", i, i);
+            }
+            code += "} catch (hash<ExceptionInfo> ex) {\nrethrow;\n}\n";
+            return code + sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        }
+        string body = "";
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("int e%d;\n", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        string converted = "";
+        for (int i = 0; i < n; ++i) {
+            converted += sprintf("y%d = x;\n", i);
+        }
+        string exact = "";
+        for (int i = 0; i < k; ++i) {
+            exact += sprintf("e%d = x;\n", i);
+        }
+        string handler = "printf(\"err %s\\n\", ex.err);\nreturn;\n";
+        switch (kind) {
+            case "try-only-exact":
+                body += converted + "try {\n" + exact + "} catch (hash<ExceptionInfo> ex) {\n" + handler + "}\n";
+                break;
+            case "try-rethrow":
+                body += "try {\n" + converted + exact + "} catch (hash<ExceptionInfo> ex) {\nrethrow;\n}\n";
+                break;
+            case "try-returns":
+                body += "string s = \"ab\" + x;\n" + converted + "try {\n" + exact
+                    + "} catch (hash<ExceptionInfo> ex) {\n";
+                for (int i = 0; i < nreturns; ++i) {
+                    body += sprintf("if (x == %d) {\nprintf(\"%%s\\n\", s + \"h%d\");\nreturn;\n}\n", i, i);
+                }
+                body += "rethrow;\n}\n";
+                for (int i = 0; i < n; ++i) {
+                    body += sprintf("printf(\"%%s %%y\\n\", s + \"c%d\", y%d);\n", i, i);
+                }
+                break;
+            default:
+                throw "TRY-SHAPE-ERROR", kind;
+        }
+        body += sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        return sprintf("%ssub t(int x) {\n%s}\nt(3);\n", header, body);
+    }
+
+    #! the shapes and PHI operand budgets of testSizeReferenceCleanupTableDecisions(): the first budget of each is
+    #! the one at which the size reference mode alone took the table when it counted the edges of its own checks
+    private static list<hash<auto>> cleanupTableSpecs() {
+        return (
+            {"label": "float n=5 k=1", "code": getMixedCode("float", 5, 1, False, False),
+                "kind": "array-exit-cleanup", "budgets": (196, 168, 189, 203, 224)},
+            {"label": "float n=5 k=1 in a sub", "code": getMixedCode("float", 5, 1, False, True),
+                "kind": "array-exit-cleanup", "budgets": (126, 100, 120, 132, 200)},
+            {"label": "number loop n=5 k=5", "code": getLoopCode("number", 5, 5),
+                "kind": "array-iterator-cleanup", "budgets": (70, 60, 67, 68, 74, 80)},
+            {"label": "number loop n=5 k=5", "code": getLoopCode("number", 5, 5),
+                "kind": "array-exit-cleanup", "budgets": (1188, 1100, 1170, 1200, 1296, 1400)},
+        );
+    }
+
+    #! checks that the exit cleanup lines (and, if \a frame, the exit frame slot lines, if \a tables, the cleanup
+    #! table lines of the locals and iterators, and if \a empty_slots, the lines of the releases of empty slots
+    #! removed) of the lowered code and of the size reference mode in \a stats are the
+    #! same for every function that the size reference mode lowered; returns the lowered lines by function name
+    #! (\c t@... as \c t), and with \a tables, the kinds of the cleanup table lines that the lowered code has for those
+    #! functions (\c array-exit-cleanup, \c array-iterator-cleanup)
+    /** The releases of the release sequences (seq-inline and seq-table of temp-exit-cleanup) and the releases that the
+        removal of the releases of empty slots looks at and their slots (releases and slots of empty-slot-release)
+        count code, not decisions:
+        the size reference mode has those of the edges of its own checks too, where the edge of such a check releases
+        the temporaries of its statement on the way to the error return (testSizeReferenceOwnEdgeReleases()).  They
+        are compared as at least those of the lowered code, and \c counts-extra in the result gives the counts that
+        are greater in the size reference mode
+    */
+    private hash<string, string> checkSameDecisions(string stats, string label, bool frame, bool tables = False,
+            bool empty_slots = False) {
+        hash<string, hash<string, string>> lines = {"low": {}, "ref": {}};
+        # the counts of code: seq-inline and seq-table, releases
+        hash<string, hash<string, list<int>>> counts = {"low": {}, "ref": {}};
+        # the inline forms: the entries, the edges that decide the form and the PHI operands added for the JIT's
+        # size budget
+        hash<string, hash<string, list<int>>> phi = {"low": {}, "ref": {}};
+        hash<string, bool> ref_fns = {};
+        foreach string line in (stats.split("\n")) {
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: "
+                "((?:array|inline)-(?:exit|iterator)-cleanup) (.*) function=([^ ]+)$");
+            if (m) {
+                if (m[0]) {
+                    ref_fns{m[3]} = True;
+                }
+                string rest = m[2];
+                *list<*string> p = rest.regexExtract("^((?:slots|iterators)=([0-9]+) (?:exit-edges|exits)=([0-9]+)) "
+                    "phi-inputs=([0-9]+)$");
+                if (p) {
+                    rest = p[0];
+                    phi{m[0] ? "ref" : "low"}{m[1] + " " + m[3]} = (p[1].toInt(), p[2].toInt(), p[3].toInt());
+                }
+                lines{m[0] ? "ref" : "low"}{m[1] + " " + m[3]} = rest;
+                continue;
+            }
+            m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: (temp-exit-cleanup|cleanup-frame|empty-slot-release) "
+                "function=([^ ]+) (.*)$");
+            if (!m || (m[1] == "empty-slot-release" && !empty_slots)) {
+                continue;
+            }
+            if (m[0]) {
+                ref_fns{m[2]} = True;
+            }
+            string fn = m[2];
+            string rest = m[3];
+            if (m[1] == "temp-exit-cleanup") {
+                *list<*string> c = rest.regexExtract(" seq-inline=([0-9]+) seq-table=([0-9]+)");
+                if (c) {
+                    counts{m[0] ? "ref" : "low"}{m[1] + " " + fn} = map $1.toInt(), c;
+                    rest = regex_subst(rest, " seq-inline=[0-9]+ seq-table=[0-9]+", "");
+                }
+            } else if (m[1] == "empty-slot-release") {
+                # the releases and their slots are counted; the releases removed and the slots that cannot be
+                # emptied are decisions
+                *list<*string> c = rest.regexExtract("^releases=([0-9]+) (removed=[0-9]+) slots=([0-9]+) (.*)$");
+                if (c) {
+                    counts{m[0] ? "ref" : "low"}{m[1] + " " + fn} = (c[0].toInt(), c[2].toInt());
+                    rest = c[1] + " " + c[3];
+                }
+            }
+            if (m[1] == "cleanup-frame") {
+                if (!frame) {
+                    continue;
+                }
+                # the decision (exit slots or none) and the edges that decide it; the number of slots moved, the
+                # frame's users and slot uses grow with the instructions of the coercions
+                *list<*string> f = rest.regexExtract("exit-edges=([0-9]+) exit-slots=([0-9]+)");
+                rest = f ? sprintf("exit-edges=%s exit-slots=%s", f[0], f[1].toInt() ? "some" : "none") : rest;
+            }
+            lines{m[0] ? "ref" : "low"}{m[1] + " " + fn} = rest;
+        }
+        assertTrue(lines.ref.size() > 0, label + ": the size reference mode lowered the code again");
+        foreach string key in (keys lines.ref) {
+            if (key =~ /^(array|inline)-/) {
+                continue;
+            }
+            assertEq(lines.low{key}, lines.ref{key}, sprintf("%s: %s", label, key));
+        }
+        hash<string, string> rv = {};
+        list<string> extra = ();
+        foreach hash<auto> i in (counts.ref.pairIterator()) {
+            *list<int> low = counts.low{i.key};
+            assertTrue(exists low, sprintf("%s: %s: the lowered code has the counts", label, i.key));
+            if (!low) {
+                continue;
+            }
+            for (int j = 0; j < i.value.size(); ++j) {
+                assertTrue(i.value[j] >= low[j], sprintf("%s: %s: the size reference mode's counts %y are at least "
+                    "those of the lowered code %y", label, i.key, i.value, low));
+            }
+            if (i.value != low) {
+                extra += sprintf("%s: %y > %y", i.key, i.value, low);
+            }
+        }
+        if (extra) {
+            rv."counts-extra" = extra.join("; ");
+        }
+        if (tables) {
+            # a table or an inline form in either mode only: the line is missing in the other
+            foreach string fn in (keys ref_fns) {
+                foreach string kind in ("array-exit-cleanup", "array-iterator-cleanup", "inline-exit-cleanup",
+                        "inline-iterator-cleanup") {
+                    string key = kind + " " + fn;
+                    assertEq(lines.low{key}, lines.ref{key}, sprintf("%s: %s", label, key));
+                    if (exists lines.low{key}) {
+                        rv{kind} = lines.low{key};
+                        # by function: t, top (the top-level code)
+                        if (*string short = fn =~ /^t@/ ? "t" : (fn =~ /^_toplevel@/ ? "top" : NOTHING)) {
+                            rv{kind + " " + short} = lines.low{key};
+                        }
+                    }
+                    # the PHI operands of an inline form: one per entry and edge, those of the edges of the lowered
+                    # code there, and in the size reference mode of every edge of its own code, those of its own
+                    # checks included
+                    if (*list<int> l = phi.low{key}) {
+                        assertEq(l[0] * l[1], l[2], sprintf("%s: %s: PHI operands of the lowered code", label, key));
+                    }
+                    if (*list<int> l = phi.ref{key}) {
+                        assertTrue(l[2] >= l[0] * l[1], sprintf("%s: %s: PHI operands of the size reference mode (%d, "
+                            "%d entries x %d edges)", label, key, l[2], l[0], l[1]));
+                        if (l[2] > l[0] * l[1]) {
+                            rv{"phi-extra " + kind} = sprintf("%d > %d x %d", l[2], l[0], l[1]);
+                        }
+                    }
+                }
+            }
+        }
+        foreach hash<auto> i in (lines.low.pairIterator()) {
+            if (i.key =~ /^temp-exit-cleanup t@/) {
+                rv.t = i.value;
+            } else if (i.key =~ /^temp-exit-cleanup _toplevel@/ && (!exists rv.top || i.value =~ / gated=1 /)) {
+                # the top-level code: a gated function of it, if any
+                rv.top = i.value;
+            }
+        }
+        return rv;
+    }
+
+    #! returns a script of \a k exact int stores and \a n stores of an int to locals of type \a local_type, the exact
+    #! stores first if \a exact_first, at top level or in a sub whose parameter is the value if \a in_sub
+    private static string getMixedCode(string local_type, int n, int k, bool exact_first, bool in_sub) {
+        string body = "";
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("int e%d;\n", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        string exact = "";
+        for (int i = 0; i < k; ++i) {
+            exact += sprintf("e%d = x;\n", i);
+        }
+        string converted = "";
+        for (int i = 0; i < n; ++i) {
+            converted += sprintf("y%d = x;\n", i);
+        }
+        body += exact_first ? exact + converted : converted + exact;
+        body += sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        if (in_sub) {
+            return sprintf("%%modern\nsub t(int x) {\n%s}\nt(3);\n", body);
+        }
+        return sprintf("%%modern\nint x = 3;\n%s", body);
+    }
+
+    #! returns a script of a loop over an iterator of 2 elements at top level, in which \a n stores of an int to
+    #! locals of type \a local_type are followed by \a k exact int stores
+    private static string getLoopCode(string local_type, int n, int k) {
+        string body = "";
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("int e%d;\n", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        body += "list<int> data = (0, 1);\nforeach int i in (data.iterator()) {\n";
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("    y%d = x + i;\n", i);
+        }
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("    e%d = x + i;\n", i);
+        }
+        body += "}\n";
+        body += sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        return sprintf("%%modern\nint x = 3;\n%s", body);
+    }
+
+    #! runs \a code in the jit mode with the environment \a env
+    private hash<ExecModeHarness::ModeRunResult> runJit(string code, string env) {
+        TmpFile tmp(NOTHING, ".q");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + quote(qore_bin)
+            + " -b --exec-mode=jit " + quote(tmp.path), False, env);
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, "exit status: " + r.stdout + r.stderr.substr(0, 2000));
+        return r;
+    }
+
+    #! returns the output of \a code in the AST interpreter
+    private string getAstOutput(string code) {
+        TmpFile tmp(NOTHING, ".q");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + quote(qore_bin)
+            + " -b --exec-mode=ast " + quote(tmp.path), False);
+        assertEq(0, r.rc, "AST exit status: " + r.out);
+        return r.stdout;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

@@ -1,4 +1,4 @@
-# The update scopes of shared and registered objects in the library, its binary modules and the standard modules: every
+# The update scopes of shared objects in the library, its binary modules and the standard modules: every
 # call of SandboxManager::updateSharedObject(), qore_update_shared_object(), the core's implementation of the scopes
 # and the helpers below, with the class of what it writes; see test_shared_update_scopes.py and
 # design/shared-update-scopes.md (qore#8245).  Format: <class> <path> <definition>[#<n>]  [# <reason>]
@@ -7,7 +7,6 @@ api lib/QoreObject.cpp qore_update_shared_object
 helper qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::cache  # private:internal: stores the closures of check() and decide()
 caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check  # the classes of the hierarchy: its holders keep the check in a private:internal member and give their own classes
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
-derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
 derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
@@ -17,6 +16,8 @@ derived-state qlib/OpenApi3.qm OpenApi3Schema::undoCachedType
 self-derived qlib/OpenApi3.qm SchemaObject::getAlternativeDataType
 derived-state qlib/OpenApi3.qm SchemaObject::undoAlternativeDataType
 derived-state qlib/OpenApi3.qm SchemaObject::releaseTypeCachesFor
+self-derived qlib/OpenApi3.qm PathComponent::getTemplateRegex  # the Regex of a key of the component's own templates (in tryMatch(), or the template that its constructor adds)
+self-derived qlib/OpenApi3.qm OperationObject::getPathTemplateRegex  # the Regex of the operation's own path template
 helper qlib/RestSchemaValidator.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::getPatternRegex
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::undoCacheEntry
@@ -38,3 +39,4 @@ helper qlib/Swagger.qm update_shared_cache  # module-private function: runs the 
 self-derived qlib/Swagger.qm SwaggerSchema::getType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType
 caller-input qlib/Swagger.qm SwaggerSchema::getResponseDataType  # the type: a shared document caches the response copy of a shared type only, keyed by its identity; another type takes the per-Program cache
+self-derived qlib/Swagger.qm OperationObject::getPathTemplateRegex  # the Regex of the operation's own path template

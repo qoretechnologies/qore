@@ -476,6 +476,18 @@ public class HttpClientRequestPollOperationTest inherits QUnit::Test {
             assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
             assertFalse(ex.desc =~ /secret/, ex.desc);
         }
+        # also a password with a raw '#' or '/', or a password before a host that is missing (qore#8827); a URL that
+        # parse_url() refuses is refused with its message, which gives no form of the URL (qore#8959)
+        foreach hash<auto> i in ({
+                "ftp://user:12#secret@proxy": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
+                "ftp://user:@#secret@proxy:3128": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
+                "ftp://user:a/b@secret@proxy/x": ("HTTPCLIENT-URL-ERROR", "URL has an ambiguous authority"),
+                "http://#:12#secret@proxy": ("HTTPCLIENT-URL-ERROR", "URL \"http://#:<masked>@proxy\" has no host"),
+            }.pairIterator()) {
+            string url = i.key;
+            assertThrows(i.value[0], i.value[1], sub () { new HttpClientRequestPollOperation(mgr, url); }, NOTHING,
+                url);
+        }
         assertThrows("HTTPCLIENT-REQUEST-BODY-ERROR", sub () {
             new HttpClientRequestPollOperation(mgr, url_a + "/x", "GET", NOTHING, "body");
         });

@@ -2,7 +2,7 @@
 .\"
 .\" Copyright (C) 2026 Qore Technologies, s.r.o.
 .\"
-.TH QDX 1 "2026 May 14" "Qore 3.0" "Qore Programming Language"
+.TH QDX 1 "2026 Dec 08" "Qore 3.0" "Qore Programming Language"
 .SH NAME
 qdx \- preprocessor for Qore doxygen documentation builds
 .SH SYNOPSIS
@@ -24,8 +24,21 @@ It is not normally run by hand.
 .BR \-d ", " \-\-dox
 Process doxygen source files.
 .TP
+.BR \-B ", " \-\-dot\-batch\-size =\fIN\fP
+With \fB\-M\fP, replace the \fB{dot_batch_size}\fP template line with
+\fBDOT_BATCH_SIZE = \fP\fIN\fP (\fIN\fP must be an integer from 1 to 1000;
+recognized by Doxygen 1.17+, and the line is removed without this option).
+.TP
 .BR \-D ", " \-\-define =\fIarg\fP
 Define a symbol for conditional parsing (repeatable).
+.TP
+.BR \-E ", " \-\-extra\-files =\fIarg\fP
+With \fB\-M\fP, add an extra file to the \fB{extra_files}\fP template
+substitution, prefixed by \fB\-X\fP (repeatable).
+.TP
+.BR \-X ", " \-\-extra\-prefix =\fIarg\fP
+With \fB\-M\fP, path prefix prepended to each \fB\-E\fP extra file
+(default: \fB../doxygen/\fP).
 .TP
 .BR \-M ", " \-\-module\-dx =\fIsrc\fP:\fItrg\fP
 Prepare a doxyfile module template from \fIsrc\fP into \fItrg\fP.
@@ -36,14 +49,26 @@ Change \fB@mainpage\fR to \fB@page\fR.
 .BR \-p ", " \-\-post
 Post-process rendered HTML files.
 .TP
+.BR \-x ", " \-\-posttex =\fIarg\fP
+Post-process the positional file arguments using TeX syntax (\fIarg\fP is
+ignored). When a directory argument is given, only \fB.html\fR and \fB.js\fR
+files in it are processed.
+.TP
 .BR \-k ", " \-\-keep\-dollar
 Preserve \fB$\fP characters during post-processing.
+.TP
+.BR \-S ", " \-\-strict\-tables
+Treat documentation table format issues as errors and exit with a non-zero
+status.
 .TP
 .BR \-t ", " \-\-tag =\fIarg\fP
 Tag argument forwarded to the doxyfile.
 .TP
 .BR \-T ", " \-\-top\-srcdir =\fIarg\fP
 Top-level source directory.
+.TP
+.BR \-H ", " \-\-no\-highlight
+Do not highlight Qore code fragments when post-processing with \fB\-p\fP.
 .TP
 .BR \-h ", " \-\-help
 Show help text.
@@ -52,6 +77,11 @@ Show help text.
 .B QORE_DOC_DEFINES
 Comma-separated list of additional symbols for conditional parsing
 (equivalent to repeating \fB\-D\fP).
+.TP
+.B QORE_DOC_NO_CODE_HIGHLIGHT
+When set to a truthy value (such as \fB1\fP), disables Qore code fragment
+highlighting during \fB\-p\fP post-processing (equivalent to \fB\-H\fP /
+\fB\-\-no\-highlight\fP).
 .SH SEE ALSO
 .BR qjar (1),
 .BR qore (1),

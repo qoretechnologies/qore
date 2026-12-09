@@ -13,7 +13,7 @@
 #! the restrictions of a Qorus interface Program
 const Restrictions = PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL;
 
-const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT};
+const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
 #! code shared by the restricted code of every case
 const Common = "

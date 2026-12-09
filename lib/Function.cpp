@@ -1531,7 +1531,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1562,7 +1562,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1592,7 +1592,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1622,7 +1622,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1683,7 +1683,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     assert(!variant);
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1717,7 +1717,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     assert(!variant);
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1751,7 +1751,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1941,8 +1941,11 @@ private:
     infrastructure, or lift its policy for the infrastructure's own I/O.  A call of one of them is therefore refused
     only if the Program of the code that makes it (the Program running when the call is made: for a call reference or
     a closure, the Program that created it) is sandboxed (qore_program_is_sandboxed(): it has a sandbox, or sandboxed
-    code created it or loaded it by a path that it chose), and then by every sandbox that governs the call, so
-    sandboxed code cannot establish a barrier of its own, nor can a Program that it creates.  Code of a Program that
+    code created it or loaded it by a path that it chose), and then by every sandbox that governs the calling code
+    as its own: a Program's own manager that governs alone (also a trusted one) ends the lookup, so the restricted
+    callers of the code of a Program whose own sandbox allows uncontrolled APIs do not count here, as they do for
+    every other API of the domain (qore#8947; qore_calling_code_sandbox_allows_uncontrolled_apis()); sandboxed code
+    cannot establish a barrier of its own, nor can a Program that it creates.  Code of a Program that
     is not sandboxed may call them for a sandboxed caller further down the call stack, for the provenance of the
     object or callback that it runs, and in a thread that sandboxed code started.
 
@@ -2009,8 +2012,11 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
         return 0;
     }
     // the sandbox introspection and barrier APIs: trusted code calls them for its sandboxed callers
-    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202)
-    if (is_caller_judged_uncontrolled_api(func, variant) && !qore_calling_code_is_sandboxed()) {
+    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202): the code of a
+    // Program that is not sandboxed, and the code of a Program whose own sandbox allows uncontrolled APIs (a trusted
+    // manager), also while it runs for restricted code, which is refused every other API of the domain (qore#8947)
+    if (is_caller_judged_uncontrolled_api(func, variant)
+            && (!qore_calling_code_is_sandboxed() || qore_calling_code_sandbox_allows_uncontrolled_apis())) {
         return 0;
     }
     std::string class_path = func->classPath();
@@ -2049,8 +2055,8 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
     // capabilities of that Program (qore_get_entered_builtin_method_denied_domains(), qore#7543); a call that enters
     // no Program is checked against the runtime parse options of the caller.  A sandbox that governs the code refuses
     // uncontrolled APIs in any case (below)
-    const QoreProgram* code_pgm;
-    QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
+    QoreCallerCode code;
+    QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code);
     QoreSourceProgramHolder holder(xsink);
     QoreProgram* owner = qore_get_method_pgm_context(cls, holder);
     if (*xsink) {
@@ -2087,20 +2093,20 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         // code of a module that declares a domain may use the builtin code of the domain that serves a member access
         // in its own Program, also for a sandboxed caller, whose restrictions the module code runs with, as it may
         // call a builtin method of the class (qore_get_variant_denied_domains_intern(), qore#8523)
-        denied = (code_pgm && code_pgm == pgm)
-            ? qore_denied_domains(domain, qore_relieve_module_declared_domains(runtime_get_parse_options(), code_pgm))
+        denied = (code.pgm && code.pgm == pgm)
+            ? qore_denied_domains(domain, qore_relieve_module_declared_domains(runtime_get_parse_options(), &code))
             : qore_denied_domains(domain, runtime_get_parse_options());
     }
     // a call that entered another Program is also checked against the restrictions of the caller
     // (qore_get_runtime_variant_denied_domains())
-    if (pgm && code_pgm != pgm) {
+    if (pgm && code.pgm != pgm) {
         int64 caller_domain = domain;
         if ((caller_domain & QDOM_UNCONTROLLED_API) && qore_class_private::get(cls)->ownedByProgramForCall(pgm)) {
             caller_domain &= ~QDOM_UNCONTROLLED_API;
         }
         if (caller_domain) {
-            denied |= code_pgm
-                ? qore_denied_domains(caller_domain, qore_relieve_module_declared_domains(caller_po, code_pgm))
+            denied |= code.pgm
+                ? qore_denied_domains(caller_domain, qore_relieve_module_declared_domains(caller_po, &code))
                 : qore_denied_domains(caller_domain, caller_po);
         }
     }
@@ -2276,7 +2282,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
 #endif
 
     // the code making the call runs in the current Program, which the call has not changed yet
-    caller_runtime_po = runtime_take_call_caller_parse_options(caller_code_pgm);
+    caller_runtime_po = runtime_take_call_caller_parse_options(caller_code);
 
     // set the program context if necessary
     QoreProgram* old_pgm = pgm_ctx ? qore_get_call_program_context() : nullptr;
@@ -2630,7 +2636,7 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const
     variant = func->runtimeFindVariantNamed(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx,
         receiver_type_info, &type_param_instantiation, explicit_type_param_instantiation,
         &variant_content_dependent, invocation_policy, call_ref_po ? call_ref_po : &caller_runtime_po,
-        call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm, *arg_names, &bound_args);
+        call_ref_po ? nullptr : &caller_code, &caller_code, *arg_names, &bound_args);
     if (!variant) {
         assert(*xsink);
         assert(!bound_args);
@@ -2666,7 +2672,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
         variant = func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
             &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
             invocation_policy, call_ref_po ? call_ref_po : &caller_runtime_po,
-            call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm);
+            call_ref_po ? nullptr : &caller_code, &caller_code);
     } else {
         // Keep the ordinary unfiltered search separate from the cold filtered search; the search without named
         // arguments is called directly so that the compiler can specialize it for this hot call
@@ -2674,8 +2680,8 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
             ? findFilteredVariant(func, class_ctx)
             : func->runtimeFindVariantImpl<false, false>(xsink, getArgs(), 0, class_ctx, receiver_type_info,
                 &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent, {},
-                call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm,
-                caller_code_pgm);
+                call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : &caller_code,
+                &caller_code);
     }
     if (!variant) {
         assert(*xsink);
@@ -2709,7 +2715,7 @@ const AbstractQoreFunctionVariant* CodeEvaluationHelper::findFilteredVariant(con
         const qore_class_private* class_ctx) {
     return func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
         &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-        call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : caller_code_pgm, caller_code_pgm);
+        call_ref_po ? call_ref_po : &caller_runtime_po, call_ref_po ? nullptr : &caller_code, &caller_code);
 }
 
 int CodeEvaluationHelper::findVariant(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
@@ -5036,7 +5042,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
     QoreParseOptions ppo = runtime_get_parse_options();
     const QoreProgram* run_pgm = ::getProgram();
     // the domains that the module of the Program declares are allowed only to the module's own code (qore#8634)
-    const QoreProgram* code_pgm = runtime_caller_code_program(run_pgm);
+    const QoreCallerCode code = runtime_caller_code_program(run_pgm);
 
     printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, class_name: %s\n", this, class_name);
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
@@ -5054,7 +5060,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
         }
 
         // check functionality flags to see if the variant is accessible
-        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, code_pgm, run_pgm)) {
+        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, &code, run_pgm)) {
             printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, skip functionality, denied: 0x%llx\n",
                 this, (unsigned long long)denied);
             continue;
@@ -5118,8 +5124,8 @@ static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po) {
 }
 
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
-        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm,
-        const QoreProgram* caller_code_pgm, const QoreProgram* run_pgm) {
+        const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
+        const QoreCallerCode* caller_code, const QoreProgram* run_pgm) {
     assert(vflags);
     int64 rv = QDOM_DEFAULT;
     // the domains declared on a user variant in Qore source are checked against the restrictions of the caller (or,
@@ -5130,8 +5136,8 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
         if (declared) {
             const QoreParseOptions& dom_po = user_dom_po ? *user_dom_po : ppo;
             // code of a module that declares a domain may use it, also in a call resolved at run time
-            rv = user_dom_code_pgm
-                ? qore_denied_domains(declared, qore_relieve_module_declared_domains(dom_po, user_dom_code_pgm))
+            rv = user_dom_code
+                ? qore_denied_domains(declared, qore_relieve_module_declared_domains(dom_po, user_dom_code))
                 : qore_denied_domains(declared, dom_po);
             vflags &= ~declared;
             if (!vflags) {
@@ -5146,19 +5152,23 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // code of a module that declares a domain may use the builtin functionality of the domain, also in a call resolved
     // at run time, through a call reference, and for a sandboxed caller, whose restrictions the module code runs with
     // (qore#8523, qore#8553); only for a call that runs in the Program of that code (run_pgm):
-    // - when the calling code is in run_pgm (caller_code_pgm == run_pgm, qore#8523), or
+    // - when the calling code is in run_pgm (caller_code->pgm == run_pgm, qore#8523), with the domains that the
+    //   decision read (qore#8778), or
     // - when Qore code calls a builtin call reference created by run_pgm (!variant->isUser() && user_dom_po &&
-    //   !user_dom_code_pgm, qore#8553); requiring caller_code_pgm != nullptr ensures this matches only a call-reference
-    //   call (where CodeEvaluationHelper sets user_dom_code_pgm = nullptr while caller_code_pgm is non-null) and not a
+    //   !user_dom_code, qore#8553); requiring a Program for caller_code ensures this matches only a call-reference
+    //   call (where CodeEvaluationHelper sets user_dom_code = nullptr while caller_code has a Program) and not a
     //   direct call with no calling Program (e.g. a foreign thread or QoreProgram::callFunction() from C++).
     // A caller-created reference to a builtin method (including a static or instance method inherited by a
     // Qore class of a module) runs in the caller's Program, so run_pgm is the caller's Program and this relief
     // does not apply to it; qore_get_entered_builtin_method_denied_domains() provides defence in depth against
     // *user_dom_po for entered builtin methods.
-    if (run_pgm && caller_code_pgm
-            && (caller_code_pgm == run_pgm
-                || (!variant->isUser() && user_dom_po && !user_dom_code_pgm))) {
-        po = qore_relieve_module_declared_domains(po, run_pgm);
+    if (run_pgm && caller_code && caller_code->pgm) {
+        if (caller_code->pgm == run_pgm) {
+            po = qore_relieve_module_declared_domains(po, caller_code);
+        } else if (!variant->isUser() && user_dom_po && !user_dom_code) {
+            // no decision was taken on the domains of run_pgm, which are read once here
+            po = qore_relieve_program_declared_domains(po, run_pgm);
+        }
     }
     return rv | qore_denied_domains(vflags, po);
 }
@@ -5172,9 +5182,9 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     variant is builtin code that the caller calls, as on an object of the builtin class itself, where its domains are
     checked against the caller's restrictions, which the options of the Program entered must not lift: they are also
     checked against the restrictions of the caller (of the creator for a call through a call reference, which has no
-    \a user_dom_code_pgm), as the domains declared on a user variant are.
+    \a user_dom_code), as the domains declared on a user variant are.
 
-    Called only for a call that entered another Program (\a user_dom_code_pgm is not the current Program \a pgm) or
+    Called only for a call that entered another Program (the Program of \a user_dom_code is not \a pgm) or
     that is made through a call reference, and for a variant with functional domains (\a vflags).  A builtin function
     and a variant that module code may call without the restrictions it inherits from its caller
     (QCF_CALLER_RESTRICTION_RELIEF, which only static builtin methods have) are checked as before.
@@ -5192,7 +5202,7 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
 */
 static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains(
         const AbstractQoreFunctionVariant* variant, int64 vflags, const QoreParseOptions& user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* pgm) {
+        const QoreCallerCode* user_dom_code, const QoreProgram* pgm) {
     assert(vflags);
     if (variant->isUser() || (variant->getFlags() & QCF_CALLER_RESTRICTION_RELIEF)) {
         return QDOM_DEFAULT;
@@ -5207,8 +5217,8 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
             return QDOM_DEFAULT;
         }
     }
-    return user_dom_code_pgm
-        ? qore_denied_domains(vflags, qore_relieve_module_declared_domains(user_dom_po, user_dom_code_pgm))
+    return user_dom_code
+        ? qore_denied_domains(vflags, qore_relieve_module_declared_domains(user_dom_po, user_dom_code))
         : qore_denied_domains(vflags, user_dom_po);
 }
 
@@ -5218,14 +5228,14 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
 */
 static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
         int64 vflags, const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const QoreProgram* pgm) {
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const QoreProgram* pgm) {
     assert(pgm);
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code_pgm,
-        caller_code_pgm, pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code,
+        caller_code, pgm);
     // a call that did not enter another Program has the Program of the code that makes it (pgm is not nullptr, so a
-    // call through a call reference, which has no user_dom_code_pgm, is included; qore#7543)
-    if (user_dom_code_pgm != pgm && user_dom_po) {
-        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, *user_dom_po, user_dom_code_pgm,
+    // call through a call reference, which has no user_dom_code, is included; qore#7543)
+    if (qore_caller_code_pgm(user_dom_code) != pgm && user_dom_po) {
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, *user_dom_po, user_dom_code,
             pgm);
     }
     return denied;
@@ -5250,10 +5260,10 @@ int qore_check_fixed_call_variant_domains(const QoreFunction* func, const Abstra
     }
     // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program; the
     // domains that the module of caller_pgm declares are allowed only to the module's own code (qore#8634)
-    const QoreProgram* code_pgm = runtime_caller_code_program(caller_pgm);
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, code_pgm, code_pgm, pgm);
+    const QoreCallerCode code = runtime_caller_code_program(caller_pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, &code, &code, pgm);
     if (pgm && caller_pgm != pgm) {
-        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, code_pgm, pgm);
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, &code, pgm);
     }
     if (denied) {
         raise_invalid_function_access(xsink, func, variant, denied);
@@ -5267,18 +5277,18 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(Excepti
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t& arg_names,
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const name_vec_t& arg_names,
         QoreListNode** named_bound_args) const {
     assert(named_bound_args);
     // a legacy AST call resolves the variant with its own semantic policy, as a call with positional arguments
     if (invocation_policy.isDefault()) {
         return runtimeFindVariantImpl<false, true>(xsink, args, variant_filter, class_ctx, receiver_type_info,
-            type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm,
-            caller_code_pgm, &arg_names, named_bound_args);
+            type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code,
+            caller_code, &arg_names, named_bound_args);
     }
     return runtimeFindVariantImpl<true, true>(xsink, args, variant_filter, class_ctx, receiver_type_info,
         type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po,
-        user_dom_code_pgm, caller_code_pgm, &arg_names, named_bound_args);
+        user_dom_code, caller_code, &arg_names, named_bound_args);
 }
 
 bool QoreFunction::hasConditionalAccessVariant() const {
@@ -5298,11 +5308,11 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindInaccessibleVariant(
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const name_vec_t* arg_names,
         QoreListNode** named_bound_args) const {
     return runtimeFindVariantImpl<LexicalInvocation, NAMED, true>(xsink, args, variant_filter, class_ctx,
         receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-        user_dom_po, user_dom_code_pgm, caller_code_pgm, arg_names, named_bound_args);
+        user_dom_po, user_dom_code, caller_code, arg_names, named_bound_args);
 }
 
 template <bool LexicalInvocation, bool AnyAccess>
@@ -5311,10 +5321,10 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindDropVariant(Exceptio
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const {
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code) const {
     return runtimeFindVariantImpl<LexicalInvocation, false, AnyAccess, true>(xsink, args, variant_filter, class_ctx,
         receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-        user_dom_po, user_dom_code_pgm, caller_code_pgm);
+        user_dom_po, user_dom_code, caller_code);
 }
 
 // returns true if a variant with the given parameters leaves an argument of the call with a value unused: a variant
@@ -5341,7 +5351,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
         LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm, const name_vec_t* arg_names,
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const name_vec_t* arg_names,
         QoreListNode** named_bound_args) const {
     assert(NAMED == static_cast<bool>(arg_names));
     if (type_param_inst) {
@@ -5642,7 +5652,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         if (!variant && skipped_drop) {
             const AbstractQoreFunctionVariant* rv = runtimeFindDropVariant<LexicalInvocation, AnyAccess>(xsink, args,
                 variant_filter, class_ctx, receiver_type_info, type_param_inst, explicit_type_param_inst,
-                content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm, caller_code_pgm);
+                content_dependent, invocation_policy, user_dom_po, user_dom_code, caller_code);
             if (content_dependent && elements_checked) {
                 *content_dependent = true;
             }
@@ -5660,7 +5670,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         if (!variant && hasConditionalAccessVariant()) {
             return runtimeFindInaccessibleVariant<LexicalInvocation, NAMED>(xsink, args, variant_filter, class_ctx,
                 receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
-                user_dom_po, user_dom_code_pgm, caller_code_pgm, arg_names, named_bound_args);
+                user_dom_po, user_dom_code, caller_code, arg_names, named_bound_args);
         }
     }
 
@@ -5732,7 +5742,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             // the caller (qore#7543)
             if (int64 vflags = variant->getFunctionality()) {
                 if (int64 denied = qore_get_runtime_variant_denied_domains(variant, vflags, ppo, user_dom_po,
-                        user_dom_code_pgm, caller_code_pgm, pgm)) {
+                        user_dom_code, caller_code, pgm)) {
                     if (!(variant_filter & QRFV_ONLY_USER)) {
                         raise_invalid_function_access(xsink, this, variant, denied);
                     }
@@ -5761,28 +5771,28 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
         unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
         QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
-        bool* content_dependent, const QoreParseOptions* user_dom_po, const QoreProgram* user_dom_code_pgm,
-        const QoreProgram* caller_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+        bool* content_dependent, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
+        const QoreCallerCode* caller_code, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
     assert(!arg_names == !named_bound_args);
     // a call with positional arguments has a copy of the resolution without the binding of named arguments
     if (arg_names) {
         return runtimeFindVariantNamed(xsink, args, variant_filter, class_ctx, receiver_type_info, type_param_inst,
-            explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm, caller_code_pgm,
+            explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code, caller_code,
             *arg_names, named_bound_args);
     }
     return runtimeFindVariantImpl<false, false>(xsink, args, variant_filter, class_ctx, receiver_type_info,
-        type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code_pgm,
-        caller_code_pgm);
+        type_param_inst, explicit_type_param_inst, content_dependent, {}, user_dom_po, user_dom_code,
+        caller_code);
 }
 
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
         unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
         QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
         bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-        const QoreProgram* user_dom_code_pgm, const QoreProgram* caller_code_pgm) const {
+        const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code) const {
     return runtimeFindVariantImpl<true, false>(xsink, args, variant_filter, class_ctx, receiver_type_info,
-        type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po, user_dom_code_pgm,
-        caller_code_pgm);
+        type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy, user_dom_po, user_dom_code,
+        caller_code);
 }
 
 bool QoreFunction::hasInheritedVariants() const {
@@ -5985,9 +5995,8 @@ DLLLOCAL const AbstractQoreFunctionVariant* QoreFunction::checkVariantDomain(Exc
     // the decision is only taken for a variant with domains, as most have none
     if (int64 vflags = variant->getFunctionality()) {
         QoreProgram* pgm = ::getProgram();
-        const QoreProgram* code_pgm = runtime_caller_code_program(pgm);
-        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, code_pgm, code_pgm,
-                pgm)) {
+        const QoreCallerCode code = runtime_caller_code_program(pgm);
+        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, &code, &code, pgm)) {
             raise_invalid_function_access(xsink, this, variant, denied);
             return nullptr;
         }
@@ -8670,17 +8679,22 @@ static QoreParseOptions keep_module_own_access_parse_options(const QoreParseOpti
     return (po & ~own_access) | (qore_program_private::getParseOptions(*module_pgm) & own_access);
 }
 
-QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreProgram* code_pgm) {
-    if (!code_pgm) {
+QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreCallerCode* code) {
+    // the domains are read only with a Program: the capture sets both, and code without one has none
+    return code && code->pgm && code->dom ? po & ~QoreParseOptions(code->dom) : po;
+}
+
+QoreParseOptions qore_relieve_program_declared_domains(const QoreParseOptions& po, const QoreProgram* pgm) {
+    if (!pgm) {
         return po;
     }
-    int64 trusted = qore_program_private::getModuleTrustedDomains(*code_pgm);
+    int64 trusted = qore_program_private::getModuleTrustedDomains(*pgm);
     return trusted ? po & ~QoreParseOptions(trusted) : po;
 }
 
 QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
         const ThreadData* td, const QoreProgram* pgm) {
-    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_module_declared_domains(po, pgm) : po;
+    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_program_declared_domains(po, pgm) : po;
 }
 
 bool qore_program_is_module(const QoreProgram* pgm) {

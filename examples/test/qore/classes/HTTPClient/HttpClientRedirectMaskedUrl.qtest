@@ -1,0 +1,372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    HTTPClient redirect errors give the Location of the redirect with any password masked (qore#8912), and the URLs
+    with every query value masked (qore#9001): each error is checked with the blocking API and with a poll operation,
+    which follow redirects in different code
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientRedirectMaskedUrlTest
+
+#! Answers each request with the redirect that is configured for its target
+class MaskedRedirectPeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> Location value
+        hash<string, string> routes;
+        #! target -> redirect status code, if not 302
+        hash<string, int> codes;
+        Mutex m();
+    }
+
+    setRedirect(string target, string location, int code = 302) {
+        AutoLock al(m);
+        routes{target} = location;
+        codes{target} = code;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string location;
+        int code;
+        {
+            AutoLock al(m);
+            location = routes{cx.raw_path};
+            code = codes{cx.raw_path} ?? 302;
+        }
+        if (location) {
+            return makeResponse({"Location": location}, code, binary());
+        }
+        return makeResponse({"Content-Type": "text/plain"}, 200, binary("ok"));
+    }
+}
+
+#! A peer that closes each connection as soon as it has accepted it
+class ClosingPeer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket s();
+        Counter running(1);
+        bool stopping;
+    }
+
+    constructor() {
+        s.bind("127.0.0.1:0");
+        s.listen();
+        port = s.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    #! stops the peer: a connection of its own wakes the accept, and the thread has ended when this returns
+    stop() {
+        stopping = True;
+        try {
+            Socket c();
+            c.connect("127.0.0.1:" + port, 30s);
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended already
+        }
+        running.waitForZero();
+        s.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            try {
+                *Socket c = s.accept(60s);
+                if (!c) {
+                    # no connection for a minute: the test ended without stopping the peer
+                    break;
+                }
+                c.close();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            if (stopping) {
+                break;
+            }
+        }
+    }
+}
+
+public class HttpClientRedirectMaskedUrlTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each Location
+        const Secret = "SECRET";
+    }
+
+    private {
+        HttpServer server;
+        MaskedRedirectPeer peer();
+        int port;
+        string url;
+    }
+
+    constructor() : Test("HTTPClient redirect URL masking test", "1.0") {
+        addTestCase("redirect location errors", \locationErrorTest());
+        addTestCase("redirect location origin errors", \originErrorTest());
+        addTestCase("maximum redirections exceeded", \maxRedirectTest());
+        addTestCase("query values", \queryValueTest());
+        addTestCase("redirect connection failures", \redirectConnectionFailureTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("peer", peer);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+    }
+
+    #! an error of the resolution of the Location gives it with its password masked
+    locationErrorTest() {
+        # a host that is refused, a UNIX domain socket and a host that cannot be parsed, each after a password
+        peer.setRedirect("/invalid-host", "http://user:" + Secret + "@a<b>/x");
+        peer.setRedirect("/unix-socket", "http://user:" + Secret + "@socket=%2Ftmp%2Fqore-8912.sock/x");
+        peer.setRedirect("/bad-port", "http://user:" + Secret + "@127.0.0.1:99999/x");
+        list<list<string>> cases = (
+            ("/invalid-host", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
+            ("/unix-socket", "HTTP-CLIENT-REDIRECT-ERROR", "names a UNIX domain socket"),
+            ("/bad-port", "HTTP-CLIENT-URL-ERROR", "while processing redirect location"),
+        );
+        foreach list<string> c in (cases) {
+            checkError(c[0], c[1], c[2]);
+        }
+    }
+
+    #! an origin that cannot be parsed is not given: its host can have the text of a password
+    originErrorTest() {
+        # the '#' ends the authority, so the host is the bracketed text; a password that release 2.2.1 read
+        peer.setRedirect("/bad-origin", "http://[u:" + Secret + "]#x@127.0.0.1:1/");
+        checkError("/bad-origin", "HTTP-CLIENT-URL-ERROR", "the origin of the URL cannot be parsed");
+    }
+
+    #! the error for too many redirections gives the Location with its password masked
+    maxRedirectTest() {
+        peer.setRedirect("/too-many", sprintf("http://user:%s@127.0.0.1:%d/ok", Secret, port));
+        checkError("/too-many", "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "maximum redirections \\(0\\) exceeded",
+            {"max_redirects": 0});
+    }
+
+    #! the URLs and request targets in the errors are given with every query value masked (qore#9001)
+    queryValueTest() {
+        string token = "fake-token-9001";
+        string sig = "fake-sig-9001";
+        string q = "?token=" + token + "&page=2";
+        peer.setRedirect("/q-invalid-host" + q, "http://a<b>/x?sig=" + sig + "#sig=" + sig);
+        peer.setRedirect("/q-unix-socket" + q, "http://socket=%2Ftmp%2Fqore-9001.sock/x?sig=" + sig);
+        # a location that the URL parser refuses is not given in any form (qore#8959)
+        peer.setRedirect("/q-bad-port" + q, "http://127.0.0.1:99999/x?sig=" + sig);
+        peer.setRedirect("/q-too-many" + q, sprintf("http://127.0.0.1:%d/q-too-many?sig=%s", port, sig));
+        # the path; the error; the expected text
+        list<list<auto>> cases = (
+            ("/q-invalid-host", "HTTP-CLIENT-REDIRECT-ERROR", "redirect location 'http://a<b>/x\\?sig=<masked>#sig=<masked>' "
+                "from 'http://127.0.0.1:[0-9]+/q-invalid-host\\?token=<masked>&page=<masked>' \\(code 302\\) has "
+                "an invalid host", NOTHING),
+            ("/q-unix-socket", "HTTP-CLIENT-REDIRECT-ERROR", "/x\\?sig=<masked>' from '[^']*/q-unix-socket\\?"
+                "token=<masked>&page=<masked>' \\(code 302\\) names a UNIX domain socket", NOTHING),
+            ("/q-bad-port", "HTTP-CLIENT-URL-ERROR", "while processing redirect location '<masked>' from "
+                "'[^']*/q-bad-port\\?token=<masked>&page=<masked>'", NOTHING),
+            ("/q-too-many", "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "redirect code 302 to '[^']*/q-too-many\\?"
+                "sig=<masked>' ignored", {"max_redirects": 0}),
+        );
+        foreach list<auto> c in (cases) {
+            HTTPClient hc({"url": url} + c[3]);
+            foreach string api in (("sync", "poll")) {
+                string msg = sprintf("%s %s", c[0], api);
+                try {
+                    if (api == "sync") {
+                        hc.get(c[0] + q);
+                    } else {
+                        drive(hc.startPollSendRecv("GET", c[0] + q));
+                    }
+                    fail(msg + ": expected an exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(c[1], ex.err, msg + ": " + ex.desc);
+                    assertRegex(c[2], ex.desc, msg + ": " + ex.desc);
+                    assertEq(-1, ex.desc.find("fake-"), msg + ": " + ex.desc);
+                }
+            }
+        }
+
+        # a request URL that names no host
+        HTTPClient hc({"url": url});
+        hash<ExceptionInfo> ex = getException(sub () { hc.sendUrl(NOTHING, "GET", "http:///x" + q); });
+        assertEq("HTTP-CLIENT-URL-ERROR", ex.err, ex.desc);
+        assertRegex("request URL 'http:///x\\?token=<masked>&page=<masked>' has no host", ex.desc);
+        assertEq(-1, ex.desc.find("fake-"), ex.desc);
+        # and one whose origin cannot be parsed
+        ex = getException(sub () { hc.sendUrl(NOTHING, "GET", "http://:1/x" + q); });
+        assertEq("HTTP-CLIENT-URL-ERROR", ex.err, ex.desc);
+        assertRegex("while processing request URL 'http://:1/x\\?token=<masked>&page=<masked>'", ex.desc);
+        assertEq(-1, ex.desc.find("fake-"), ex.desc);
+
+        # a 307 redirect of a request whose body was streamed, which cannot be sent again: the request URL and the
+        # target of the redirect are given with their query values masked; an empty value is kept as it is
+        peer.setRedirect("/q-streamed" + q, "/q-streamed-target?sig=" + sig + "&empty=", 307);
+        ex = getException(sub () {
+            hc.sendChunked(new BinaryOutputStream(), new BinaryInputStream(binary("streamed")), "POST", 4096,
+                "/q-streamed" + q);
+        });
+        assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
+        assertRegex("cannot follow redirect code 307 from 'http://127\\.0\\.0\\.1:[0-9]+/q-streamed\\?token=<masked>&"
+            "page=<masked>' to 'http://127\\.0\\.0\\.1:[0-9]+/q-streamed-target\\?sig=<masked>&empty=': the POST "
+            "request body was streamed and cannot be sent again", ex.desc);
+        assertEq(-1, ex.desc.find("fake-"), ex.desc);
+
+        # a request target that is not encoded, where it must be
+        hc = new HTTPClient({"url": url, "pre_encoded_urls": True});
+        ex = getException(sub () { hc.send(NOTHING, "GET", "/a[b]" + q); });
+        assertEq("URL-ENCODING-ERROR", ex.err, ex.desc);
+        assertRegex("URI path '/a\\[b\\]\\?token=<masked>&page=<masked>'", ex.desc);
+        assertEq(-1, ex.desc.find("fake-"), ex.desc);
+    }
+
+    #! a redirect to a target whose connection fails gives no query value in its error with any API (qore#9001)
+    redirectConnectionFailureTest() {
+        string q = "?token=fake-token-9001&page=2";
+        string sig = "?sig=fake-sig-9001";
+
+        # a port that refuses connections: bound but not listening
+        Socket refused();
+        refused.bind("127.0.0.1:0");
+        on_exit refused.close();
+        int refused_port = refused.getSocketInfo().port;
+
+        # a peer that closes each connection as soon as it has accepted it
+        ClosingPeer closing();
+        on_exit closing.stop();
+
+        peer.setRedirect("/c-refused" + q, sprintf("http://127.0.0.1:%d/x%s", refused_port, sig));
+        peer.setRedirect("/c-closed" + q, sprintf("http://127.0.0.1:%d/x%s", closing.port, sig));
+        foreach string path in (("/c-refused", "/c-closed")) {
+            foreach string api in (("sync", "poll", "async")) {
+                string msg = sprintf("%s %s", path, api);
+                HTTPClient hc({"url": url, "connect_timeout": 30s, "timeout": 30s});
+                *hash<ExceptionInfo> ex;
+                switch (api) {
+                    case "sync":
+                        try {
+                            hc.get(path + q);
+                        } catch (hash<ExceptionInfo> ex1) {
+                            ex = ex1;
+                        }
+                        break;
+                    case "poll":
+                        try {
+                            drive(hc.startPollSendRecv("GET", path + q));
+                        } catch (hash<ExceptionInfo> ex1) {
+                            ex = ex1;
+                        }
+                        break;
+                    case "async":
+                        # the async I/O controller drives the operation, and a callback worker acquires the
+                        # connection of the redirect
+                        ex = AsyncIoController::exec(<SocketPollOperationInfo>{
+                            "sock": hc,
+                            "spop": hc.startPollSendRecv("GET", path + q),
+                            "owner": sprintf("redirect-masked-url-%d", getpid()),
+                            "to": 30s,
+                        }).ex;
+                        break;
+                }
+                assertTrue(exists ex, msg + ": the request fails");
+                if (!ex) {
+                    continue;
+                }
+                assertNeq("", ex.err, msg);
+                string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+                for (*hash<ExceptionInfo> next = ex.next; next; next = next.next) {
+                    all += sprintf(" / %s: %s %y", next.err, next.desc, next.arg);
+                }
+                assertEq(-1, all.find("fake-"), msg + ": " + all);
+            }
+        }
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
+    }
+
+    #! makes the request with the blocking API and with a poll operation, and checks the error of each
+    private checkError(string path, string err, string desc_re, *hash<auto> opts) {
+        HTTPClient hc({"url": url} + opts);
+        foreach string api in (("sync", "poll")) {
+            string msg = sprintf("%s %s", path, api);
+            try {
+                if (api == "sync") {
+                    hc.get(path);
+                } else {
+                    drive(hc.startPollSendRecv("GET", path));
+                }
+                fail(msg + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err, msg + ": " + ex.desc);
+                assertRegex(desc_re, ex.desc, msg);
+                # the Location is given, with its password masked
+                assertRegex("'[^']*<masked>[^']*'", ex.desc, msg);
+                assertEq(-1, ex.desc.find(Secret), msg + ": the password is not given");
+            }
+            # the client remains usable
+            assertEq("ok", hc.get("/ok"), msg);
+        }
+    }
+
+    #! Drives a poll operation on this thread until it completes and returns its output
+    static auto drive(AbstractPollOperation op) {
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - microseconds(clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete (state %y)", op.getGoal(),
+                    op.getState());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+}

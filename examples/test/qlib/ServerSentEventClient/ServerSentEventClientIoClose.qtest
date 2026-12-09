@@ -293,6 +293,8 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
         addTestCase("a disconnect during the open of connect() ends the connect at once", \disconnectInOpenTest());
         addTestCase("a disconnect after run registration and before publication stops the connect",
             \disconnectAfterRegisterTest());
+        addTestCase("a disconnect waiting for op_lock refuses a racing connect without opening a stream",
+            \disconnectPendingRefusesConnectTest());
         addTestCase("a connect() during a held reopen cancels the reopen at once", \connectCancelsReopenTest());
         addTestCase("a run whose stream ends without a reconnect completes", \streamEndTest());
         addTestCase("a host's request between a reopen and its connected event: the event is not raised",
@@ -857,6 +859,89 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
         assertEq(1, host.completed(1));
         assertFalse(client.isOpen(), "client stays closed after disconnect()");
         assertEq(requests, handler.requests(), "no HTTP request was made");
+        assertEq(0, host.log.size(), "no other event");
+    }
+
+    #! s7: a non-in-run disconnect() waiting on op_lock (disconnect_pending > 0) refuses a racing connect() before it
+    #! publishes a new unsignaled close_state, registers a run, or blocks in openStream() (qore#8815)
+    disconnectPendingRefusesConnectTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for ServerSentEventClientIo::dbgSetConnectHook()");
+        }
+        TestHost host();
+        # long timeout so that without the disconnect_pending refusal, a racing connect() entering openStream() against
+        # a held server response would block disconnect() on op_lock instead of failing at once
+        ServerSentEventClientIo client = makeClient(host, {"timeout": 1h});
+        Counter cb_release(1);
+        client.registerObserver(new LogObserver(host, cb_release));
+        Counter first_disc(1);
+        Counter disc_go(1);
+        Queue disc_parked();
+        Counter hold(1);
+        call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook",
+                sub (string stage) {
+            if (stage == "disconnect-before-op-lock" && first_disc.getCount()) {
+                first_disc.dec();
+                disc_parked.push(True);
+                disc_go.waitForZero(HangGuard);
+            }
+        });
+        on_exit {
+            call_static_method("ServerSentEventClient::ServerSentEventClientIo", "dbgSetConnectHook");
+            remove handler.hold;
+            ServerSentEventClientIoCloseTest::openGate(cb_release);
+            ServerSentEventClientIoCloseTest::openGate(hold);
+            ServerSentEventClientIoCloseTest::openGate(disc_go);
+            client.disconnect();
+        }
+        # run 1 is connected and its event thread is held inside the data event callback
+        client.connect();
+        assertRegistered(host, 1);
+        assertEq("connected", host.log.get(HangGuard));
+        QueueInputStream stream = handler.streams.get(HangGuard);
+        stream.sendEvent("one");
+        assertEq("event one", host.log.get(HangGuard));
+        int requests = handler.requests();
+
+        # disconnect() signals run 1's close_state, increments disconnect_pending, and parks before op_lock
+        ServerSentEventClientIoCloseTest::inThread(host, "disconnect", \client.disconnect());
+        assertTrue(disc_parked.get(HangGuard), "disconnect() is parked before op_lock with disconnect_pending > 0");
+
+        # hold any new HTTP request, launch connect2 (which acquires op_lock while disconnect() is parked before it
+        # and waits in stopEventThread() if run 1's event thread is still active), and release run 1's data callback
+        handler.hold = hold;
+        ServerSentEventClientIoCloseTest::inThread(host, "connect2", \client.connect());
+        ServerSentEventClientIoCloseTest::openGate(cb_release);
+
+        # connect2 must fail with SSE-ERROR as soon as stopEventThread() returns, without registering run 2 or
+        # issuing an HTTP request
+        list<string> l = logNext(host, 4);
+        assertEq("closed", l[0]);
+        assertEq("completed 1", l[1]);
+        assertRegex("^connect2: SSE-ERROR: .*closed while it was connecting", l[2]);
+        assertEq("returned one", l[3]);
+        assertEq(1, host.completed(1));
+        assertEq(0, handler.held.size(), "connect2 did not reach openStream() while disconnect() was pending");
+        assertEq(requests, handler.requests(), "no extra HTTP request was made");
+
+        # release disconnect(): it acquires op_lock, finishes, and decrements disconnect_pending back to 0
+        ServerSentEventClientIoCloseTest::openGate(disc_go);
+        assertEq("disconnect returned", host.log.get(HangGuard));
+        assertFalse(client.isOpen(), "client stays closed after disconnect()");
+        assertEq(0, host.log.size(), "no other event");
+
+        # a subsequent connect() succeeds once disconnect() has returned (verifies --disconnect_pending ran)
+        remove handler.hold;
+        client.connect();
+        assertRegistered(host, 2);
+        assertEq("connected", host.log.get(HangGuard));
+        stream = handler.streams.get(HangGuard);
+        stream.sendEvent("two");
+        assertEq("event two", host.log.get(HangGuard));
+        assertEq("returned two", host.log.get(HangGuard));
+        host.request(2);
+        assertEq("closed", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
         assertEq(0, host.log.size(), "no other event");
     }
 

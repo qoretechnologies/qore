@@ -129,6 +129,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
                 LinkedInRestClient::RestliProtocolVersionHeader:
                     LinkedInRestClient::RestliProtocolVersion,
             },
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 
@@ -226,7 +228,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         hash<auto> u = parse_url(url);
         if (!u.protocol.val() || !u.host.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("LinkedIn returned upload URL %y, which is not an "
-                "absolute URL with a scheme and a host", url);
+                "absolute URL with a scheme and a host", get_masked_url(url));
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string origin = sprintf("%s://%s", u.protocol, format_url_host(u.host));
@@ -258,6 +260,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             "data": "json",
             # an upload response has an empty body and frequently no content type at all
             "allow_any_response": True,
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 
@@ -313,7 +317,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         if (!image_urn.val() || !upload_url.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("the LinkedIn Images API accepted the upload "
                 "initialization for owner %y but returned image URN %y and upload URL %y", owner_urn,
-                image_urn, upload_url);
+                image_urn, exists upload_url ? get_masked_url(upload_url) : NOTHING);
         }
         hash<auto> target = LinkedInDataProviderBase::splitAbsoluteUrl(upload_url);
         uploadBytes(getUploadClient(target.origin), target.path, content, content_type);
@@ -467,7 +471,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         \c message is the developer-facing prose and \c code the machine-readable identifier.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        auto body = ex.arg.body;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        auto body = arg.body;
         # an error from an upload host arrives as raw bytes rather than a parsed hash, because those
         # clients are constructed with allow_any_response so that an empty body survives
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
@@ -479,7 +484,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         }
         return sprintf("%s (request path: %y)",
             LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, body),
-            ex.arg.request_path ?? path);
+            arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

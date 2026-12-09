@@ -163,7 +163,13 @@ class FakeAltSvcHandler inherits AbstractHttpRequestHandler {
 */
 #! Handler that echoes all request headers (including forbidden ones if they arrive)
 class AllHeaderEchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the number of requests that reached the handler
+        Counter count();
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        count.inc();
         # Echo every non-pseudo header in a simple key=value format
         string result = "";
         foreach string key in (keys hdr) {
@@ -213,6 +219,7 @@ class HttpServerHttp3IntegrationTest inherits QUnit::Test {
         string mH3Url;
         Logger mLogger;
         HttpClientIo::HttpClientConnectionManager mMgr;
+        AllHeaderEchoHandler mAllHeaders();
 
         # Self-signed test certificate (RSA 2048-bit, CN=localhost, valid 10 years)
         const CertPem = "-----BEGIN CERTIFICATE-----
@@ -285,7 +292,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("HTTP/3 metadata", \testHttp3Metadata());
         addTestCase("handler transparency", \testServerHandlerTransparency());
         addTestCase("POST large request body", \testPostLargeRequestBody());
-        addTestCase("prohibited request headers stripped", \testProhibitedRequestHeaders());
+        addTestCase("prohibited request headers stripped or refused", \testProhibitedRequestHeaders());
+        addTestCase("HTTPClient strips prohibited request headers", \testHttpClientProhibitedRequestHeaders());
         addTestCase("prohibited response headers stripped", \testProhibitedResponseHeaders());
         addTestCase("valid headers preserved with prohibited mix", \testValidHeadersPreservedWithProhibited());
 
@@ -350,7 +358,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         mServer.setHandler("empty", "/empty", NOTHING, new EmptyHandler());
         mServer.setHandler("binary", "/binary", NOTHING, new BinaryHandler());
         mServer.setHandler("metadata", "/metadata", NOTHING, new MetadataHandler());
-        mServer.setHandler("all-headers", "/all-headers", NOTHING, new AllHeaderEchoHandler());
+        # an exact path: as a regular expression, "headers" would match it first, and that handler echoes only the
+        # x-custom-* fields
+        mServer.setHandler("all-headers", "/all-headers", NOTHING, mAllHeaders, NOTHING, False);
         mServer.setHandler("prohibited-resp", "/prohibited-resp", NOTHING,
             new ProhibitedHeaderResponseHandler());
 
@@ -619,41 +629,134 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
     }
 
-    #! Verify that RFC 9114 Section 4.2 prohibited hop-by-hop headers are stripped
-    #! from HTTP/3 requests before they reach the server
+    #! Returns the request header fields that AllHeaderEchoHandler echoed (lower-case name -> value)
+    private hash<string, string> getEchoedHeaders(hash<auto> resp) {
+        string body_str = resp.body.typeCode() == NT_BINARY ? resp.body.toString("UTF-8") : resp.body;
+        hash<string, string> rv = {};
+        foreach string line in (body_str.split("\n")) {
+            int eq = line.find("=");
+            if (eq > 0) {
+                rv{line.substr(0, eq).lwr()} = line.substr(eq + 1);
+            }
+        }
+        return rv;
+    }
+
+    #! Asserts that an HTTP/3 request with the given header fields is refused before it is sent (qore#9020)
+    private assertRequestRefused(hash<auto> hdr, string field, string label) {
+        int before = mAllHeaders.count.getCount();
+        try {
+            mMgr.request(mH3Url, "GET", "/all-headers", hdr);
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err, label);
+            assertEq(sprintf("request header field %y frames the message or is specific to the connection, which "
+                "the client manages, and is refused with this value or on this protocol", field), ex.desc, label);
+        }
+        assertEq(before, mAllHeaders.count.getCount(), label + ": nothing reaches the server");
+    }
+
+    #! Verify that RFC 9114 Section 4.2 connection-specific request header fields never reach the server over HTTP/3
+    /** Fields that say only what the client does anyway (Connection: keep-alive or close, Keep-Alive and
+        Proxy-Connection) are left out of the request; a field that would change the framing or the protocol
+        (Transfer-Encoding on a request whose body is not streamed, and Upgrade) is refused before the request is sent,
+        as such a request is malformed in HTTP/3 (RFC 9114 section 4.2; qore#9020).  The chunked coding of a streamed
+        body is the client's own and is left out as well, as HTTP/3 streams the body in DATA frames.
+    */
     testProhibitedRequestHeaders() {
-        # Send prohibited headers alongside valid custom headers
+        # connection-specific fields that the client accepts and leaves out, alongside a valid custom field
         hash<auto> resp = mMgr.request(mH3Url, "GET", "/all-headers", {
-            # RFC 9114 Section 4.2 prohibited headers:
+            "Connection": "keep-alive",
+            "Keep-Alive": "timeout=5",
+            "Proxy-Connection": "keep-alive",
+            # Valid header that should pass through:
+            "x-custom-marker": "test-value",
+        });
+        assertEq(200, resp.status_code, "request with connection-specific headers should succeed");
+        hash<string, string> echoed = getEchoedHeaders(resp);
+
+        # The prohibited headers MUST NOT appear in the echoed headers
+        assertFalse(exists echoed.connection, "Connection header must be stripped from HTTP/3 request");
+        assertFalse(exists echoed."keep-alive", "Keep-Alive header must be stripped from HTTP/3 request");
+        assertFalse(exists echoed."proxy-connection", "Proxy-Connection header must be stripped from HTTP/3 request");
+        assertFalse(exists echoed."transfer-encoding", "no Transfer-Encoding header in an HTTP/3 request");
+        assertFalse(exists echoed.upgrade, "no Upgrade header in an HTTP/3 request");
+
+        # The valid custom header MUST be present
+        assertEq("test-value", echoed."x-custom-marker", "valid x-custom-marker header should pass through");
+
+        # fields that frame the message or ask for another protocol are refused on HTTP/3 (qore#9020)
+        assertRequestRefused({"Transfer-Encoding": "chunked", "x-custom-marker": "test-value"}, "Transfer-Encoding",
+            "Transfer-Encoding without a streamed body");
+        assertRequestRefused({"Upgrade": "websocket", "x-custom-marker": "test-value"}, "Upgrade", "Upgrade");
+        assertRequestRefused({"Upgrade": "websocket", "Connection": "Upgrade"}, "Upgrade", "Upgrade with Connection");
+        assertRequestRefused({"Connection": "keep-alive", "Keep-Alive": "timeout=5", "Proxy-Connection": "keep-alive",
+            "Transfer-Encoding": "chunked", "Upgrade": "websocket", "x-custom-marker": "test-value"},
+            "Transfer-Encoding", "all connection-specific fields");
+
+        # the connection is still usable after the refusals
+        resp = mMgr.request(mH3Url, "GET", "/all-headers", {"x-custom-marker": "after-refusal"});
+        assertEq(200, resp.status_code, "request after the refusals should succeed");
+        assertEq("after-refusal", getEchoedHeaders(resp)."x-custom-marker", "request after the refusals");
+
+        # the chunked coding of a streamed body is the client's own: it is accepted and left out over HTTP/3
+        HttpClientIo::HttpClientStreamHandle sh = mMgr.acquireAndStartStreaming(mH3Url, "POST", "/all-headers",
+            {"Transfer-Encoding": "chunked", "x-custom-marker": "streamed"}, True);
+        on_exit sh.cancel();
+        sh.sendData("abcd", True);
+        string body_str;
+        while (True) {
+            auto d = sh.readData(30s);
+            if (!exists d) {
+                fail("streamed request: no response data within 30s");
+                break;
+            }
+            if (d.typeCode() == NT_HASH) {
+                if (d.end_stream) {
+                    break;
+                }
+                if (d.error) {
+                    fail(sprintf("streamed request: %s: %s", d.error.err, d.error.desc));
+                    break;
+                }
+                if (d.body) {
+                    body_str += d.body.typeCode() == NT_BINARY ? d.body.toString("UTF-8") : string(d.body);
+                }
+                continue;
+            }
+            body_str += d.typeCode() == NT_BINARY ? d.toString("UTF-8") : string(d);
+        }
+        echoed = getEchoedHeaders({"body": body_str});
+        assertEq("streamed", echoed."x-custom-marker", "streamed request: the custom field arrives");
+        assertFalse(exists echoed."transfer-encoding", "streamed request: Transfer-Encoding is left out over HTTP/3");
+
+        if (m_options.verbose > 1) {
+            printf("testProhibitedRequestHeaders: prohibited headers stripped or refused\n");
+        }
+    }
+
+    #! Verify that the HTTP/3 layer (QuicSession) strips connection-specific request header fields
+    /** HTTPClient passes the caller's fields to the HTTP/3 layer, which leaves out every field that RFC 9114 section
+        4.2 prohibits, including the Transfer-Encoding and Upgrade fields that HttpClientIo refuses before (qore#9020)
+    */
+    testHttpClientProhibitedRequestHeaders() {
+        HTTPClient client({"url": mH3Url, "http3_mode": "required", "ssl_verify_cert": False, "timeout": 30s});
+        on_exit delete client;
+        hash<auto> resp = client.send(NOTHING, "GET", "/all-headers", {
             "Connection": "keep-alive",
             "Keep-Alive": "timeout=5",
             "Proxy-Connection": "keep-alive",
             "Transfer-Encoding": "chunked",
             "Upgrade": "websocket",
-            # Valid header that should pass through:
             "x-custom-marker": "test-value",
-        });
-        assertEq(200, resp.status_code, "request with prohibited headers should succeed");
-        string body_str = resp.body.typeCode() == NT_BINARY ? resp.body.toString("UTF-8") : resp.body;
-
-        # The prohibited headers MUST NOT appear in the echoed headers
-        assertFalse(body_str.regex("(?i)^connection="), "Connection header must be stripped from HTTP/3 request");
-        assertFalse(body_str.regex("(?i)^keep-alive="), "Keep-Alive header must be stripped from HTTP/3 request");
-        assertFalse(body_str.regex("(?i)^proxy-connection="),
-            "Proxy-Connection header must be stripped from HTTP/3 request");
-        assertFalse(body_str.regex("(?i)^transfer-encoding="),
-            "Transfer-Encoding header must be stripped from HTTP/3 request");
-        assertFalse(body_str.regex("(?i)^upgrade="), "Upgrade header must be stripped from HTTP/3 request");
-
-        # The valid custom header MUST be present
-        assertTrue(body_str.find("x-custom-marker") >= 0,
-            "valid x-custom-marker header should pass through");
-        assertTrue(body_str.find("test-value") >= 0,
-            "valid x-custom-marker value should pass through");
-
-        if (m_options.verbose > 1) {
-            printf("testProhibitedRequestHeaders: prohibited headers correctly stripped\n");
+        }, True);
+        assertEq(200, int(resp.status_code), "HTTPClient request with prohibited headers should succeed");
+        assertTrue(client.isHttp3Active(), "the request was made over HTTP/3");
+        hash<string, string> echoed = getEchoedHeaders(resp);
+        foreach string field in ("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade") {
+            assertFalse(exists echoed{field}, sprintf("%s header must be stripped from HTTP/3 request", field));
         }
+        assertEq("test-value", echoed."x-custom-marker", "valid x-custom-marker header should pass through");
     }
 
     #! Verify that RFC 9114 Section 4.2 prohibited headers set by server handlers are
@@ -687,32 +790,36 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     #! Verify that valid custom headers are preserved when mixed with prohibited headers
     testValidHeadersPreservedWithProhibited() {
-        # Send a mix of valid custom and prohibited headers
+        # Send a mix of valid custom and connection-specific headers that the client leaves out
         hash<auto> resp = mMgr.request(mH3Url, "GET", "/all-headers", {
             # Prohibited:
             "Connection": "close",
-            "Transfer-Encoding": "chunked",
+            "Proxy-Connection": "close",
             # Valid custom headers:
             "x-custom-alpha": "one",
             "x-custom-beta": "two",
             "x-custom-gamma": "three",
         });
         assertEq(200, resp.status_code, "mixed headers request should succeed");
-        string body_str = resp.body.typeCode() == NT_BINARY ? resp.body.toString("UTF-8") : resp.body;
+        hash<string, string> echoed = getEchoedHeaders(resp);
 
         # Valid custom headers should arrive at the server
-        assertTrue(body_str.find("x-custom-alpha") >= 0, "x-custom-alpha should be preserved");
-        assertTrue(body_str.find("x-custom-beta") >= 0, "x-custom-beta should be preserved");
-        assertTrue(body_str.find("x-custom-gamma") >= 0, "x-custom-gamma should be preserved");
+        assertEq("one", echoed."x-custom-alpha", "x-custom-alpha should be preserved");
+        assertEq("two", echoed."x-custom-beta", "x-custom-beta should be preserved");
+        assertEq("three", echoed."x-custom-gamma", "x-custom-gamma should be preserved");
 
         # Prohibited headers must NOT arrive at the server
-        assertFalse(body_str.regex("(?mi)^connection="),
-            "Connection header must be stripped even when mixed with valid headers");
-        assertFalse(body_str.regex("(?mi)^transfer-encoding="),
-            "Transfer-Encoding header must be stripped even when mixed with valid headers");
+        assertFalse(exists echoed.connection, "Connection header must be stripped even when mixed with valid headers");
+        assertFalse(exists echoed."proxy-connection",
+            "Proxy-Connection header must be stripped even when mixed with valid headers");
+
+        # a field that frames the message refuses the whole request, valid custom fields included (qore#9020)
+        assertRequestRefused({"Connection": "close", "Transfer-Encoding": "chunked", "x-custom-alpha": "one",
+            "x-custom-beta": "two", "x-custom-gamma": "three"}, "Transfer-Encoding", "mixed with Transfer-Encoding");
 
         if (m_options.verbose > 1) {
-            printf("testValidHeadersPreservedWithProhibited: valid headers preserved, prohibited stripped\n");
+            printf("testValidHeadersPreservedWithProhibited: valid headers preserved, prohibited stripped or "
+                "refused\n");
         }
     }
 

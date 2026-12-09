@@ -290,7 +290,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
         # - teardown-statics-at-exit (#8424): its checks run in child processes that set their own --exec-mode, as the
         #   checks are of the code that a static Program runs while the process ends
-        # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
+        # - enum-decl-copy-outlives-original (#8351, #8978): its Valgrind child runs in IR.
         #   The in-process reflection case runs separately in each selected execution mode.
         # - regex-no-jit (#8508): its checks run in a child process of the qore interpreter started without an execution
         #   mode and without PCRE2 JIT, which a process can turn off only from its start
@@ -333,6 +333,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   error
         # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
         #   an execution mode, as each case builds its own Program and connection state
+        # - QdpDpql (#9039): its checks run qdp in child processes of its own binary started without an execution mode
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -343,10 +344,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
                                  "examples/test/module-cpp-api/teardown-class-statics/teardown-class-statics.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
-                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
-                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",
-                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-3.qtest",
-                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-4.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/enum-decl-copy-outlives-original.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
@@ -431,6 +429,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
                                  "examples/test/qlib/DataProvider/QdpListenNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpInfo.qtest",
+                                 "examples/test/qlib/DataProvider/QdpDpql.qtest",
                                  "examples/test/qore/classes/File/FileForegroundTty.qtest",
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",

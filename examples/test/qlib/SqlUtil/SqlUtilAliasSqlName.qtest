@@ -86,15 +86,16 @@ class SqlUtilAliasSqlNameTest inherits QUnit::Test {
         assertEq("v1", t.getAliasSqlName("v1"));
     }
 
-    #! an alias given as a delimited identifier (issue #2163) is used as given, names the result key without its
-    #! delimiters, and can be referenced by that name; an alias that needs quotes is quoted
+    #! an alias given as a delimited identifier (issue #2163) names the result key without its delimiters, and can be
+    #! referenced by that name; on SQLite it is given in double quotes, whatever delimiters it was given in; an alias
+    #! that needs quotes is quoted
     quotedAlias() {
         Datasource ds = getDatasource();
         Sqlite3Table t(ds, "t");
         foreach string alias in (("\"user-interaction\"", "`user-interaction`", "[user-interaction]")) {
-            assertEq(alias, t.getAliasSqlName(alias));
+            assertEq("\"user-interaction\"", t.getAliasSqlName(alias));
             list<auto> args;
-            assertEq("select val as " + alias + " from t order by val", t.getSelectSql({"columns":
+            assertEq("select val as \"user-interaction\" from t order by val", t.getSelectSql({"columns":
                 (cop_as("val", alias),), "orderby": "user-interaction"}, \args), alias);
             assertEq({"user-interaction": "a"}, t.selectRow({"columns": (cop_as("val", alias),), "where": {"id": 1}}),
                 alias);

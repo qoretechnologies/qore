@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreOpenFlags.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
@@ -47,6 +48,7 @@
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreSandboxPollOps.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 
@@ -115,13 +117,11 @@ struct QoreSandboxMembers {
 static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
 #endif
 
-//! true if the messages of a file-system policy are for code that is not given the paths of the policy's configuration
-/** The sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
-    external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
-    library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
-    qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
-*/
-static bool qore_fs_policy_msg_restricted() {
+// the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
+// external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
+// library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
+// qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
+bool qore_fs_policy_msg_restricted() {
     return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
 }
 
@@ -355,6 +355,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check if path is in denied list
     bool isDenied(const std::string& canon_path) const {
+        readCheck();
         for (const auto& denied : denied_paths) {
             if (pathStartsWith(canon_path, denied)) {
                 return true;
@@ -365,6 +366,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check if path is in allowed list with required mode
     bool isAllowed(const std::string& canon_path, int mode) const {
+        readCheck();
         for (const auto& rule : allowed_paths) {
             if (pathStartsWith(canon_path, rule.path)) {
                 // Check if all required modes are allowed
@@ -378,6 +380,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check sandbox root containment
     bool isInSandboxRoot(const std::string& canon_path) const {
+        readCheck();
         if (sandbox_root.empty()) return true;
         return pathStartsWith(canon_path, sandbox_root);
     }
@@ -455,7 +458,8 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                         "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
                 } else {
                     xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-                        "Access to '%s' denied: path is outside sandbox root '%s'", path, root.c_str());
+                        "Access to '%s' denied: path is outside sandbox root '%s'",
+                        qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
                 return false;
 
@@ -495,14 +499,14 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 //! what made a canonicalization fail, for a caller that handles the cause itself (qore#8548)
 /** Returned through the call, not kept in the policy object, which threads checking with the same policy share
 */
-struct QoreCanonFailure {
+struct DLLLOCAL QoreCanonFailure {
     //! the error of the operating system, else 0
     int os_err = 0;
     //! true if the path reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket)
     bool descriptor = false;
 };
 
-struct qore_fs_security_private {
+struct DLLLOCAL qore_fs_security_private {
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;
@@ -789,7 +793,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
                 qore_msg_path(path).c_str());
         } else {
             xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside sandbox root '%s'",
-                canon.c_str(), outside_root.c_str());
+                qore_msg_path(canon.c_str()).c_str(), qore_msg_path(outside_root.c_str()).c_str());
         }
     }
     return rc;
@@ -930,8 +934,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     }
     // Canonicalize the path; a path that cannot be resolved is a resolution failure and not a
     // policy decision, so SANDBOX-PATH-ERROR is propagated rather than reported as a denial
-    std::string canon = priv->canonicalize(path, xsink);
-    if (*xsink) {
+    // canonicalized into a sink of its own: the caller's sink can hold an exception already, which is no failure of
+    // this check (qore#8669)
+    ExceptionSink canon_xsink;
+    std::string canon = priv->canonicalize(path, &canon_xsink);
+    if (canon_xsink) {
+        xsink->assimilate(canon_xsink);
         return false;
     }
 
@@ -1122,6 +1130,28 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
     //! set by blockPrivateNetworks(): an IPv6 address outside the global unicast range 2000::/3 that embeds no IPv4
     //! address is denied (issue #6858)
     bool block_non_global_ipv6 = false;
+    //! the grants of the network fixture leases of the policy (qore#8854): each allows connections to one address,
+    //! port and protocol while its lease is active (QoreNetworkLeaseState::isActive()), whatever the other rules say;
+    //! the state is shared with the copies of the manager and with the lease object, so a revocation applies to all
+    std::vector<std::shared_ptr<const QoreNetworkLeaseState>> leases;
+
+    //! Returns true if the policy holds a lease grant, active or not, so that a check without one can skip the lease
+    //! path (qore#8854)
+    bool hasLeases() const {
+        readCheck();
+        return !leases.empty();
+    }
+
+    //! Returns true if an active lease allows a connection to the (normalized) address and port with the protocol
+    bool leaseAllows(const struct sockaddr* addr, int port, int proto) const {
+        readCheck();
+        for (const auto& lease : leases) {
+            if (lease->allows(addr, port, proto)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Returns the host name in the form that is compared: DNS names are case-insensitive (RFC 4343), and a
     // trailing dot only marks the name as fully qualified
@@ -1177,6 +1207,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
 
     // Returns true if the address is in an allowed range
     bool inAllowedRange(const struct sockaddr* addr) const {
+        readCheck();
         for (const auto& range : allowed_ranges) {
             if (range.matches(addr)) {
                 return true;
@@ -1214,6 +1245,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
 
     // Check if address is in denied ranges
     bool isDenied(const struct sockaddr* addr) const {
+        readCheck();
         for (const auto& range : denied_ranges) {
             if (range.matches(addr)) {
                 return true;
@@ -1373,6 +1405,65 @@ struct qore_net_security_private {
         return -1;
     }
 
+    // Returns the address that network fixture leases are compared with (qore#8854): an IPv4-mapped IPv6 address
+    // (::ffff:a.b.c.d) is the IPv4 address, which a socket of either family reaches; every other address is compared as
+    // it is given: the other forms that embed an IPv4 address (see embeddedIPv4Offset()) are routed to other hosts
+    // than the one that they carry, so a lease of an address never allows them
+    static const struct sockaddr* leaseAddr(const struct sockaddr* addr, struct sockaddr_storage& storage) {
+        if (addr->sa_family == AF_INET6) {
+            const struct sockaddr_in6* sin6 = reinterpret_cast<const struct sockaddr_in6*>(addr);
+            if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+                in_port_t port = sin6->sin6_port;
+                struct in_addr v4;
+                memcpy(&v4, &sin6->sin6_addr.s6_addr[12], sizeof(v4));
+                storage = {};
+                struct sockaddr_in* sin = reinterpret_cast<struct sockaddr_in*>(&storage);
+                sin->sin_family = AF_INET;
+                sin->sin_port = port;
+                sin->sin_addr = v4;
+                return reinterpret_cast<const struct sockaddr*>(&storage);
+            }
+        }
+        return addr;
+    }
+
+    // Parses a numeric IPv4 or IPv6 address (the forms of inet_pton(): no IPv6 zone, no brackets, no shortened IPv4
+    // form) into \a out, with port 0; returns false, leaving \a out cleared, if the string is not one (qore#8854)
+    static bool parseNumericAddr(const char* str, struct sockaddr_storage& out) {
+        out = {};
+        if (inet_pton(AF_INET, str, &reinterpret_cast<struct sockaddr_in*>(&out)->sin_addr) == 1) {
+            out.ss_family = AF_INET;
+            return true;
+        }
+        if (inet_pton(AF_INET6, str, &reinterpret_cast<struct sockaddr_in6*>(&out)->sin6_addr) == 1) {
+            out.ss_family = AF_INET6;
+            return true;
+        }
+        out = {};
+        return false;
+    }
+
+    // Returns true if an IPv6 address cannot be the address of a network fixture lease (qore#8854): it carries an IPv4
+    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or it is a
+    // link-local or site-local unicast address, whose zone a lease cannot name
+    static bool leaseRefusesAddr(const struct in6_addr& a) {
+        if (IN6_IS_ADDR_V4MAPPED(&a)) {
+            return false;
+        }
+        bool xor_bits;
+        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a) || IN6_IS_ADDR_SITELOCAL(&a);
+    }
+
+    // Returns true if the address of a network fixture lease (as leaseAddr() gives it) names no single host: a
+    // multicast or the IPv4 broadcast address (qore#8854)
+    static bool leaseAddrIsGroup(const struct sockaddr* addr) {
+        if (addr->sa_family == AF_INET) {
+            uint32_t a = ntohl(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_addr.s_addr);
+            return IN_MULTICAST(a) || a == INADDR_BROADCAST;
+        }
+        return IN6_IS_ADDR_MULTICAST(&reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr);
+    }
+
     // Returns the address that the rules are applied to: an IPv6 address that embeds an IPv4 address carries it (see
     // embeddedIPv4Offset()), and a connection to an unspecified address (0.0.0.0 or ::) goes to the local host
     static const struct sockaddr* normalizeAddr(const struct sockaddr* addr, struct sockaddr_storage& storage,
@@ -1465,8 +1556,9 @@ struct qore_net_security_private {
 #ifndef _Q_WINDOWS
         } else if (addr->sa_family == AF_UNIX) {
             const struct sockaddr_un* sun = reinterpret_cast<const struct sockaddr_un*>(addr);
-            return std::string("UNIX socket ") + std::string(sun->sun_path,
-                strnlen(sun->sun_path, sizeof(sun->sun_path)));
+            // the path is shown valid in the default encoding (qore#9064)
+            return std::string("UNIX socket ") + qore_msg_path(std::string(sun->sun_path,
+                strnlen(sun->sun_path, sizeof(sun->sun_path))).c_str());
 #endif
         } else {
             return "<unknown>";
@@ -1652,6 +1744,297 @@ bool qore_network_security_manager_ops::allowsPortImpl(QoreNetworkSecurityManage
     return b->priv->read()->isPortAllowed(port, proto);
 }
 
+// ---- network fixture leases (qore#8854) ----
+#ifdef DEBUG
+//! the offset of the lease clock (debug builds: dbg_sandbox_network_lease_clock_advance())
+static std::atomic<int64_t> qore_sandbox_network_lease_clock_offset{0};
+
+int64_t qore_dbg_sandbox_network_lease_clock_advance(int64_t us) {
+    return qore_sandbox_network_lease_clock_offset.fetch_add(us, std::memory_order_relaxed) + us;
+}
+#endif
+
+int64_t qore_sandbox_network_lease_now_us() {
+    int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#ifdef DEBUG
+    now += qore_sandbox_network_lease_clock_offset.load(std::memory_order_relaxed);
+#endif
+    return now;
+}
+
+bool QoreNetworkLeaseState::allows(const struct sockaddr* a, int p, int pr) const {
+    // the one protocol of the lease: a check for several protocols at once is not for this lease
+    if (p != port || pr != proto || a->sa_family != addr.ss_family) {
+        return false;
+    }
+    if (a->sa_family == AF_INET) {
+        if (memcmp(&reinterpret_cast<const struct sockaddr_in*>(a)->sin_addr,
+                &reinterpret_cast<const struct sockaddr_in*>(&addr)->sin_addr, sizeof(struct in_addr))) {
+            return false;
+        }
+    } else if (a->sa_family == AF_INET6) {
+        if (memcmp(&reinterpret_cast<const struct sockaddr_in6*>(a)->sin6_addr,
+                &reinterpret_cast<const struct sockaddr_in6*>(&addr)->sin6_addr, sizeof(struct in6_addr))) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    // checked last: it reads the clock
+    return isActive();
+}
+
+int qore_network_security_manager_ops::addLeaseImpl(QoreNetworkSecurityManager* b,
+        std::shared_ptr<const QoreNetworkLeaseState> state, ExceptionSink* xsink) {
+    // Qore code never holds a composition (Program::getSandboxManager() returns a Program's own manager); refused
+    // for the C++ callers all the same, as a composition has no rules of its own to hold the grant
+    if (b->priv->composition) {
+        xsink->raiseException("SANDBOX-ERROR", "SandboxManager::leaseNetworkFixture(): a composition of sandbox "
+            "managers holds no network rules of its own; grant the lease on the member manager that governs the code");
+        return -1;
+    }
+    return b->priv->change([&state](QoreNetworkRules& rules) -> int {
+        // the grants of ended leases are dropped: those that a copy of the manager was made with, and those whose
+        // removal could not be allocated
+        rules.leases.erase(std::remove_if(rules.leases.begin(), rules.leases.end(),
+            [](const std::shared_ptr<const QoreNetworkLeaseState>& l) { return !l->isActive(); }),
+            rules.leases.end());
+        rules.leases.push_back(state);
+        return 0;
+    });
+}
+
+void qore_network_security_manager_ops::removeLeaseImpl(QoreNetworkSecurityManager* b,
+        const QoreNetworkLeaseState* state) {
+    b->priv->change([state](QoreNetworkRules& rules) -> int {
+        auto i = std::find_if(rules.leases.begin(), rules.leases.end(),
+            [state](const std::shared_ptr<const QoreNetworkLeaseState>& l) { return l.get() == state; });
+        if (i == rules.leases.end()) {
+            // not held: nothing to publish
+            return -1;
+        }
+        rules.leases.erase(i);
+        return 0;
+    });
+}
+
+//! Revokes the leases among \a leases that \a b granted; returns the number of them that were active
+/** The grants of the leases of another manager, which a copy of it shares, are left to that manager
+*/
+static int64 qore_revoke_own_leases(const QoreNetworkSecurityManager* b,
+        const std::vector<std::shared_ptr<const QoreNetworkLeaseState>>& leases) {
+    int64 count = 0;
+    for (const auto& lease : leases) {
+        if (lease->owner != b) {
+            continue;
+        }
+        // only an active lease is counted: an expired one ends nothing
+        bool active = lease->isActive();
+        if (lease->revoke() && active) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int64 qore_network_security_manager_ops::revokeLeasesImpl(QoreNetworkSecurityManager* b) {
+    int64 count = 0;
+    // revoked first, in a read, so that they end even if the change below cannot be made
+    {
+        auto rules = b->priv->read();
+        rules->readCheck();
+        if (rules->leases.empty()) {
+            // nothing to revoke or drop: a lease granted after the read is granted after this call
+            return 0;
+        }
+        count += qore_revoke_own_leases(b, rules->leases);
+    }
+    try {
+        b->priv->change([b, &count](QoreNetworkRules& rules) -> int {
+            if (rules.leases.empty()) {
+                return -1;
+            }
+            // also the leases granted since the read; the grants of the leases of another manager are dropped: this
+            // manager no longer honors them
+            count += qore_revoke_own_leases(b, rules.leases);
+            rules.leases.clear();
+            return 0;
+        });
+    } catch (std::bad_alloc&) {
+        // the grants stay in the rules, so they are all revoked here, with a read, which allocates nothing: also a
+        // lease granted after the read above, and the leases of the manager that this one was copied from, which
+        // this manager would otherwise go on honoring; only its own are counted
+        auto rules = b->priv->read();
+        rules->readCheck();
+        count += qore_revoke_own_leases(b, rules->leases);
+        for (const auto& lease : rules->leases) {
+            lease->revoke();
+        }
+    }
+    return count;
+}
+
+int qore_sandbox_network_lease_check_caller(const char* what, ExceptionSink* xsink) {
+    if (!qore_calling_code_is_untrusted()) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code, or code whose functional domains are "
+        "restricted, cannot create, inspect or use a network fixture lease", what);
+    return -1;
+}
+
+bool QoreSandboxNetworkLease::revoke() {
+    if (!state->revoke()) {
+        // revoked before, by this object or by its manager, which removed the grant then
+        return false;
+    }
+    try {
+        qore_network_security_manager_ops(sm->network()).removeLease(state.get());
+    } catch (std::bad_alloc&) {
+        // the grant stays in the rules, revoked: inert, and dropped when the next lease is granted
+    }
+    return true;
+}
+
+QoreSandboxNetworkLease::~QoreSandboxNetworkLease() {
+    // revoked by deref() before; this only makes sure, without the manager, which may be gone
+    state->revoke();
+}
+
+void QoreSandboxNetworkLease::deref(ExceptionSink* xsink) {
+    if (ROdereference()) {
+        revoke();
+        sm->deref(xsink);
+        delete this;
+    }
+}
+
+void QoreSandboxNetworkLease::deref() {
+    if (ROdereference()) {
+        revoke();
+        sm->deref();
+        delete this;
+    }
+}
+
+QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreHashNode* fixture, int64 timeout_ms,
+        ExceptionSink* xsink) {
+    static const char* what = "SandboxManager::leaseNetworkFixture()";
+    if (qore_sandbox_network_lease_check_caller(what, xsink)) {
+        return nullptr;
+    }
+    // every member of the fixture must be given (qorus#1741)
+    QoreValue address = fixture->getKeyValue("address");
+    QoreValue port = fixture->getKeyValue("port");
+    QoreValue proto = fixture->getKeyValue("proto");
+    if (address.getType() != NT_STRING || port.getType() != NT_INT || proto.getType() != NT_INT) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the fixture must give its address, port and proto", what);
+        return nullptr;
+    }
+    int64 port_value = port.getAsBigInt();
+    if (port_value < 1 || port_value > 65535) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the port of the fixture (" QLLD ") is not in the range 1 - 65535",
+            what, port_value);
+        return nullptr;
+    }
+    int64 proto_value = proto.getAsBigInt();
+    if (proto_value != QSEC_NET_TCP && proto_value != QSEC_NET_UDP) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the proto of the fixture (" QLLD ") must be QSEC_NET_TCP or "
+            "QSEC_NET_UDP: a lease allows one protocol", what, proto_value);
+        return nullptr;
+    }
+    if (timeout_ms <= 0) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the timeout of a lease must be positive (got " QLLD " ms): a "
+            "lease always expires", what, timeout_ms);
+        return nullptr;
+    }
+    // a numeric IPv4 or IPv6 address, normalized as the addresses of connections are
+    QoreStringValueHelper str(address);
+    if (strlen(str->c_str()) != str->strlen()) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture contains a NUL character", what);
+        return nullptr;
+    }
+    struct sockaddr_storage parsed;
+    if (!qore_net_security_private::parseNumericAddr(str->c_str(), parsed)) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is not a numeric IPv4 or IPv6 "
+            "address", what, str->c_str());
+        return nullptr;
+    }
+    std::shared_ptr<QoreNetworkLeaseState> state;
+    try {
+        state = std::make_shared<QoreNetworkLeaseState>();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    const struct sockaddr* norm = qore_net_security_private::leaseAddr(
+        reinterpret_cast<const struct sockaddr*>(&parsed), state->addr);
+    if (norm != reinterpret_cast<const struct sockaddr*>(&state->addr)) {
+        memcpy(&state->addr, &parsed, sizeof(parsed));
+    }
+    if (state->addr.ss_family == AF_INET6 && qore_net_security_private::leaseRefusesAddr(
+            reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr)) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is an IPv6 address whose "
+            "zone a lease cannot name (link-local or site-local), or an IPv6 address that carries an IPv4 address "
+            "that it is routed to (IPv4-compatible, NAT64, 6to4 or Teredo): give the global address of the host",
+            what, str->c_str());
+        return nullptr;
+    }
+    if (qore_net_security_private::leaseAddrIsGroup(reinterpret_cast<const struct sockaddr*>(&state->addr))) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is a multicast or broadcast "
+            "address, which names no single host", what, str->c_str());
+        return nullptr;
+    }
+    if ((state->addr.ss_family == AF_INET
+            && reinterpret_cast<const struct sockaddr_in*>(&state->addr)->sin_addr.s_addr == htonl(INADDR_ANY))
+        || (state->addr.ss_family == AF_INET6
+            && IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr))) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is the unspecified address, "
+            "which names no host", what, str->c_str());
+        return nullptr;
+    }
+    state->port = (int)port_value;
+    state->proto = (int)proto_value;
+    state->pid = getpid();
+    state->owner = &sm->network();
+    int64_t now = qore_sandbox_network_lease_now_us();
+    state->deadline_us = timeout_ms > (INT64_MAX - now) / 1000 ? INT64_MAX : now + timeout_ms * 1000;
+
+    try {
+        if (qore_network_security_manager_ops(sm->network()).addLease(state, xsink)) {
+            return nullptr;
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    // the lease object owns the lease from here; if it cannot be created, the lease is revoked
+    QoreSandboxNetworkLease* lease = nullptr;
+    try {
+        sm->ref();
+        lease = new QoreSandboxNetworkLease(sm, state);
+    } catch (std::bad_alloc&) {
+        sm->deref(xsink);
+        state->revoke();
+        try {
+            qore_network_security_manager_ops(sm->network()).removeLease(state.get());
+        } catch (std::bad_alloc&) {
+        }
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    try {
+        return new QoreObject(QC_SANDBOXNETWORKLEASE, getProgram(), lease);
+    } catch (std::bad_alloc&) {
+        // revokes the lease and releases the manager
+        lease->deref(xsink);
+        xsink->outOfMemory();
+        return nullptr;
+    }
+}
+// ---- end of network fixture leases ----
+
 void QoreNetworkSecurityManager::setDefaultPolicy(bool allow) {
     priv->change([allow](QoreNetworkRules& rules) -> int {
         rules.default_allow = allow;
@@ -1749,10 +2132,17 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
     // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727); decided
     // in the read, raised after it (see QoreSandboxRulesRead)
+    // the leases are compared with an address of their own (see leaseAddr()), which is made only when the rules hold
+    // a lease, so that a check without one costs nothing for them
+    struct sockaddr_storage lease_storage;
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (rules->isDeniedAny(orig, addr)) {
+        if (rules->hasLeases()
+            && rules->leaseAllows(qore_net_security_private::leaseAddr(orig, lease_storage), port, proto)) {
+            // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
+            decision = QoreNetDecision::Allowed;
+        } else if (rules->isDeniedAny(orig, addr)) {
             // denied ranges always take precedence, also over an allowed host name
             decision = QoreNetDecision::DeniedRange;
         } else if (port > 0 && !rules->isPortAllowed(port, proto)) {
@@ -1826,7 +2216,21 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
 }
 
 bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, int proto) const {
+    // a numeric host is compared with the network fixture leases as checkConnect() compares the address (qore#8854);
+    // a host name is not: a lease names an address, and a name is allowed or denied by the addresses it resolves to,
+    // which checkConnect() then compares with the leases.  The host is parsed only when the rules hold a lease, in
+    // the read (inet_pton() does not allocate), so that a check without one costs nothing for them
     auto rules = priv->read();
+    if (rules->hasLeases() && hostname && port > 0) {
+        struct sockaddr_storage numeric;
+        if (qore_net_security_private::parseNumericAddr(hostname, numeric)) {
+            struct sockaddr_storage lease_storage;
+            if (rules->leaseAllows(qore_net_security_private::leaseAddr(
+                    reinterpret_cast<const struct sockaddr*>(&numeric), lease_storage), port, proto)) {
+                return true;
+            }
+        }
+    }
     if (port > 0 && !rules->isPortAllowed(port, proto)) {
         return false;
     }
@@ -1882,7 +2286,13 @@ QoreNetworkSecurityManager* QoreNetworkSecurityManager::copy() const {
 }
 
 void QoreNetworkSecurityManager::reset() {
-    priv->change([](QoreNetworkRules& rules) -> int {
+    // the network fixture leases granted on the manager are revoked, which also ends them in its copies; those of
+    // another manager that a copy shares are only dropped: revoked first, so that they end even if the change cannot
+    // be made (qore#8854)
+    qore_network_security_manager_ops::revokeLeasesImpl(this);
+    priv->change([this](QoreNetworkRules& rules) -> int {
+        // also the leases granted since the revocation above, which would otherwise be dropped while active
+        qore_revoke_own_leases(this, rules.leases);
         rules = QoreNetworkRules();
         return 0;
     });
@@ -1894,7 +2304,10 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
     // copied before the change: the copy of the rules of this manager in the change must not read those of the other
     // under the lock of this one
     QoreNetworkRules copy = other.priv->read().copy();
-    priv->change([&copy](QoreNetworkRules& rules) -> int {
+    // the network fixture leases granted on this manager end with its rules, as with reset() (qore#8854)
+    qore_network_security_manager_ops::revokeLeasesImpl(this);
+    priv->change([this, &copy](QoreNetworkRules& rules) -> int {
+        qore_revoke_own_leases(this, rules.leases);
         rules = std::move(copy);
         return 0;
     });
@@ -4232,16 +4645,10 @@ QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm) {
     return qore_find_thread_unresolved_policy_manager_ref();
 }
 
-bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose) {
-    // the governing managers are resolved as QoreSandboxManagerHelper(purpose) resolves them, without combining them
-    // (which would allocate a composition on every call of an uncontrolled API): the composition allows them only if
-    // every member does
-    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
-    if (purpose != QoreSandboxManagerHelper::Policy) {
-        return qore_thread_sandbox_allows_uncontrolled_apis(false);
-    }
+//! the policy lookup of qore_sandbox_allows_uncontrolled_apis(), with the walk's \a past_trusting
+static bool qore_sandbox_policy_allows_uncontrolled_apis(bool past_trusting) {
     bool found = false;
-    bool allows = qore_thread_sandbox_allows_uncontrolled_apis(true, &found);
+    bool allows = qore_thread_sandbox_allows_uncontrolled_apis(true, &found, past_trusting);
 #ifdef DEBUG
     if (qore_sandbox_dbg_drop_policy) {
         allows = true;
@@ -4255,6 +4662,23 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
         return false;
     }
     return allows;
+}
+
+bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose) {
+    // the governing managers are resolved as QoreSandboxManagerHelper(purpose) resolves them, without combining them
+    // (which would allocate a composition on every call of an uncontrolled API): the composition allows them only if
+    // every member does
+    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
+    if (purpose != QoreSandboxManagerHelper::Policy) {
+        return qore_thread_sandbox_allows_uncontrolled_apis(false);
+    }
+    return qore_sandbox_policy_allows_uncontrolled_apis(true);
+}
+
+bool qore_calling_code_sandbox_allows_uncontrolled_apis() {
+    // as qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy), where a Program's own manager that
+    // governs alone ends the walk also if it allows uncontrolled APIs: the restricted callers of the code do not count
+    return qore_sandbox_policy_allows_uncontrolled_apis(false);
 }
 
 bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
@@ -4355,7 +4779,7 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
 
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-    std::vector<QoreObject*>* collect = nullptr, bool* governed = nullptr, bool publication = false);
+    QoreRegisteredObjectList* collect = nullptr, bool* governed = nullptr, bool publication = false);
 }
 
 int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
@@ -4480,6 +4904,10 @@ thread_local int64 qore_dbg_registered_change_check_count = 0;
 thread_local bool qore_dbg_registered_change_check_stop = false;
 #endif
 
+//! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
+//! walks follow from a reference that the value holds (qore#9043)
+constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
+
 class QoreDetachedValueCheck {
 public:
     //! the deepest nesting that is checked
@@ -4498,7 +4926,7 @@ public:
 
         @param collect the objects visited
     */
-    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, std::string* desc = nullptr)
+    QoreDetachedValueCheck(QoreRegisteredObjectList& collect, std::string* desc = nullptr)
             : desc(desc), deep(true), collect(&collect) {
     }
 
@@ -4522,8 +4950,9 @@ public:
 
         @param governed true if a sandbox governs the calling code
         @param host true for a publication of code that no sandbox governs (or the trusted build of a lazy value):
-        then a reference, or a weak reference to a list or a hash, is not followed (as in the marking walk of a host
-        registration), and the private data of a builtin class with no rule is not read, rather than refused
+        then a reference is followed to the storage that it designates, as the marking walk of a host registration
+        follows it (qore#9043), a weak reference to a list or a hash is not followed, as in that walk, and the private
+        data of a builtin class with no rule is not read, rather than refused
     */
     void setPublication(bool governed, bool host) {
         no_wait = true;
@@ -4603,6 +5032,16 @@ public:
                 return !obj || checkObject(obj, depth);
             }
             case NT_REFERENCE:
+                // a publication of host code follows any reference that the value holds to the storage that it
+                // designates, as the marking walk of a host registration does (checkReference(), qore#9043); the
+                // other checks refuse it
+                if (pub_host) {
+                    if (seen(v.getInternalNode())) {
+                        return true;
+                    }
+                    return checkReference(v.get<const ReferenceNode>(), depth);
+                }
+                return fail("a reference");
             case NT_WEAKREF_HASH:
             case NT_WEAKREF_LIST:
                 // not followed by a publication of host code, as by the marking walk of a host registration
@@ -4693,8 +5132,9 @@ private:
     size_t* shared_count = nullptr;
     //! see stopped()
     bool stopped_by_limit = false;
-    //! the objects visited, referenced, if the walk collects them (qore#7882)
-    std::vector<QoreObject*>* collect = nullptr;
+    //! the objects visited and the variables that closures captured, referenced, if the walk collects them
+    //! (qore#7882, qore#7937)
+    QoreRegisteredObjectList* collect = nullptr;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
     int no_collect = 0;
     //! true for the check of a publication: no lock is waited for (see setPublication())
@@ -4741,8 +5181,24 @@ private:
     void collectObject(const QoreObject* obj) {
         if (collect && !no_collect) {
             // added before it is referenced, so that a failed allocation leaves no reference behind
-            collect->push_back(const_cast<QoreObject*>(obj));
+            collect->objects.push_back(const_cast<QoreObject*>(obj));
             obj->ref();
+        }
+    }
+
+    //! adds the variables that a closure captured to the ones that the walk collects; may throw std::bad_alloc
+    void collectCells(const QoreClosureBase* closure) {
+        if (!collect || no_collect) {
+            return;
+        }
+        const cvv_vec_t* cvec = closure->getCvec();
+        if (!cvec) {
+            return;
+        }
+        for (ClosureVarValue* cvv : *cvec) {
+            // added before it is referenced, so that a failed allocation leaves no reference behind
+            collect->cells.push_back(cvv);
+            cvv->ref();
         }
     }
 
@@ -4940,6 +5396,63 @@ private:
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
 
+    //! For a publication of host code: checks the storage that a reference that the value holds designates (one that
+    //! a closure captured, an element of a list or a hash or a member of an object), as the marking walk follows it
+    //! (QoreRegisteredGraphMarker::followReference(); qore#9043)
+    bool checkReference(const ReferenceNode* ref, size_t depth) {
+        // the variables of the chain, so that a cycle ends the check of the chain
+        std::vector<const ClosureVarValue*> chain;
+        while (true) {
+            const ClosureVarValue* cvv = nullptr;
+            QoreObject* obj = nullptr;
+            const char* what = nullptr;
+            switch (qore_reference_root(ref, cvv, obj, what)) {
+                case QoreReferenceRoot::Variable:
+                    break;
+                case QoreReferenceRoot::Object:
+                    return checkObject(obj, depth);
+                default:
+                    if (desc) {
+                        *desc = "a reference to ";
+                        *desc += what;
+                        *desc += ", which cannot be registered";
+                    }
+                    return false;
+            }
+            if (std::find(chain.begin(), chain.end(), cvv) != chain.end()) {
+                return true;
+            }
+            if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
+                return fail("a chain of references that is too long to be followed");
+            }
+            chain.push_back(cvv);
+            QoreValue val;
+            int rc = qore_closure_var_value_for_mark(cvv, val, no_wait);
+            if (rc == -2) {
+                return failBusy("a variable that a reference of the value designates, whose lock another thread "
+                    "holds");
+            }
+            if (rc) {
+                return fail("a variable that a reference of the value designates, which cannot be read now");
+            }
+            // held until the check ends, as the values that a closure captured are; the entry first, so that a failed
+            // allocation leaves no reference behind
+            try {
+                held.values.push_back(QoreValue());
+            } catch (...) {
+                ExceptionSink xs;
+                val.discard(&xs);
+                xs.clear();
+                throw;
+            }
+            held.values.back() = val;
+            if (val.getType() != NT_REFERENCE) {
+                return check(val, depth);
+            }
+            ref = val.get<const ReferenceNode>();
+        }
+    }
+
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (seen(ref)) {
@@ -4967,12 +5480,17 @@ private:
         // the values that a closure captured (and the object that it is bound to), which it runs with for every
         // later caller
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
+            // the variables that it captured are marked as registered with the objects, once the walk has passed: a
+            // later write to one of them is checked (qore#7937)
+            collectCells(closure);
             ValueList captured;
-            // a publication waits for no lock, and one of host code follows no reference (qore#6945)
+            // a publication waits for no lock; one of host code follows the references that the closure captured,
+            // as its marking walk does (qore#6945, qore#9043)
             const ClosureVarValue* busy_var = nullptr;
             // the bound object of a publication of host code is checked below, by the rule of its marking walk
-            int crc = closure->getCapturedValuesForCheck(captured.values, pub_host, no_wait ? &busy_var : nullptr,
-                !pub_host);
+            int crc = closure->getCapturedValuesForCheck(captured.values,
+                pub_host ? QoreCapturedReferenceMode::Give : QoreCapturedReferenceMode::Fail,
+                no_wait ? &busy_var : nullptr, !pub_host);
             if (crc == -2) {
                 return failBusy("a closure whose captured variable another thread holds locked");
             }
@@ -4980,6 +5498,8 @@ private:
                 return fail("a closure whose captured values cannot be read now");
             }
             size_t start = hold(captured.values);
+            // a captured reference (given only to a publication of host code): check() follows it to the storage
+            // that it designates, which the marking walk registers and walks (qore#9043)
             if (!checkHeld(start, held.values.size(), depth + 1)) {
                 return false;
             }
@@ -5197,8 +5717,11 @@ bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const Resol
     The objects that it marked before it failed stay marked, with the pending bit (over-marking: code that a sandbox
     governs cannot change them, and the next walk that reaches them reads them).
 
-    A reference, or a weak reference to a list or a hash, is not followed, also when a closure captured it: the
-    storage that it designates is not part of the graph (see the audit guide).  The private data of a builtin class
+    A reference that the value holds anywhere (an element of a list or a hash, a member of an object, a value that a
+    closure captured) is followed by a walk that is not checked to the storage that it designates, which is registered
+    and walked (followReference(); storage that cannot be registered fails the walk), and refused by a checked walk
+    (qore#9043).  A weak reference to a list or a hash is not followed: the storage that it designates is not part of
+    the graph (see the audit guide).  The private data of a builtin class
     with no rule is not read; the contents of a queue are channel data and not read.  Every node visited is kept
     referenced until the walk is released, so that an address that it saw is not reused for another node meanwhile.
 
@@ -5762,7 +6285,29 @@ private:
                     }
                     break;
                 }
-                case NT_REFERENCE:
+                case NT_REFERENCE: {
+                    // a checked walk refuses it, as a governed registration does
+                    if (checked) {
+                        passesRegistrationTest(v, nullptr);
+                        return -1;
+                    }
+                    // any reference that the value holds (an element of a list or a hash, a member of an object, a
+                    // value that a closure captured, or the value of a variable that a reference designates): the
+                    // storage that it designates is registered and walked, so that a later write to it is checked
+                    // (qore#9043)
+                    if (seen(v)) {
+                        break;
+                    }
+                    int rc = followReference(v.get<const ReferenceNode>(), work);
+                    if (rc < 0) {
+                        return -1;
+                    }
+                    if (rc > 0) {
+                        retryLater(log);
+                        return 1;
+                    }
+                    break;
+                }
                 case NT_WEAKREF_HASH:
                 case NT_WEAKREF_LIST:
                     // not followed; a checked walk refuses it, as a governed registration does
@@ -5784,15 +6329,7 @@ private:
                         return -1;
                     }
                     if (rc > 0) {
-                        assert(log);
-                        // the nodes are visited again when the values are walked again; they stay kept, once
-                        for (const void* p : *log) {
-                            visited.erase(p);
-                            retry_kept.insert(p);
-                        }
-                        for (const void* p : captured_log) {
-                            retry_kept.insert(p);
-                        }
+                        retryLater(log);
                         return 1;
                     }
                     break;
@@ -5802,6 +6339,20 @@ private:
             }
         }
         return 0;
+    }
+
+    //! After an attempt of walkContents() that stopped for a variable's lock (no_wait): the containers and call
+    //! references that it visited (\a log) are visited again when the values are walked again; what it kept stays
+    //! kept, once
+    void retryLater(const std::vector<const void*>* log) {
+        assert(log);
+        for (const void* p : *log) {
+            visited.erase(p);
+            retry_kept.insert(p);
+        }
+        for (const void* p : captured_log) {
+            retry_kept.insert(p);
+        }
     }
 
     //! Returns true if the walk does not follow the edge from the call reference \a v to the object that it is bound
@@ -5833,6 +6384,95 @@ private:
         return QoreDetachedValueCheck::hostSkipsBoundObject(v, ref, obj);
     }
 
+    //! records a reference whose storage cannot be registered (QRMR_REFERENCE): \a storage describes it (a string
+    //! literal)
+    void setReferenceFailure(const char* storage) noexcept {
+        if (fail.reason != QRMR_NONE) {
+            return;
+        }
+        setFailure(QRMR_REFERENCE, nullptr);
+        fail.reference_storage = storage;
+    }
+
+    //! Follows a reference that the value holds to the storage that it designates, through any chain of references
+    //! (qore#9043)
+    /** The reference is one that a closure captured, or an element of a list or a hash, or a member of an object,
+        anywhere in the graph (also in the value of a variable that another reference designates).  A closure-bound
+        variable (the root of a reference to a local variable, or to an element, a key or a member of its value) is
+        registered (ClosureVarValue::setRegistered()) before its value is read, as a captured variable is, so that
+        every later write to it, also through another reference to it, is checked by the rule of a registered
+        variable; its whole value is walked.  If it holds a reference itself, that reference is followed in turn.  The
+        object of a reference to a member of an object is marked, also if a closure is bound to it (the reference makes
+        the member part of the value).  Any other storage (a global, thread-local or static class variable, the
+        temporary variable of a builtin) cannot be registered: the walk fails (fails closed).
+
+        @return 0 if followed, -1 if the walk cannot finish (see setFailure()), 1 if the lock of a variable of the
+        chain is held by another thread while the thread holds a lock (no_wait; blocked_cvv)
+    */
+    int followReference(const ReferenceNode* ref, std::vector<QoreValue>& work) {
+        // the variables of the chain, so that a cycle ends the walk of the chain
+        std::vector<const ClosureVarValue*> chain;
+        while (true) {
+            const ClosureVarValue* cvv = nullptr;
+            QoreObject* obj = nullptr;
+            const char* desc = nullptr;
+            switch (qore_reference_root(ref, cvv, obj, desc)) {
+                case QoreReferenceRoot::Variable:
+                    break;
+                case QoreReferenceRoot::Object:
+                    if (qore_registered_mark_trace) [[unlikely]] {
+                        traceEdge(QoreValue(obj), ref, " -> <the object of a member that a reference designates>");
+                    }
+                    return markObject(obj) ? 0 : -1;
+                default:
+                    setReferenceFailure(desc);
+                    return -1;
+            }
+            if (std::find(chain.begin(), chain.end(), cvv) != chain.end()) {
+                return 0;
+            }
+            if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
+                setReferenceFailure("a variable through a chain of references that is too long to be followed");
+                return -1;
+            }
+            chain.push_back(cvv);
+            // registered before its value is read, so that a write that the read does not see is checked
+            cvv->setRegistered();
+            // the value read is referenced; released if keepCaptured() fails to take it (an allocation failure)
+            struct ReadHolder {
+                QoreValue val;
+                ~ReadHolder() {
+                    if (val.hasNode()) {
+                        ExceptionSink xs;
+                        val.discard(&xs);
+                        xs.clear();
+                    }
+                }
+            } read;
+            int rc = qore_closure_var_value_for_mark(cvv, read.val, no_wait);
+            if (rc == -2) {
+                // waited for with no lock held, and the value is walked again
+                blocked_cvv = cvv;
+                return 1;
+            }
+            if (rc) {
+                setFailure(QRMR_CLOSURE_LOCKED, nullptr);
+                return -1;
+            }
+            // kept with the visited nodes, as the values that a closure captured are; keepCaptured() clears read.val
+            // once it holds it
+            QoreValue kept = keepCaptured(read.val);
+            if (kept.getType() != NT_REFERENCE) {
+                work.push_back(kept);
+                if (qore_registered_mark_trace) [[unlikely]] {
+                    traceEdge(work.back(), ref, " -> <the variable that a reference designates>");
+                }
+                return 0;
+            }
+            ref = kept.get<const ReferenceNode>();
+        }
+    }
+
     //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a captured
     //! variable's lock is held by another thread (see walkContents())
     int walkCallReference(const QoreValue v, std::vector<QoreValue>& work) {
@@ -5850,12 +6490,22 @@ private:
                     xs.clear();
                 }
             } captured;
-            // a captured reference is not followed, as a reference is not anywhere else in the walk; with a lock held,
-            // a variable whose lock another thread holds is waited for with no lock held
+            // a captured reference is given and followed by walkContents(), to the variable or object that it
+            // designates (qore#9043); with a lock held, a variable whose lock another thread holds is waited for with no lock
+            // held
             const ClosureVarValue* busy = nullptr;
+            // the variables that the closure captured are registered before their values are read, so that a write
+            // that the read did not see is checked (qore#7937)
+            if (const cvv_vec_t* cvec = closure->getCvec()) {
+                for (const ClosureVarValue* cvv : *cvec) {
+                    cvv->setRegistered();
+                }
+            }
             // (a checked walk reads the references too, and refuses them)
             // the object that the closure is bound to is left out, and followed below by the rule of bound objects
-            int rc = closure->getCapturedValuesForCheck(captured.values, !checked, no_wait ? &busy : nullptr, false);
+            int rc = closure->getCapturedValuesForCheck(captured.values,
+                checked ? QoreCapturedReferenceMode::Fail : QoreCapturedReferenceMode::Give, no_wait ? &busy : nullptr,
+                false);
             if (rc == -2) {
                 // the values read before the variable whose lock another thread holds are kept with the visited
                 // nodes, so that none of them is released with the lock that the thread holds (one of them can be the
@@ -5872,6 +6522,9 @@ private:
                     traceEdge(work.back(), v.getInternalNode(), " -> <a value that a closure captured>");
                 }
             }
+            // a captured reference (given only to a walk that is not checked) is followed by walkContents() from the
+            // work list, as any reference of the value is: the storage that it designates is registered and walked,
+            // so that a later write to it is checked as a write of a captured variable is (qore#9043)
             if (rc) {
                 // a checked walk reads the references too: a captured reference makes the read fail, as it makes the
                 // check of a governed registration fail, which it reports the same way
@@ -6154,7 +6807,7 @@ bool qore_caller_under_isolation_domain() {
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
 //! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-        std::vector<QoreObject*>* collect, bool* governed, bool publication) {
+        QoreRegisteredObjectList* collect, bool* governed, bool publication) {
     assert(values || !count);
     // restricted code, or code that acts for it, is refused whatever it registers; fails closed
     if (qore_caller_is_restricted()) {
@@ -6208,7 +6861,7 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
-    if (objects.empty()) {
+    if (objects.empty() && cells.empty()) {
         return;
     }
     ExceptionSink xs;
@@ -6216,11 +6869,20 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
         o->deref(xsink ? xsink : &xs);
     }
     objects.clear();
+    for (ClosureVarValue* c : cells) {
+        c->deref(xsink ? xsink : &xs);
+    }
+    cells.clear();
     // an exception of a destructor that a released object runs is not the caller's when there is no sink
     xs.clear();
 }
 
 void QoreRegisteredObjectList::markPending() {
+    // a captured variable is registered from now on: a write that the second walk does not see is checked, as the
+    // write of a member of a pending object is (qore#7937)
+    for (const ClosureVarValue* c : cells) {
+        c->setRegistered();
+    }
     for (QoreObject* o : objects) {
         qore_object_private* opriv = qore_object_private::get(*o);
         // an object that is registered already keeps its state: one that is done holds only objects that are done
@@ -6682,6 +7344,12 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "the private data of an object of class '" + fail.class_name + " has no rule for the "
                 "registration checks, so what it holds cannot be checked, and a registration by code that a sandbox "
                 "governs does not accept it; a store of host code that reaches the object marks it";
+        case QRMR_REFERENCE:
+            return std::string("the value holds a reference to ") + (fail.reference_storage
+                ? fail.reference_storage : "storage that cannot be determined") + " (as an element, a member, or "
+                "a reference that a closure captured), which cannot be marked as registered, so a later write to it "
+                "would not be checked; only a reference to a local variable, or to a member of an object, can be "
+                "registered";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";
@@ -6936,7 +7604,7 @@ struct QorePublication {
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
 //! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
 //! in \a collect if not nullptr
-int qore_publication_check(const QoreValue* values, size_t count, bool governed, std::vector<QoreObject*>* collect,
+int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
         std::string& desc) {
     try {
         std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, &desc)
@@ -7070,7 +7738,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // the graph is registered: what a sandbox governs can add only data and registered objects from now on, so this
     // check sees the graph that is published; it collects its objects for the selection
     QoreRegisteredObjectList walked;
-    rc = qore_publication_check(values, count, false, &walked.objects, desc);
+    rc = qore_publication_check(values, count, false, &walked, desc);
     if (!rc) {
         try {
             rc = pub.select(walked.objects, pub.governed_creator, desc);
@@ -7100,7 +7768,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
     // the process-shared commit of a lazy value is the trusted build's, whoever called get(): no admission of the
     // calling code (qore#6945)
     int rc = pub && pub->trusted_build ? 0
-        : qore_process_wide_registration_decision(values, count, &desc, &walked.objects, &governed, (bool)pub);
+        : qore_process_wide_registration_decision(values, count, &desc, &walked, &governed, (bool)pub);
     if (!rc) {
         if (!governed) {
             walked.release(xsink);
@@ -7146,7 +7814,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
             }
             for (int round = 0; ; ++round) {
                 again.release(xsink);
-                rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects, nullptr,
+                rc = qore_process_wide_registration_decision(values, count, &desc, &again, nullptr,
                     (bool)pub);
                 if (rc) {
                     break;
@@ -7164,6 +7832,15 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                 }
 #endif
                 size_t new_objects = 0;
+                // a variable that a closure of the value captured that the first walk did not see (governed code
+                // attached the closure between the walks) is marked now, and the values are walked again, as for a
+                // new object (qore#7937)
+                for (ClosureVarValue* c : again.cells) {
+                    if (!c->isRegistered()) {
+                        c->setRegistered();
+                        ++new_objects;
+                    }
+                }
                 for (QoreObject* o : again.objects) {
                     if (marked.insert(o).second) {
                         // kept referenced with the others until the end, so that its address is not reused
@@ -7276,7 +7953,7 @@ int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
     std::string desc;
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
+    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked, &governed, true);
     walked.release(xsink);
     if (!rc && !governed) {
         rc = qore_publication_check(&value, 1, false, nullptr, desc);
@@ -7986,12 +8663,6 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
 #endif
 }
 #endif
-
-//! the access mode bits of open(2) flags: exactly O_RDONLY, O_WRONLY and O_RDWR
-/** O_ACCMODE is not used for this: musl defines it as (03 | O_SEARCH), and its O_SEARCH is O_PATH, so with it the
-    pinned-path code would accept O_PATH as part of the access mode (glibc defines O_ACCMODE as 03)
-*/
-static constexpr int QORE_OPEN_ACCESS_MODE = O_RDONLY | O_WRONLY | O_RDWR;
 
 int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS

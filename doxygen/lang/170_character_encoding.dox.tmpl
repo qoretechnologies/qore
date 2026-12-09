@@ -296,13 +296,21 @@ while (i.next()) {
     read after the start.
 
     A string tagged with the byte-order-neutral \c "UTF-16" encoding that starts with a BOM all the same (ex: one
-    made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the
-    byte order given by the BOM, and the BOM is not converted: @ref Qore::convert_encoding() "convert_encoding()",
-    the concatenation of the string to a string in another encoding, and every other conversion of the string to
-    another encoding (ex: for parsing) give its characters without the BOM; such a string is converted even to its
-    own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()", which give
-    big-endian text without the BOM; without a BOM, the string is big-endian.  The generic \c "UTF-32" encoding
-    behaves the same way: text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
+    made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is handled in the
+    byte order given by the BOM across string operations as well as conversions: @ref Qore::convert_encoding()
+    "convert_encoding()", concatenation, comparison, and every other conversion of the string to another encoding
+    (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
+    to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
+    which give big-endian text without the BOM; without a BOM, the string is big-endian.  Slices and mutations that
+    drop or move a leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
+    @ref Qore::split() "split()", @ref Qore::join() "join()", and @ref Qore::strmul() "strmul()") tag the resulting
+    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and raise
+    \c ENCODING-CONVERSION-ERROR in \c split(), \c join(), and \c strmul() if a truncated code unit follows the BOM
+    (BOM-less odd-length strings keep their raw bytes, matching explicit \c "UTF-16BE").  A slice that does not start
+    at the beginning of the string, a split piece after the first, or a BOM-less @ref Qore::join() "join()" result
+    whose first code unit is U+FEFF or U+FFFE is tagged \c "UTF-16BE" so that character is preserved while ordinary
+    BOM-less slices keep the generic tag.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE"
+    and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
     order and is not converted, and no BOM is written when text is converted to it.
 
     The following classes support parsing UTF-16 data by converting it to UTF-8 and processing the UTF-8 data:
@@ -313,6 +321,22 @@ while (i.next()) {
     - @ref Qore::BufferedStreamReader
     - @ref Qore::InputStreamLineIterator
     - @ref Qore::StreamReader
+
+    A @ref Qore::Socket "Socket" whose encoding is the generic \c "UTF-16" or \c "UTF-32" tracks text-start byte
+    order per connection: the first non-empty string read resolves a leading BOM (keeping the generic tag on that
+    first string so conversion strips the BOM) or defaults to big-endian (\c "UTF-16BE" / \c "UTF-32BE") if no
+    complete BOM is present, and every subsequent string read on that connection is tagged with the resolved
+    explicit encoding (\c "UTF-16BE", \c "UTF-16LE", \c "UTF-32BE", or \c "UTF-32LE") instead of the generic name
+    so that a leading U+FEFF or U+FFFE in later chunks remains a character.  Because @ref Qore::Socket::recv()
+    "Socket::recv()" returns raw bytes without buffering across calls, a first non-empty read shorter than the BOM
+    (fewer than 2 bytes for \c "UTF-16" or fewer than 4 bytes for \c "UTF-32") cannot recognize a split BOM and
+    fixes the connection to big-endian; ensure the first read requests at least the BOM length, or read raw bytes
+    with @ref Qore::Socket::recvBinary() "Socket::recvBinary()" or @ref Qore::Socket::recvToOutputStream()
+    "Socket::recvToOutputStream()" and decode through @ref Qore::StreamReader "StreamReader" for buffered
+    character reading.  The per-connection state resets on @ref Qore::Socket::setEncoding() "Socket::setEncoding()",
+    on closing/reconnecting, on HTTP header encoding updates, and for each newly accepted child socket;
+    upgrading an existing connection to TLS (@ref Qore::Socket::upgradeClientToSSL() "Socket::upgradeClientToSSL()"
+    or @ref Qore::Socket::upgradeServerToSSL() "Socket::upgradeServerToSSL()") does not reset it.
 
     @subsubsection utf16_unsupported Operations Not Supported with UTF-16
 

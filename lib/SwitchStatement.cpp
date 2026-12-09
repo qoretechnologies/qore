@@ -50,6 +50,9 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
+#include <cstring>
+#include <limits>
+
 CaseNode::~CaseNode() {
     val.discard(nullptr);
     qore_delete_statement(code);
@@ -193,6 +196,203 @@ void SwitchStatement::addCase(CaseNode *c) {
     }
 }
 
+//! Extracts an ASCII string without embedded NUL bytes in an ASCII-identical encoding from a constant case value
+static bool extractAsciiStringCase(QoreValue val, const char*& data, size_t& len,
+        char short_buf[QoreValue::SHORTSTR_MAX_BYTES + 1]) {
+    if (!val.isValue()) {
+        return false;
+    }
+    QoreValue cv = val.isEnum() ? val.getEnumBaseValue() : val;
+    if (cv.isShortString()) {
+        cv.getShortString(short_buf);
+        data = short_buf;
+        len = cv.shortStringLen();
+        // short strings are always UTF-8 (ASCII-identical); verify ASCII-only and no embedded NUL
+        for (size_t i = 0; i < len; ++i) {
+            unsigned char c = static_cast<unsigned char>(data[i]);
+            if (c == 0 || c > 127) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (cv.getType() != NT_STRING) {
+        return false;
+    }
+    const QoreStringNode* s = cv.get<const QoreStringNode>();
+    const qore_string_private* sp = qore_string_private::get(*s);
+    if (!qore_encoding_private::get(*sp->getEncoding())->isAsciiIdentical() || !sp->isDataAscii()) {
+        return false;
+    }
+    const char* b = sp->effective_buf();
+    if (sp->len && std::memchr(b, '\0', sp->len)) {
+        return false;
+    }
+    data = b;
+    len = sp->len;
+    return true;
+}
+
+void SwitchStatement::buildStringCaseTable() {
+    string_case_arena.clear();
+    string_cases.clear();
+    all_ascii_string_cases = false;
+    has_ascii_string_cases = false;
+
+    bool all_ascii = true;
+    size_t ascii_count = 0;
+    size_t total_bytes = 0;
+    constexpr size_t max_u32 = std::numeric_limits<uint32_t>::max();
+    char short_buf[QoreValue::SHORTSTR_MAX_BYTES + 1];
+
+    for (CaseNode* w = head; w; w = w->next) {
+        w->has_ascii_str = false;
+        w->ascii_str_offset = 0;
+        w->ascii_str_len = 0;
+        if (w->isDefault()) {
+            continue;
+        }
+        const char* data = nullptr;
+        size_t len = 0;
+        if (w->isCaseNode() && extractAsciiStringCase(w->val, data, len, short_buf)
+                && len <= max_u32 && total_bytes <= max_u32 - len) {
+            ++ascii_count;
+            total_bytes += len;
+        } else {
+            all_ascii = false;
+        }
+    }
+
+    if (!ascii_count) {
+        return;
+    }
+
+    string_case_arena.reserve(total_bytes);
+    if (all_ascii) {
+        string_cases.reserve(ascii_count);
+    }
+
+    for (CaseNode* w = head; w; w = w->next) {
+        if (w->isDefault() || !w->isCaseNode()) {
+            continue;
+        }
+        const char* data = nullptr;
+        size_t len = 0;
+        if (extractAsciiStringCase(w->val, data, len, short_buf)
+                && len <= max_u32 && string_case_arena.size() <= max_u32 - len) {
+            uint32_t off = static_cast<uint32_t>(string_case_arena.size());
+            uint32_t ulen = static_cast<uint32_t>(len);
+            if (len) {
+                string_case_arena.append(data, len);
+            }
+            w->ascii_str_offset = off;
+            w->ascii_str_len = ulen;
+            w->has_ascii_str = true;
+            if (all_ascii) {
+                string_cases.push_back({off, ulen, w});
+            }
+        }
+    }
+
+    has_ascii_string_cases = true;
+    all_ascii_string_cases = all_ascii && !string_cases.empty();
+}
+
+CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink) const {
+    if (all_ascii_string_cases) {
+        QoreValue v = switch_val.isEnum() ? switch_val.getEnumBaseValue() : switch_val;
+        if (v.getType() == NT_STRING) {
+            QoreSwitchStringValue sv(v);
+            const char* arena = string_case_arena.data();
+            if (sv.isAsciiIdentical()) {
+                for (const auto& c : string_cases) {
+                    if (sv.equalsAscii(arena + c.offset, c.len)) {
+                        return c.target;
+                    }
+                }
+            } else {
+                for (const auto& c : string_cases) {
+                    if (sv.equals(arena + c.offset, c.len)) {
+                        return c.target;
+                    }
+                }
+            }
+            return deflt;
+        }
+        // a char value matches a single-character ASCII string case via soft equality in qore_switch_case_equal();
+        // any other non-string value cannot hard-equal a plain string case
+        if (v.getType() != NT_CHAR) {
+            return deflt;
+        }
+    } else if (has_ascii_string_cases) {
+        QoreValue v = switch_val.isEnum() ? switch_val.getEnumBaseValue() : switch_val;
+        qore_type_t vt = v.getType();
+        if (vt == NT_STRING) {
+            QoreSwitchStringValue sv(v);
+            const char* arena = string_case_arena.data();
+            if (sv.isAsciiIdentical()) {
+                for (CaseNode* w = head; w; w = w->next) {
+                    if (w->has_ascii_str) {
+                        if (sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                            return w;
+                        }
+                    } else if (w != deflt) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
+                    }
+                }
+            } else {
+                for (CaseNode* w = head; w; w = w->next) {
+                    if (w->has_ascii_str) {
+                        if (sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                            return w;
+                        }
+                    } else if (w != deflt) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
+                    }
+                }
+            }
+            return deflt;
+        }
+        if (vt != NT_CHAR) {
+            for (CaseNode* w = head; w; w = w->next) {
+                if (w->has_ascii_str || w == deflt) {
+                    continue;
+                }
+                if (w->matches(switch_val, xsink)) {
+                    return w;
+                }
+                if (xsink && *xsink) {
+                    return nullptr;
+                }
+            }
+            return deflt;
+        }
+    }
+
+    for (CaseNode* w = head; w; w = w->next) {
+        if (w == deflt) {
+            continue;
+        }
+        if (w->matches(switch_val, xsink)) {
+            return w;
+        }
+        if (xsink && *xsink) {
+            return nullptr;
+        }
+    }
+    return deflt;
+}
+
 int SwitchStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
     int rc = 0;
 
@@ -208,16 +408,7 @@ int SwitchStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
 
     if (!*xsink) {
         // find match
-        CaseNode *w = head;
-        while (w) {
-            if (w->matches(*se, xsink)) {
-                break;
-            }
-            w = w->next;
-        }
-        if (!w && deflt) {
-            w = deflt;
-        }
+        CaseNode* w = matchCase(*se, xsink);
 
         while (w && !rc && !*xsink) {
             if (w->code) {
@@ -251,16 +442,7 @@ int SwitchStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, Except
 
     if (!*xsink) {
         // find match
-        CaseNode* w = head;
-        while (w) {
-            if (w->matches(*se, xsink)) {
-                break;
-            }
-            w = w->next;
-        }
-        if (!w && deflt) {
-            w = deflt;
-        }
+        CaseNode* w = matchCase(*se, xsink);
 
         while (w && !rc_state && !*xsink) {
             if (w->code) {
@@ -513,6 +695,10 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
     // enum members (only when the switch parsed cleanly, to avoid noise on broken code)
     if (!err && !deflt && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
         warnNonExhaustiveSwitch(parse_context.pgm, loc, switch_type_info, head);
+    }
+
+    if (!err && !qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
+        buildStringCaseTable();
     }
 
     return err;

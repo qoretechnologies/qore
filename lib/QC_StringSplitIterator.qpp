@@ -173,6 +173,7 @@ int StringSplitIterator::checkSource(ExceptionSink* xsink) {
     // searched for a delimiter in another encoding (the "\n" of <string>::splitLines() in a UTF-16 string); such a
     // source is walked in UTF-8, and the pieces are converted back to its encoding
     if (!qore_string_private::get(*src)->isStateful()
+            && !qore_string_private::get(*src)->startsWithGenericBom()
             && (!sep_encoding || sep_encoding == enc || enc->isAsciiCompat())) {
         return 0;
     }
@@ -215,7 +216,17 @@ QoreValue StringSplitIterator::getValue(ExceptionSink* xsink) {
         // the piece is converted from the text of the source in UTF-8 to the encoding of the source
         SimpleRefHolder<QoreStringNode> piece(new QoreStringNode(qore_string_private::get(src)->effective_buf()
             + piece_off, eff_len, QCS_UTF8));
-        return piece->convertEncoding(value_encoding, xsink);
+        SimpleRefHolder<QoreStringNode> rv(piece->convertEncoding(value_encoding, xsink));
+        if (!rv) {
+            return QoreValue();
+        }
+        if (value_encoding != QCS_UTF8 && rv->size()) {
+            const qore_encoding_private* ep = qore_encoding_private::get(*value_encoding);
+            if (ep->isGenericUnicode() && ep->startsWithBom(rv->c_str(), rv->size())) {
+                qore_string_private::get(*rv)->encoding = ep->getFragmentEncoding(value_encoding);
+            }
+        }
+        return rv.release();
     }
     return QoreValue(QoreStringNode::makeView(src, piece_off, eff_len));
 }

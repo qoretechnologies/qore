@@ -21,7 +21,7 @@ using namespace QoreTokenizer;
 namespace QoreTokenizer {
 
 // U+2581 LOWER ONE EIGHTH BLOCK encoded as UTF-8: E2 96 81
-static const std::string DEFAULT_METASPACE = "\xE2\x96\x81";
+static constexpr const char* DEFAULT_METASPACE = "\xE2\x96\x81";
 
 MetaspaceDecoder::MetaspaceDecoder(const QoreHashNode* config, ExceptionSink* xsink)
         : replacement(DEFAULT_METASPACE) {

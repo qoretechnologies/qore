@@ -49,6 +49,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -1050,6 +1051,13 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
                 ce->deref(nullptr);
                 throw;
             }
+            // the Program that the namespace is copied into does not export the public user constants that it
+            // inherited, as it does not export the classes that it inherited (qore#8994); the entry, which is
+            // shared with the source list, is not changed.  The list holds the entry here, so clearIntern() releases
+            // it if the name cannot be added
+            if (p.isNs() && ce->isUserPublic()) {
+                inherited.push_back(ce);
+            }
         } catch (...) {
             clearIntern(nullptr);
             throw;
@@ -1057,6 +1065,8 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
         //printd(5, "ConstantList::ConstantList(old=%p) this=%p copying %s (%p)\n", &old, this, i->first,
         //  i->second->node);
     }
+    // sorted for findInherited()
+    std::sort(inherited.begin(), inherited.end(), std::less<const ConstantEntry*>());
 }
 
 ConstantList::~ConstantList() {
@@ -1080,6 +1090,9 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     }
 
     cnemap.clear();
+    // the entries that the names referred to are gone
+    exported_inherited.clear();
+    inherited.clear();
 }
 
 ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),
@@ -1169,6 +1182,9 @@ void ConstantList::clear(ConstantReleaseList& l) {
     }
 
     cnemap.clear();
+    // the entries that the names referred to are gone
+    exported_inherited.clear();
+    inherited.clear();
 }
 
 void ConstantList::collectValues(std::vector<QoreValue>& l) const {
@@ -1305,7 +1321,7 @@ void ConstantList::mergeUserPublic(const ConstantList& src) {
             return;
         }
         ++count;
-        if (!i->second->isUserPublic()) {
+        if (!src.isUserPublic(*i->second)) {
             continue;
         }
 
@@ -1329,6 +1345,12 @@ int ConstantList::importSystemConstants(const ConstantList& src, ExceptionSink* 
             continue;
 
         if (inList(i->first)) {
+            // a constant of a binary module that the Program loaded itself, imported from the parent that has the
+            // module too, is the constant to import (qore#8863)
+            const ConstantEntry* ce = findEntry(i->first);
+            if (ce && qore_import_is_own_module_definition(i->second->getModuleName(), ce->getModuleName())) {
+                continue;
+            }
             xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system constant %s due to an existing " \
                 "constant with the same name in the target namespace", i->first);
             return -1;
@@ -1351,15 +1373,68 @@ void ConstantList::assimilate(ConstantList& n) {
             ++k;
             continue;
         }
+        // a constant that the list merged copied from another Program's list keeps the marking, which moves with the
+        // entry (qore#8994); the room for it is allocated before the entry is moved, so that the marking cannot be
+        // lost, and nothing below throws then
+        const ConstantEntry* ce = i->second;
+        std::vector<const ConstantEntry*>::const_iterator ni = n.findInherited(ce);
+        bool is_inherited = ni != n.inherited.end();
+        if (is_inherited) {
+            q_reserve_one(inherited);
+        }
         // "move" data to new list
         cnemap.append(cnemap_t::value_type(i->first, i->second));
+        if (is_inherited) {
+            inherited.insert(std::lower_bound(inherited.begin(), inherited.end(), ce,
+                std::less<const ConstantEntry*>()), ce);
+            // the list merged no longer has the entry
+            n.inherited.erase(ni);
+        }
         n.cnemap.erase(i);
     }
 }
 
+bool ConstantList::isInheritedExported(const char* name) const {
+    for (const std::string& i : exported_inherited) {
+        if (i == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<const ConstantEntry*>::const_iterator ConstantList::findInherited(const ConstantEntry* ce) const {
+    std::vector<const ConstantEntry*>::const_iterator i = std::lower_bound(inherited.begin(), inherited.end(), ce,
+        std::less<const ConstantEntry*>());
+    return (i != inherited.end() && *i == ce) ? i : inherited.end();
+}
+
+bool ConstantList::setInheritedExported(const char* name, bool exported) {
+    for (std::vector<std::string>::iterator i = exported_inherited.begin(), e = exported_inherited.end(); i != e;
+            ++i) {
+        if (*i == name) {
+            if (!exported) {
+                exported_inherited.erase(i);
+                return true;
+            }
+            return false;
+        }
+    }
+    if (!exported) {
+        return false;
+    }
+    const ConstantEntry* ce = findEntry(name);
+    // only a public inherited or imported constant needs it; the Program exports its own public constants anyway
+    if (!ce || !ce->isPublic() || isUserPublic(*ce)) {
+        return false;
+    }
+    exported_inherited.push_back(name);
+    return true;
+}
+
 // duplicate checking is done here
 void ConstantList::assimilate(ConstantList& n, const char* type, const char* name,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     qore_ns_private* ns = ptr.getNs();
     const bool imported_ns = ns && ns->imported;
 
@@ -1367,9 +1442,26 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
     for (cnemap_t::iterator i = n.cnemap.begin(), e = n.cnemap.end(); i != e; ++i) {
         ConstantEntry* existing = findEntry(i->first);
         if (existing) {
-            if (imported_ns && existing->isPublic() && i->second->isPublic()) {
-                // A child Program can parse a user module that redeclares public API constants inherited from the
-                // parent Program. Keep the inherited value and drop the redundant parsed declaration.
+            // A child Program can parse a user module that redeclares public API constants inherited from the
+            // parent Program: the inherited constant is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (imported_ns && existing->isPublic() && i->second->isPublic())
+                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::KEEP) {
+                continue;
+            }
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the constant, so it exports the inherited one as its own from now on; the
+                // record for the rollback is allocated before the setting is changed, so that the change is always
+                // recorded
+                std::string export_name(i->first);
+                if (pending_exports) {
+                    q_reserve_one(*pending_exports);
+                }
+                if (setInheritedExported(i->first, true) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
                 continue;
             }
             parse_error(*i->second->loc, "constant \"%s\" has already been defined in %s \"%s\"", i->first, type,
@@ -1460,6 +1552,11 @@ QoreHashNode* ConstantList::getInfo() {
 void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
     cnemap_t::iterator i = cnemap.find(name);
     if (i != cnemap.end()) {
+        // the marking is removed with the entry, before the entry can be freed
+        std::vector<const ConstantEntry*>::const_iterator ii = findInherited(i->second);
+        if (ii != inherited.end()) {
+            inherited.erase(ii);
+        }
         i->second->deref(xsink);
         cnemap.erase(i);
     }

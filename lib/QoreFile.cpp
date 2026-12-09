@@ -43,6 +43,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreOpenFlags.h"
 
 #include <cerrno>
 #include <chrono>
@@ -453,6 +454,16 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
         return nullptr;
     }
 
+    // resolve the text encoding at the position where the read starts, before the first read sets start_passed
+    // (qore#9025)
+    if (to_string && !text_enc_resolved) {
+        text_enc_resolved = true;
+        bool can_bom = file->priv->canStartWithBom();
+        at_text_start = can_bom && file->priv->atTextStart();
+        text_enc = file->priv->getTextEncoding(at_text_start);
+        name_enc = file->priv->getMessageEncoding(text_enc);
+    }
+
     // see if we are able to continue
     int rc = poll_state->continuePoll(xsink);
     //printd(5, "FileReadPollOperationBase::continuePoll() state: %s rc: %d (exp: %d)\n", getStateImpl(), rc,
@@ -470,10 +481,20 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
                 ok = false;
             } else {
                 nbuf[len] = '\0';
-                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, file->getEncoding()));
+                const QoreEncoding* enc = text_enc ? text_enc : file->getEncoding();
+                const QoreEncoding* const read_enc = enc;
+                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, enc));
+                if (at_text_start && len) {
+                    q_remove_bom(*str, enc);
+                    if (enc != read_enc && !qore_encoding_private::get(*read_enc)->iconv_source_code.empty()
+                            && file->priv->charset == read_enc) {
+                        file->priv->line_bom_enc = enc;
+                    }
+                }
                 // a character cut off by the limit of bytes read is not an error
-                if (q_check_read_text(**str, file->priv->encoding_errors, "ReadOnlyFile", "startPollRead",
-                        "text read", xsink, 0, max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
+                if (q_check_read_text(**str, enc == read_enc ? name_enc : nullptr, file->priv->encoding_errors,
+                        "ReadOnlyFile", "startPollRead", "text read", xsink, 0,
+                        max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
                     ok = false;
                 } else {
                     data = str.release();
@@ -517,7 +538,8 @@ FileReadPollOperation::FileReadPollOperation(ExceptionSink* xsink, File* file, c
     if (file->priv->open_intern(path, O_RDONLY | O_NONBLOCK, 0, file->priv->charset, xsink)) {
 #endif
         if (!*xsink) {
-            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'", path);
+            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'",
+                qore_msg_path(path).c_str());
         }
         file->priv->clearNonBlock(xsink);
         set_non_block = false;
@@ -883,13 +905,14 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file: no directory given");
         return -1;
     }
-    if ((flags & ~O_ACCMODE) || ((flags & O_ACCMODE) != O_WRONLY && (flags & O_ACCMODE) != O_RDWR)) {
+    if ((flags & ~QORE_OPEN_ACCESS_MODE) || ((flags & QORE_OPEN_ACCESS_MODE) != O_WRONLY
+            && (flags & QORE_OPEN_ACCESS_MODE) != O_RDWR)) {
         xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file in '%s': the flags must be O_WRONLY "
             "or O_RDWR (got %d)", qore_msg_path(dir).c_str(), flags);
         return -1;
     }
     // the file is created in the directory and written (and read with O_RDWR)
-    int access_mode = QSEC_CREATE | QSEC_WRITE | ((flags & O_ACCMODE) == O_RDWR ? QSEC_READ : 0);
+    int access_mode = QSEC_CREATE | QSEC_WRITE | ((flags & QORE_OPEN_ACCESS_MODE) == O_RDWR ? QSEC_READ : 0);
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !smh->checkFilesystemAccess(dir, access_mode, xsink)) {
         return -1;
@@ -906,7 +929,7 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
     QoreSandboxPinnedPath pin;
     int dirfd = AT_FDCWD;
     const char* name = dir;
-    int oflags = O_TMPFILE | (flags & O_ACCMODE) | O_CLOEXEC;
+    int oflags = O_TMPFILE | (flags & QORE_OPEN_ACCESS_MODE) | O_CLOEXEC;
     if (smh) {
         int rc = q_sandbox_pin_path(*smh.get(), dir, access_mode, false, pin, xsink);
         if (rc == -1) {
@@ -1100,7 +1123,7 @@ int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
                 qore_msg_path(path).c_str());
             return -1;
         }
-        int link_access = QSEC_CREATE | QSEC_WRITE | ((fl & O_ACCMODE) == O_WRONLY ? 0 : QSEC_READ);
+        int link_access = QSEC_CREATE | QSEC_WRITE | ((fl & QORE_OPEN_ACCESS_MODE) == O_WRONLY ? 0 : QSEC_READ);
         if (!smh->checkFilesystemAccess(path, link_access, xsink)) {
             return -1;
         }
@@ -1496,11 +1519,11 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
 //! returns the QSEC_* access of an open() with the given flags
 static int qore_open_access_mode(int flags) {
     int access_mode = 0;
-    if ((flags & O_ACCMODE) == O_RDONLY) {
+    if ((flags & QORE_OPEN_ACCESS_MODE) == O_RDONLY) {
         access_mode = QSEC_READ;
-    } else if ((flags & O_ACCMODE) == O_WRONLY) {
+    } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_WRONLY) {
         access_mode = QSEC_WRITE;
-    } else if ((flags & O_ACCMODE) == O_RDWR) {
+    } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_RDWR) {
         access_mode = QSEC_READ | QSEC_WRITE;
     }
     // O_TRUNC changes the file also with O_RDONLY
@@ -1543,7 +1566,7 @@ static int truncate_open_file(int fd, int flags) {
     if (!S_ISREG(sbuf.st_mode)) {
         return 0;
     }
-    if ((flags & O_ACCMODE) != O_RDONLY) {
+    if ((flags & QORE_OPEN_ACCESS_MODE) != O_RDONLY) {
         return ftruncate(fd, 0);
     }
 #ifdef _Q_WINDOWS
@@ -1805,6 +1828,7 @@ int q_move_from_standard_descriptor_intern(int fd) {
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
 std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
 std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
+std::atomic<bool> qore_dbg_sock_cloexec_fallback{false};
 #endif
 
 namespace {
@@ -1905,6 +1929,96 @@ static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
                 break;
             }
         }
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return rc;
+}
+
+//! makes a descriptor just created close-on-exec; returns it, or -1 with errno set and the descriptor closed
+//! (the window is held)
+static int q_cloexec_fallback_finish(int fd) {
+#ifdef DEBUG
+    if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+        const int fds[2] = {fd, -1};
+        hook(fds);
+    }
+#endif
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+        return -1;
+    }
+    return fd;
+}
+
+//! creates a descriptor with \a create and makes it close-on-exec, holding the close-on-exec window shared in between
+//! (qore#8844), as q_pipe_cloexec_fallback() does for a pipe; returns it, or -1 with errno set and nothing open
+/** A leaf: nothing is allocated, no exception is raised and no other lock is taken while the window is held, and
+    \a create must not wait (a socket() call, or an accept() on a non-blocking socket)
+*/
+template <typename T>
+static int q_cloexec_window_create(T create) {
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is created
+        errno = lrc;
+        return -1;
+    }
+    int fd = create();
+    if (fd >= 0) {
+        fd = q_cloexec_fallback_finish(fd);
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return fd;
+}
+
+int qore_socket_cloexec_fallback(int family, int type, int protocol) {
+    return q_cloexec_window_create([family, type, protocol] () { return ::socket(family, type, protocol); });
+}
+
+int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
+#ifdef DEBUG
+    // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
+    // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection())
+    int fl = fcntl(fd, F_GETFL);
+    assert(fl != -1 && (fl & O_NONBLOCK));
+#endif
+    return q_cloexec_window_create([fd, addr, size] () { return ::accept(fd, addr, size); });
+}
+
+int qore_dup2_cloexec(int fd, int target) {
+    int rc;
+#ifdef __linux__
+#ifdef DEBUG
+    if (!qore_dbg_sock_cloexec_fallback.load(std::memory_order_relaxed))
+#endif
+    {
+        while ((rc = ::dup3(fd, target, O_CLOEXEC)) < 0 && errno == EINTR) {
+        }
+        return rc;
+    }
+#endif
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is changed
+        errno = lrc;
+        return -1;
+    }
+    while ((rc = ::dup2(fd, target)) < 0 && errno == EINTR) {
+    }
+    if (rc >= 0) {
+#ifdef DEBUG
+        if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+            const int fds[2] = {target, -1};
+            hook(fds);
+        }
+#endif
+        ::fcntl(target, F_SETFD, FD_CLOEXEC);
     }
     int err = errno;
     pthread_rwlock_unlock(&qore_cloexec_window);

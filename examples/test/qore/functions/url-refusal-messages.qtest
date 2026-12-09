@@ -1,0 +1,276 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The error for a URL that a URL parser refuses gives no form of the URL, also not with its password masked: the
+    user information in a URL that cannot be parsed cannot be found reliably (qore#8959).  Each refused form is given
+    with a user name and a password, and neither (nor the host) may be in the message or the argument of the error.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class UrlRefusalMessagesTest
+
+#! Answers each request with the redirect that is configured for its target
+class RefusedRedirectPeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> Location value
+        hash<string, string> routes;
+        Mutex m();
+    }
+
+    setRedirect(string target, string location) {
+        AutoLock al(m);
+        routes{target} = location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string location;
+        {
+            AutoLock al(m);
+            location = routes{cx.raw_path};
+        }
+        if (location) {
+            return makeResponse({"Location": location}, 302, binary());
+        }
+        return makeResponse({"Content-Type": "text/plain"}, 200, binary("ok"));
+    }
+}
+
+public class UrlRefusalMessagesTest inherits QUnit::Test {
+    public {
+        #! the scheme separator, given apart so that no string below is a URL as written
+        const Sep = ":" + "//";
+
+        #! the message for a URL with an ambiguous authority
+        const AmbiguousMsg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+    }
+
+    private {
+        #! the placeholder user name given in the URLs
+        string user = "us" + get_random_string(12);
+        #! the placeholder password given in the URLs
+        string secret = "pw" + get_random_string(12);
+        #! the placeholder host name given in the URLs
+        string host = "ho" + get_random_string(12).lwr();
+        #! the user information of the URLs
+        string ui;
+
+        HttpServer server;
+        RefusedRedirectPeer peer();
+        int port;
+        string url;
+    }
+
+    constructor() : Test("URL refusal message test", "1.0") {
+        ui = user + ":" + secret + "@";
+
+        addTestCase("parse_url()", \parseUrlTest());
+        addTestCase("get_safe_url()", \getSafeUrlTest());
+        addTestCase("resolve_url()", \resolveUrlTest());
+        addTestCase("HTTPClient URL", \httpClientUrlTest());
+        addTestCase("HTTPClient redirect location", \httpClientRedirectTest());
+        addTestCase("FtpClient URL", \ftpClientUrlTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("peer", peer);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+    }
+
+    #! returns each URL that parse_url() refuses, one for each of its messages, with the message
+    hash<string, string> getRefusedUrls() {
+        return {
+            # the text before the "://" is not a scheme
+            "my" + "_x" + Sep + ui + host + "/p": "URL cannot be parsed: the text before \"://\" is not a valid URL "
+                "scheme; a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)",
+            "http" + Sep + ui + host + ":": "URL has an invalid empty port specification",
+            "http" + Sep + ui + host + ":12a/p": "URL has an invalid non-numeric character in the port "
+                "specification",
+            "http" + Sep + ui + host + ":99999/p": "URL has an invalid port value; it must be between 0 and 65535",
+            "http" + Sep + ui + "[::1/" + host: "URL has an IPv6 address without a closing ']'",
+            "http" + Sep + ui + "[::1]" + host + "/p": "URL has invalid characters after the IPv6 address",
+            "http" + Sep + ui + "[" + host + "]/p": "URL has a host in brackets that is not an IPv6 address; a host "
+                "in brackets must be an IPv6 address, which can be followed by '%' and a zone without a ':' (ex: "
+                "\"http://[::1]:8080\", \"http://[fe80::1%25eth0]\")",
+            "http" + Sep + ui + host + "[x]/p": "URL has a '[' or ']' in a host that is not an IPv6 address in "
+                "brackets; a '[' or ']' can only enclose an IPv6 address (ex: \"http://[::1]:8080\"), and one in a "
+                "user name or a password must be given as \"%5B\" or \"%5D\"",
+            # a password with a raw '/' or '?' (qore#8827); a letter comes before each '/', as a random part can end
+            # with a digit, and the text after the ':' is then read as a port when a digit comes before a '/' or the
+            # end in it (as release 2.2.1 read it), which is refused for that port
+            "http" + Sep + user + ":" + secret + "z/x@" + host + "z/p": AmbiguousMsg,
+            "http" + Sep + user + ":" + secret + "?x@" + host + "/p": AmbiguousMsg,
+            # an '@' in a query after a ':', without credentials (qore#8827)
+            "http" + Sep + host + "/p?t=12:00&e=" + user + "@" + secret: AmbiguousMsg,
+        };
+    }
+
+    parseUrlTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string label = sprintf("parse_url() case %d", $#);
+            hash<ExceptionInfo> ex = checkRefused(label, "PARSE-URL-ERROR", \parse_url(), i.key);
+            assertEq(i.value, ex.desc, label);
+        }
+    }
+
+    getSafeUrlTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string label = sprintf("get_safe_url() case %d", $#);
+            hash<ExceptionInfo> ex = checkRefused(label, "PARSE-URL-ERROR", \get_safe_url(), i.key);
+            assertEq(i.value, ex.desc, label);
+        }
+    }
+
+    #! each message of resolve_url() for a base URI and a URI reference, which hold user information
+    resolveUrlTest() {
+        int opt = RESOLVE_URL_STRICT | RESOLVE_URL_RELATIVE_BASE;
+        # (reference, message after "URI reference " or "base URI ")
+        list<list<string>> cases = (
+            ("http" + Sep + ui + host + "/a b", "has an invalid character \\(code 32\\) at byte offset"),
+            ("http" + Sep + ui + host + "/a%2", "has a malformed percent-encoded octet at byte offset"),
+            ("http" + Sep + ui + "[::1/" + host, "has an unterminated IP literal in its authority"),
+            ("http" + Sep + ui + "[::1]" + host + "/p", "has characters after the IP literal in its authority"),
+            ("http" + Sep + ui + host + ":8x/p", "has an invalid port in its authority"),
+            ("http" + Sep + ui + "[" + host + "]/p", "has an invalid IP literal in its authority"),
+            ("http" + Sep + ui + host + "[x]/p", "has an invalid character \\(.*\\) in its host"),
+            ("http" + Sep + ui + host + "/a{b", "has an invalid character \\(.*\\) in its path"),
+            ("http" + Sep + ui + host + "/p?q|r", "has an invalid character \\(.*\\) in its query"),
+            # text before the "://" that is not a scheme is the first segment of a relative path
+            ("my" + "_x" + Sep + ui + host + "/p", "is a relative-path reference whose first segment contains a "
+                "colon"),
+        );
+        foreach list<string> c in (cases) {
+            foreach bool base in (False, True) {
+                string label = sprintf("resolve_url() case %d %s", $#, base ? "base" : "reference");
+                hash<ExceptionInfo> ex = base
+                    ? checkRefused(label, "RESOLVE-URL-ERROR", \resolve_url(), c[0], "y", opt)
+                    : checkRefused(label, "RESOLVE-URL-ERROR", \resolve_url(), "", c[0], opt);
+                assertRegex("^" + (base ? "base URI " : "URI reference ") + c[1], ex.desc, label);
+            }
+        }
+        # non-ASCII user information and host
+        string iri = "http" + Sep + ui + host + "ö/p";
+        hash<ExceptionInfo> ex = checkRefused("resolve_url() non-ASCII", "RESOLVE-URL-ERROR", \resolve_url(), "",
+            iri, opt | RESOLVE_URL_ASCII);
+        assertEq("URI reference has a non-ASCII octet in its host; a URI can only contain ASCII, and "
+            "RESOLVE_URL_ASCII was given", ex.desc);
+        # a relative-path reference with a colon in its first segment (the '_' makes the text before the colon no
+        # scheme)
+        string rel = "_" + user + ":" + secret + "@" + host;
+        ex = checkRefused("resolve_url() colon", "RESOLVE-URL-ERROR", \resolve_url(), "http" + Sep + "h/a/x", rel,
+            RESOLVE_URL_STRICT);
+        assertRegex("^URI reference is a relative-path reference whose first segment contains a colon", ex.desc);
+        ex = checkRefused("resolve_url() base colon", "RESOLVE-URL-ERROR", \resolve_url(), rel, "b", opt);
+        assertRegex("^base URI is a relative-path reference whose first segment contains a colon", ex.desc);
+        # a base URI without a scheme
+        ex = checkRefused("resolve_url() base scheme", "RESOLVE-URL-ERROR", \resolve_url(), "//" + ui + host + "/p",
+            "b", RESOLVE_URL_STRICT);
+        assertEq("base URI has no scheme; a base URI must be absolute", ex.desc);
+    }
+
+    #! the URL and the proxy URL of an HTTPClient: the message is the one of the parser, which gives no text of the
+    #! URL (qore#8827)
+    httpClientUrlTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string u = i.key;
+            string label = sprintf("HTTPClient case %d", $#);
+            string desc = i.value;
+            hash<ExceptionInfo> ex = checkRefused(label + " constructor", "HTTP-CLIENT-URL-ERROR",
+                sub () { new HTTPClient({"url": u}); });
+            assertEq(desc, ex.desc, label + " constructor");
+
+            HTTPClient hc();
+            ex = checkRefused(label + " setURL()", "HTTP-CLIENT-URL-ERROR", \hc.setURL(), u);
+            assertEq(desc, ex.desc, label + " setURL()");
+
+            ex = checkRefused(label + " setProxyURL()", "HTTP-CLIENT-URL-ERROR", \hc.setProxyURL(), u);
+            assertEq("proxy " + desc, ex.desc, label + " setProxyURL()");
+        }
+    }
+
+    #! a redirect location that the URL parser refuses, and the maximum redirections exceeded with one
+    httpClientRedirectTest() {
+        # the host is a placeholder: the request is never made
+        peer.setRedirect("/bad-port", "http" + Sep + ui + host + ":99999/x");
+        peer.setRedirect("/bad-ipv6", "http" + Sep + ui + "[::1/" + host);
+        foreach string path in (("/bad-port", "/bad-ipv6")) {
+            foreach bool max in (False, True) {
+                string label = sprintf("redirect %s%s", path, max ? " max" : "");
+                HTTPClient hc({"url": url} + (max ? {"max_redirects": 0} : {}));
+                hash<ExceptionInfo> ex = checkRefused(label, max
+                    ? "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED"
+                    : "HTTP-CLIENT-URL-ERROR", \hc.get(), path);
+                # the location is named, but not given in any form
+                assertRegex("'<masked>'", ex.desc, label);
+            }
+        }
+    }
+
+    #! the URL of an FtpClient: the message is the one of the parser, which gives no text of the URL (qore#8827)
+    ftpClientUrlTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string u = i.key;
+            string label = sprintf("FtpClient case %d", $#);
+            string desc = i.value;
+            hash<ExceptionInfo> ex = checkRefused(label + " constructor", "FTP-URL-ERROR",
+                sub () { new FtpClient(u); });
+            assertEq(desc, ex.desc, label + " constructor");
+
+            FtpClient fc();
+            ex = checkRefused(label + " setURL()", "FTP-URL-ERROR", \fc.setURL(), u);
+            assertEq(desc, ex.desc, label + " setURL()");
+        }
+    }
+
+    #! Checks that the call raises the error, which gives no user name, password or host, and returns it
+    private hash<ExceptionInfo> checkRefused(string label, string err, code c, ...) {
+        try {
+            call_function_args(c, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": " + ex.desc);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            foreach string s in ((secret, user, host, secret.lwr(), user.lwr())) {
+                assertEq(-1, ex.desc.find(s), label + ": the message gives no part of the URL");
+                assertEq(-1, arg.find(s), label + ": the argument gives no part of the URL");
+            }
+            return ex;
+        }
+        fail(label + ": expected an exception");
+        # not reached
+        return <ExceptionInfo>{};
+    }
+}

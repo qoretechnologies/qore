@@ -5331,7 +5331,7 @@ private:
 /** Allocated once and never freed: an IR function can be freed during the destruction of static objects at exit,
     after a static registry would have been destroyed (as for the JIT singleton in QoreJIT.cpp)
 */
-struct AOTDbgOutlinedRegistry {
+struct DLLLOCAL AOTDbgOutlinedRegistry {
     std::mutex lock;
     std::unordered_set<const QoreIRFunction*> funcs;
 };
@@ -5451,7 +5451,7 @@ public:
         // the sets of the coordinator's locals that the transform changes: a transform that fails its verification
         // is undone, and the function is compiled un-outlined with the sets as they were (qore#6379)
         saved_local_sets = {fn->ir_only_locals, fn->reference_slot_locals, fn->real_reference_locals,
-            fn->real_reference_ir_only_locals, fn->handler_ir_locals};
+            fn->real_reference_ir_only_locals, fn->handler_ir_locals, fn->outlined_scoped_locals};
         local_sets_saved = true;
         for (size_t k = 0; k < regions.size(); ++k) {
             transformRegion(regions[k], region_blocks[k], k);
@@ -5597,6 +5597,7 @@ public:
             fn->real_reference_locals = std::move(saved_local_sets.real_reference_locals);
             fn->real_reference_ir_only_locals = std::move(saved_local_sets.real_reference_ir_only_locals);
             fn->handler_ir_locals = std::move(saved_local_sets.handler_ir_locals);
+            fn->outlined_scoped_locals = std::move(saved_local_sets.outlined_scoped_locals);
             saved_local_sets = {};
             local_sets_saved = false;
         }
@@ -5680,6 +5681,7 @@ private:
         std::unordered_set<const void*> real_reference_locals;
         std::unordered_set<const void*> real_reference_ir_only_locals;
         std::unordered_set<const void*> handler_ir_locals;
+        std::unordered_set<const void*> outlined_scoped_locals;
     };
     SavedLocalSets saved_local_sets;
     bool local_sets_saved = false;
@@ -6290,6 +6292,23 @@ private:
                 auto i = std::find(fn->all_body_locals.begin(), fn->all_body_locals.end(), lv);
                 if (i != fn->all_body_locals.end()) {
                     fn->all_body_locals.erase(i);
+                }
+            }
+        }
+        // a closure-bound local that several regions share stays the coordinator's, which pops it at its exits if it
+        // is still on the stack; when the region has the local's scope instructions, the helper pushes and pops its
+        // closure variable where its scope begins and ends: pushed at the coordinator's entry too, below the closure
+        // variables of the locals declared before it, the helper's pop at the end of its scope popped another local's
+        // (qore#8607)
+        for (const auto& b : helper->blocks) {
+            for (const auto& inst_ptr : b->instructions) {
+                if (!inst_ptr || (inst_ptr->opcode != QoreIROpcode::InstantiateLocal
+                        && inst_ptr->opcode != QoreIROpcode::UninstantiateLocal)) {
+                    continue;
+                }
+                const LocalVar* lv = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get())->local;
+                if (lv && lv->closureUse()) {
+                    fn->outlined_scoped_locals.insert(reinterpret_cast<const void*>(lv));
                 }
             }
         }
@@ -7690,6 +7709,9 @@ struct AOTGenericSpecializationCandidate {
     const QoreTypeParamInstantiation* type_param_instantiation = nullptr;
     const QoreFunction* source_function = nullptr;
     bool conflicting = false;
+    //! the order of the first call site of the variant among those collected (see
+    //! resolveAOTBatchGenericSpecializations())
+    size_t sequence = 0;
 };
 
 using AOTGenericSpecializationCandidates = std::unordered_map<
@@ -7852,6 +7874,7 @@ static bool collectAOTGenericSpecializationCandidates(
                 auto [candidate, inserted] = specializations.try_emplace(
                     variant);
                 if (inserted) {
+                    candidate->second.sequence = specializations.size() - 1;
                     candidate->second.key = std::move(key);
                     candidate->second.receiver_type_info = receiver_type_info;
                     candidate->second.type_param_instantiation =
@@ -18248,15 +18271,24 @@ static bool refreshAOTBatchFastEntryDeclarations(llvm::LLVMContext& ctx, llvm::M
     auto* i64_ty = llvm::Type::getInt64Ty(ctx);
     auto* double_ty = llvm::Type::getDoubleTy(ctx);
     auto* ptr_ty = llvm::PointerType::get(ctx, 0);
+    // in the order of the fast entries' names: the map is keyed by the addresses of the variants, whose order follows
+    // the layout of the heap, and the functions are added to the module in this order (qore#8907)
+    std::vector<const BatchCalleeInfo*> infos;
+    infos.reserve(batch_callees.size());
+    for (const auto& entry : batch_callees) {
+        if (!entry.second.fast_name.empty()) {
+            infos.push_back(&entry.second);
+        }
+    }
+    std::sort(infos.begin(), infos.end(), [](const BatchCalleeInfo* a, const BatchCalleeInfo* b) {
+        return a->fast_name < b->fast_name;
+    });
     size_t entry_i = 0;
-    for (const auto& [variant, info] : batch_callees) {
-        (void)variant;
+    for (const BatchCalleeInfo* info_ptr : infos) {
+        const BatchCalleeInfo& info = *info_ptr;
         if (entry_i++ && !(entry_i % 100)
                 && qore_check_cancel(nullptr, "AOT fast-entry return ABI declaration")) {
             return false;
-        }
-        if (info.fast_name.empty()) {
-            continue;
         }
         llvm::Function* old_fn = module.getFunction(info.fast_name);
         if (old_fn) {
@@ -18344,8 +18376,20 @@ static bool resolveAOTBatchGenericSpecializations(QoreProgram* pgm, bool preserv
             BatchCalleeInfo>& batch_callees) {
     std::vector<std::pair<const AbstractQoreFunctionVariant*,
         std::unique_ptr<QoreIRFunction>>> candidates;
+    // in the order of their first call sites: the map is keyed by the addresses of the variants, whose order follows
+    // the layout of the heap, and the specializations are lowered and summarized in this order (qore#8907)
+    std::vector<const AOTGenericSpecializationCandidates::value_type*> ordered;
+    ordered.reserve(specializations.size());
+    for (const auto& entry : specializations) {
+        ordered.push_back(&entry);
+    }
+    std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+        return a->second.sequence < b->second.sequence;
+    });
     size_t candidate_count = 0;
-    for (const auto& [variant, specialization] : specializations) {
+    for (const auto* entry : ordered) {
+        const AbstractQoreFunctionVariant* variant = entry->first;
+        const AOTGenericSpecializationCandidate& specialization = entry->second;
         if (++candidate_count % 100 == 0
                 && qore_check_cancel(nullptr,
                     "AOT generic specialization")) {
@@ -27909,6 +27953,20 @@ bool QoreAOT::compile(QoreProgram* pgm,
                         // differed when a closure-bound local is instantiated before the locals that the native code
                         // gives slots first (its InstantiateLocal takes no native slot), and the debug IR then read
                         // and wrote other variables, as a foreach variable that got the catch variable (qore#6043)
+                        //
+                        // the slots that the debug IR has already (those that the compilation of the top-level
+                        // code's on_exit/on_error/on_success handlers gave it) cannot be given to other locals here:
+                        // buildAOTSlotMap() seeds the native code's slots with them, so each is the native slot of
+                        // its own local, and the locals that remain take slots after all of these in
+                        // computeSlotIdsAndEmbed(), which gives no slot to two locals then (qore#8907)
+#ifdef DEBUG
+                        for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
+                            if (lv) {
+                                auto i = slots.local_slots.find(lv);
+                                assert(i != slots.local_slots.end() && i->second == static_cast<int32_t>(slot_id));
+                            }
+                        }
+#endif
                         for (const auto& [lv, slot_id] : slots.local_slots) {
                             if (lv && slot_id >= 0) {
                                 ir_func->local_var_slots[static_cast<const LocalVar*>(lv)]

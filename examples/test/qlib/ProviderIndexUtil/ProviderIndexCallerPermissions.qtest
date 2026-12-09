@@ -8,6 +8,7 @@
 %requires FsUtil
 %requires reflection
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %exec-class ProviderIndexCallerPermissionsTest
 
@@ -106,17 +107,28 @@ class ProviderIndexCallerPermissionsTest inherits QUnit::Test {
     }
 
     testFirstLoad() {
+        TmpDir tmp("provider-index-first-load-");
+        string mode_path = tmp.path + "/exec-mode.txt";
         string dir = get_script_dir() + "/caller-permissions";
         string modules = dir + PathSep + realpath(get_script_dir() + "/../../../../qlib");
         if (ENV.QORE_MODULE_DIR) {
             modules += PathSep + ENV.QORE_MODULE_DIR;
         }
         int rc;
-        string out = backquote("QORE_MODULE_DIR=" + shellQuote(modules) + " "
-            + shellQuote(TestInterpreter::qore_interpreter()) + " -b " + shellQuote(dir + "/first-load.q")
+        string out = backquote("QORE_MODULE_DIR=" + shellQuote(modules)
+            + " QORE_TEST_EXEC_MODE_FILE=" + shellQuote(mode_path) + " "
+            + shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)) + " "
+            + shellQuote(dir + "/first-load.q")
             + " 2>&1", \rc);
         assertEq(0, rc, out);
         assertEq("[True, False]\nTrue\n", out);
+        assertTrue(is_file(mode_path), "first-load child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("first-load child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
     }
 
     private static string shellQuote(string str) {
@@ -172,15 +184,7 @@ class ProviderIndexCallerPermissionsTest inherits QUnit::Test {
     }
 
     private static code useIndexDir(string dir) {
-        *string saved = ENV{ProviderIndexEnvVar};
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        return sub () {
-            ProviderIndexUtil::setEnvironmentVariable(saved ?? "");
-            if (!exists saved) {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        };
+        return ProviderIndexTestHelper::use_provider_index_dir(dir);
     }
 }
 

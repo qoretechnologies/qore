@@ -71,6 +71,7 @@ module Util {
     - @ref Util::flatten()
     - @ref Util::get_bit_string()
     - @ref Util::get_byte_size()
+    - @ref Util::get_exception_arg_hash()
     - @ref Util::get_exception_string()
     - @ref Util::get_free_port()
     - @ref Util::get_http_request_target()
@@ -114,6 +115,19 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
+      as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
+      does not have raises \c INVALID-MEMBER and the error that is handled is lost
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
+    - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+      \c INVALID-MEMBER, for an exception, a source exception (the \c ex member of the argument) or a chained
+      exception (\c next) that is a hashdecl instance without the members of an exception or, for the source
+      exception, an object, and a chained exception that is not a hash ends the chain instead of raising
+      \c RUNTIME-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
+    - @ref Util::get_file_from_url() "get_file_from_url()" gives the scheme of a URL in an error only if it is a
+      valid scheme, as the text that @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the
+      password of a URL without one (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
       is not a boolean value instead of @ref False "False"
       (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
@@ -2052,6 +2066,9 @@ public string sub get_random_string(softint len = 15, int level = 3) {
     @return a multi-line string from the exception hash argument suitable for logging or output on the console
 */
 public string sub get_exception_string(hash<auto> ex) {
+    # the exception, a source exception and a chained one are read as a hash copy: each may be a hashdecl instance
+    # without the members of an exception (qore#9047)
+    ex = get_exception_arg_hash(ex);
     string str;
 
     while (True) {
@@ -2061,12 +2078,16 @@ public string sub get_exception_string(hash<auto> ex) {
                 # issue #3304: do not access any potential key of "ex.arg" directly, as it might be an object of a
                 # class with a specific member list or a hashdecl where accessing an invalid key would cause a
                 # runtime exception to be thrown
-                if (ex.arg.typeCode() == NT_HASH
-                    && ex.arg.hasKey("ex")
-                    && (ex.arg.ex instanceof hash<ExceptionInfo>
-                        || (ex.arg.ex.err.typeCode() == NT_STRING
-                            && ex.arg.ex.desc.typeCode() == NT_STRING
-                            && ex.arg.ex.callstack.typeCode() == NT_LIST))) {
+                bool source_ex;
+                if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ex")) {
+                    # "ex.arg.ex" may be a hashdecl instance that has no such member: read a hash copy of it (qore#9047)
+                    hash<auto> src = get_exception_arg_hash(ex.arg.ex);
+                    source_ex = ex.arg.ex instanceof hash<ExceptionInfo>
+                        || (src.err.typeCode() == NT_STRING
+                            && src.desc.typeCode() == NT_STRING
+                            && src.callstack.typeCode() == NT_LIST);
+                }
+                if (source_ex) {
                     if (ex.arg.size() > 1) {
                         str += sprintf(" (arg: %y)", ex.arg - "ex");
                     }
@@ -2108,9 +2129,10 @@ public string sub get_exception_string(hash<auto> ex) {
             }
         }
 
-        if (!ex.next)
+        # the next exception may be a hashdecl instance without the members of an exception (qore#9047)
+        if (ex.next.typeCode() != NT_HASH || !ex.next)
             break;
-        ex = ex.next;
+        ex = get_exception_arg_hash(ex.next);
         str += "\nchained exception:\n";
     }
     return str;
@@ -2370,7 +2392,9 @@ const string RE_FLOAT = '^\s*[-+]?('
       \c "enabled"), or a decimal integer (with an optional sign and of any size) other than zero
     - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex:
       \c "disabled"), or a decimal integer (with an optional sign) equal to zero
-    - @ref nothing for any other string, including an empty string
+    - @ref nothing for any other string, including an empty string and a string that is not valid in its encoding
+      (see @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()"), such as a UTF-8 string with an
+      invalid byte sequence; no exception is raised for it, so that the caller raises its own error
 
     @note unlike @ref Qore::parse_boolean() "parse_boolean()", which converts a number with the C library's
     \c atoi(), a decimal integer of any size other than zero is @ref True "True"
@@ -2381,11 +2405,17 @@ const string RE_FLOAT = '^\s*[-+]?('
 b = parse_boolean_strict("0");              # False
 b = parse_boolean_strict("verify");         # NOTHING
 b = parse_boolean_strict("");               # NOTHING
+b = parse_boolean_strict(binary_to_string(<ff>, "UTF-8"));  # NOTHING
     @endcode
 
     @since Util 3.0
 */
 public *bool sub parse_boolean_strict(string str) {
+    # a string that is not valid in its encoding is not a boolean value: a regular expression match would raise
+    # INVALID-ENCODING for it instead of the caller's own error (qore#8875)
+    if (!str.isEncodingValid()) {
+        return;
+    }
     # \z and not $, which also matches before a newline at the end of the string; explicit ASCII character classes
     # and not /i, as a caseless match of a UTF-8 string also folds non-ASCII letters to ASCII ones, such as LATIN
     # SMALL LETTER LONG S (U+017F) to "s" and KELVIN SIGN (U+212A) to "k" (qore#8744)
@@ -2882,6 +2912,7 @@ public hashdecl UrlRetrievalOptions {
     @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" and
     @ref Util::UrlRetrievalOptions::ssh2_public_key "ssh2_public_key" are local files that the caller names
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
     @throw PERMISSION-DENIED the @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" option (with
     which the keys are read) is given and the calling code is restricted from the @ref Qore::DOM_FILESYSTEM
@@ -2894,9 +2925,11 @@ public hashdecl UrlRetrievalOptions {
     @since Util 1.5
 */
 public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     # the key files are read from the local file system for the caller, when the private key is given, as below
     # (qore#6954)
@@ -2926,6 +2959,7 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @param path the path to the file on the FTP server
     @param options connection options
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
 
     @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
@@ -2935,9 +2969,11 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @since Util 1.5
 */
 public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     FtpClient f(url);
     f.connect();
@@ -2966,7 +3002,7 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
     is not a path, or either input contains a NUL character. Invalid URL errors do not include credentials.
 
-    @note The returned URL may contain credentials; use get_safe_url() when displaying it.
+    @note The returned URL may contain credentials; use get_masked_url() when displaying it.
     Both constructors of an RPC client apply these rules before creating its connection manager.
 
     @par Example
@@ -2986,7 +3022,8 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     hash<UrlInfo> info;
     try {
-        # Parse only the authority: parse_url() treats a fragment after a bare port as part of that port.
+        # Parse only the authority, which the regular expression has found: parse_url() takes a raw '/' or '?'
+        # followed by '@' and ':' for part of a password (qore#8845), so the path and query are not given to it.
         info = parse_url(parts[0] + "/");
     } catch (hash<ExceptionInfo> ex) {
         throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an invalid authority";
@@ -3241,21 +3278,22 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
         case /^ftp(s)?$/: {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_ftp(url, url_info.path, options);
         }
 
         case "sftp": {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_sftp(url, url_info.path, options);
         }
 
         default:
+            # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
             throw "GET-FILE-FROM-URL-ERROR", sprintf("do not know how to retrieve data with scheme %y given in "
-                "URL %y", url_info.protocol, get_safe_url(url));
+                "URL %y", get_masked_url_scheme(url_info.protocol), get_masked_url(url));
     }
 }
 
@@ -3465,6 +3503,36 @@ public sub check_creator_domain_access(int domain, string what) {
         throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
             "functional domain", what, util_restricted_domain_names(domain, False));
     }
+}
+
+#! Returns the argument of an exception as a hash that can be read without an error, whatever its type
+/** The argument of an exception (\c ex.arg) is of any type.  A member that is read from it by name, or taken by a
+    slice, raises \c INVALID-MEMBER when the argument is a hashdecl instance that has no such member (a hashdecl
+    instance has the type @ref Qore::NT_HASH "NT_HASH", so a test of the type does not prevent it) or an object, and
+    the error that is being handled is lost.  The code that handles an error of a call that it does not control reads
+    the members of the hash that this function returns instead, as the members of a hash that are not there are
+    @ref nothing.
+
+    @code{.py}
+try {
+    rest.get(path);
+} catch (hash<ExceptionInfo> ex) {
+    hash<auto> arg = get_exception_arg_hash(ex.arg);
+    rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc, arg.status_code), ex.arg;
+}
+    @endcode
+
+    @param arg the argument of the exception (\c ex.arg), of any type
+
+    @return a copy of the argument if it is a hash or a hashdecl instance (the members of a hashdecl instance without
+    the members that are read are then not an error), otherwise an empty hash; only the top level is
+    copied, so a member of the argument that is itself a hashdecl instance can still raise when a member that it does
+    not have is read
+
+    @since %Util 3.0
+*/
+public hash<auto> sub get_exception_arg_hash(auto arg) {
+    return arg.typeCode() == NT_HASH ? {} + arg : {};
 }
 
 #! Recursively ensure that exception arguments are serializable

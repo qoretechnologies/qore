@@ -211,33 +211,38 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreListAssignmentOperatorNode::evalStores(V
         }
         const QoreStorePathKeys* keys = Slow && path_keys ? &*path_keys : nullptr;
 
-        // get ptr to current value (lvalue is locked for the scope of the LValueHelper object); the helper of an
-        // assignment has a retry (qore#7391)
-        LValueHelper v(Slow && keys ? qore_store_no_lvalue : lv, xsink, false, true);
-        if constexpr (Slow) {
-            if (keys && v.resolveWithKeys(lv, *keys)) {
-                return QoreValue();
+        // the helper of the element ends before the exception sink is tested: the write of a variable that a
+        // registered closure captured or of a member of a registered object is committed or refused when the
+        // helper ends, with the refusal raised then (qore#7937, qore#7882)
+        {
+            // get ptr to current value (lvalue is locked for the scope of the LValueHelper object); the helper of an
+            // assignment has a retry (qore#7391)
+            LValueHelper v(Slow && keys ? qore_store_no_lvalue : lv, xsink, false, true);
+            if constexpr (Slow) {
+                if (keys && v.resolveWithKeys(lv, *keys)) {
+                    return QoreValue();
+                }
             }
-        }
-        if (!v)
-            return QoreValue();
+            if (!v)
+                return QoreValue();
 
-        QoreValue assigned = nv ? nv->getReferencedEntry(i) : (!i ? new_value->refSelf() : QoreValue());
-        int rc;
-        if constexpr (Lexical) {
-            rc = v.assign(assigned, "<lvalue>", getSemanticPolicy());
-        } else {
-            rc = v.assign(assigned);
-        }
-        // a store whose check records reference elements is made again out of line after they have been bound with
-        // no lvalue lock held (qore#7391)
-        if (rc && v.isBindPending()) [[unlikely]] {
-            LexicalSemanticPolicy policy;
+            QoreValue assigned = nv ? nv->getReferencedEntry(i) : (!i ? new_value->refSelf() : QoreValue());
+            int rc;
             if constexpr (Lexical) {
-                policy = getSemanticPolicy();
+                rc = v.assign(assigned, "<lvalue>", getSemanticPolicy());
+            } else {
+                rc = v.assign(assigned);
             }
-            if (qore_list_assign_bind_retry(v, lv, nv, *new_value, i, keys, Lexical ? &policy : nullptr)) {
-                return QoreValue();
+            // a store whose check records reference elements is made again out of line after they have been bound with
+            // no lvalue lock held (qore#7391)
+            if (rc && v.isBindPending()) [[unlikely]] {
+                LexicalSemanticPolicy policy;
+                if constexpr (Lexical) {
+                    policy = getSemanticPolicy();
+                }
+                if (qore_list_assign_bind_retry(v, lv, nv, *new_value, i, keys, Lexical ? &policy : nullptr)) {
+                    return QoreValue();
+                }
             }
         }
         if (*xsink) {

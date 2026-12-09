@@ -67,6 +67,18 @@ public hashdecl HttpClientIoPollOptions {
         @ref Qore::HTTPClient "HTTPClient"
     */
     string assume_encoding = "ISO-8859-1";
+
+    #! Additional credential-bearing header names stripped on cross-origin redirects
+    *list<string> sensitive_headers;
+
+    #! The request target (a path with any query), given separately from the URL of the operation
+    /** If set, only the scheme, host, and port of the URL are used, and the target is never parsed as part of a
+        URL, so a \c ":" or an \c "\@" in it cannot change the host that the request is sent to; see the \c path
+        option of @ref HttpClientIo::HttpClientRequestPollOptions "HttpClientRequestPollOptions" (qore#8827)
+
+        @since ConnectionProvider 3.1
+    */
+    *string path;
 }
 
 #! A non-blocking HTTP request made with an HttpClientIo connection manager
@@ -173,6 +185,17 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (exists max_connect_retries) {
             rv.max_connect_retries = max_connect_retries;
         }
+        if (exists http_opts.sensitive_headers) {
+            list<string> sh = ();
+            foreach auto h in (http_opts.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    sh += h;
+                }
+            }
+            if (sh) {
+                rv.sensitive_headers = sh;
+            }
+        }
         return rv;
     }
 
@@ -184,8 +207,25 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         @return the absolute URL of the request
     */
     static string getRequestUrl(string base_url, string path) {
+        hash<auto> req = HttpClientIoPollOperation::getRequestParts(base_url, path);
+        return exists req.path ? req.url + req.path : req.url;
+    }
+
+    #! Returns the URL and the request target of a request, which are given to the operation separately
+    /** @param base_url the URL of the connection
+        @param path the request path; a relative path is appended to any path in \a base_url, an absolute path
+        replaces it, and an absolute URL is used as the URL of the request
+
+        @return a hash with the \c url key, the origin of \a base_url or the absolute URL in \a path, and the
+        \c path key, the request target if \a path is not an absolute URL; the target is never joined to the origin
+        and parsed with it, where a \c ":" and an \c "\@" in it could be read as user information and the text
+        after the \c "\@" as the host (qore#8827)
+
+        @since ConnectionProvider 3.1
+    */
+    static hash<auto> getRequestParts(string base_url, string path) {
         if (path =~ /^https?:\/\//i) {
-            return path;
+            return {"url": path};
         }
         hash<auto> target = HttpClientIoPollOperation::splitUrl(base_url);
         if (path[0] != "/") {
@@ -195,7 +235,24 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             }
             path = base_path + path;
         }
-        return target.origin + path;
+        return {
+            "url": target.origin,
+            "path": path,
+        };
+    }
+
+    #! Returns the options of a request with the request target given separately
+    /** @param opts the options of the operation
+        @param req the URL and request target as returned by @ref getRequestParts()
+
+        @return \a opts with the \c path option set to the request target, if any
+    */
+    private static hash<HttpClientIoPollOptions> getTargetOptions(hash<HttpClientIoPollOptions> opts,
+            hash<auto> req) {
+        if (exists req.path) {
+            opts.path = req.path;
+        }
+        return opts;
     }
 
     #! Returns request headers for the given HTTP connection options
@@ -260,7 +317,10 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     static hash<auto> splitUrl(string url) {
         *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
         if (!parts || !parts[1].val()) {
-            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host", get_masked_url(url));
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
+                get_masked_url(url));
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
@@ -328,8 +388,14 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             "timeout": opts.timeout_ms,
             "assume_encoding": opts.assume_encoding,
         };
+        if (exists opts.path) {
+            rv.path = opts.path;
+        }
         if (exists opts.max_connect_retries) {
             rv.max_connect_retries = opts.max_connect_retries;
+        }
+        if (opts.sensitive_headers) {
+            rv.sensitive_headers = opts.sensitive_headers;
         }
         return rv;
     }
@@ -512,10 +578,11 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
             *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR",
             string log_prefix = "HttpConnection")
             : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
-                HttpClientIoPollOperation::getRequestUrl(base_url, path ?? "/"), method ?? "GET",
+                HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/").url, method ?? "GET",
                 HttpClientIoPollOperation::getRequestHeaders(base_url, http_opts, headers),
                 HttpClientIoPollOperation::getRequestBody(method ?? "GET", body),
-                HttpClientIoPollOperation::getOptions("http-ping", http_opts, 0), logger) {
+                HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-ping",
+                    http_opts, 0), HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/")), logger) {
         self.err_code = err_code;
         if (logger) {
             logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
@@ -567,10 +634,11 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
     constructor(string base_url, string method, string path, auto body, *hash<auto> http_opts,
             *hash<auto> headers, *Logger::LoggerInterface logger)
             : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
-                HttpClientIoPollOperation::getRequestUrl(base_url, path), method,
+                HttpClientIoPollOperation::getRequestParts(base_url, path).url, method,
                 HttpClientIoPollOperation::getRequestHeaders(base_url, http_opts, headers),
                 HttpClientIoPollOperation::getRequestBody(method, body),
-                HttpClientIoPollOperation::getOptions("http-request", http_opts), logger) {
+                HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-request",
+                    http_opts), HttpClientIoPollOperation::getRequestParts(base_url, path)), logger) {
         if (logger) {
             logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
                 self.method, self.path, get_masked_url(base_url)));

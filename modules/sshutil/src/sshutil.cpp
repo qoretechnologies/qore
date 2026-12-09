@@ -26,6 +26,7 @@
 */
 
 #include "sshutil-module.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <qore/qore_thread.h>
 
@@ -36,15 +37,19 @@
 
 using SshUtilObjectMap = std::map<std::string, QoreObject*>;
 
-static QoreThreadLock sshutil_registry_lock;
+static QoreNeverDestroyed<QoreThreadLock> sshutil_registry_lock_storage;
+static QoreThreadLock& sshutil_registry_lock = sshutil_registry_lock_storage.value;
 //! the fork handler of the registry's lock (see QoreForkHandler.h)
 /** The registry can be used in a child process created with fork(); the lock's holders check for cancellation (the
     library's thread list lock) and allocate memory, and it is taken while no other registered lock is held
 */
 static QoreForkHandlerRegistration* sshutil_registry_fork_reg = nullptr;
-static SshUtilObjectMap client_identity_providers;
-static SshUtilObjectMap server_host_key_providers;
-static SshUtilObjectMap host_key_stores;
+static QoreNeverDestroyed<SshUtilObjectMap> client_identity_providers_storage;
+static SshUtilObjectMap& client_identity_providers = client_identity_providers_storage.value;
+static QoreNeverDestroyed<SshUtilObjectMap> server_host_key_providers_storage;
+static SshUtilObjectMap& server_host_key_providers = server_host_key_providers_storage.value;
+static QoreNeverDestroyed<SshUtilObjectMap> host_key_stores_storage;
+static SshUtilObjectMap& host_key_stores = host_key_stores_storage.value;
 
 static bool sshutil_check_name(const char* name, ExceptionSink* xsink) {
     if (!name || !*name) {

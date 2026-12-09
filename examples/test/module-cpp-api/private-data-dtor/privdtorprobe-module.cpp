@@ -11,10 +11,18 @@
       QoreClass::setReleasePrivateDataAfterDestructors(): its \c name() returns \c "kept", from its private data
     - \c Released: as \c Kept, but without the flag: its private data is released by its default destructor, before
       the destructor of \c DtorBase runs
+    - \c KeptSub: a subclass of \c Kept without a destructor, the flag or a \c name() of its own (the object's
+      \c name() is the one of \c Kept): its private data is released by its default destructor, and the private data
+      of \c Kept stays, as \c Kept is a base class with the flag
+    - \c Other: a builtin class without a base class, a destructor or the flag, with private data of its own and a
+      method \c other() that returns \c "Other" from it: for a class that inherits both it and \c Kept
 
     The static methods of \c DtorBase:
     - \c live(): the number of private data objects of the module that exist
     - \c takeLog(): returns the log of the destructor of \c DtorBase and clears it
+    - \c makeSystem(string name): returns an object of the class \c Kept, \c Released or \c KeptSub created
+      without a Program (a system object, whose destructors run as system destructors), with the private data of each
+      of its classes
 
     Qore Programming Language
 
@@ -43,6 +51,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -53,6 +62,12 @@ QoreNamespace ProbeNs("PrivDtorProbe");
 
 //! the number of private data objects that exist
 std::atomic<int64> live_count{0};
+
+//! the classes of the module, for DtorBase::makeSystem()
+QoreClass* base_cls = nullptr;
+QoreClass* kept_cls = nullptr;
+QoreClass* kept_sub_cls = nullptr;
+QoreClass* released_cls = nullptr;
 
 //! the log of the destructor of DtorBase
 std::mutex log_lock;
@@ -133,13 +148,42 @@ QoreValue probe_take_log(const QoreMethod& method, const void* ptr, const QoreLi
     return rv.release();
 }
 
-//! returns a subclass of \a base named \a name without a destructor; with the flag if \a keep
-QoreClass* make_subclass(QoreClass* base, const char* name, bool keep) {
+//! DtorBase::makeSystem(): an object of Kept, Released or KeptSub without a Program, with the private data of its
+//! classes
+QoreValue probe_make_system(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(name, const QoreStringNode, args, 0);
+    // the classes of the object, the most derived first
+    std::vector<QoreClass*> classes;
+    if (!strcmp(name->c_str(), "Kept")) {
+        classes = {kept_cls, base_cls};
+    } else if (!strcmp(name->c_str(), "Released")) {
+        classes = {released_cls, base_cls};
+    } else if (!strcmp(name->c_str(), "KeptSub")) {
+        classes = {kept_sub_cls, kept_cls, base_cls};
+    } else {
+        xsink->raiseException("PRIVDTORPROBE-ERROR", "unknown class '%s'", name->c_str());
+        return QoreValue();
+    }
+    // without a Program: a system object
+    ReferenceHolder<QoreObject> obj(new QoreObject(classes[0], nullptr), xsink);
+    assert(obj->isSystemObject());
+    for (QoreClass* cls : classes) {
+        obj->setPrivate(cls->getID(), new ProbeData(cls->getName()));
+    }
+    return obj.release();
+}
+
+//! returns a subclass of \a base named \a name without a destructor; with the flag if \a keep, and with its own
+//! \c name() if \a with_name
+QoreClass* make_subclass(QoreClass* base, const char* name, bool keep, bool with_name = true) {
     QoreClassHolder holder(new QoreClass(name, (std::string("::Qore::PrivDtorProbe::") + name).c_str()));
     QoreClass* cls = holder;
     cls->addBaseClass(base);
     cls->addConstructor(name, probe_constructor);
-    cls->addMethod(name, "name", probe_name, Public, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
+    if (with_name) {
+        cls->addMethod(name, "name", probe_name, Public, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
+    }
     if (keep) {
         cls->setReleasePrivateDataAfterDestructors();
     }
@@ -154,10 +198,23 @@ void privdtorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     base->addMethod("base", "name", probe_name, Public, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
     base->addStaticMethod(nullptr, "live", probe_live, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     base->addStaticMethod(nullptr, "takeLog", probe_take_log, Public, QCF_NO_FLAGS, QDOM_DEFAULT, listTypeInfo);
+    base->addStaticMethod(nullptr, "makeSystem", probe_make_system, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        objectTypeInfo, {stringTypeInfo}, {QoreValue()}, {"name"});
+    base_cls = base;
     ProbeNs.addSystemClass(base_holder.release());
 
-    ProbeNs.addSystemClass(make_subclass(base, "Kept", true));
-    ProbeNs.addSystemClass(make_subclass(base, "Released", false));
+    kept_cls = make_subclass(base, "Kept", true);
+    ProbeNs.addSystemClass(kept_cls);
+    released_cls = make_subclass(base, "Released", false);
+    ProbeNs.addSystemClass(released_cls);
+    kept_sub_cls = make_subclass(kept_cls, "KeptSub", false, false);
+    ProbeNs.addSystemClass(kept_sub_cls);
+
+    QoreClassHolder other_holder(new QoreClass("Other", "::Qore::PrivDtorProbe::Other"));
+    QoreClass* other = other_holder;
+    other->addConstructor("Other", probe_constructor);
+    other->addMethod("Other", "other", probe_name, Public, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
+    ProbeNs.addSystemClass(other_holder.release());
 }
 
 void privdtorprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

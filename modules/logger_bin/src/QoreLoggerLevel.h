@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -165,19 +165,19 @@ protected:
 
     //! Map from string -> level object
     typedef vector_map_t<std::string, QoreObject*> lsmap_t;
-    static lsmap_t lsmap;
+    static lsmap_t& lsmap;
 
     //! Map from int -> level object
     typedef vector_map_t<int64, QoreObject*> limap_t;
-    static limap_t limap;
+    static limap_t& limap;
 
     //! Map from string -> logger level object
     typedef vector_map_t<std::string, QoreLoggerLevel*> llsmap_t;
-    static llsmap_t llsmap;
+    static llsmap_t& llsmap;
 
     //! Map from int -> level object
     typedef vector_map_t<int64, QoreLoggerLevel*> llimap_t;
-    static llimap_t llimap;
+    static llimap_t& llimap;
 };
 
 #endif

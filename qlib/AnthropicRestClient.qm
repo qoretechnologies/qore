@@ -251,7 +251,8 @@ public class AnthropicSseStream inherits RestClientIo::RestClientSyncSseStream {
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
     */
     constructor(AnthropicRestClient rest, string path, *auto body, *hash<auto> hdr, *timeout to)
-            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(rest.getConstructorOptions()), "POST",
+            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(rest.getConstructorOptions()
+                + {"url_path_mask_source": rest}), "POST",
                 path, body, hdr, to) {
     }
 }
@@ -622,6 +623,10 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    /** @note A subclass that overrides \c ensureRestClient() must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client that it
+        creates, or override this method to return @ref False, or the TLS options are silently dropped
+    */
     bool supportsTlsOptions() {
         return True;
     }
@@ -1186,7 +1191,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
     #! Returns an exception description with the Messages API error message
     private static string requestErrorDetail(hash<ExceptionInfo> ex) {
-        auto body = ex.arg.typeCode() == NT_HASH ? ex.arg.body : NOTHING;
+        auto body = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("body") ? ex.arg.body : NOTHING;
         if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
             try {
                 body = parse_json(body);
@@ -1221,6 +1226,11 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Lazy-initializes the underlying REST client
+    /** @note An override must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client, as this
+        provider supports @ref QoreLlmUtils::LlmBackendConfig::tls_options (see @ref supportsTlsOptions()), or the
+        TLS options are silently dropped
+    */
     private ensureRestClient() {
         if (!rest_client) {
             rest_mutex.lock();

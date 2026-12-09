@@ -129,6 +129,10 @@ enum QoreRegisteredMarkReason : int {
     QRMR_NOT_DETACHED,
     //! a checked walk found private data with no rule for the registration checks, which a governed registration refuses
     QRMR_NO_RULE,
+    //! the value holds a reference (as an element or a member, or one that a closure captured) to storage that cannot
+    //! be registered (a global variable; QoreRegisteredMarkFailure::reference_storage describes it), whose later writes
+    //! would not be checked (qore#9043)
+    QRMR_REFERENCE,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -138,6 +142,9 @@ struct QoreRegisteredMarkFailure {
     std::string class_name;
     //! for QRMR_NOT_DETACHED: the object refused is the one that the walk was made for, not one that it holds
     bool self = false;
+    //! for QRMR_REFERENCE: the description of the storage that the reference designates (a string literal, ex: "a
+    //! global variable"), or nullptr
+    const char* reference_storage = nullptr;
 };
 
 //! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
@@ -250,6 +257,10 @@ DLLLOCAL void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNod
 //! Makes the next walk of the thread that runs with a lock held take the lock of the captured variable at \a index of
 //! the first closure that it reads as held by another thread (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReferenceNode* code = nullptr);
+//! Makes the \a n th read of the thread of a variable that a reference of a value designates, by a walk that takes
+//! no lock that another thread holds (a marking walk that runs with a lock held, or the check of a publication), take
+//! its lock as held by another thread; 0 for none (DEBUG builds; qore#9043)
+DLLLOCAL void qore_dbg_set_reference_target_busy(int n);
 //! Makes the \a n-th try-lock of the next publication of the thread (qore_freeze_published_objects()) report the lock
 //! as held by another thread; 0 for none (DEBUG builds; qore#6945)
 DLLLOCAL void qore_dbg_publication_busy_next(int n);
@@ -828,12 +839,6 @@ public:
     //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
         return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
-    }
-
-    //! Returns true if the object is shared or registered (qore#7882); a watched object is neither (see
-    //! hasMemberWriteGate() for the test of the member-write fast paths)
-    DLLLOCAL bool isSharedOrRegistered() const {
-        return write_gate.load(std::memory_order_relaxed) & WG_SHARE_BITS;
     }
 
     //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see
@@ -1469,7 +1474,7 @@ public:
         QoreAutoVarRWReadLocker al(rml);
 
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
 
@@ -1505,7 +1510,7 @@ public:
         QoreAutoVarRWReadLocker al(rml);
 
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
 
@@ -1548,7 +1553,7 @@ public:
     DLLLOCAL bool raiseIfDeleted(const AutoVLock& vl, ExceptionSink* xsink) const {
         QoreSafeVarRWReadLocker sl(rml, qore_auto_vlock_ops(&vl).getRWL() != &rml);
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return true;
         }
         return false;
@@ -2286,7 +2291,7 @@ public:
     DLLLOCAL AbstractPrivateData* getAndRemovePrivateData(qore_classid_t key, ExceptionSink* xsink) {
         QoreSafeVarRWWriteLocker sl(rml);
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
         return privateData ? privateData->getAndRemovePtr(key) : nullptr;

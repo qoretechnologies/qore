@@ -480,6 +480,12 @@ list l = db.getAlignSql(schema_hash);
         it would not reference a unique key; raised before any SQL
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @throw TRIGGER-ERROR as for @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()", for a
+        table of the schema
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for @ref SqlUtil::AbstractTable::getAlignSql()
+        "AbstractTable::getAlignSql()", for a table of the schema, including the note on an aborted transaction of the
+        caller
     */
     list<auto> getAlignSql(hash schema_hash, *hash<auto> opt, *Tables table_cache) {
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
@@ -511,7 +517,9 @@ list l = db.getAlignSql(schema_hash);
             if (th.value.typeCode() != NT_STRING)
                 throw "SCHEMA-DESCRIPTION-ERROR", sprintf("table_map %y value is not a string in the schema description hash; got type %y instead (%y)", th.key, th.value.type(), th.value);
 
-            Table t(ds, th.key);
+            # the tables of the alignment are created with the datasource that the calling code gave with this
+            # object (qore#8947)
+            Table t(ds, th.key, {"caller_datasource": True});
             if (t.checkExistence() && !(new Table(ds, th.value)).checkExistence()) {
                 table_renames{th.value} = t;
             }
@@ -1124,7 +1132,7 @@ AbstractTable table = db.makeTable("table", th);
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
         # which it shares through the template cache (issue #5584)
         Tables cache = opts.table_cache ?? new Tables();
-        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache});
+        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache, "caller_datasource": True});
         t.setupTable(desc, opts + {"table_cache": cache});
         return t;
     }

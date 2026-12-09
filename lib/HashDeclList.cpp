@@ -87,24 +87,43 @@ const TypedHashDecl* HashDeclList::find(const char* name) const {
 }
 
 HashDeclList::HashDeclList(const HashDeclList& old, const QoreParseOptions& po, qore_ns_private* ns) {
-    for (auto& i : old.hm) {
-        //printd(5, "HashDeclList::HashDeclList() this: %p hd: %p '%s' po & PO_NO_INHERIT_USER_HASHDECLS: %s sys: %s pub: %s\n", this, i.second, i.second->getName(), po & PO_NO_INHERIT_USER_HASHDECLS ? "true": "false", i.second->isSystem() ? "true": "false", typed_hash_decl_private::get(*i.second)->isPublic() ? "true": "false");
-        if (!i.second->isSystem()) {
-            if (po & PO_NO_INHERIT_USER_HASHDECLS
-                || (!typed_hash_decl_private::get(*i.second)->isPublic() && !q_inherit_all_user_code))
+    // the destructor is not called if the constructor throws, so the hashdecls added are released here
+    try {
+        for (auto& i : old.hm) {
+            //printd(5, "HashDeclList::HashDeclList() this: %p hd: %p '%s' po & PO_NO_INHERIT_USER_HASHDECLS: %s sys: %s pub: %s\n", this, i.second, i.second->getName(), po & PO_NO_INHERIT_USER_HASHDECLS ? "true": "false", i.second->isSystem() ? "true": "false", typed_hash_decl_private::get(*i.second)->isPublic() ? "true": "false");
+            if (!i.second->isSystem()) {
+                if (po & PO_NO_INHERIT_USER_HASHDECLS
+                    || (!typed_hash_decl_private::get(*i.second)->isPublic() && !q_inherit_all_user_code)) {
+                    continue;
+                }
+            } else if (po & PO_NO_INHERIT_SYSTEM_HASHDECLS) {
                 continue;
-        } else
-            if (po & PO_NO_INHERIT_SYSTEM_HASHDECLS)
-                continue;
+            }
 
-        //printd(5, "HashDeclList::HashDeclList() this: %p copying '%s' %p to target\n", this, i.second->getName(), i.second);
-        TypedHashDecl* hd = new TypedHashDecl(*i.second);
-        typed_hash_decl_private::get(*hd)->setNamespace(ns);
-        addInternal(hd);
+            //printd(5, "HashDeclList::HashDeclList() this: %p copying '%s' %p to target\n", this, i.second->getName(), i.second);
+            TypedHashDecl* hd = new TypedHashDecl(*i.second);
+            typed_hash_decl_private* p = typed_hash_decl_private::get(*hd);
+            p->setNamespace(ns);
+            // the Program that the namespace is copied into does not export the public user hashdecls that it
+            // inherited, as it does not export the classes that it inherited (qore#9051); the copy is the list's own
+            if (p->isUserPublic()) {
+                p->setInherited();
+            }
+            // the copy is released if it cannot be added
+            try {
+                addInternal(hd);
+            } catch (...) {
+                p->deref();
+                throw;
+            }
+        }
+        // Update local parent pointers to point to hashdecls in this list (not the source list)
+        // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
+        updateLocalParentPointers();
+    } catch (...) {
+        deleteAll();
+        throw;
     }
-    // Update local parent pointers to point to hashdecls in this list (not the source list)
-    // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
-    updateLocalParentPointers();
 }
 
 void HashDeclList::mergeUserPublic(const HashDeclList& old, qore_ns_private* ns) {
@@ -145,6 +164,11 @@ int HashDeclList::importSystemHashDecls(const HashDeclList& source, qore_ns_priv
         if (i.second->isSystem()) {
             hm_qth_t::const_iterator ci = hm.find(i.second->getName());
             if (ci != hm.end()) {
+                // a hashdecl of a binary module that the Program loaded itself, imported from the parent that has
+                // the module too, is the hashdecl to import (qore#8863)
+                if (qore_import_is_own_module_definition(i.second->getModuleName(), ci->second->getModuleName())) {
+                    continue;
+                }
                 xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system hashdecl %s::%s due to the " \
                     "presence of an existing hashdecl with the same name in the target namespace", ns->name.c_str(),
                     ci->second->getName());

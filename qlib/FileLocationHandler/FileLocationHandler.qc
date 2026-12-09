@@ -99,7 +99,14 @@ public hashdecl HttpFileResourceInfo {
 public hashdecl FileResourceInfo {
     #! The location as requested, without any location options and without user information
     /** This is a location string as accepted by this module, not necessarily an absolute URI; for example, a
-        local file can be requested with a relative path
+        local file can be requested with a relative path.
+
+        It is \c "<masked>" for a location that @ref Qore::parse_url() "parse_url()" refuses or that could still hold
+        a password without its user information (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::removeUserInfo() "removeUserInfo()"), also when the
+        location has no user information, such as one with a \c ":" before an \c "@" in its fragment; it is for
+        display, and code that needs the location, for example as a base for relative references when
+        \c effective_location is not set, uses the location that it requested
     */
     string requested_location;
 
@@ -152,6 +159,14 @@ public hashdecl FileResourceResult {
     class can neither read nor create it (a class that other code declares with the same name and signature has static
     members of its own), as with HttpClientIo's caller exemption
 */
+#! The value of the option that an option string that is not a hash of options gives: its text taken as an option name
+/** The option is named in no error, as the text can hold credentials; checkOptions() sets it to @ref True if it is a
+    supported option of the handler, and refuses it as \c "<masked>" if not (qore#8827)
+*/
+hashdecl FileLocationWordOption {
+    bool word = True;
+}
+
 class FileLocationCallerExemption {
     private:internal {
         #! the token of this exemption; the exemption of the thread while it is held
@@ -667,7 +682,9 @@ public class AbstractFileLocationHandler {
     /** @param scheme the scheme being used
         @param location the location string without the scheme or options
 
-        @return the location with its scheme and without any user information
+        @return the location with its scheme and without any user information, or \c "<masked>" for a location that
+        @ref Qore::parse_url() "parse_url()" refuses or that could still hold a password without its user information,
+        also when it has no user information (see removeUserInfo())
 
         @since FileLocationHandler 3.0
     */
@@ -677,38 +694,228 @@ public class AbstractFileLocationHandler {
 
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
-        password can contain unencoded \c "/", \c "?", \c "#", \c ":", and \c "@" characters.  If the location
-        cannot be parsed, everything up to the last \c "@" is removed.
+        password can contain unencoded \c ":" and \c "@" characters, but not \c "/", \c "?" or \c "#", which end
+        the authority (they must be encoded as \c "%2F", \c "%3F" and \c "%23").  The result is built from the user
+        name and password that @ref Qore::parse_url() "parse_url()" returns, never from masked text: a location in
+        which it finds no user
+        information is returned unchanged, and the user information that it finds is removed as given in the
+        location.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the
+        user information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and so
+        is a location whose result could still hold a password that the parser does not find, which
+        @ref Qore::get_masked_url() "get_masked_url()" would mask in it (such as a password that %Qore 2 read in it,
+        or text after a raw \c "#" that it masks as a fail-safe): the result is never given with any text masked.
 
         @param location a location string
 
-        @return the location string without user information
+        @return the location string without user information, or \c "<masked>" if it cannot be parsed or if its result
+        could hold a password
 
         @since FileLocationHandler 3.0
     */
     static string removeUserInfo(string location) {
-        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
-        if (!parts || parts[1] !~ /@/) {
+        if (location == "") {
             return location;
         }
-        string rest = parts[1];
-        *hash<UrlInfo> url;
+        # the result is built from the fields of parse_url(), which the connection uses, and never from the text of
+        # get_masked_url(), which is for display only and can be masked more than the location's user information
+        # (qore#8959)
+        hash<UrlInfo> url;
         try {
             url = parse_url(location);
         } catch (hash<ExceptionInfo> ex) {
-            # the location cannot be used; never report anything that could be user information
+            return "<masked>";
         }
-        if (url) {
-            if (!exists url.username && !exists url.password) {
-                return location;
+        if (!exists url.username && !exists url.password) {
+            return AbstractFileLocationHandler::checkNoHiddenPassword(location);
+        }
+        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        string prefix = parts ? parts[0] : "";
+        string rest = parts ? parts[1] : location;
+        # parse_url() returns the user name and password as given in the location (it does not decode them)
+        string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
+        if (rest.startsWith(user_info)) {
+            return AbstractFileLocationHandler::checkNoHiddenPassword(prefix + rest.substr(user_info.length()));
+        }
+        # the user information was not found where the parser read it
+        return "<masked>";
+    }
+
+    #! Returns a location built from the parser's fields, or \c "<masked>" if it could hold a password
+    /** get_masked_url() is used only to decide: a location that it would mask can hold a password that the parser
+        does not find, and no part of it is given (qore#8959)
+    */
+    private:internal static string checkNoHiddenPassword(string location) {
+        return get_masked_url(location) == location ? location : "<masked>";
+    }
+
+    #! Calls the code with the path of a local file location and masks the location in the error that it raises
+    /** The error of a file that cannot be opened or read gives its path as is.  A path that the display rule of
+        @ref Qore::get_masked_url() "get_masked_url()" would change can hold a password, as can a URL with a typo
+        that has no scheme-shaped prefix, which is a local file path (see @ref filelocationhandler_schemes).  For
+        such a location or path (after environment variable substitution), the error is rethrown with the location
+        and the path replaced with \c "<masked>" wherever they occur in its description and in the strings of its
+        argument (in lists and hashes too, keys included); the longer of the two is replaced first, so that one
+        that holds the other is masked whole.  A string in which they cannot be replaced, such as a description
+        whose bytes are not valid in its encoding, or in which they can still be found after the replacement, is
+        replaced with \c "<masked>" as a whole; an argument that is not a string, a list or a hash (such as the
+        error number of a file error) is kept (qore#9022).  A description in which neither is found as is is
+        replaced with \c "<masked>" as a whole, as it can give them in a form that cannot be found, such as an
+        escaped one or one relative to a base directory.
+
+        A location or path that cannot be used as a file path, one with a NUL byte (as any location in UTF-16 has)
+        or one that is not valid in its encoding, is refused with a \c LOCATION-ERROR exception that gives no part
+        of it before any file is used: the file classes would give it in an escaped form, which cannot be masked.
+
+        Every error is rethrown by one \c rethrow statement, masked or not: it keeps its code, its type (a system
+        exception stays a system exception), its call stack and its chained exceptions, and its position and the
+        rethrow entry added to its call stack are those of that statement, for the errors of every path alike.  If
+        a chained exception gives the location or the path, the chain cannot be masked in place: the error is then
+        raised as a new user exception at this position with its code and the masked description and argument,
+        and without the chained exceptions.  The errors of other paths are rethrown with their values unchanged.
+
+        @param location the location string without the scheme and options
+        @param c the code to call with the path of the location, after environment variable substitution
+
+        @return the value returned by \a c
+
+        @since FileLocationHandler 3.0
+    */
+    private static auto callMasked(string location, code c) {
+        AbstractFileLocationHandler::checkFilePath(location);
+        string path = AbstractFileLocationHandler::callMaskedIntern(location, location,
+            string sub (string loc) { return substitute_env_vars(loc); });
+        AbstractFileLocationHandler::checkFilePath(path);
+        return AbstractFileLocationHandler::callMaskedIntern(location, path, c);
+    }
+
+    #! Refuses a location or path that cannot be used as a file path: one with a NUL character or one that is not
+    #! valid in its encoding
+    /** The file classes would give such a path in an escaped form in their error, which cannot be masked, so it is
+        refused before any file is used, with an error that gives no part of it (qore#9022)
+    */
+    private:internal static checkFilePath(string path) {
+        if (!path.isEncodingValid()) {
+            throw "LOCATION-ERROR", sprintf("file location \"<masked>\" cannot be used as a file path: it is not "
+                "valid in its encoding (%y); the location is not given, as it can hold user information",
+                path.encoding());
+        }
+        # the bytes of the path are searched, not its characters
+        if (binary(path).find(<00>) >= 0) {
+            throw "LOCATION-ERROR", "file location \"<masked>\" cannot be used as a file path: it contains a NUL "
+                "byte; the location is not given, as it can hold user information";
+        }
+    }
+
+    #! Calls the code with the path and masks the location and the path in the error that it raises; see
+    #! callMasked()
+    private:internal static auto callMaskedIntern(string location, string path, code c) {
+        try {
+            return c(path);
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> hidden = AbstractFileLocationHandler::getHiddenTexts(location, path);
+            auto desc = ex.desc;
+            auto arg = ex.arg;
+            if (hidden) {
+                # a description that does not give the location or the path as is can give it in another form, such
+                # as an escaped one or one relative to a base directory, which cannot be found: it is masked whole
+                *string masked_desc = AbstractFileLocationHandler::maskValue(desc, hidden);
+                desc = (masked_desc == desc) ? "<masked>" : masked_desc;
+                arg = AbstractFileLocationHandler::maskValue(arg, hidden);
+                if (AbstractFileLocationHandler::chainGives(ex.next, hidden)) {
+                    throw ex.err, desc, arg;
+                }
             }
-            string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
-            if (rest.startsWith(user_info)) {
-                return parts[0] + rest.substr(user_info.length());
+            # one rethrow statement for masked and unmasked errors, so that they are given the same position
+            rethrow ex.err, desc, arg;
+        }
+    }
+
+    #! Returns the texts that callMasked() masks: those of the location and the path that may hold a password
+    /** A text that get_masked_url() cannot check is masked too, and each text is checked in UTF-8 as well, so that
+        a text in an encoding whose bytes are not those of its characters in UTF-8 (such as EBCDIC or UTF-16) is
+        masked even if get_masked_url() read its bytes
+    */
+    private:internal static list<string> getHiddenTexts(string location, string path) {
+        list<string> hidden = ();
+        foreach string text in (location == path ? (location,) : (location, path)) {
+            bool hide;
+            try {
+                # get_masked_url() reads a URL in any encoding as text; the check in UTF-8 is a defence in depth
+                # (qore#9022)
+                string utf8 = convert_encoding(text, "UTF-8");
+                hide = get_masked_url(text) != text || get_masked_url(utf8) != utf8;
+            } catch (hash<ExceptionInfo> ex) {
+                # a fail-safe: get_masked_url() raises no error, and a location that the module can reach here can
+                # be converted to UTF-8, as it is valid in its encoding
+                hide = True;
+            }
+            if (hide) {
+                push hidden, text;
             }
         }
-        rest =~ s/^.*@//s;
-        return parts[0] + rest;
+        # the longer first, so that one that holds the other is masked whole
+        if (hidden.size() > 1 && hidden[1].size() > hidden[0].size()) {
+            hidden = (hidden[1], hidden[0]);
+        }
+        return hidden;
+    }
+
+    #! Returns a value with each of the texts replaced with \c "<masked>" in its strings; see callMasked()
+    /** @param value the value to mask
+        @param hidden the texts to mask, the longer first
+
+        @return the value with the texts masked in its strings, the keys of its hashes included; a string in which
+        they cannot be masked is \c "<masked>"; a value of another type is returned as is
+    */
+    private static auto maskValue(auto value, list<string> hidden) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return AbstractFileLocationHandler::maskString(value, hidden);
+            case NT_LIST:
+                return map AbstractFileLocationHandler::maskValue($1, hidden), value;
+            case NT_HASH: {
+                hash<auto> rv = {};
+                foreach hash<auto> i in (value.pairIterator()) {
+                    rv{AbstractFileLocationHandler::maskString(i.key, hidden)} =
+                        AbstractFileLocationHandler::maskValue(i.value, hidden);
+                }
+                return rv;
+            }
+        }
+        return value;
+    }
+
+    #! Returns a string with each of the texts replaced with \c "<masked>", or \c "<masked>" if that fails
+    /** The replacement fails for a string whose bytes are not valid in its encoding, and a text in another encoding
+        can remain in the bytes of the result; neither is given
+    */
+    private:internal static string maskString(string str, list<string> hidden) {
+        try {
+            foreach string text in (hidden) {
+                str = replace(str, text, "<masked>");
+            }
+            # the bytes of a text must not remain, in its own encoding or in that of the string
+            foreach string text in (hidden) {
+                if (bindex(str, text) >= 0 || bindex(str, convert_encoding(text, str.encoding())) >= 0) {
+                    return "<masked>";
+                }
+            }
+            return str;
+        } catch (hash<ExceptionInfo> ex) {
+            return "<masked>";
+        }
+    }
+
+    #! Returns @ref True if a chained exception gives one of the texts in its description or its argument
+    private:internal static bool chainGives(auto next, list<string> hidden) {
+        while (next.typeCode() == NT_HASH) {
+            if (AbstractFileLocationHandler::maskValue(next.desc, hidden) != next.desc
+                    || AbstractFileLocationHandler::maskValue(next.arg, hidden) != next.arg) {
+                return True;
+            }
+            next = next.next;
+        }
+        return False;
     }
 
     #! Returns an absolute \c file:// URI for a local path
@@ -780,31 +987,36 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
 
         @throw LOCATION-ERROR the URI is not an absolute \c file URI of a supported form: it has another scheme, an
         authority other than \c localhost, a query (even an empty one), a relative path, a malformed
-        percent-encoded octet, or an encoded NUL character
+        percent-encoded octet, or an encoded NUL character; the message gives the URI as
+        @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if @ref Qore::parse_url()
+        "parse_url()" refuses it
 
         @since FileLocationHandler 3.0
     */
     static string getPathFromFileUri(string uri) {
         *list<*string> parts = (uri =~ x/^[Ff][Ii][Ll][Ee]:(\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/s);
         if (!parts) {
-            throw "LOCATION-ERROR", sprintf("%y is not a file URI", uri);
+            throw "LOCATION-ERROR", sprintf("%y is not a file URI", get_masked_url(uri));
         }
         if (exists parts[0] && parts[1].val() && parts[1].lwr() != "localhost") {
-            throw "LOCATION-ERROR", sprintf("file URI %y names host %y; only local files can be read", uri,
-                parts[1]);
+            # the authority is not given: it can hold user information
+            throw "LOCATION-ERROR", sprintf("file URI %y names a host; only local files can be read",
+                get_masked_url(uri));
         }
         if (exists parts[3]) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file",
+                get_masked_url(uri));
         }
         string path = parts[2] ?? "";
         if (path !~ /^\//) {
-            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", get_masked_url(uri));
         }
         if (path =~ /%(?![0-9A-Fa-f]{2})/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet",
+                get_masked_url(uri));
         }
         if (path =~ /%00/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", get_masked_url(uri));
         }
         path = decode_url(path);
         # a path below the virtual working directory of getFileUri() (qore#7586)
@@ -837,8 +1049,9 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
             ++up;
         }
         if (up + VirtualCwdSlack > VirtualCwdMaxLevel) {
-            throw "LOCATION-ERROR", sprintf("relative path %y names more than %d parent directories", rel,
-                VirtualCwdMaxLevel - VirtualCwdSlack);
+            # the path can hold a password: it is not given then (qore#9022)
+            throw "LOCATION-ERROR", sprintf("relative path %y names more than %d parent directories",
+                AbstractFileLocationHandler::checkNoHiddenPassword(rel), VirtualCwdMaxLevel - VirtualCwdSlack);
         }
         list<string> path = ();
         for (int level = up + VirtualCwdSlack; level >= 0; --level) {
@@ -1498,8 +1711,9 @@ getHandlerNames
     static hash<FileHandlerInfo> getHandlerInfo(string scheme) {
         *AbstractFileLocationHandler handler = cache{scheme};
         if (!handler) {
-            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y", scheme,
-                keys cache);
+            # the scheme is named only if it is a valid URL scheme (qore#9022)
+            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(scheme), keys cache);
         }
         return <FileHandlerInfo>{
             "scheme": scheme,
@@ -1525,15 +1739,17 @@ getHandlerNames
         FileLocationHandler::checkDynamicInit();
         *AbstractFileLocationHandler handler = cache{scheme};
         if (!handler) {
-            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y", scheme,
-                keys cache);
+            # the scheme is named only if it is a valid URL scheme (qore#9022)
+            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(scheme), keys cache);
         }
         return handler;
     }
 
     #! Returns a file location handler bound to an already-authenticated HTTP client
     /** The returned handler treats a location as a URI path on the client's target rather than as a URL, and
-        neither changes nor closes the client.  Intended for
+        neither changes nor closes the client; as with a URL, any fragment of the location (the text from a raw
+        \c "#") is not sent to the server.  Intended for
         \c ConnectionProvider::AbstractConnection::getFileLocationHandler() implementations, so that a connection
         supplies a native file location handler without reimplementing the transport.
 
@@ -1554,8 +1770,14 @@ getHandlerNames
         @throw LOCATION-ERROR \a client is not supported, no URL was given for a connection manager, or an unsupported
         request option was given
 
-        @note The client is shared with everything else using the connection, so the handler sends any request
-        headers per request rather than changing the client's own defaults
+        @note
+        - The client is shared with everything else using the connection, so the handler sends any request headers
+          per request rather than changing the client's own defaults
+        - The \c headers option of a location cannot give a header that names the target, carries credentials,
+          names the client's address, frames the message, applies to the connection, routes it through proxies
+          or overrides the request method, nor a header name that is not an HTTP token; such a location raises
+          \c LOCATION-ERROR (see @ref filelocationhandler_conn_fixed for the headers;
+          <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since FileLocationHandler 3.0
     */
@@ -1573,6 +1795,10 @@ getHandlerNames
         another kind of object raise \c UNIMPLEMENTED
 
         @return a file location handler bound to \a client
+
+        @note The \c headers option of a location cannot give a header that names the target or carries credentials,
+        as for @ref getHttpHandlerForClient() (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue
+        8931</a>)
 
         @since FileLocationHandler 3.0
     */
@@ -1603,6 +1829,17 @@ getHandlerNames
         @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
         @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
+        The error for unsupported options names an option given as a key of a hash of options if it has the form of
+        an option name (a letter or \c "_" followed by letters, digits, \c "_" and \c "-"), and gives \c "<masked>"
+        for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
+        as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
+        \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
+        that cannot be parsed; a \c PERMISSION-DENIED error raised while an option string is parsed (as for an
+        expression with \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain,
+        or for a location given in a placeholder that it may not use) is given without its message, which can give
+        text of the option string, but with the names of the functional domains that the calling code is restricted
+        from
+
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
         nor a string
@@ -1618,10 +1855,23 @@ getHandlerNames
             ? handler.getReadOptions()
             : handler.getWriteOptions();
 
+        # the option that an option string that is not a hash gives is a flag if the handler supports it; if not, it
+        # stays marked, so that it is named in no error, also when it is passed on to a target handler that checks
+        # the options itself (qore#8827)
+        foreach string key in (keys opts) {
+            if (handler_opts{key} && opts{key} instanceof hash<FileLocationWordOption>) {
+                opts{key} = True;
+            }
+        }
+
         # check for unknown options
         if (validate_unknown && opts && (*hash<auto> erropts = opts - (keys handler_opts))) {
+            # an option from an option string that is not a hash can be text that holds credentials, and so can a
+            # key that is not of the form of an option name: neither is named (qore#8827)
+            list<string> names = map (erropts{$1} instanceof hash<FileLocationWordOption>
+                || $1 !~ /^[A-Za-z_][A-Za-z0-9_-]*$/) ? "<masked>" : $1, keys erropts;
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
-                "options: %y", get_masked_url(location), read ? "read" : "write", keys erropts, keys handler_opts);
+                "options: %y", get_masked_url(location), read ? "read" : "write", names, keys handler_opts);
         }
 
         # check for required and default option values; fix types
@@ -1795,15 +2045,21 @@ getHandlerNames
             throw "LOCATION-ERROR", "invalid empty location string";
         }
 
-        *string scheme = (location =~ x/^(\w+):\/\//)[0];
+        # a location of URL form, with a scheme-shaped prefix (the characters of a URL scheme, also '_' and a digit
+        # first) followed by "://", is read by the handler of its scheme; a location with a prefix that has no handler
+        # is refused, and not opened as a local file, whose error would give the location with any user information
+        # in it (qore#9022); see @ref filelocationhandler_schemes
+        *string scheme = (location =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*):\/\//)[0];
         hash<InternalLocationInfo> info = <InternalLocationInfo>{
             "scheme": scheme ?? "file",
         };
         FileLocationHandler::checkDynamicInit();
         *AbstractFileLocationHandler handler = cache{info.scheme};
         if (!handler) {
-            throw "LOCATION-ERROR", sprintf("unknown location scheme %y in location %y; known location schemes: %y",
-                info.scheme, get_masked_url(location), keys cache);
+            # the error names the scheme only if it is a valid URL scheme, and gives no part of the location, which
+            # can hold user information
+            throw "LOCATION-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(info.scheme), keys cache);
         }
         info.handler = handler;
 
@@ -1841,15 +2097,48 @@ getHandlerNames
         on_exit {
             splice location, -opt_str.length();
         }
-        auto v = parse_to_qore_value(opt_str);
+        # the option string is given in no error, as it can hold credentials; the location is given without it
+        # (qore#8827)
+        auto v;
+        try {
+            v = parse_to_qore_value(opt_str);
+        } catch (hash<ExceptionInfo> ex) {
+            # no message of the error is given: a parse error and an evaluation error give the text of the option
+            # string, and so can a PERMISSION-DENIED error, which can be the error of a location given in a placeholder
+            # in the option string (ex: $string<location>), whose error gives that location (qore#8827); a
+            # PERMISSION-DENIED error is given with the functional domains that the calling code is restricted from,
+            # which this method names itself, as the caller needs to know which domain is refused (qore#6954)
+            string desc = sprintf("the option string of file location %y cannot be parsed",
+                get_masked_url(location.substr(0, location.length() - opt_str.length())));
+            if (ex.err == "PERMISSION-DENIED") {
+                desc += FileLocationHandler::getRestrictedDomainText();
+            }
+            throw ex.err, desc;
+        }
         if (v.typeCode() != NT_HASH) {
             if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", get_masked_url(location));
+                throw "LOCATION-ERROR", sprintf("the option string of file location %y cannot be parsed",
+                    get_masked_url(location.substr(0, location.length() - opt_str.length())));
             }
-            v = {v: True};
+            # the text is taken as the name of a flag, which is named in no error (qore#8827)
+            v = {v: <FileLocationWordOption>{}};
         }
         # strip types before returning
         return {} + v;
+    }
+
+    #! Returns the text that names the functional domains of the module that the calling code is restricted from
+    /** @return \c ": the calling code is restricted from the <names> functional domain(s)", or an empty string if
+        the calling code is restricted from none of them; the text is built from the names of the domains only
+    */
+    private static string getRestrictedDomainText() {
+        list<string> denied = map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
+            SandboxManager::isLentToRestricted($1.value);
+        if (!denied) {
+            return "";
+        }
+        return sprintf(": the calling code is restricted from the %s functional domain%s", denied.join(" and "),
+            denied.size() > 1 ? "s" : "");
     }
 
     #! Checks for dynamic initialization

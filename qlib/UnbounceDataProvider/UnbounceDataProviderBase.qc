@@ -207,8 +207,9 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         - Generic endpoint errors: \c {"message": "Not Found", "documentation": "<url>"}
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         switch (body.typeCode()) {
             case NT_STRING:
                 if (body.val()) {

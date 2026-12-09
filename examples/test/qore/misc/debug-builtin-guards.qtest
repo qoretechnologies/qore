@@ -355,12 +355,12 @@ class DebugBuiltinSources {
     - it is in the value of a constant or a variable whose every read is under a guard
     - it is in source code in a string (strings next to each other are one) whose own code guards it, or that is
       parsed under a guard (a direct call needs the latter, as a release build cannot parse it)
-    - it is in a function or a method of a module whose every call, in the module and in the files near it that name
-      the module, is under a guard
-    - the file is a fixture (not a \c .qtest) whose every use is under a guard: its file name, or its name without
-      the extension as a string (a module's also in \c %requires), in a file of its directory or of the directory
-      above that names its directory (the name of a QUnit test is not a use); a fixture that nothing uses is not
-      guarded
+    - it is in a function or a method of a test-only module (\c .qm not under \c qlib/) whose every call, in the module
+      and in the files near it that name the module, is under a guard
+    - the file is a test fixture (not a \c .qtest and not under \c qlib/) whose every use is under a guard: its file
+      name, or its name without the extension as a string (a module's also in \c %requires), in a file of its directory
+      or of the directory above that name its directory (the name of a QUnit test is not a use); a fixture that nothing
+      uses is not guarded
 
     A call whose guard cannot be seen, such as one in a callback that a server calls only for the requests of test
     cases that skip without debugging, is allowed with a comment starting with <tt>debug-builtin-guard:</tt> that
@@ -370,7 +370,7 @@ class DebugBuiltinSources {
 class DebugBuiltinScanner {
     public {
         #! the extensions of the files scanned
-        const Extensions = {"qtest": True, "q": True, "qm": True, "qc": True, "qr": True, "ql": True};
+        const Extensions = {"qtest": True, "q": True, "qm": True, "qc": True, "qr": True, "ql": True, "qi": True};
 
         #! the parse defines of a debug build
         const ParseDefines = {"QoreDebug": True, "HAVE_LIBRARY_DEBUGGING": True};
@@ -459,12 +459,12 @@ class DebugBuiltinScanner {
             if (!calls) {
                 continue;
             }
-            # a fixture that is run only under a guard is parsed only then
-            if (file !~ /\.qtest$/ && fixtureGuarded(file)) {
+            # a fixture that is run only under a guard is parsed only then (qlib/ modules are always loadable, never test fixtures)
+            if (file !~ /\.qtest$/ && file !~ /^qlib\// && fixtureGuarded(file)) {
                 continue;
             }
-            # a function or a method of a module that is called only under a guard
-            if (file =~ /\.qm$/) {
+            # a function or a method of a test-only module that is called only under a guard
+            if (file =~ /\.qm$/ && file !~ /^qlib\//) {
                 calls = select calls, !$1.def || !moduleFnGuarded(file, f, $1.def);
             }
             rv += calls;
@@ -712,8 +712,8 @@ class DebugBuiltinFile {
                     g = "def";
                 } else if (inGuardedClass(pos)) {
                     g = "class";
-                } else if (u[2] == "source" && assignedVarGuarded(pos)) {
-                    # source code in a constant or a variable that is read only under a guard
+                } else if ((u[2] == "source" || u[2] == "name") && assignedVarGuarded(pos)) {
+                    # source code or a builtin name in a constant or a variable that is read only under a guard
                     g = "var";
                 }
             }
@@ -1080,11 +1080,34 @@ class DebugBuiltinFile {
         foreach hash<RegexMatchInfo> m in (regex_extract_detailed(code, names_re, RE_Global) ?? ()) {
             int p = m.offset;
             string before = p ? code.substr(p - 1, 1) : "";
-            if (before == "." || (p > 1 && code.substr(p - 2, 2) == "::")) {
+            if (before == ".") {
                 continue;
             }
+            # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_x()) are direct calls too (qore#8822).
+            # Conservative lexical limitation: a user-defined static method sharing a debug builtin name
+            # (e.g. Mine::dbg_x()) is also matched without a symbol table, matching unqualified dbg_x(); use
+            # "# debug-builtin-guard: <reason>" if a test intentionally defines such a method.
+            int start = p;
+            if (p > 1 && code.substr(p - 2, 2) == "::") {
+                int q = p;
+                while (q > 1 && code.substr(q - 2, 2) == "::") {
+                    int id_end = q - 2;
+                    int id_start = id_end;
+                    while (id_start > 0 && code.substr(id_start - 1, 1) =~ /\w/) {
+                        --id_start;
+                    }
+                    if (id_start == id_end) {
+                        # leading root-namespace "::" (e.g. ::dbg_x() or \::Qore::dbg_x())
+                        q = id_end;
+                        break;
+                    }
+                    q = id_start;
+                }
+                start = q;
+                before = start ? code.substr(start - 1, 1) : "";
+            }
             if (before == "\\" || code.substr(p + m.length, 40) =~ /^\s*\(/) {
-                uses += ((p, m.match, "call"),);
+                uses += ((start, m.match, "call"),);
             }
         }
         # the strings with source code, which a Program parses: offset -> True
@@ -1096,12 +1119,15 @@ class DebugBuiltinFile {
                 continue;
             }
             string s = strings{o};
-            if (s == m.match) {
+            # Conservative lexical limitation: any standalone string matching a debug builtin name (unqualified or
+            # qualified, e.g. log("DataFrame::dbg_x")) is flagged because name literals may be stored in constants or
+            # containers and passed to call_function() elsewhere; sentences like "needs DataFrame::dbg_x()" are ignored.
+            if (s == m.match || regex(s, "^(?:\\w*::)+" + regex_escape(m.match) + "$")) {
                 # its name: not a use when it is checked
                 if (code.substr(max(0, o - 40), min(o, 40)) =~ /(exists_function|function_exists|existsFunction)\s*\(\s*$/) {
                     continue;
                 }
-                uses += ((o, s, "name"),);
+                uses += ((o, m.match, "name"),);
             } else if (s =~ /[;{]/) {
                 sources{o} = True;
             }
@@ -1453,8 +1479,32 @@ class DebugBuiltinFile {
         }
     }
 
+    #! True if the block at \a open can be a function or method body (not a hash lookup like name(){key} or a nested block) (qore#8877)
+    private bool isDefBlock(int open) {
+        *int i = block_index{open};
+        if (!exists i) {
+            return False;
+        }
+        # a non-empty Qore function/method body always contains ";" or "{" (a hash key lookup like "{tid}" has neither)
+        int close = blocks[i][1];
+        string body = code.substr(open + 1, close - open - 1);
+        if (body =~ /\S/ && body !~ /[;{]/) {
+            return False;
+        }
+        int p = parents[i];
+        if (p < 0) {
+            return True;
+        }
+        int po = blocks[p][0];
+        int hs = stmtStart(po);
+        return code.substr(hs, po - hs) =~ /(?<![\w%-])(?:class|namespace)\s+[^;{}]*$/;
+    }
+
     #! the name of the method or function whose block opens at the offset, if it is one
     private *string defName(int open) {
+        if (!isDefBlock(open)) {
+            return;
+        }
         int k = skipSpaceBack(open - 1);
         while (k >= 0 && code.substr(k, 1) == ")") {
             # the matching "("
@@ -1478,7 +1528,8 @@ class DebugBuiltinFile {
             }
             string name = m[1];
             # the character before the name: ":" or "," before a call of a constructor's initialization list
-            int before = skipSpaceBack(j - (code.substr(from, j - from) =~ x/((?:\w+::)*\w+\s*(?:<[^<>()]*>)?\s*)$/)[0].size() - 1);
+            int full_offset = j - (code.substr(from, j - from) =~ x/((?:\w+::)*\w+\s*(?:<[^<>()]*>)?\s*)$/)[0].size();
+            int before = skipSpaceBack(full_offset - 1);
             string bc = before >= 0 ? code.substr(before, 1) : "";
             if ((bc == ":" && (before == 0 || code.substr(before - 1, 1) != ":")) || bc == ",") {
                 k = skipSpaceBack(before - 1);
@@ -1487,12 +1538,67 @@ class DebugBuiltinFile {
             if (DebugBuiltinScanner::BlockKeywords{name}) {
                 return;
             }
+            if (bc =~ /[.=(,\[\?!~+\-\/%&|^<*]/) {
+                return;
+            }
+            int hs = stmtStart(full_offset);
+            if (bc == ">" && !isGenericTypeEnd(before, hs)) {
+                return;
+            }
+            string prefix = code.substr(hs, full_offset - hs);
+            if (prefix =~ /\b(?:exists|return|delete|remove|throw|new|cast|elements|keys|background|case)\s*$/) {
+                return;
+            }
             # the offset of the name, which is not a use of it
             int name_offset = j - (code.substr(from, j - from) =~ x/(\w+\s*(?:<[^<>()]*>)?\s*)$/)[0].size();
             def_name_offsets{name_offset} = True;
             def_header{open} = name_offset;
             return name;
         }
+    }
+
+    #! True if the ">" at \a gt closes a generic return type (e.g. "hash<auto>", "code<nothing()>") rather than a
+    #! comparison or shift operator (">", ">>", "<=>") before a call expression (qore#8877).
+    #! Note: the ANGLE_IDENTIFIER check ("if (!tm)") is pinned by "bool c = 1 <b > helper(){m{\"k\"}};" (inverting
+    #! "!tm" to return True fails both guarded and unguarded samples), and the generic-return-type positive cases
+    #! (hash<auto>, code<nothing()>, deprecated("..."), @override, * hash<auto>) pin the positive path. The remaining
+    #! four negative guards (char-class early return, "lt <= hs" vs "lt < 0", TYPE_ARG_START, and a negative input
+    #! failing exclusively at the final "head" modifier check) overlap with the other checks on valid Qore (and
+    #! "a<b > helper()" is lexed as ANGLE_IDENTIFIER -> PARSE-TYPE-ERROR), so they act as defence in depth rather than
+    #! individually mutant-pinned checks.
+    private bool isGenericTypeEnd(int gt, int hs) {
+        int depth = 0;
+        int lt = -1;
+        for (int p = gt; p >= hs; --p) {
+            string ch = code.substr(p, 1);
+            if (ch == ">") {
+                ++depth;
+            } else if (ch == "<") {
+                if (!--depth) {
+                    lt = p;
+                    break;
+                }
+            } else if (ch !~ /[\w:*,\s!().=?]/) {
+                return False;
+            }
+        }
+        if (lt <= hs) {
+            return False;
+        }
+        # generic type arguments must start with a valid TYPE_ARG_START character (rejects "<>" and "<=>")
+        if (code.substr(lt + 1, gt - lt - 1) !~ /^\s*[A-Za-z_*:?]/) {
+            return False;
+        }
+        # Qore ANGLE_IDENTIFIER attaches "<" directly to a type name with no intervening whitespace
+        string before_lt = code.substr(hs, lt - hs);
+        *list<*string> tm = (before_lt =~ x/(?:^|[^\w:*])((?:\*\s*)?(?:::)?(?:\w+::)*[A-Za-z_]\w*)$/);
+        if (!tm) {
+            return False;
+        }
+        # anything before the return type in the same statement may only be declaration modifiers and %directives
+        string head = before_lt.substr(0, before_lt.size() - tm[0].size());
+        head = regex_subst(head, "(?m)^[ \\t]*%[^\\n]*", "", RE_Global);
+        return head =~ /^\s*(?:(?:public|private(?::(?:internal|hierarchy))?|static|synchronized|abstract|final|@override|deprecated)\s+|deprecated\s*\((?:\s*(?:"\s*"|'\s*'))+\s*\)\s*)*$/;
     }
 
     #! the offset of the last character before the offset that is not white space, -1 for none
@@ -1583,8 +1689,8 @@ class DebugBuiltinFile {
 
 class DebugBuiltinGuardsTest inherits QUnit::Test {
     public {
-        #! the directories scanned, relative to the root
-        const ScanDirs = ("examples/test",);
+        #! the directories scanned, relative to the root (modules/*/test is added by scanDirs())
+        const ScanDirs = ("examples/test", "qlib");
 
         #! the files that are not scanned, relative to the root
         const Exempt = {
@@ -1607,6 +1713,26 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
     #! the root of the repository
     private static string root() {
         return normalize_dir(get_script_dir() + "/../../../..");
+    }
+
+    #! returns every in-repo scan root under \a r: existing ScanDirs plus every existing modules/<name>/test (qore#8822, qore#8877)
+    static list<string> scanDirs(string r) {
+        list<string> dirs = ();
+        foreach string d in (ScanDirs) {
+            if (is_dir(r + "/" + d)) {
+                dirs += d;
+            }
+        }
+        Dir modules();
+        if (modules.chdir(r + "/modules")) {
+            foreach string name in (sort(modules.listDirs())) {
+                string rel = "modules/" + name + "/test";
+                if (is_dir(r + "/" + rel)) {
+                    dirs += rel;
+                }
+            }
+        }
+        return dirs;
     }
 
     derivedNames() {
@@ -1722,6 +1848,392 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "# dbg_x() in a comment is not a call; nor is it in a message:\n"
             "sub v() { testSkip(\"needs dbg_x()\"); /* dbg_y() */ }\n"
             "t(); u(); v();\n"
+        }));
+
+        # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_y(), call_function("Class::dbg_y")),
+        # an unguarded constant holding a qualified name, and runtime-only guards on direct qualified calls (qore#8822)
+        assertEq((
+            "qual.qtest:10 dbg_x call (runtime guard)",
+            "qual.qtest:13 dbg_x call (runtime guard)",
+            "qual.qtest:2 dbg_y name",
+            "qual.qtest:4 dbg_x call",
+            "qual.qtest:5 dbg_y call",
+            "qual.qtest:6 dbg_y name",
+        ), scanSample({"qual.qtest":
+            "%modern\n"
+            "const BadHook = \"DataFrame::dbg_y\";\n"
+            "sub t() {\n"
+            "    DataFrame::dbg_x(1);\n"
+            "    code c = \\DataFrame::dbg_y();\n"
+            "    call_function(\"DataFrame::dbg_y\");\n"
+            "    call_function(BadHook);\n"
+            "}\n"
+            "sub u() {\n"
+            "    if (exists_function(\"DataFrame::dbg_x\")) { DataFrame::dbg_x(); }\n"
+            "}\n"
+            "sub v() {\n"
+            "    if (Option::HAVE_LIBRARY_DEBUGGING) { Qore::dbg_x(); }\n"
+            "}\n"
+            "t(); u(); v();\n"
+        }));
+
+        # qualified calls under a parse-time guard or runtime-guarded call_function() (including via a constant) are accepted
+        assertEq((), scanSample({"qual_good.qtest":
+            "%modern\n"
+            "const Hook = \"DataFrame::dbg_x\";\n"
+            "const CheckOnlyHook = \"Qore::dbg_y\";\n"
+            "%ifdef QoreDebug\n"
+            "sub a() { DataFrame::dbg_x(); Qore::dbg_y(); }\n"
+            "%endif\n"
+            "sub b() {\n"
+            "    bool has_y = exists_function(CheckOnlyHook);\n"
+            "    if (exists_function(\"DataFrame::dbg_x\")) {\n"
+            "        call_function(\"DataFrame::dbg_x\");\n"
+            "    }\n"
+            "    if (!exists_function(Hook)) {\n"
+            "        testSkip(\"needs debug hook\");\n"
+            "    }\n"
+            "    call_function(Hook);\n"
+            "}\n"
+            "a(); b();\n"
+        }));
+
+        # scanDirs() includes examples/test, qlib, and modules/*/test, and Extensions includes .qi (qore#8822, qore#8877)
+        {
+            TmpDir tmp("debug-builtin-guards-roots-");
+            mkdir(tmp.path + "/examples/test/inc", 0755, True);
+            mkdir(tmp.path + "/qlib/SampleMod", 0755, True);
+            mkdir(tmp.path + "/modules/dataframe/test", 0755, True);
+            File f();
+            f.open2(tmp.path + "/modules/dataframe/test/bad.qtest", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nsub t() { DataFrame::dbg_x(); }\nt();\n");
+            f.close();
+            f.open2(tmp.path + "/examples/test/inc/bad.qi", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("sub qi_bad() { call_function(\"dbg_x\"); }\nqi_bad();\n");
+            f.close();
+            f.open2(tmp.path + "/qlib/SampleMod/SampleMod.qc", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nclass S {\n    static check(string what) {\n        @debug {\n"
+                "            if (!(what == \"H3\" && call_function(\"dbg_x\"))) {\n"
+                "                @assert(False);\n            }\n        }\n    }\n}\n");
+            f.close();
+            # Include a guarded sibling reference to SampleMod.qc and a guarded sibling caller of SampleMod.qm::badFn()
+            # to prove qlib/ files are never exempted as test fixtures or test-only modules
+            f.open2(tmp.path + "/qlib/SampleMod/SampleMod.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule SampleMod {}\n"
+                "public sub badFn() { call_function(\"dbg_x\"); }\n");
+            f.close();
+            f.open2(tmp.path + "/qlib/SampleMod/SampleModCaller.qc", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n%requires SampleMod\nsub guardOnly() {\n"
+                "    if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+                "        string s = \"SampleMod.qc\";\n"
+                "        badFn();\n"
+                "    }\n"
+                "}\n");
+            f.close();
+            list<string> dirs = scanDirs(tmp.path);
+            assertEq(("examples/test", "qlib", "modules/dataframe/test"), dirs);
+            DebugBuiltinScanner ms(tmp.path, ("dbg_x",), dirs);
+            assertEq((
+                "examples/test/inc/bad.qi:1 dbg_x name",
+                "qlib/SampleMod/SampleMod.qc:5 dbg_x name",
+                "qlib/SampleMod/SampleMod.qm:3 dbg_x name",
+                "modules/dataframe/test/bad.qtest:2 dbg_x call",
+            ), map sprintf("%s:%d %s %s", $1.file, $1.line, $1.name, $1.kind), ms.scan());
+        }
+        # scanDirs() omits ScanDirs entries that do not exist under the root (pins the is_dir() filter) (qore#8877)
+        {
+            TmpDir tmp("debug-builtin-guards-no-qlib-");
+            mkdir(tmp.path + "/examples/test", 0755, True);
+            mkdir(tmp.path + "/modules/dataframe/test", 0755, True);
+            assertEq(("examples/test", "modules/dataframe/test"), scanDirs(tmp.path));
+        }
+
+        # call followed by hash key lookup (name(){key}, name(){k1}{k2}, name()[i]{key}) is a use, not a
+        # definition (qore#8877): guarded callers cover the helper, and an unguarded caller is still caught
+        assertEq((), scanSample({"hash_lookup_guarded.qtest":
+            "%modern\n"
+            "class T {\n"
+            "    checkDebug() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            testSkip(\"debug only\");\n"
+            "        }\n"
+            "    }\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    private list<auto> items() {\n"
+            "        return ({\"k\": call_function(\"dbg_y\")},);\n"
+            "    }\n"
+            "    untypedHelper() {\n"
+            "        return {\"a\": {\"b\": call_function(\"dbg_x\")}};\n"
+            "    }\n"
+            "    testOne() {\n"
+            "        checkDebug();\n"
+            "        if (exists blockers(){1}) {\n"
+            "            auto v = untypedHelper(){\"a\"}{\"b\"};\n"
+            "            auto w = items()[0]{\"k\"};\n"
+            "            auto z = items()[0];\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "namespace N {\n"
+            "    hash<auto> sub nsHelper() {\n"
+            "        return {\"k\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    sub nsCaller() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            return;\n"
+            "        }\n"
+            "        auto v = nsHelper(){\"k\"};\n"
+            "    }\n"
+            "}\n"
+        }));
+        assertEq(("hash_lookup_unguarded.qtest:4 dbg_x name",), scanSample({"hash_lookup_unguarded.qtest":
+            "%modern\n"
+            "class T {\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    testBad() {\n"
+            "        if (exists blockers(){1}) {\n"
+            "            return;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        }));
+
+        # Single-check samples for defName()/isDefBlock() (qore#8877): each sample passes the other checks and fails
+        # if only its own check is removed (nested {m{"k"}} holds "{" so it bypasses the isDefBlock() body check):
+        # 1a. isDefBlock() body check (top-level non-empty key without ";" or "{", no operator or keyword prefix)
+        assertEq((), scanSample({"hash_lookup_isdefblock_body.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"k\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "string k = \"k\";\n"
+            "helper(){k}.size();\n"
+        }));
+        # 1b. isDefBlock() parent check (nested inside an if block with {m{"k"}} bypassing body check, no op/keyword)
+        assertEq((), scanSample({"hash_lookup_isdefblock_parent.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "sub run() {\n"
+            "    hash<string, string> m = {\"k\": \"a\"};\n"
+            "    if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "        helper(){m{\"k\"}}.size();\n"
+            "    }\n"
+            "}\n"
+            "run();\n"
+        }));
+        # 2. operator-prefix check (top-level {m{"k"}} passes isDefBlock(); "=" precedes the call)
+        assertEq((), scanSample({"hash_lookup_op_prefix.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto v = helper(){m{\"k\"}};\n"
+        }));
+        # 3. keyword-prefix check (top-level {m{"k"}} passes isDefBlock(); "exists" precedes the call)
+        assertEq((), scanSample({"hash_lookup_kw_prefix.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "if (exists helper(){m{\"k\"}}) {}\n"
+        }));
+        # 4. "<", "*", ">" (and ">>", "<=>", ternary ":") operator prefixes before a nested-key lookup (qore#8877):
+        # each guarded call is recognized as a use rather than a definition, unguarded is still caught, and generic
+        # method return types ending in ">" (hash<auto>, code<nothing()>) are still recognized as definitions
+        assertEq((), scanSample({"hash_lookup_op_lt.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool b = 0 < helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_mul.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int n = 2 * helper(){m{\"k\"}}.size();\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_gt.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool c = 1 > helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_rshift.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int s = 1 >> helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_spaceship.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int cmp = 1 <=> helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_ternary.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto t = True ? 0 : helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_ternary_call.qtest":
+            "%modern\n"
+            "int sub other() { return 0; }\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto t = True ? other() : helper(){m{\"k\"}};\n"
+        }));
+        # sibling guarded call ensures that misreading the unguarded ">" call as a definition would become a false negative
+        assertEq(("hash_lookup_op_gt_unguarded.qtest:3 dbg_x name",), scanSample({"hash_lookup_op_gt_unguarded.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    helper();\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool c = 1 > helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"generic_return_type_defs.qtest":
+            "%modern\n"
+            "class Base {\n"
+            "    hash<auto> overridden() {\n"
+            "        return {};\n"
+            "    }\n"
+            "}\n"
+            "class T inherits Base {\n"
+            "    private static code<nothing()> makeHook() {\n"
+            "        return sub () { call_function(\"dbg_x\"); };\n"
+            "    }\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_y\")};\n"
+            "    }\n"
+            "    deprecated(\"use blockers\") hash<auto> oldBlockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    public @override hash<auto> overridden() {\n"
+            "        return {\"1\": call_function(\"dbg_y\")};\n"
+            "    }\n"
+            "    static * hash<auto> spacedOrNothing() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    testRun() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            return;\n"
+            "        }\n"
+            "        auto f = makeHook();\n"
+            "        auto h = blockers();\n"
+            "        auto o = oldBlockers();\n"
+            "        auto r = overridden();\n"
+            "        auto s = spacedOrNothing();\n"
+            "    }\n"
+            "}\n"
+        }));
+
+        # 5. chained comparison "1 <b > helper(){m{"k"}}" exercises isGenericTypeEnd()'s ANGLE_IDENTIFIER type-name check
+        # (guarded passes; unguarded with guarded sibling is caught; both invert if "!tm" returns True) (qore#8877)
+        assertEq((), scanSample({"hash_lookup_op_chained_cmp_guarded.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "int b = 2;\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool c = 1 <b > helper(){m{\"k\"}};\n"
+        }));
+        assertEq(("hash_lookup_op_chained_cmp_unguarded.qtest:3 dbg_x name",),
+            scanSample({"hash_lookup_op_chained_cmp_unguarded.qtest":
+                "%modern\n"
+                "hash<auto> sub helper() {\n"
+                "    return {\"a\": call_function(\"dbg_x\")};\n"
+                "}\n"
+                "if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+                "    helper();\n"
+                "}\n"
+                "int b = 2;\n"
+                "hash<string, string> m = {\"k\": \"a\"};\n"
+                "bool c = 1 <b > helper(){m{\"k\"}};\n"
+            }));
+
+        # @debug {} is enabled by --enable-debug even in a release build (where HAVE_LIBRARY_DEBUGGING is False), so a
+        # debug-only builtin call inside @debug {} still requires a library-debugging guard (qore#8877)
+        assertEq(("at_debug_unguarded.qtest:4 dbg_x name",), scanSample({"at_debug_unguarded.qtest":
+            "%modern\n"
+            "sub check(string what) {\n"
+            "    @debug {\n"
+            "        if (!(what == \"H3\" && call_function(\"dbg_x\"))) {\n"
+            "            @assert(False);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "check(\"H3\");\n"
+        }));
+        assertEq((), scanSample({"at_debug_guarded.qtest":
+            "%modern\n"
+            "sub check(string what) {\n"
+            "    @debug {\n"
+            "        if (!(what == \"H3\" && Option::HAVE_LIBRARY_DEBUGGING && call_function(\"dbg_x\"))) {\n"
+            "            @assert(False);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "check(\"H3\");\n"
         }));
 
         # every guard is accepted
@@ -2030,7 +2542,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         }
         list<string> names = keys new DebugBuiltinSources(r).get();
         assertTrue(names.size() > 0, sprintf("derived at least one debug-only builtin name from %y", r));
-        DebugBuiltinScanner s(r, names, ScanDirs, Exempt);
+        DebugBuiltinScanner s(r, names, scanDirs(r), Exempt);
         list<string> found = map sprintf("%s:%d: %s() %s", $1.file, $1.line, $1.name, $1.runtime_guard
             ? "is a direct call under a runtime guard: a release build cannot parse it; use call_function() or "
                 "\"%ifdef QoreDebug\""

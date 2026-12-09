@@ -479,6 +479,18 @@
           "source": "If `True` then redirect responses will be passed to the caller instead of processed",
           "message": "`True`인 경우 리디렉션 응답을 처리하는 대신 호출자에게 그대로 전달합니다."
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "민감한 헤더"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "자격 증명을 포함하는 추가 헤더 이름"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "자격 증명을 포함하는 추가 헤더 이름 목록이며, 대소문자를 구분하지 않고 비교합니다. `Authorization`, `Cookie` 및 이름에 `token`, `secret`, `api-key`, `apikey`, `password` 또는 `auth`가 포함된 헤더와 마찬가지로 교차 출처(cross-origin) 리디렉션 시 제거되고 연결 정보와 진단 정보에서 마스킹됩니다"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.display_name": {
           "source": "I/O timeout",
           "message": "I/O 제한 시간"

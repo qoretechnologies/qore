@@ -24,6 +24,9 @@
 #
 # Environment:
 #   PYTHON - Python interpreter that creates the virtual environment (default: auto-detect)
+#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (takes precedence over QORE_BINARY; qore#8698)
+#   QORE_BINARY - explicit Qore executable to test when QORE_TEST_BUILD_DIR is unset (default: source tree build;
+#                 PATH is never used); exported so that test_a2a_sdk_interop.py starts the same Qore (qore#8820)
 #   VENVDIR - the directory of the virtual environments (default: .venvs next to this script)
 #
 
@@ -110,11 +113,16 @@ if ! "$PYTHON" -c "import httpx" 2>/dev/null; then
     exit 2
 fi
 
-# Check Qore
+# Check Qore (select QORE_TEST_BUILD_DIR/qore, else QORE_BINARY, else the tree build; never PATH)
 echo -e "${YELLOW}Checking Qore...${NC}"
-if ! command -v qore &>/dev/null; then
-    echo -e "${RED}ERROR: qore not found in PATH${NC}"
+if ! QORE_BINARY=$("$PYTHON" -I "$MODULE_DIR/examples/test/runner/qore_executable.py" --source-root "$MODULE_DIR"); then
     exit 2
+fi
+export QORE_BINARY
+QORE_DIR="$(dirname "$QORE_BINARY")"
+if [ -f "$QORE_DIR/libqore.so" ] || [ -f "$QORE_DIR/libqore.dylib" ]; then
+    export LD_LIBRARY_PATH="${QORE_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export DYLD_LIBRARY_PATH="${QORE_DIR}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 fi
 
 # Set up module path
@@ -134,13 +142,13 @@ run_server_tests() {
     echo -e "${YELLOW}Testing with our own Python test code${NC}"
     echo -e "${YELLOW}========================================${NC}"
 
-    A2A_PORT_FILE="/tmp/a2a_server_port_$$"
-    SERVER_LOG="/tmp/a2a_server_$$.log"
+    A2A_PORT_FILE="${TMPDIR:-/tmp}/a2a_server_port_$$"
+    SERVER_LOG="${TMPDIR:-/tmp}/a2a_server_$$.log"
 
     # Start our Qore A2A test server
     echo -e "${YELLOW}Starting Qore A2A test server...${NC}"
     export A2A_PORT_FILE
-    qore "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
+    "$QORE_BINARY" "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
 
     # Wait for server to start
@@ -204,10 +212,10 @@ run_sdk_interop_tests() {
     fi
 
     # Start our Qore server for SDK tests
-    A2A_PORT_FILE="/tmp/a2a_sdk_port_$$"
-    SERVER_LOG="/tmp/a2a_sdk_server_$$.log"
+    A2A_PORT_FILE="${TMPDIR:-/tmp}/a2a_sdk_port_$$"
+    SERVER_LOG="${TMPDIR:-/tmp}/a2a_sdk_server_$$.log"
     export A2A_PORT_FILE
-    qore "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
+    "$QORE_BINARY" "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
 
     WAIT_COUNT=0

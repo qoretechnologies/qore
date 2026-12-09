@@ -877,9 +877,9 @@ DLLEXPORT int q_move_from_standard_descriptor_intern(int fd);
 
     @par Example:
     @code{.cpp}
-int fd = q_move_from_standard_descriptor(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+int fd = q_move_from_standard_descriptor(::open(path, O_RDONLY | O_CLOEXEC));
 if (fd < 0) {
-    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+    return xsink->raiseErrnoException("MY-MODULE-OPEN-ERROR", errno, "cannot open '%s'", path);
 }
     @endcode
 
@@ -892,6 +892,36 @@ static inline int q_move_from_standard_descriptor(int fd) {
     }
     return q_move_from_standard_descriptor_intern(fd);
 }
+
+#ifndef _Q_WINDOWS
+//! Creates a socket for a module's own use: close-on-exec from its creation on, never on a standard descriptor number
+/** Where the system has \c SOCK_CLOEXEC, the flag is set when the socket is created; elsewhere (macOS) right after
+    \c socket(), within the close-on-exec window of the library, which fork() and the library's own program starts
+    wait for, so that no program that they start inherits the socket.  A module that calls \c socket() and then sets
+    the flag with \c fcntl() leaves a window in which a program that another thread starts inherits the socket.  The
+    socket is moved off the standard descriptor numbers as with q_move_from_standard_descriptor().  See
+    @ref interruptible_io_descriptors.
+
+    @param family the address family (\c AF_INET, \c AF_INET6, \c AF_UNIX, ...)
+    @param type the socket type (\c SOCK_STREAM, \c SOCK_DGRAM, ...)
+    @param protocol the protocol, or 0
+
+    @return the socket, or -1 with errno set and nothing open
+
+    @par Example:
+    @code{.cpp}
+int fd = q_socket_cloexec(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+if (fd < 0) {
+    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+}
+    @endcode
+
+    @note POSIX only
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int q_socket_cloexec(int family, int type, int protocol);
+#endif
 
 //! list of qore options
 DLLEXPORT extern const qore_option_s* qore_option_list;
@@ -1083,7 +1113,9 @@ DLLEXPORT int q_realpath(const QoreString& path, QoreString& rv, ExceptionSink* 
 
     The exception raised has the given error code, \c EINVAL as its argument, and a description like:
     <tt>hostname "evil.example\x00.trusted.example" contains a NUL character at byte offset 12; hostnames cannot
-    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.
+    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.  This is the
+    description for every caller of this function, also for sandboxed code; only a path checked with q_check_path()
+    gets a description without the string for restricted code (see there).
 
     @param str the string, which need not be NUL-terminated
     @param len the byte length of the string
@@ -1121,8 +1153,12 @@ DLLEXPORT int q_check_no_nul(const char* str, size_t len);
     @ref QoreSandboxManager "sandbox" check, so that the sandbox and the operating system never see a path cut at a
     NUL character.
 
-    The exception raised has the given error code, a description showing the path (escaped, at most 64 characters)
-    and the byte offset of the NUL character, and \c EINVAL as its argument.
+    The exception raised has the given error code and \c EINVAL as its argument.  Its description shows the path
+    (escaped, at most 64 characters) and the byte offset of the NUL character, as q_check_no_nul() does, unless the
+    calling code is sandboxed, acts for sandboxed code or is restricted from external information
+    (\c PO_NO_EXTERNAL_INFO), or the messages are restricted: then the description is
+    <tt>path contains a NUL character; paths cannot contain NUL characters</tt>, without the path and the offset, as
+    the messages about paths for such code name no host directories that the code did not give.
 
     @param path the path, which need not be NUL-terminated
     @param len the byte length of the path

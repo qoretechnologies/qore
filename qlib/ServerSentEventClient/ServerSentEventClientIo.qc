@@ -256,6 +256,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           either validation option is configured
 
         @throw SSE-ERROR missing or invalid option
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     constructor(hash<auto> opts) {
         url = getString(opts, "url");
@@ -297,11 +298,11 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             last_event_id = opts.last_event_id.toString();
         }
 
+        hash<UrlInfo> url_info = parse_url(url);
         connect_headers = {} + (opts.headers ?? {});
         if (opts.token.val() && !connect_headers.Authorization) {
             connect_headers.Authorization = sprintf("%s %s", opts.token_type ?? "Bearer", opts.token);
         } else if (!connect_headers.Authorization) {
-            hash<UrlInfo> url_info = parse_url(url);
             *string username = url_info.username;
             *string password = url_info.password;
             if ((!username.val() || !password.val()) && opts.username.val() && opts.password.val()) {
@@ -328,9 +329,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             request_body = opts.body;
         }
 
-        # the credentials are sent in the Authorization header built above
-        string rest_url = url;
-        rest_url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^@\/]*@/$1/i;
+        # the credentials are sent in the Authorization header built above; strip userinfo via parse_url()
+        string rest_url = RestClientIo::RestClientIo::stripUrlUserInfo(url);
         hash<auto> rest_opts = {
             "url": rest_url,
             "timeout": timeout_ms,
@@ -445,7 +445,10 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         # the run has a state of its own; publish close_state before close_ctl.open() so any disconnect() landing
-        # during or right after registration signals this run's state and is never lost (qore#8815 s6)
+        # during or right after registration signals this run's state and is never lost (qore#8815 s6).
+        # If a non-in-run disconnect() is already waiting for op_lock, it has already signaled close_state under m
+        # before waiting: refuse the connect here so it does not publish a new unsignaled close_state, register a run,
+        # and block disconnect() on op_lock for up to timeout_ms while openStream() waits on the server (qore#8815 s7)
         SseIoRunState state();
         {
             AutoLock al1(m);

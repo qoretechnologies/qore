@@ -553,6 +553,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/228_interruptible_io_module_guide.dox.tmpl
     doxygen/lang/229_debugging.dox.tmpl
     doxygen/lang/230_signal_handling.dox.tmpl
+    doxygen/lang/232_tls_verification_migration.dox.tmpl
     doxygen/lang/235_event_handling.dox.tmpl
     doxygen/lang/240_command_line_processing.dox.tmpl
     doxygen/lang/245_parse_directives.dox.tmpl
@@ -1656,9 +1657,13 @@ HAVE_USELOCALE)
 
 # LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
 # BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
-# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# (qore#8387).  Detect llvm::UncondBrInst and llvm::CondBrInst, the classes that the
+# code uses under QORE_LLVM_HAVE_UNCONDBRINST, by compiling against the resolved LLVM
 # headers rather than guessing a major version; use STATIC_LIBRARY so the probe
 # does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+# examples/test/runner/test_llvm_branch_inst.py checks that BranchInst is used only
+# for the LLVM versions without them, and that this probe tests each LLVM 23 branch
+# class that the code uses.
 include(CMakePushCheckState)
 cmake_push_check_state()
 list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
@@ -1672,9 +1677,15 @@ int main() {
     using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
     using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
     using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    using CondCreateTy = decltype(llvm::CondBrInst::Create(nullptr, bb, bb));
+    using CondCastTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst));
+    using CondSuccTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst)->getSuccessor(0));
     (void)sizeof(CreateTy);
     (void)sizeof(CastTy);
     (void)sizeof(SuccTy);
+    (void)sizeof(CondCreateTy);
+    (void)sizeof(CondCastTy);
+    (void)sizeof(CondSuccTy);
     return 0;
 }"
 QORE_LLVM_HAVE_UNCONDBRINST)
@@ -2895,6 +2906,16 @@ endif (WIN32 OR MINGW OR MSYS)
 # Include CMAKE_BINARY_DIR first so QPP-generated files take precedence over autotools-generated ones
 target_include_directories(libqore PUBLIC ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/include ${BZIP2_INCLUDE_DIR} ${ICONV_INCLUDE_DIR} ${MPFR_INCLUDE_DIRS} ${GMP_INCLUDE_DIRS} ${LIBQORE_OPTIONAL_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIR} ${PCRE2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 
+# gives an in-tree module that is not linked with libqore (its libqore symbols are resolved when it is loaded) the
+# include directories of libqore's public headers, which a target inherits only by linking libqore: the directories of
+# the libraries that Qore found, wherever they are (<qore/QoreSocket.h> includes <openssl/ssl.h>, for example, which is
+# not in a default include path with a MacPorts or Homebrew OpenSSL; qore#8642); only the include directories, not
+# libqore's other usage requirements, such as its compile definitions; the target's own include directories, set
+# before, come first
+function(qore_add_libqore_include_dirs _target)
+    target_include_directories(${_target} PRIVATE $<TARGET_PROPERTY:libqore,INTERFACE_INCLUDE_DIRECTORIES>)
+endfunction()
+
 # the scan of the executable for copy relocations (lib/QoreModuleIsolation.cpp) declines isolation on an architecture
 # whose copy relocation type it does not know; that case is compiled here as well on Linux, so that it keeps building
 # where it cannot be built natively (qore#8402)
@@ -4084,6 +4105,9 @@ if (DOXYGEN_FOUND)
     _qore_doxygen_paths(QPP_DOX_SRC_STRING ${QPP_DOX_SRC})
 
     add_dependencies(libqore QORE_DOX_FILES)
+
+    # the DOT_BATCH_SIZE line of the Doxyfile templates (qore#9010)
+    _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
 
     # library
     message(STATUS "Preparing Doxyfile for library")

@@ -37,6 +37,7 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
+%requires Util >= 3.0
 %requires(reexport) ConnectionProvider >= 1.4
 
 module ServiceNowRestClient {
@@ -160,6 +161,8 @@ public class ServiceNowRestClientBase {
             "oauth2_grant_type": opts.oauth2_grant_type ?? OAuth2DefaultGrantType,
             "oauth2_client_id": opts.oauth2_client_id,
             "oauth2_client_secret": opts.oauth2_client_secret,
+            "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
+                opts.apikey_header ?? DefaultApiKeyHeader),
         };
     }
 }
@@ -623,7 +626,8 @@ public class ServiceNowRestClientIo inherits RestClientIo::RestClientIo, Service
                 request_headers, request_body, request_context);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH) {
-                auto body = ex.arg.body;
+                # a hashdecl instance without a body has no such member to read (qore#9047)
+                auto body = get_exception_arg_hash(ex.arg).body;
                 # XML error responses have a "response" element, JSON error responses do not
                 auto error = body.response.error ?? body.error;
                 if (error.message.typeCode() == NT_STRING) {

@@ -1373,9 +1373,13 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param tls_opts the TLS options of the deliveries, if any: \c ssl_ca_file, \c ssl_ca_path or
         \c ssl_trust_store (a private CA), an explicit opt-out (\c ssl_verify_cert @ref False "False",
         \c accept_all_certs @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification
-        (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored;
-        without a verification option, the returned options have no \c ssl_verify_mode, so that the deliveries
-        follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
+        (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored,
+        also \c ssl_pinned_cert, which pins the certificate of one server while the deliveries go to every webhook
+        server, and an opt-out given with it, which relies on the pin (see
+        @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"): with a pin, the
+        deliveries always verify the webhook servers (\c ssl_verify_mode \c SSL_VERIFY_PEER); otherwise, without a
+        verification option, the returned options have no \c ssl_verify_mode, so that the deliveries follow the
+        process-wide TLS verification mode (see set_global_tls_verify_mode())
 
         @return the options of the push notification connection manager
 
@@ -1389,9 +1393,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "enable_cookies": False,
         };
         # without an explicit setting in the options, the deliveries follow the process-wide TLS verification mode,
-        # which verifies the webhook server by default (qore#8721)
+        # which verifies the webhook server by default (qore#8721); the deliveries go to the webhook servers of every
+        # client, so a certificate pinned for one server and the opt-outs that rely on it do not apply (qore#8723)
         rv += HttpClientIo::http_client_tls_manager_options(
-            RestClient::rest_service_tls_options(tls_opts{RestClient::ServiceTlsOptions} ?? {}));
+            RestClient::rest_service_tls_options(RestClient::rest_tls_options_for_other_server(tls_opts)));
         return rv;
     }
 
@@ -1400,7 +1405,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         webhook servers), an explicit opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification (\c ssl_verify_cert
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER), which wins over the process-wide TLS
-        verification mode; other keys are ignored; see @ref A2aServerHandler_push_tls
+        verification mode; other keys are ignored, also \c ssl_pinned_cert and an opt-out given with it, as for
+        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
         @throw RESTCLIENT-ERROR \c ssl_verify_cert or \c accept_all_certs is not a boolean value (a \c bool, an
@@ -1418,7 +1424,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         if (push_mgr) {
             throw "A2A-SERVER-ERROR", "the handler already has a push notification connection manager";
         }
-        push_tls_opts = opts;
+        push_tls_opts = RestClient::rest_tls_options_for_other_server(opts);
     }
 
     #! Sets the connection manager that delivers push notifications
@@ -1472,6 +1478,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         hash<string, string> body_cache;
 
         foreach hash<auto> config in (configs) {
+            # set when parse_url() accepts the webhook URL: a URL that it refuses is not given in the error, as the
+            # credentials in it cannot be found reliably (qore#8959)
+            bool url_parsed = False;
             try {
                 string version = config{PushConfigVersionKey} ?? A2aVersionV03;
                 if (!exists body_cache{version}) {
@@ -1488,6 +1497,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                 }
                 # user information in the webhook URL is sent as basic authentication
                 hash<UrlInfo> url_info = parse_url(config.url);
+                url_parsed = True;
                 if (url_info.username.val()) {
                     hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
                         url_info.password ?? ""));
@@ -1496,12 +1506,17 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                     get_http_request_target(config.url), hdr, body_cache{version});
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     error("Push notification delivery failed for task %y to %y: HTTP status code %d received: "
-                        "message: %s", task_id, get_safe_url(config.url), resp.status_code,
+                        "message: %s", task_id, get_masked_url(config.url), resp.status_code,
                         resp.status_message ?? "<no message>");
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("Push notification delivery failed for task %y to %y: %s: %s",
-                    task_id, get_safe_url(config.url), ex.err, ex.desc);
+                # the error is logged and the other webhooks are still notified
+                if (url_parsed) {
+                    error("Push notification delivery failed for task %y to %y: %s: %s",
+                        task_id, get_masked_url(config.url), ex.err, ex.desc);
+                } else {
+                    error("Push notification delivery failed for task %y: %s: %s", task_id, ex.err, ex.desc);
+                }
             }
         }
     }

@@ -61,12 +61,17 @@ class StallHandler inherits AbstractHttpRequestHandler {
 }
 
 #! An HTTP/1.1 server that sends a response body one octet at a time
+/** The transfer of a body (Size * Delay: 3 s) takes longer than the inactivity timeout of the clients of the test
+    (HttpClientIoTimeoutsTest::IoTimeout: 2 s), and the time between two octets (Delay) is far shorter: a thread of the
+    server or of the client's I/O controller that waits for a CPU on a loaded machine for hundreds of milliseconds
+    must not end the transfer (the margin is IoTimeout - Delay: 1750 ms).
+*/
 class TrickleServer {
     public {
         #! The number of body octets
-        const Size = 8;
+        const Size = 12;
         #! The delay between two octets
-        const Delay = 150ms;
+        const Delay = 250ms;
     }
 
     private {
@@ -315,17 +320,48 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
 
     testTrickle() {
         string url = sprintf("http://127.0.0.1:%d", trickle.getPort());
+        # the synchronous request below runs in a thread of its own; this waits for it after mgr.closeAll() (on_exit
+        # blocks run in reverse order); it ends within the transfer or the inactivity timeout
+        Counter sync_done();
+        on_exit sync_done.waitForZero();
         # the response takes longer than the inactivity timeout, but data keeps arriving
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "request_timeout": 0,
-            "io_timeout": TrickleServer::Delay * 4,
+            "io_timeout": IoTimeout,
         });
         on_exit mgr.closeAll();
-        assertEq(TrickleServer::Size, mgr.request(url, "GET", "/").body.size());
-        assertEq(TrickleServer::Size, mgr.requestAsync(url, "GET", "/").get(30s).body.size());
+        # the three kinds of request run at the same time, each on a connection of its own
+        int start = clock_get_monotonic_us();
+        HttpCancellableFuture async = mgr.requestAsync(url, "GET", "/");
+        Queue sync_result();
+        sync_done.inc();
+        try {
+            background sub () {
+                on_exit sync_done.dec();
+                try {
+                    sync_result.push({"size": mgr.request(url, "GET", "/").body.size()});
+                } catch (hash<ExceptionInfo> ex) {
+                    sync_result.push({"ex": ex});
+                }
+            }();
+        } catch () {
+            # no thread was started
+            sync_done.dec();
+            rethrow;
+        }
         assertEq(TrickleServer::Size, runPoller(new HttpClientRequestPollOperation(mgr, url + "/")).body.size());
+        # the transfer of the poll operation, which ends after the server's last octet, took longer than the
+        # inactivity timeout
+        assertGt(IoTimeout.durationMicroseconds(), clock_get_monotonic_us() - start);
+        assertEq(TrickleServer::Size, async.get(30s).body.size());
+        # the result of the synchronous request: its body size or its exception
+        hash<auto> sync = sync_result.get(30s);
+        if (sync.ex) {
+            throw sync.ex.err, sync.ex.desc, sync.ex;
+        }
+        assertEq(TrickleServer::Size, sync.size);
         # an overall deadline shorter than the transfer fails it
         HttpClientConnectionManager short(<HttpClientConnectionManagerOptions>{
             "ssl_verify_mode": SSL_VERIFY_NONE,

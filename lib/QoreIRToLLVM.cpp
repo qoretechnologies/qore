@@ -585,6 +585,61 @@ static std::string qore_aot_native_object_method_ref_name(const ParseObjectMetho
 
 static std::string qore_store_helper_name(const char* name, bool foreach_assignment);
 
+//! Returns true if an assignment to a local of type \a local_ti stores a value with the facts given unchanged
+/** The assignment's conversion (QoreTypeInfo::acceptAssignment(), which qore_rt_coerce_value() makes) accepts a value
+    of the local's own base type with no conversion function, and an or-nothing type accepts NOTHING the same way, so
+    the store of such a value needs neither the coercion helper, its cleanup slot and exception check, nor the take-over
+    of the coerced value, and the runtime stack can be assigned without the type check (qore#8143).  The pairs are,
+    for each base type T of int, float, bool, number, date, binary and string:
+    - a value of type T whose facts prove it assigned and never NOTHING stored to a local of type T;
+    - a value of type T or *T whose facts prove it assigned, or NOTHING whose facts prove it unassigned, stored to a
+      local of type *T.
+    A NULL value, which an or-nothing type converts to NOTHING, and any value of another type (an int stored to a
+    float or number local, a char stored to a string or bool local, any value stored to a soft type) are converted,
+    and are not covered.  The type of a value that may be NOTHING is not enough: the read of a local that holds a
+    reference has the type of the reference, but the lvalue that the reference designates can be assigned a value of
+    any type after the reference was made (a NULL, a string), which the local's type converts or refuses; such a read is
+    never known to be assigned.  The facts of a value are those of every other consumer that relies on its type: its
+    assigned state proven (QoreIRAssignedState::Assigned, or Unassigned for NOTHING), and never NOTHING where NOTHING
+    is not accepted.
+*/
+static bool qore_store_value_needs_no_conversion(const QoreTypeInfo* local_ti, const QoreIRValueFacts* facts) {
+    if (!local_ti || !facts || !facts->type_info) {
+        return false;
+    }
+    struct ScalarStoreType {
+        const QoreTypeInfo* base;
+        const QoreTypeInfo* or_nothing;
+    };
+    static_assert(std::is_trivially_destructible_v<ScalarStoreType>);
+    const ScalarStoreType types[] = {
+        {bigIntTypeInfo, bigIntOrNothingTypeInfo},
+        {floatTypeInfo, floatOrNothingTypeInfo},
+        {boolTypeInfo, boolOrNothingTypeInfo},
+        {numberTypeInfo, numberOrNothingTypeInfo},
+        {dateTypeInfo, dateOrNothingTypeInfo},
+        {binaryTypeInfo, binaryOrNothingTypeInfo},
+        {stringTypeInfo, stringOrNothingTypeInfo},
+    };
+    const QoreTypeInfo* value_ti = facts->type_info;
+    for (const ScalarStoreType& t : types) {
+        if (local_ti == t.base) {
+            return value_ti == t.base && facts->never_nothing
+                && facts->assigned_state == QoreIRAssignedState::Assigned;
+        }
+        if (local_ti == t.or_nothing) {
+            if (value_ti == nothingTypeInfo) {
+                return facts->assigned_state == QoreIRAssignedState::Unassigned;
+            }
+            if (value_ti != t.base && value_ti != t.or_nothing) {
+                return false;
+            }
+            return facts->assigned_state == QoreIRAssignedState::Assigned;
+        }
+    }
+    return false;
+}
+
 //! Returns the coercion helper of a store to a local in the given mode
 /** A weak store coerces with the weak helper of the family ("qore_rt_coerce_value_weak..."), and an opaque store with
     the opaque helper ("qore_rt_coerce_value_opaque..."): they keep a list or hash that the local's type only strips
@@ -4527,6 +4582,11 @@ void QoreIRToLLVM::emitLocalInstantiation(llvm::Module& module) {
                 if (handler_block_scoped_locals.count(key)) {
                     continue;
                 }
+                // a local whose scope instructions are in an outlined helper is pushed by the helper where its scope
+                // begins, for the same reason (qore#8607)
+                if (current_ir_func->outlined_scoped_locals.count(key)) {
+                    continue;
+                }
                 int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
                 builder->CreateCall(helper, {aot_ctx_arg,
                         llvm::ConstantInt::get(i32_type, slot)});
@@ -4961,9 +5021,15 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     // a parameter of an object type that the function never reads is not among its locals, and the binding of a
     // parameter on the runtime stack marks its object with a real reference all the same, which the function sees
     // through any other variable that holds the object: the entry takes a reference of its own and the mark for it,
-    // which the exit releases (qore#8327)
+    // which the exit releases (qore#8327); in the order of the parameters, as the map is keyed by the addresses of
+    // their variables, whose order follows the layout of the heap and would give the code its order (qore#8907)
     if (fast_entry_args) {
-        for (const auto& [param_key, param_arg] : *fast_entry_args) {
+        std::vector<std::pair<const void*, llvm::Value*>> params(fast_entry_args->begin(), fast_entry_args->end());
+        std::sort(params.begin(), params.end(), [](const auto& a, const auto& b) {
+            // the values are the arguments of the fast entry (setFastEntryMode())
+            return llvm::cast<llvm::Argument>(a.second)->getArgNo() < llvm::cast<llvm::Argument>(b.second)->getArgNo();
+        });
+        for (const auto& [param_key, param_arg] : params) {
             if (local_allocas.count(param_key) || fast_entry_object_param_keys.count(param_key)) {
                 continue;
             }
@@ -5500,14 +5566,21 @@ bool QoreIRToLLVM::referenceKeepsInlineExit(size_t count, size_t edges) const {
     return !budget || !count || edges <= budget / count;
 }
 
-bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
+bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits, size_t phi_exits) {
+    assert(phi_exits >= exits);
     iterator_cleanup_table.clear();
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
     const size_t budget = getExitPhiBudget();
-    // the inline form: one PHI operand for each iterator and exit edge, which the JIT's size budget counts
-    auto inline_form = [this, count, exits]() -> bool {
-        addExitPhiInputs(count, exits);
+    // the inline form: one PHI operand for each iterator and exit edge, which the JIT's size budget counts; in the
+    // size reference mode for every edge of its own code (phi_exits)
+    auto inline_form = [this, llvm_func, count, exits, phi_exits]() -> bool {
+        const size_t before = exit_phi_inputs;
+        addExitPhiInputs(count, phi_exits);
+        if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+            qore_stderr_printf("%s: inline-iterator-cleanup iterators=%zu exits=%zu phi-inputs=%zu function=%s\n",
+                llvmStatsPrefix(), count, exits, exit_phi_inputs - before, llvm_func->getName().str().c_str());
+        }
         return false;
     };
     if (!llvm_func || !count || !exits) {
@@ -5551,8 +5624,8 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        qore_stderr_printf("%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
-            count, exits);
+        qore_stderr_printf("%s: array-iterator-cleanup iterators=%zu exits=%zu function=%s\n", llvmStatsPrefix(),
+            count, exits, llvm_func->getName().str().c_str());
     }
     return true;
 }
@@ -5833,16 +5906,23 @@ std::vector<QoreIRToLLVM::ExitReleaseEntry> QoreIRToLLVM::getExitReleaseSequence
 }
 
 bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
-        size_t exit_edges) {
+        size_t exit_edges, size_t phi_edges) {
+    assert(phi_edges >= exit_edges);
     boxed_exit_cleanup_table.clear();
     // the body locals on the runtime stack are released at their places in the table, which every exit uses: at an
     // exit that is no exception their values were released already, and they are released again as no value
     const std::vector<ExitReleaseEntry> slots = getExitReleaseSequence(true, true);
     const size_t count = slots.size();
     const size_t budget = getExitPhiBudget();
-    // the inline form: one PHI operand for each local and exit edge, which the JIT's size budget counts
-    auto inline_form = [this, count, exit_edges]() -> bool {
-        addExitPhiInputs(count, exit_edges);
+    // the inline form: one PHI operand for each local and exit edge, which the JIT's size budget counts; in the size
+    // reference mode for every edge of its own code (phi_edges)
+    auto inline_form = [this, llvm_func, count, exit_edges, phi_edges]() -> bool {
+        const size_t before = exit_phi_inputs;
+        addExitPhiInputs(count, phi_edges);
+        if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+            qore_stderr_printf("%s: inline-exit-cleanup slots=%zu exit-edges=%zu phi-inputs=%zu function=%s\n",
+                llvmStatsPrefix(), count, exit_edges, exit_phi_inputs - before, llvm_func->getName().str().c_str());
+        }
         return false;
     };
     if (!llvm_func || !count || !exit_edges) {
@@ -6621,12 +6701,42 @@ void QoreIRToLLVM::removeClearedSlotStores(llvm::BasicBlock& entry, llvm::Instru
 }
 
 // documented in QoreIRToLLVM.h
-size_t QoreIRToLLVM::exitEdges() const {
+size_t QoreIRToLLVM::exitEdges(const llvm::Function* llvm_func) const {
+    RefOnlyExceptionReach reach;
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, reach) ? &reach : nullptr;
     size_t edges = 0;
     for (llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail, function_common_cleanup}) {
-        if (head) {
-            edges += static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+        edges += headEdges(head, ref_only);
+    }
+    return edges;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach) {
+    if (!head) {
+        return 0;
+    }
+    if (!reach) {
+        return static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+    }
+    // in the size reference mode, the edges of the lowered code only (qore#8143): not the exception edge of a check
+    // that only that mode makes, nor an edge from a block that it creates for those checks only (isRefOwnBlock():
+    // outside a try block, the edge of such a check in an implicit context, as an exact store in the predicate of a
+    // map, goes through the block that restores the context (getImplicitContextRestoreEdge()) and the releases of
+    // the statement's temporaries that finalizeOrderedErrorReturnEdges() adds to it, a block of that mode's own that
+    // is a predecessor of the error return); the edges from a block that the lowered code has without predecessors
+    // are counted, as there (in code without debugger hooks, the returns and the rethrow of the handler of a try
+    // block whose only checks are such checks)
+    size_t edges = 0;
+    for (const llvm::BasicBlock* pred : llvm::predecessors(head)) {
+        if (isRefOwnBlock(*reach, pred)) {
+            continue;
         }
+        auto i = reach->edge.find(pred);
+        if (i != reach->edge.end() && i->second == head) {
+            continue;
+        }
+        ++edges;
     }
     return edges;
 }
@@ -6635,7 +6745,7 @@ size_t QoreIRToLLVM::exitEdges() const {
 size_t QoreIRToLLVM::finalizeExitFrameSlots(llvm::Function* llvm_func, const std::string& fn_name) {
     MadeCleanupFrame made = made_cleanup_frame;
     made_cleanup_frame = MadeCleanupFrame();
-    const size_t edges = exitEdges();
+    const size_t edges = exitEdges(llvm_func);
     const size_t limit = getExitFrameSlotEdges();
     // the allocas that the blocks reachable from the heads of the merged exit load, in the order of the walk
     std::vector<llvm::AllocaInst*> moved;
@@ -8060,6 +8170,22 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
     }
     // the release code is shared with the edges of the earlier checks to the same handler (see ExceptionEdges)
     ExceptionEdges& edges = exception_edges[handler];
+    // the edge of a check that only the size reference mode makes enters the chains as any edge does, but does not
+    // continue them: the edges of the later checks continue the chains of the lowered code, which has no such edge,
+    // and take its blocks and releases (qore#8143)
+    struct ChainRestore {
+        ExceptionEdges* edges;
+        ExceptionEdgeChain lists;
+        ExceptionEdgeChain receivers;
+        ~ChainRestore() {
+            if (edges) {
+                edges->lists = std::move(lists);
+                edges->receivers = std::move(receivers);
+            }
+        }
+    } chain_restore{ref_only_exception_check ? &edges : nullptr,
+        ref_only_exception_check ? edges.lists : ExceptionEdgeChain(),
+        ref_only_exception_check ? edges.receivers : ExceptionEdgeChain()};
     size_t lists = temps.size() - receivers;
     // the receivers of the edge, then the handler
     llvm::BasicBlock* receivers_block = receivers
@@ -8204,10 +8330,10 @@ void QoreIRToLLVM::emitTempReleaseTable(llvm::Module& module, const std::vector<
 }
 
 void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
-        size_t end) {
+        size_t end, bool budget) {
     // the inline releases of the sequence that tables could make instead count against the function's budget
-    // (qore#8411)
-    if (temp_release_inline_temps) {
+    // (qore#8411), but for those of the edges of the checks that only the size reference mode makes (qore#8143)
+    if (budget && temp_release_inline_temps) {
         size_t more = 0;
         for (size_t i = begin; i < end; ++i) {
             if (hasTempReleaseTableEntry(temps[i]) && !isTableReleasedTemp(temps[i])) {
@@ -8236,7 +8362,7 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
         }
         emitCleanupSlotRelease(temps[i], helper);
         ++temp_release_inline_releases;
-        if (hasTempReleaseTableEntry(temps[i])) {
+        if (budget && hasTempReleaseTableEntry(temps[i])) {
             ++temp_release_budget_releases;
         }
         ++i;
@@ -8276,7 +8402,9 @@ llvm::BasicBlock* QoreIRToLLVM::emitExceptionTempRelease(llvm::Module& module, l
     auto saved_ip = builder->GetInsertPoint();
     llvm::BasicBlock* block = llvm::BasicBlock::Create(ctx, "exception_release", llvm_func);
     builder->SetInsertPoint(block);
-    emitTempReleaseSequence(module, temps, begin, end);
+    // the releases of the edge of a check that only the size reference mode makes do not count against the budget
+    // of the inline releases (qore#8143)
+    emitTempReleaseSequence(module, temps, begin, end, !ref_only_exception_check);
     builder->CreateBr(next);
     builder->SetInsertPoint(saved_insert, saved_ip);
     return block;
@@ -8449,6 +8577,13 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         ordered_error_return_sites.clear();
         return;
     }
+    // in the size reference mode with checks that only it makes, the blocks added here are candidates of its own
+    // blocks: those of the edges of such checks (getRefOnlyExceptionReach()), as the release of the temporaries of
+    // the statement of an exact store in the predicate of a map on the edge of its check, which the lowered code
+    // does not have; their releases do not count against getTempCodeBudget() (SharedRelease::budget_counted,
+    // OrderedErrorReturnSite::ref_only)
+    llvm::BasicBlock* last_block = size_reference_mode && !ref_only_exception_checks.empty() ? &llvm_func->back()
+        : nullptr;
     // the strongly connected component of each block that is in a cycle, computed on first use: a temporary
     // registered after a check holds a value at the check only if a loop that contains the check stores it, and does
     // not release it before it comes back to the check.  The function is not complete here (the error return block,
@@ -8536,6 +8671,10 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         //! the number of edges that enter at it and of releases that continue with it
         size_t preds = 0;
         llvm::BasicBlock* block = nullptr;
+        //! whether it counts against getTempCodeBudget(): once the edge of a check of the lowered code enters it; in
+        //! the size reference mode, a release that only the edges of the checks that only that mode makes enter does
+        //! not count, as the lowered code does not have it (qore#8143)
+        bool budget_counted = false;
     };
     std::vector<SharedRelease> releases;
     std::map<std::tuple<llvm::Value*, ptrdiff_t, unsigned, const llvm::MDNode*, llvm::BasicBlock*>, size_t>
@@ -8602,8 +8741,9 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
                 --table_count;
             }
             // the inline releases that tables could make instead count against the function's budget; over it,
-            // the tables release them all (qore#8411)
-            if (temp_release_inline_temps && table_count < released.size()) {
+            // the tables release them all (qore#8411); those of the edge of a check that only the size reference
+            // mode makes do not (qore#8143)
+            if (!site.ref_only && temp_release_inline_temps && table_count < released.size()) {
                 size_t more = 0;
                 for (size_t i = table_count; i < released.size(); ++i) {
                     if (hasTempReleaseTableEntry(released[i])) {
@@ -8630,6 +8770,13 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
                     }
                     releases.push_back(SharedRelease{released[i - 1], next, site.loc, site_root});
                     ++added;
+                }
+                // counted when the first edge of the lowered code enters it, which is where the lowered code adds
+                // it: the releases of the edges of the checks that only the size reference mode makes are shared
+                // with those of the lowered code where their temporaries are the same
+                SharedRelease& release = releases[it->second];
+                if (!site.ref_only && !release.budget_counted) {
+                    release.budget_counted = true;
                     if (hasTempReleaseTableEntry(released[i - 1])) {
                         ++temp_release_budget_releases;
                     }
@@ -8693,7 +8840,7 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             edge = llvm::BasicBlock::Create(ctx, "exception_ordered_temps", llvm_func);
             builder->SetInsertPoint(edge);
             builder->SetCurrentDebugLocation(site.loc);
-            emitTempReleaseSequence(module, plan.table_released, 0, plan.table_released.size());
+            emitTempReleaseSequence(module, plan.table_released, 0, plan.table_released.size(), !site.ref_only);
             builder->CreateBr(inline_releases);
         }
         // the iterators of the operators of the statement are released first
@@ -8721,6 +8868,9 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
 #endif
         site.branch->replaceSuccessorWith(site_root, edge);
     }
+    if (last_block) {
+        addRefOnlyCheckBlocks(llvm_func, last_block);
+    }
     ordered_error_return_sites.clear();
     builder->SetCurrentDebugLocation(saved_loc);
     if (saved_insert) {
@@ -8736,6 +8886,109 @@ size_t QoreIRToLLVM::getBigFunctionThreshold() {
         return s ? static_cast<size_t>(std::atoi(s)) : size_t(0);
     });
     return big_fn_threshold_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+template <typename F>
+void QoreIRToLLVM::forEachLoweredSuccessor(const RefOnlyExceptionReach* reach, const llvm::BasicBlock* bb, F&& fn) {
+    const llvm::BasicBlock* skipped = nullptr;
+    if (reach) {
+        if (isRefOwnBlock(*reach, bb)) {
+            return;
+        }
+        auto e = reach->edge.find(bb);
+        if (e != reach->edge.end()) {
+            skipped = e->second;
+        }
+    }
+    // the successors of a block with a terminator only: LLVM's successor iterators and graph traversals require one
+    // in every block (see qoreForEachSuccessor())
+    qoreForEachSuccessor(bb, [&](const llvm::BasicBlock* succ) {
+        if (succ != skipped) {
+            fn(succ);
+        }
+    });
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const {
+    if (!size_reference_mode || ref_only_exception_checks.empty() || llvm_func->empty()) {
+        return false;
+    }
+    // the exception edge of each check that only the size reference mode makes, by the block of its branch
+    for (const llvm::WeakVH& check : ref_only_exception_checks) {
+        // the conditional branch of the check (LLVM 23 splits BranchInst into UncondBrInst and CondBrInst and
+        // deprecates BranchInst; qore#8387)
+#ifdef QORE_LLVM_HAVE_UNCONDBRINST
+        auto* branch = llvm::dyn_cast_or_null<llvm::CondBrInst>(static_cast<llvm::Value*>(check));
+        if (branch && branch->getParent()
+#else
+        auto* branch = llvm::dyn_cast_or_null<llvm::BranchInst>(static_cast<llvm::Value*>(check));
+        if (branch && branch->isConditional() && branch->getParent()
+#endif
+                && branch->getParent()->getParent() == llvm_func) {
+            reach.edge.emplace(branch->getParent(), branch->getSuccessor(0));
+        }
+    }
+    if (reach.edge.empty()) {
+        return false;
+    }
+    // the blocks of the size reference mode's own: the candidates whose every predecessor edge is the exception edge
+    // of such a check or comes from another one of them, to a fixed point (a candidate without predecessors is one);
+    // the blocks behind the first block of an edge are its own through that block only: the chain that releases the
+    // arguments of a call on the edge into a try block's handler behind the edge block that stores its selector
+    // (getExceptionEdgeTarget()), and the releases of the statement's temporaries behind the block that restores an
+    // implicit context (finalizeOrderedErrorReturnEdges())
+    std::vector<const llvm::BasicBlock*> candidates;
+    for (const llvm::WeakVH& h : ref_only_check_blocks) {
+        auto* bb = llvm::dyn_cast_or_null<llvm::BasicBlock>(static_cast<llvm::Value*>(h));
+        if (bb && bb->getParent() == llvm_func) {
+            candidates.push_back(bb);
+        }
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const llvm::BasicBlock* bb : candidates) {
+            if (reach.own.count(bb)) {
+                continue;
+            }
+            bool own = true;
+            for (const llvm::BasicBlock* pred : llvm::predecessors(bb)) {
+                if (reach.own.count(pred)) {
+                    continue;
+                }
+                auto e = reach.edge.find(pred);
+                if (e == reach.edge.end() || e->second != bb) {
+                    own = false;
+                    break;
+                }
+            }
+            if (own) {
+                reach.own.insert(bb);
+                changed = true;
+            }
+        }
+    }
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getBigFunctionBlockCount(const llvm::Function* llvm_func) const {
+    const size_t size = llvm_func->size();
+    RefOnlyExceptionReach reach;
+    if (!getRefOnlyExceptionReach(llvm_func, reach)) {
+        return size;
+    }
+    // a check splits its block, which is one block of the lowered code, unless its block is one of the size
+    // reference mode's own
+    size_t splits = 0;
+    for (const auto& [bb, edge] : reach.edge) {
+        if (!isRefOwnBlock(reach, bb)) {
+            ++splits;
+        }
+    }
+    assert(size > reach.own.size() + splits);
+    return size - reach.own.size() - splits;
 }
 
 // documented in QoreIRToLLVM.h
@@ -9036,7 +9289,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
                 }
             }
         }
-        if (llvm_func->size() + added >= big_fn_threshold) {
+        if (getBigFunctionBlockCount(llvm_func) + added >= big_fn_threshold) {
             // the inline sequences would make the function one without optimization
             kept = "big-fn";
         }
@@ -9312,10 +9565,19 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     std::vector<std::vector<unsigned>> succs(nblocks);
     std::vector<std::vector<unsigned>> preds(nblocks);
     std::vector<std::vector<const InstOps*>> block_ops(nblocks);
+    // in the size reference mode, the flow of the lowered code (forEachLoweredSuccessor()): the exception edge of each
+    // check of a coercion that only that mode makes is not followed, nor the edges from the blocks that it creates
+    // for those checks only, which the lowered code does not have (the edge block of such a check that stores the
+    // selector of the chain that releases the arguments of a call at the exception: getExceptionEdgeTarget()), so
+    // that the slots that may or must hold a value at the calls, and with them the calls removed, narrowed and
+    // flagged, are those of the lowered code (qore#8143); a block of the lowered code that only such edges reach (the
+    // handler of a try block whose only checks are such checks, in code without debugger hooks) keeps its edges and
+    // has no predecessors, as in the lowered code
+    RefOnlyExceptionReach ref_only_reach;
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, ref_only_reach) ? &ref_only_reach
+        : nullptr;
     for (size_t b = 0; b < nblocks; ++b) {
-        // the successors of a block with a terminator only: LLVM's successor iterators and graph traversals require
-        // one in every block (see qoreForEachSuccessor())
-        qoreForEachSuccessor(blocks[b], [&](const llvm::BasicBlock* succ) {
+        forEachLoweredSuccessor(ref_only, blocks[b], [&](const llvm::BasicBlock* succ) {
             auto i = block_index.find(succ);
             assert(i != block_index.end());
             succs[b].push_back(i->second);
@@ -9474,8 +9736,10 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     }
     // a guarded call adds two blocks, and the flag a store before each instruction that can put a value in a slot,
     // which grows with the temporaries of the function: over getTempCodeBudget() stores, the calls are not guarded
-    // (qore#8411)
-    bool unguarded = big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold;
+    // (qore#8411); the blocks are those of the lowered code also in the size reference mode
+    // (getBigFunctionBlockCount(), qore#8143)
+    bool unguarded = big_fn_threshold && flagged
+        && getBigFunctionBlockCount(llvm_func) + 2 * flagged >= big_fn_threshold;
     if (flagged && !unguarded) {
         if (size_t budget = getTempCodeBudget()) {
             size_t stores = 0;
@@ -9769,8 +10033,15 @@ size_t QoreIRToLLVM::removeEmptySlotReleases(llvm::Function* llvm_func) {
     const size_t nblocks = blocks.size();
     std::vector<std::vector<unsigned>> preds(nblocks);
     std::vector<std::vector<unsigned>> succs(nblocks);
+    // in the size reference mode, the flow of the lowered code (forEachLoweredSuccessor(), as gateExitCleanupCalls()):
+    // the releases of the blocks that the lowered code cannot reach are kept there, and so here (the handler of a try
+    // block whose only checks are coercions that only this mode makes, in code without debugger hooks, which those
+    // checks' exception edges reach here), and those of the blocks of its own are kept (qore#8143)
+    RefOnlyExceptionReach ref_only_reach;
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, ref_only_reach) ? &ref_only_reach
+        : nullptr;
     for (size_t i = 0; i < nblocks; ++i) {
-        qoreForEachSuccessor(blocks[i], [&](const llvm::BasicBlock* succ) {
+        forEachLoweredSuccessor(ref_only, blocks[i], [&](const llvm::BasicBlock* succ) {
             auto it = block_index.find(succ);
             if (it != block_index.end()) {
                 succs[i].push_back(it->second);
@@ -20821,7 +21092,11 @@ void QoreIRToLLVM::emitExceptionCheck(llvm::Module& module, llvm::Function* llvm
             llvm::Value* has_exception = emitPendingExceptionTest();
             llvm::BasicBlock* raised = llvm::BasicBlock::Create(ctx, "return_value_raised", llvm_func);
             llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx, "return_value_cont", llvm_func);
-            builder->CreateCondBr(has_exception, raised, cont);
+            // the conditional branch of the check, as an instruction: LLVM 23 deprecates BranchInst (qore#8387)
+            llvm::Instruction* check = builder->CreateCondBr(has_exception, raised, cont);
+            if (ref_only_exception_check) {
+                ref_only_exception_checks.emplace_back(check);
+            }
             builder->SetInsertPoint(raised);
             llvm::Value* val = builder->CreateLoad(i64_type, alloca_it->second);
             builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), alloca_it->second);
@@ -20881,9 +21156,13 @@ void QoreIRToLLVM::emitExceptionBranch(llvm::Module& module, llvm::Function* llv
     // forest that pushes HttpServer's LLVM IR into quadratic codegen.
     emitCondBrWithSsaPreamble(module, llvm_func, has_exception,
             exception_block, cont);
+    if (ref_only_exception_check) {
+        ref_only_exception_checks.emplace_back(qoreGetTerminator(*builder->GetInsertBlock()));
+    }
     if (ordered_mark) {
         site.check = qoreGetTerminator(*builder->GetInsertBlock());
         site.branch = exception_block == error_return_block ? site.check : qoreGetTerminator(*exception_block);
+        site.ref_only = ref_only_exception_check;
         // the SSA cleanups of enclosing scopes that the check put in allocas are not the statement's
         site.later_start = invoke_result_allocas.size();
         ordered_error_return_sites.push_back(site);
@@ -22956,6 +23235,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     temp_release_table_releases = 0;
     temp_release_budget_releases = 0;
     exit_phi_inputs = 0;
+    fn_exact_scalar_stores = 0;
+    ref_only_exception_checks.clear();
+    ref_only_check_blocks.clear();
+    ref_only_exception_check = false;
     temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
@@ -23499,6 +23782,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         local_load_instructions;
     std::unordered_map<const LocalVar*, std::vector<const QoreIRLocalInstruction*>>
         local_store_instructions;
+    // the locals of the maps above in the order of their first load and store in the IR, which the loops over them
+    // follow, as the maps are keyed by the addresses of the locals, whose order follows the layout of the heap: the
+    // stored closure fusion loop decides the order of code (of the capture caches of the stored closures and of the
+    // slots of the top-level cleanup frame); the other loops only fill maps that are looked up, so their order is a
+    // precaution (qore#8907)
+    std::vector<const LocalVar*> loaded_local_order;
+    std::vector<const LocalVar*> stored_local_order;
     std::unordered_set<const LocalVar*> parameter_locals;
     parameter_locals.reserve(func.param_local_vars.size());
     size_t parameter_i = 0;
@@ -23533,14 +23823,22 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 const auto* load = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
                 if (load->local) {
                     ++local_load_counts[load->local];
-                    local_load_instructions[load->local].push_back(load);
+                    std::vector<const QoreIRLocalInstruction*>& loads = local_load_instructions[load->local];
+                    if (loads.empty()) {
+                        loaded_local_order.push_back(load->local);
+                    }
+                    loads.push_back(load);
                 }
             } else if (inst_ptr->opcode == QoreIROpcode::StoreLocal
                     || inst_ptr->opcode == QoreIROpcode::StoreClosure) {
                 const auto* store = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
                 if (store->local) {
                     stored_locals.insert(store->local);
-                    local_store_instructions[store->local].push_back(store);
+                    std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions[store->local];
+                    if (stores.empty()) {
+                        stored_local_order.push_back(store->local);
+                    }
+                    stores.push_back(store);
                 }
             }
             if (const LocalVar* written =
@@ -23889,7 +24187,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         bool hash_init_enabled =
             !QORE_ENV_IS_SET("QORE_DISABLE_IR_FRESH_HASH_INIT");
         size_t candidate_count = 0;
-        for (const auto& [local, stores] : local_store_instructions) {
+        for (const LocalVar* local : stored_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions.at(local);
             if (candidate_count++ && !(candidate_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM fresh container initializer analysis")) {
@@ -24033,7 +24332,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         }
 
         size_t local_ref_count = 0;
-        for (const auto& [local, stores] : local_store_instructions) {
+        for (const LocalVar* local : stored_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions.at(local);
             if (local_ref_count++ && !(local_ref_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM stored function call-reference analysis")) {
@@ -24130,7 +24430,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     }
     if (aot_mode && !func.has_opaque_ast_local_access) {
         size_t stable_receiver_count = 0;
-        for (const auto& [local, loads] : local_load_instructions) {
+        for (const LocalVar* local : loaded_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& loads = local_load_instructions.at(local);
             if (stable_receiver_count++ && !(stable_receiver_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM stable exact receiver analysis")) {
@@ -24760,7 +25061,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
         if (!QORE_ENV_IS_SET("QORE_DISABLE_STORED_CLOSURE_FUSION")) {
             size_t local_candidate_count = 0;
-            for (const auto& [local, stores] : local_store_instructions) {
+            for (const LocalVar* local : stored_local_order) {
+                const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions.at(local);
                 if (local_candidate_count++ && !(local_candidate_count % 100)
                         && qore_check_cancel(nullptr,
                             "LLVM stored closure fusion analysis")) {
@@ -25887,8 +26189,17 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // into one common return -- so the number of PHIs each iterator needs there is
     // driven by the edges reaching those sites, not by the handful of ret
     // instructions the lowered IR contains.
+    //
+    // In the size reference mode, the form is chosen on the exits and edges of the lowered code, as the exit frame
+    // slots are (exitEdges()): the exception edges of the checks that only that mode makes, and the blocks that it
+    // creates for them only (isRefOwnBlock()), are not counted for the choice, only for the PHI operands of the
+    // inline form (qore#8143)
+    RefOnlyExceptionReach ref_only_reach;
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, ref_only_reach) ? &ref_only_reach
+        : nullptr;
     {
         size_t exit_edges = 0;
+        size_t lowered_exit_edges = 0;
         size_t scanned = 0;
         for (llvm::BasicBlock& bb : *llvm_func) {
             if (++scanned % 100 == 0
@@ -25899,14 +26210,19 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (term && (llvm::isa<llvm::ReturnInst>(term)
                     || llvm::isa<llvm::ResumeInst>(term))) {
                 ++exit_edges;
+                // as in headEdges(): a block that the lowered code has returns or resumes there too, if only as a
+                // block without predecessors (the handler of a try block whose only checks are such checks, in code
+                // without debugger hooks); the blocks of the size reference mode's own end in a branch to a handler,
+                // a release chain or the error return in every shape that the tests and the sweeps of qore#8143 ran,
+                // so this keeps one that returns or resumes out of the count, should a shape make one
+                if (!ref_only || !isRefOwnBlock(*ref_only, &bb)) {
+                    ++lowered_exit_edges;
+                }
             }
         }
-        if (error_return_block) {
-            exit_edges += static_cast<size_t>(std::distance(
-                llvm::pred_begin(error_return_block),
-                llvm::pred_end(error_return_block)));
-        }
-        prepareIteratorCleanupArray(llvm_func, exit_edges);
+        exit_edges += headEdges(error_return_block, nullptr);
+        lowered_exit_edges += headEdges(error_return_block, ref_only);
+        prepareIteratorCleanupArray(llvm_func, lowered_exit_edges, exit_edges);
     }
 
     // the edges of the exception checks that release the statement's temporaries in their order on the way to the
@@ -25923,20 +26239,23 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         // every one of those edges, and PHI elimination then expands each into a
         // COPY.  That product is what makes LLVM's register coalescer and
         // allocator superlinear on large function bodies.
+        //
+        // In the size reference mode, the form is chosen on the edges of the lowered code, as for the iterators above
+        // (qore#8143); the reach is taken again, as the reach taken there has none of the blocks that
+        // finalizeOrderedErrorReturnEdges() added since, the candidates of the size reference mode's own blocks among
+        // them: the releases on the edge of the check of an exact store in the predicate of a map are such a block,
+        // a predecessor of the error return, which the reach taken before them counts as an edge of the lowered
+        // code
+        RefOnlyExceptionReach exit_reach;
+        const RefOnlyExceptionReach* exit_ref_only = getRefOnlyExceptionReach(llvm_func, exit_reach) ? &exit_reach
+            : nullptr;
         size_t error_edges = 0;
-        if (error_return_block) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(error_return_block),
-                llvm::pred_end(error_return_block)));
+        size_t lowered_error_edges = 0;
+        for (const llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail}) {
+            error_edges += headEdges(head, nullptr);
+            lowered_error_edges += headEdges(head, exit_ref_only);
         }
-        if (exception_exit_tail) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(exception_exit_tail),
-                llvm::pred_end(exception_exit_tail)));
-        }
-        if (return_tail) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(return_tail),
-                llvm::pred_end(return_tail)));
-        }
-        prepareBoxedExitCleanupArray(llvm_func, error_edges);
+        prepareBoxedExitCleanupArray(llvm_func, lowered_error_edges, error_edges);
     }
     // the exits on an exception that no handler of the function takes, and the returns
     emitExceptionExitTail(module);
@@ -26138,6 +26457,47 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // work on them stays, in every mode
     finalizeExitFrameSlots(llvm_func, fn_name);
 
+    if (fn_exact_scalar_stores) {
+        // Tight upper bound on the *delta* in LLVM instructions and exit-cleanup PHI inputs that the
+        // fn_exact_scalar_stores exact scalar stores in this function add in size_reference_mode, so small
+        // and mid-size functions below the JIT budget skip a full reference re-lowering (qore#8143).
+        size_t exit_blocks = 0;
+        size_t exit_preds = 0;
+        for (llvm::BasicBlock& bb : *llvm_func) {
+            const llvm::Instruction* term = qoreGetTerminator(bb);
+            if (!term || llvm::isa<llvm::ReturnInst>(term) || llvm::isa<llvm::UnreachableInst>(term)) {
+                ++exit_blocks;
+                for (const llvm::BasicBlock* pred : llvm::predecessors(&bb)) {
+                    (void)pred;
+                    ++exit_preds;
+                }
+            }
+        }
+        const size_t slots = invoke_result_allocas.size() + persistent_cleanup_allocas.size()
+            + iterator_cleanup_allocas.size() + local_allocas.size();
+        auto sat_add = [](size_t a, size_t b) -> size_t {
+            return b > std::numeric_limits<size_t>::max() - a ? std::numeric_limits<size_t>::max() : a + b;
+        };
+        auto sat_mul = [](size_t a, size_t b) -> size_t {
+            return a && b > std::numeric_limits<size_t>::max() / a ? std::numeric_limits<size_t>::max() : a * b;
+        };
+        // Per store (K = fn_exact_scalar_stores), as the size reference mode makes it (its cleanup slot is not
+        // registered there, so the temporaries and the forms of their releases are those of this code):
+        // - direct StoreLocal coercion/cleanup/exception/cache instructions: <= 40 * K
+        // - the releases on the K new exception edges (their release chains and the exits that they reach):
+        //   <= 8 * K * (exit_blocks + 2)
+        // - delta in exit-cleanup PHI inputs across exit_cleanup_merge_block and other exit merges:
+        //   exit_cleanup_merge_block fans in at most exit_preds existing exit edges plus at most K new exception edges
+        //   from the K reference-only coercions, with at most 1 PHI incoming operand per (slot, edge): at most
+        //   K * slots, bounded with margin by 2 * K * (slots + exit_preds + K)
+        const size_t k = fn_exact_scalar_stores;
+        size_t bound = sat_mul(40, k);
+        bound = sat_add(bound, sat_mul(sat_mul(8, k), sat_add(exit_blocks, 2)));
+        const size_t delta_terms = sat_add(sat_add(slots, exit_preds), k);
+        bound = sat_add(bound, sat_mul(sat_mul(2, k), delta_terms));
+        size_reductions.exact_scalar_saved_max = sat_add(size_reductions.exact_scalar_saved_max, bound);
+    }
+
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;
     }
@@ -26230,14 +26590,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // for IR-compact-but-LLVM-huge functions.
     if (!llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
         const size_t big_fn_threshold = getBigFunctionThreshold();
-        if (big_fn_threshold > 0 && llvm_func->size() >= big_fn_threshold) {
+        // the blocks compared, which in the size reference mode are those of the lowered code (qore#8143)
+        const size_t big_fn_blocks = big_fn_threshold > 0 ? getBigFunctionBlockCount(llvm_func) : 0;
+        if (big_fn_threshold > 0 && big_fn_blocks >= big_fn_threshold) {
             llvm_func->addFnAttr(llvm::Attribute::OptimizeNone);
             llvm_func->addFnAttr(llvm::Attribute::NoInline);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                 qore_stderr_printf(
                     "AOT: OptimizeNone for '%s' (LLVM %zu blocks >= threshold %zu, IR was %zu blocks)\n",
                     fn_name.c_str(),
-                    (size_t)llvm_func->size(),
+                    big_fn_blocks,
                     big_fn_threshold,
                     func.blocks.size());
             }
@@ -29128,6 +29490,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && operand_facts->type_info == stringTypeInfo
                 && operand_facts->assigned_state == QoreIRAssignedState::Assigned
                 && operand_facts->never_nothing;
+            // a plain store of a value that the local's type stores unchanged (qore#8143): no coercion, and the
+            // runtime stack is assigned without the type check (use_no_coerce below); not for a local that can hold a
+            // reference, whose store can assign another lvalue of another type, nor a closure-bound local; the
+            // reference form, which the size budget of the JIT measures, keeps the coercion
+            bool exact_scalar_candidate = linst->local && linst->mode == AssignmentMode::Normal
+                && !linst->foreach_assignment && !linst->is_ref && !linst->is_closure
+                && !QoreTypeInfo::isReference(local_ti)
+                && qore_store_value_needs_no_conversion(local_ti, operand_facts);
+            bool exact_scalar_value = exact_scalar_candidate
+                // the size budget of the JIT measures the code with the coercion (see setSizeReferenceMode())
+                && !size_reference_mode;
 
             // Case 3: Scalar typed locals also need assignment coercion before
             // storing into the LLVM alloca.  Otherwise a softint local assigned
@@ -29142,6 +29515,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && !needs_type_strip
                 && !QoreTypeInfo::getTypedHash(local_ti)
                 && !exact_assigned_string;
+            bool ref_only_exact_scalar_coerce = size_reference_mode && exact_scalar_candidate && needs_scalar_coerce;
+            bool skip_exact_scalar_coerce = exact_scalar_value && needs_scalar_coerce;
+            if (skip_exact_scalar_coerce) {
+                // the size reference mode makes the coercion that this store leaves out (see getSizeReductions())
+                ++size_reductions.exact_scalar_stores;
+                ++fn_exact_scalar_stores;
+                needs_scalar_coerce = false;
+            }
             bool needs_plain_any = local_ti == anyTypeInfo || local_ti == autoNoNarrowTypeInfo;
             // the variable of a foreach loop is assigned the element as it is; an IR-only variable keeps it in
             // its cache, which the element coercion checks as an assignment checks it, keeping a weak reference
@@ -29292,11 +29673,36 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 {ti_as_ptr, boxed, cleanup, xsink_arg});
                     }
                 }
-                emitExceptionCheck(module, llvm_func, inst);
+                {
+                    // the branches of the check of a coercion that only the size reference mode makes are recorded,
+                    // so that its blocks are not counted against the big-fn threshold (getBigFunctionBlockCount())
+                    struct RefOnlyCheckScope {
+                        bool& flag;
+                        const bool saved;
+                        RefOnlyCheckScope(bool& f, bool v) : flag(f), saved(f) {
+                            flag = v;
+                        }
+                        ~RefOnlyCheckScope() {
+                            flag = saved;
+                        }
+                    } ref_only_check(ref_only_exception_check, ref_only_exact_scalar_coerce);
+                    // the blocks that the check creates are candidates of the size reference mode's own blocks
+                    // (getRefOnlyExceptionReach())
+                    llvm::BasicBlock* last = ref_only_exact_scalar_coerce ? &llvm_func->back() : nullptr;
+                    emitExceptionCheck(module, llvm_func, inst);
+                    if (last) {
+                        addRefOnlyCheckBlocks(llvm_func, last);
+                    }
+                }
                 boxed = coerced;
-                registerInvokeCleanupAlloca(cleanup);
-                if (block_scoped_locals.count(key)) {
-                    local_cleanup_allocas[key].push_back(cleanup);
+                // the cleanup slot of a coercion that only the size reference mode makes is not registered: its code
+                // is only measured, and the temporaries of both modes are then the same, so that their exits and
+                // release sequences take the same forms (qore#8143)
+                if (!ref_only_exact_scalar_coerce) {
+                    registerInvokeCleanupAlloca(cleanup);
+                    if (block_scoped_locals.count(key)) {
+                        local_cleanup_allocas[key].push_back(cleanup);
+                    }
                 }
             } else if (needs_type_strip) {
                 // Plain hash/list type stripping must mirror lvalue assignment:
@@ -29557,14 +29963,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 boxed = owned_boxed;
             }
 
-            if (!is_ir_only) {
+            if (!is_ir_only && !skip_exact_scalar_coerce) {
                 clearLocalCachedValue(key, module, llvm_func,
                     LocalCacheClearMode::IncludeFastEntryOwner);
                 // the value the tracker retains is released before the assignment releases the variable's, so that
                 // the value replaced is released by the assignment, as in the AST interpreter; the tracker is
                 // created here, as the reload or retain after the assignment would create it (for a reload-exempt
                 // local too), or a store executed again (in a loop) left the value it replaced in the tracker until
-                // the next store or the function's exit
+                // the next store or the function's exit.
+                // Skipped for skip_exact_scalar_coerce (qore#8143): scalars have neither destructors nor COW, and
+                // without coercion taking a temporary reference, a borrowed reload of a heap-backed int/float (e.g.
+                // chained `y = y = 9223372036854775807`) is owned solely by the reload tracker because
+                // LocalVarValue::assignAssume() stores int/float inline; reloadLocalFromRuntime() /
+                // retainOrReloadLocalCacheValue() below safely rotates tracker -> deferred after the assign.
                 clearLocalReloadTracker(key, module, llvm_func, false);
             }
             builder->CreateStore(boxed, it->second.storage());
@@ -29655,7 +30066,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // Type-stripped: qore_rt_coerce_value already produced the
                 // plain hash/list value.
                 bool use_no_coerce = needs_value_coerce || needs_type_strip
-                    || exact_fresh_container || exact_lvalue_value || linst->mode != AssignmentMode::Normal;
+                    || exact_fresh_container || exact_lvalue_value || exact_scalar_value
+                    || linst->mode != AssignmentMode::Normal;
                 const char* aot_helper_name = element_store ? "qore_rt_assign_local_aot"
                     : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
                         : (use_no_coerce ? "qore_rt_assign_local_no_coerce_eval_weak_aot"
@@ -33861,11 +34273,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     llvm::Value* depth = llvm::ConstantInt::get(i64_type, ci->second);
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one,
-                        // which this catch block opened or followed
+                        // the frame's catch scopes are counted from the depth of the catch stack at its first one;
+                        // only the scopes that the frame opened above the depth of the cleanup are closed: an
+                        // exception anchor's cleanup (emitCatchLeave()) is also reached by an exception raised before
+                        // the frame opened a catch scope (or after it closed them), when the base is not set or no
+                        // scope of the frame is open above the depth, and unwinding there would close the catch
+                        // scopes of the callers and delete their exceptions, which a rethrow in them then needs
                         llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        builder->CreateCall(unwind_fn, {builder->CreateAdd(base, depth), xsink_arg});
-                        builder->CreateStore(depth, catch_scope_count);
+                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
+                        llvm::Value* left = builder->CreateICmpUGT(active, depth);
+                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, depth),
+                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
+                        builder->CreateCall(unwind_fn, {target, xsink_arg});
+                        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
                     } else {
                         builder->CreateCall(unwind_fn, {builder->CreateAdd(catch_depth_saved, depth), xsink_arg});
                     }

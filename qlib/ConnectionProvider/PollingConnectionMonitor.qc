@@ -187,6 +187,9 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         #! The ID of the last ping task that ran
         int ping_task_seq = 0;
 
+        #! The last generation given to a ping or a connection entry of the monitor; see nextGen()
+        int ping_gen_seq = 0;
+
         #! The connections whose pings in their I/O the stops in progress cancel, with the number of these stops
         /** A stop that runs while another is in progress also cancels them (the cancellation is idempotent) and
             waits for the controller to process the cancellations, so that its result describes the monitor, also
@@ -569,6 +572,10 @@ if (!info.complete) {
         @param start_pending wait until the next cycle to poll
 
         @throw MONITOR-CONNECTION-ERROR the connection does not support the connection polling API
+
+        @note The pings of a connection that is replaced are cancelled, and the new connection is stored, also when
+        the calling thread is cancelled (@ref Qore::cancel_thread() "cancel_thread()") during the call: the
+        cancellation is raised after the connection has been stored
     */
     addOrUpdate(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         # Pin @c m across this method: see @ref pcm_lock_pin
@@ -578,41 +585,64 @@ if (!info.complete) {
             throw "MONITOR-CONNECTION-ERROR", sprintf("Connection %y does not support the polling API and cannot be "
                 "added to the polling connection monitor", name);
         }
-        bool need_cancel;
-        list<CancellationScope> start_scopes;
-        {
-            AutoLock al(m);
-            if (*hash<PollInfo> info = cache{name}) {
-                # if the connection has already been added, then ignore
-                if (info.conn == conn) {
+        # messages queued by deferLog() under the lock are emitted after the replacement, outside the deferral: a log
+        # appender can do I/O, which must remain cancellable
+        on_exit flushDeferredLogs();
+        # once the pings of the entry that is replaced have been made stale, the entry must be replaced, or the
+        # connection would no longer be pinged: the replacement runs with the cancellation of the thread deferred (the
+        # waits for m and the cancellation of the pings are cancellation points); a cancellation is raised by the
+        # first cancellation point after it
+        defer_thread_cancel(\replaceEntry(), conn, other, start_pending);
+    }
+
+    #! Adds the entry of a connection or replaces the entry of the same name; called with the cancellation of the thread deferred, without the lock held
+    /** The entry is replaced while the lock is held, when it has neither a timer nor an active ping: a ping that is
+        active on the entry that is replaced is made stale and cancelled outside the lock (as the cancellation can
+        call back into the monitor), and the entry is checked again, as a ping can become active on it meanwhile (by
+        a call of start(), whose timer is due at once, or by another call of addOrUpdate())
+
+        @param conn the connection to be monitored
+        @param other a free-form hash to be stored alongside the connection
+        @param start_pending wait until the next cycle to poll
+    */
+    private:internal replaceEntry(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
+        string name = conn.getName();
+        # the messages queued by deferLog() under the lock are emitted by the caller, after the deferral
+        while (True) {
+            # the starts of the pings that are cancelled
+            list<CancellationScope> start_scopes;
+            {
+                m.lock();
+                on_exit m.unlock();
+                *hash<PollInfo> info = cache{name};
+                if (info) {
+                    # if the connection has already been added, then ignore
+                    if (info.conn == conn) {
+                        return;
+                    }
+                    # cancel existing timer
+                    if (info.timer_id) {
+                        if (controller.cancelTimer(info.timer_id)) {
+                            task_cnt.dec();
+                        }
+                        delete cache{name}.timer_id;
+                    }
+                    # every ping of the entry is stale from now on: the end of a ping while the lock is released
+                    # below, such as its result or its abandonment after an exception, must not handle its outcome
+                    # or schedule a ping for the entry that is replaced
+                    cache{name}.ping_gen = nextGen();
+                }
+                if (!info.ping_active) {
+                    addOrUpdateIntern(conn, other, start_pending);
                     return;
                 }
-                # cancel existing timer
-                if (info.timer_id) {
-                    if (controller.cancelTimer(info.timer_id)) {
-                        task_cnt.dec();
-                    }
-                    delete cache{name}.timer_id;
-                }
-                # mark for cancellation outside the lock
-                if (info.ping_active) {
-                    cache{name}.ping_active = False;
-                    need_cancel = True;
-                    start_scopes = takeStartScopes(name);
-                }
+                # the ping is cancelled outside the lock, and the entry is checked again
+                cache{name}.ping_active = False;
+                start_scopes = takeStartScopes(name);
             }
-        }
-        # Cancel outside the lock to avoid deadlock with callbacks
-        if (need_cancel) {
+            # Cancel outside the lock to avoid deadlock with callbacks
             cancelStartScopes(start_scopes);
             controller.cancelByOwner("pcm:" + name);
-        }
-        {
-            # messages queued by deferLog() under the lock are emitted after it is released
-            on_exit flushDeferredLogs();
-            m.lock();
-            on_exit m.unlock();
-            addOrUpdateIntern(conn, other, start_pending);
         }
     }
 
@@ -707,18 +737,21 @@ if (!info.complete) {
         }
     }
 
-    #! Adds or updates an existing connection that is already being monitored
+    #! Adds or updates an existing connection that is already being monitored; called with the lock held
     /** @param conn the connection to be monitored; must support the connection polling API
         @param other a free-form hash to be stored alongside the connection
         @param start_pending wait until the next cycle to poll
+
+        The entry that it replaces, if any, has neither a timer nor an active ping (see replaceEntry())
     */
     private addOrUpdateIntern(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         string name = conn.getName();
-        int prev_gen = cache{name}.ping_gen ?? 0;
         cache{name} = <PollInfo>{
             "conn": conn,
             "other": other,
-            "ping_gen": prev_gen + 1,
+            # never the generation of a ping of an entry that this one replaces, or of an entry of the same name
+            # that was removed: its late outcome must not be taken for one of this entry (qore#8920)
+            "ping_gen": nextGen(),
         };
         # monitoring is not restarted while a stop is in progress
         if (stopping == 0) {
@@ -771,7 +804,7 @@ if (!info.complete) {
             delete cache{name}.timer_id;
         }
         string conn_name = name;
-        int gen = ++cache{name}.ping_gen;
+        int gen = cache{name}.ping_gen = nextGen();
         task_cnt.inc();
         # Create closures here (not nested inside the timer callback) to avoid
         # ThreadClosureVariableStack lookup failures on the I/O thread — nested
@@ -920,7 +953,7 @@ if (!info.complete) {
                 return;
             }
             log(LoggerLevel::DEBUG, "%y: starting connect ping to %y; poll state: %y", name,
-                conn.getUrl(), spop.getState());
+                conn.getSafeUrl(), spop.getState());
         } catch (hash<ExceptionInfo> ex) {
             # a start that ran past the ping timeout is a ping that timed out, whatever the exception that ended it
             if (scope && scope.isExpired()) {
@@ -1002,10 +1035,11 @@ if (!info.complete) {
         m.lock();
         on_exit m.unlock();
         if (!cache{name} || !active || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
-            # Stale: connection was removed/re-added or monitor was stopped while we
-            # were outside the lock.  ping_active is already True in the surviving entry
-            # only if the same gen is still valid, so the !ping_active guard covers the
-            # case where the entry was deleted and recreated with a fresh (False) state.
+            # Stale: the connection was removed, replaced or added again, or the monitor was
+            # stopped, while we were outside the lock.  An entry that replaces this ping's
+            # entry, or that is added after it was removed, never has this ping's gen (the
+            # generations are unique in the monitor: qore#8920); a stop clears ping_active,
+            # and a start after it schedules a ping of a new gen.
             dropped = True;
             settled = True;
             return;
@@ -1044,7 +1078,7 @@ if (!info.complete) {
         # callbacks inline (stores in cache, notifies I/O thread). Lock ordering is
         # PCM.m -> controller.m (never reverse), so no deadlock is possible.
         # ping_active is already True (set before the first lock release).
-        int submit_gen = cur_gen = ++cache{name}.ping_gen;
+        int submit_gen = cur_gen = cache{name}.ping_gen = nextGen();
         string conn_name = name;
         auto wrapped_spop = new DelegatingPollOperation(spop,
             sub (hash<SocketPollResultInfo> result) {
@@ -1160,6 +1194,15 @@ if (!info.complete) {
             scheduleNextPing(name, ping_repeat);
         }
         settled = True;
+    }
+
+    #! Returns a new generation for a ping or a connection entry; called with the lock held
+    /** The generations are unique in the monitor, not only in the entry of a connection: an entry that replaces
+        another one, or that is added after an entry of the same name was removed, never has the generation of a
+        ping of the earlier entry, whose late outcome is then always stale (qore#8920)
+    */
+    private:internal int nextGen() {
+        return ++ping_gen_seq;
     }
 
     #! Marks the start of a ping task as ended: called without the lock held, after its scope has been released
@@ -1384,7 +1427,8 @@ hashdecl PollInfo {
     # whether a ping is in progress: from its start until its outcome is handled
     bool ping_active = False;
 
-    # generation counter for invalidating stale async results
+    # the current generation of the entry (of its ping, if any), unique in the monitor, for invalidating stale
+    # async results
     int ping_gen = 0;
 
     # active repeat timer ID

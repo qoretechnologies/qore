@@ -2338,6 +2338,48 @@ function(_qore_doxygen_paths output)
     set(${output} "${_value}" PARENT_SCOPE)
 endfunction()
 
+# Doxygen 1.17 renders the graphs of an output directory in batches of DOT_BATCH_SIZE graphs per dot process, in
+# random order. Graphviz before 14.1.5 (graphviz#2827) gives every graph after the first in one dot process the id
+# "page0,1_graph0", which doxygen normalizes in every SVG file except graph_legend.svg, so batched rendering makes
+# that file differ between builds (qore#9010). Doxygen 1.17 or later gets a batch size of 1 (one dot process per
+# graph, as older doxygen versions always do); older versions do not know the setting and would warn about it.
+# The version is DOXYGEN_VERSION (set by find_package(Doxygen)), else that of DOXYGEN_EXECUTABLE. Returns the batch
+# size, or an empty string if the setting must be omitted (older or unknown Doxygen).
+function(_qore_doxygen_dot_batch_size _output)
+    set(_version "${DOXYGEN_VERSION}")
+    if ("${_version}" STREQUAL "" AND NOT "${DOXYGEN_EXECUTABLE}" STREQUAL "")
+        get_property(_cached_exec GLOBAL PROPERTY _QORE_DOXYGEN_VERSION_CACHE_EXEC)
+        if ("${_cached_exec}" STREQUAL "${DOXYGEN_EXECUTABLE}")
+            get_property(_version GLOBAL PROPERTY _QORE_DOXYGEN_VERSION_CACHE_VALUE)
+        else()
+            execute_process(COMMAND "${DOXYGEN_EXECUTABLE}" --version
+                OUTPUT_VARIABLE _version ERROR_QUIET RESULT_VARIABLE _result)
+            if (_result EQUAL 0 AND _version MATCHES "^[ \t\r\n]*([0-9]+(\\.[0-9]+)*)")
+                set(_version "${CMAKE_MATCH_1}")
+            else()
+                set(_version "")
+            endif()
+            set_property(GLOBAL PROPERTY _QORE_DOXYGEN_VERSION_CACHE_EXEC "${DOXYGEN_EXECUTABLE}")
+            set_property(GLOBAL PROPERTY _QORE_DOXYGEN_VERSION_CACHE_VALUE "${_version}")
+        endif()
+    endif()
+    if (NOT "${_version}" STREQUAL "" AND _version VERSION_GREATER_EQUAL "1.17")
+        set(${_output} 1 PARENT_SCOPE)
+    else()
+        set(${_output} "" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Returns the Doxyfile line substituted for @QORE_DOXYGEN_DOT_BATCH@ (see _qore_doxygen_dot_batch_size()).
+function(_qore_doxygen_dot_batch _output)
+    _qore_doxygen_dot_batch_size(_size)
+    if ("${_size}" STREQUAL "")
+        set(${_output} "" PARENT_SCOPE)
+    else()
+        set(${_output} "DOT_BATCH_SIZE         = ${_size}" PARENT_SCOPE)
+    endif()
+endfunction()
+
 # Configure external-module documentation with the installed language index and
 # only existing image directories. Keep TAGFILES supplied by the module intact.
 function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
@@ -2384,6 +2426,7 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
             set(_dox_input "${_input_without_outer_quotes}")
         endif()
     endif()
+    _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
     configure_file("${_template}" "${_output}" @ONLY)
     foreach(_image IN LISTS QORE_DOXYGEN_IMAGES)
         file(APPEND "${_output}" "\nHTML_EXTRA_FILES += \"${_image}\"\n")
@@ -2482,6 +2525,32 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     if(CMAKE_HOST_APPLE)
     set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -Wl,-undefined -Wl,dynamic_lookup")
     endif(CMAKE_HOST_APPLE)
+
+    # a module's calls of its own functions bind to its own definitions (qore#9078): the instances of C++ templates
+    # (std::regex, for example) are exported with default visibility, which the libstdc++ headers give the std
+    # namespace whatever -fvisibility is, and a call of one from the module is otherwise bound at run time to the
+    # first definition in the global scope, where the libraries that qore depends on come before the module: libLLVM,
+    # built without exceptions, has instances of std::regex whose errors call abort(), so an invalid regular
+    # expression in a JSON schema ended the process.  Linux only, as for libqore: on Mach-O, a module's references to
+    # its own symbols are bound when it is linked; see design/libqore-symbol-binding.md
+    if (NOT DEFINED QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+        if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+                OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+            include(CheckCXXSourceCompiles)
+            include(CMakePushCheckState)
+            # the check state of the project that calls the macro is kept: a macro runs in the caller's scope
+            cmake_push_check_state(RESET)
+            set(CMAKE_REQUIRED_LINK_OPTIONS -shared -Wl,-Bsymbolic-functions)
+            check_cxx_source_compiles("int qore_module_symbolic_check() { return 0; }"
+                QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+            cmake_pop_check_state()
+        else()
+            set(QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS 0 CACHE INTERNAL "")
+        endif()
+    endif()
+    if (QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+        target_link_options(${_module_name} PRIVATE -Wl,-Bsymbolic-functions)
+    endif()
 
     # NOTE: install(TARGETS) for a shared module already unlinks-then-writes a
     # NEW inode on install (libqore.so itself showed "(deleted)" in the
@@ -4290,6 +4359,13 @@ MACRO (QORE_USER_MODULE _module_file)
             SET(EXTRA_FILES ${EXTRA_FILES} ${i})
         endforeach(i)
 
+        # the Doxyfile template's {dot_batch_size} line (see _qore_doxygen_dot_batch_size())
+        _qore_doxygen_dot_batch_size(_qore_dot_batch_size)
+        set(_qore_qdx_dot_batch_arg)
+        if (NOT "${_qore_dot_batch_size}" STREQUAL "")
+            set(_qore_qdx_dot_batch_arg --dot-batch-size=${_qore_dot_batch_size})
+        endif()
+
         # prepare QDX arguments
         if (EXTRA_FILES)
             if (IS_DIRECTORY ${CMAKE_SOURCE_DIR}/qlib/${f})
@@ -4301,10 +4377,10 @@ MACRO (QORE_USER_MODULE _module_file)
             foreach(i ${EXTRA_FILES})
                 list(APPEND _qdx_extra_file_args --extra-files ${i})
             endforeach()
-            set(QDX_DOXYFILE_ARGS -T${CMAKE_SOURCE_DIR} -M=${CMAKE_SOURCE_DIR}/${_module_file}:${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h ${MOD_DEPS} ${CMAKE_SOURCE_DIR}/doxygen/qlib/Doxyfile.cmake.tmpl ${MOD_DOXYFILE} --extra-prefix ${_module_src_dir}/ ${_qdx_extra_file_args})
+            set(QDX_DOXYFILE_ARGS -T${CMAKE_SOURCE_DIR} -M=${CMAKE_SOURCE_DIR}/${_module_file}:${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h ${MOD_DEPS} ${CMAKE_SOURCE_DIR}/doxygen/qlib/Doxyfile.cmake.tmpl ${MOD_DOXYFILE} --extra-prefix ${_module_src_dir}/ ${_qdx_extra_file_args} ${_qore_qdx_dot_batch_arg})
             unset(_qdx_extra_file_args)
         else (EXTRA_FILES)
-            set(QDX_DOXYFILE_ARGS -T${CMAKE_SOURCE_DIR} -M=${CMAKE_SOURCE_DIR}/${_module_file}:${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h ${MOD_DEPS} ${CMAKE_SOURCE_DIR}/doxygen/qlib/Doxyfile.cmake.tmpl ${MOD_DOXYFILE})
+            set(QDX_DOXYFILE_ARGS -T${CMAKE_SOURCE_DIR} -M=${CMAKE_SOURCE_DIR}/${_module_file}:${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h ${MOD_DEPS} ${CMAKE_SOURCE_DIR}/doxygen/qlib/Doxyfile.cmake.tmpl ${MOD_DOXYFILE} ${_qore_qdx_dot_batch_arg})
         endif (EXTRA_FILES)
         # malformed documentation tables (see design/doc-tables.md) are only warnings by default so
         # that out-of-tree modules keep building; QORE_DOX_TABLE_STRICT promotes them to errors

@@ -299,6 +299,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
 
         @return a new connection manager
 
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option (the names that a synchronous client
+        declared, see @ref httpclientdataprovider_client) is not a non-empty string or contains a control character
         @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (see
         @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when this
@@ -345,6 +347,14 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         mgr_opts.assume_encoding = options.assume_encoding.val() ? options.assume_encoding : DefaultAssumedEncoding;
         if (options.proxy.val()) {
             mgr_opts.proxy_url = options.proxy;
+        }
+        if (exists options.sensitive_headers) {
+            # an invalid name is rejected here, as with the connection manager's own option
+            list<string> sh = HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                options.sensitive_headers);
+            if (sh) {
+                mgr_opts.sensitive_headers = sh;
+            }
         }
         *data cert = HttpClientDataProviderBase::getTlsData(options, "cert");
         if (exists cert) {
@@ -395,6 +405,9 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         }
         if (config.headers) {
             rv.headers = config.headers;
+        }
+        if (config.sensitive_headers) {
+            rv.sensitive_headers = config.sensitive_headers;
         }
         if (config.max_response_body_size) {
             rv.max_response_body_size = config.max_response_body_size;

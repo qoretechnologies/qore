@@ -8,6 +8,7 @@
 %requires Util
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ProviderIndexTestHelper.qm
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
@@ -38,12 +39,24 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
         # the directory of the in-tree modules
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        # root temporary directory owned by this test run; must be empty after all test cases finish
+        string tmp_root;
     }
 
     constructor() : Test("ProviderIndex factory info test", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         if (qore_bin.find(DirSep) >= 0) {
             qore_bin = normalize_dir(qore_bin);
+        }
+
+        tmp_root = make_tmp_dir("provider-index-factory-info-");
+        on_exit {
+            if (is_dir(tmp_root) && rmdir(tmp_root)) {
+                # Leave a non-empty tmp_root so QORE_TEST_TMP_LEAKS remains a second guard
+                stderr.printf("WARNING: temporary root %y is not empty at exit: %s\n",
+                    tmp_root, strerror(errno()));
+            }
         }
 
         # the errors of the index that the test cases cause are checked by them, not printed
@@ -72,10 +85,19 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
         addTestCase("a reader process lists the factories without loading their modules", \readerProcessTest());
         addTestCase("a reader process loads a factory's module for an index without factory info",
             \readerProcessFallbackTest());
-        # must run last: its factory, whose info is not plain data, stays registered and blocks any later build
+        # must run last among build tests: its factory, whose info is not plain data, stays registered and blocks any
+        # later build
         addTestCase("factory info that is not plain data blocks publication", \nonPlainDataTest());
+        addTestCase("provider index dir restore helper handles set and unset branches",
+            \restoreIndexDirBranchesTest());
+        addTestCase("no temporary entries remain after all test cases", \noTempLeaksTest());
 
         set_return_value(main());
+    }
+
+    #! Creates a temporary directory under tmp_root so the final leak check can assert tmp_root is empty
+    private string makeTestTmpDir() {
+        return make_tmp_dir(NOTHING, NOTHING, tmp_root);
     }
 
     private checkModules() {
@@ -101,17 +123,38 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
     #! Restores the environment variables changed by setEnv(), and the index state of this process
     private restoreEnv() {
+        *hash<ExceptionInfo> first_err;
+        on_exit {
+            saved_env = {};
+            resetIndexState();
+        }
         foreach hash<auto> i in (saved_env.pairIterator()) {
-            if (exists i.value) {
-                setenv(i.key, i.value);
-                ENV{i.key} = i.value;
-            } else {
-                unsetenv(i.key);
-                remove ENV{i.key};
+            try {
+                if (i.key == ProviderIndexEnvVar) {
+                    ProviderIndexTestHelper::restore_provider_index_dir(i.value);
+                    if (exists i.value) {
+                        ENV{i.key} = i.value;
+                    } else {
+                        remove ENV{i.key};
+                    }
+                    continue;
+                }
+                if (exists i.value) {
+                    setenv(i.key, i.value);
+                    ENV{i.key} = i.value;
+                } else {
+                    unsetenv(i.key);
+                    remove ENV{i.key};
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (!first_err) {
+                    first_err = ex;
+                }
             }
         }
-        saved_env = {};
-        resetIndexState();
+        if (first_err) {
+            throw first_err.err, first_err.desc, first_err.arg;
+        }
     }
 
     #! Uses the given index directory until restoreEnv() is called
@@ -123,8 +166,7 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
     #! Discards the index state of this process, so that the next lookup reads the published index
     private static resetIndexState() {
-        ProviderIndexUtil::setBuildMode(True);
-        ProviderIndexUtil::setBuildMode(False);
+        ProviderIndexTestHelper::reset_provider_index_state();
     }
 
     #! Returns the info of a factory in the index, as getInfoAsData() returns it with type information
@@ -349,21 +391,30 @@ printf(\"%s\\n\", make_json({
     \"registered\": inlist(factory, DataProvider::listFactories()),
     \"indexed\": ProviderIndexUtil::getIndexedFactories(),
     \"index_error\": ProviderIndexUtil::getIndexReadError(),
+    \"exec_mode\": int((new Program(get_parse_options())).getExecMode()),
 }));
 ");
         # the reader's result is its standard output; its standard error, where the module loader warns of an AOT
         # module that is loaded from its source because it is out of date, is only reported with an error
-        TmpFile err("provider-index-reader-", ".err");
-        string cmd = sprintf("env QORE_MODULE_DIR=%s %s=%s QORE_DATA_PROVIDERS= %s %s %s %s 2>%s",
+        TmpFile err("provider-index-reader-", ".err", tmp_root);
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s=%s QORE_DATA_PROVIDERS= %s %s %s %s %s 2>%s",
             quote(module_dir + PathSep + qlib_dir + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
-            ProviderIndexEnvVar, quote(index_dir), quote(qore_bin), quote(script), quote(factory), quote(mod),
+            ProviderIndexEnvVar, quote(index_dir), quote(qore_bin),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            quote(script), quote(factory), quote(mod),
             quote(err.path));
         string out = backquote(cmd);
+        hash<auto> result;
         try {
-            return parse_json(out);
+            result = parse_json(out);
         } catch (hash<ExceptionInfo> ex) {
             throw "READER-ERROR", out + (ReadOnlyFile::readTextFile(err.path) ?? "");
         }
+        int expected_mode = TestInterpreter::expected_exec_mode(get_script_path());
+        assertEq(expected_mode, result.exec_mode,
+            sprintf("reader child exec mode must match requested mode (expected=%d actual=%y)",
+                expected_mode, result.exec_mode));
+        return result;
     }
 
     #! Returns a quoted shell argument
@@ -374,7 +425,7 @@ printf(\"%s\\n\", make_json({
     writeTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -421,7 +472,7 @@ printf(\"%s\\n\", make_json({
     readTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -471,7 +522,7 @@ printf(\"%s\\n\", make_json({
         on_exit restoreEnv();
 
         # without an index, the registered and the built-in known factories are listed
-        string empty_dir = make_tmp_dir();
+        string empty_dir = makeTestTmpDir();
         on_exit remove_tree(empty_dir);
         useIndexDir(empty_dir);
         list<string> expected = sort(keys ((map {$1: True}, DataProvider::listFactories())
@@ -479,7 +530,7 @@ printf(\"%s\\n\", make_json({
         assertEq(expected, DataProvider::listKnownFactories());
         assertFalse(ProviderIndexUtil::hasIndexedFactoryInfo());
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         useIndexDir(dir);
 
@@ -526,7 +577,7 @@ printf(\"%s\\n\", make_json({
     notRecordedTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -553,7 +604,7 @@ printf(\"%s\\n\", make_json({
     version5Test() {
         checkModules();
 %ifndef NoMsgPack
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -607,7 +658,7 @@ printf(\"%s\\n\", make_json({
     canonicalTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -641,7 +692,7 @@ printf(\"%s\\n\", make_json({
     integrityTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -679,7 +730,7 @@ printf(\"%s\\n\", make_json({
     appsDoNotReadFactoryInfoTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -721,7 +772,7 @@ printf(\"%s\\n\", make_json({
     corruptFallbackTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         writeFactoryFixture(dir, "ProviderIndexFactoryCorruptFixture", "qoretest-corrupt");
@@ -757,7 +808,7 @@ printf(\"%s\\n\", make_json({
     roundTripTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -790,7 +841,7 @@ printf(\"%s\\n\", make_json({
     partialUpdateTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -830,7 +881,7 @@ printf(\"%s\\n\", make_json({
     nonPlainDataTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         # an option whose default value is an object
@@ -857,7 +908,7 @@ printf(\"%s\\n\", make_json({
     staleFileRemovedTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -884,7 +935,7 @@ printf(\"%s\\n\", make_json({
         DataProvider::getFactoryEx("swagger");
         DataProvider::getFactoryEx("restclient");
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         useIndexDir(dir);
@@ -919,7 +970,7 @@ printf(\"%s\\n\", make_json({
             testSkip("no MessagePack support");
         }
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         string registration = writeFactoryFixture(dir, "ProviderIndexFactoryWorkerFixture", "qoretest-worker");
@@ -948,7 +999,7 @@ printf(\"%s\\n\", make_json({
     }
 
     restrictedBuildLogTest() {
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         string mod = "ProviderIndexDiagnosticFixture";
@@ -974,7 +1025,7 @@ printf(\"%s\\n\", make_json({
     buildTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         string registration = writeFactoryFixture(dir, "ProviderIndexFactoryBuildFixture", "qoretest-build");
@@ -1053,7 +1104,7 @@ printf(\"%s\\n\", make_json({
     readerProcessTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         string registration = writeFactoryFixture(dir, "ProviderIndexFactoryReaderFixture", "qoretest-reader");
@@ -1091,7 +1142,7 @@ printf(\"%s\\n\", make_json({
     readerProcessFallbackTest() {
         checkModules();
 
-        string dir = make_tmp_dir();
+        string dir = makeTestTmpDir();
         on_exit remove_tree(dir);
         on_exit restoreEnv();
         writeFactoryFixture(dir, "ProviderIndexFactoryFallbackFixture", "qoretest-fallback");
@@ -1117,6 +1168,56 @@ printf(\"%s\\n\", make_json({
         assertEq(("string",), result.data_info.provider_info.constructor_options.url.type);
         # the built-in known factories are listed, since the index does not say which are available
         map assertTrue(inlist($1, result.known), $1), keys DataProvider::FactoryMap;
+    }
+
+    restoreIndexDirBranchesTest() {
+        *string outer = ProviderIndexTestHelper::save_provider_index_dir();
+        on_exit ProviderIndexTestHelper::restore_provider_index_dir(outer, True);
+
+        # Branch 1: originally unset -> restored to unset in both process env and ProviderIndexUtil module ENV
+        ProviderIndexTestHelper::restore_provider_index_dir(NOTHING, True);
+        assertNothing(getenv(ProviderIndexEnvVar));
+        string unset_dir = makeTestTmpDir();
+        {
+            on_exit remove_tree(unset_dir);
+            code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(unset_dir, True);
+            on_exit restore();
+            assertEq(unset_dir, getenv(ProviderIndexEnvVar));
+            assertEq(unset_dir, ProviderIndexUtil::tryGetIndexDir());
+        }
+        assertFalse(is_dir(unset_dir), "unset_dir removed before lookup");
+        assertNothing(getenv(ProviderIndexEnvVar));
+        # Direct lookup reads ProviderIndexUtil's module-local ENV; must not return or re-create unset_dir
+        assertNothing(ProviderIndexUtil::tryGetIndexDir());
+        assertNothing(DataProvider::getFactory("__nonexistent_provider_index_test_factory__"));
+        assertFalse(is_dir(unset_dir), "deleted dir must not be re-created after restoring unset branch");
+
+        # Branch 2: originally set -> restored to the prior directory in both process env and module ENV
+        string prior_dir = makeTestTmpDir();
+        on_exit remove_tree(prior_dir);
+        {
+            code<nothing()> restore_prior = ProviderIndexTestHelper::use_provider_index_dir(prior_dir, True);
+            on_exit restore_prior();
+            assertEq(prior_dir, getenv(ProviderIndexEnvVar));
+            assertEq(prior_dir, ProviderIndexUtil::tryGetIndexDir());
+            string inner_dir = makeTestTmpDir();
+            {
+                on_exit remove_tree(inner_dir);
+                code<nothing()> restore_inner = ProviderIndexTestHelper::use_provider_index_dir(inner_dir, True);
+                on_exit restore_inner();
+                assertEq(inner_dir, getenv(ProviderIndexEnvVar));
+                assertEq(inner_dir, ProviderIndexUtil::tryGetIndexDir());
+            }
+            assertFalse(is_dir(inner_dir), "inner_dir removed after restore");
+            assertEq(prior_dir, getenv(ProviderIndexEnvVar));
+            assertEq(prior_dir, ProviderIndexUtil::tryGetIndexDir());
+        }
+    }
+
+    noTempLeaksTest() {
+        Dir d();
+        assertTrue(d.chdir(tmp_root), "tmp_root exists");
+        assertEq((), d.list(), "no leftover entries in test temporary directory");
     }
 }
 

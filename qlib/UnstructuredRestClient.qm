@@ -31,8 +31,9 @@
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
-%requires Util
+%requires Util >= 3.0
 %requires json
+%requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
     version = "1.0";
@@ -42,6 +43,8 @@ module UnstructuredRestClient {
     license = "MIT";
     init = sub () {
         ConnectionSchemeCache::registerScheme("unstructured",
+            UnstructuredRestConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("unstructuredhttp",
             UnstructuredRestConnection::ConnectionScheme);
         QoreRagUtils::RagProviderRegistry::registerChunkerFactory(
             new UnstructuredChunkerFactory());
@@ -82,7 +85,11 @@ module UnstructuredRestClient {
     and moves itself to whichever one accepts it — see
     @ref UnstructuredRestClient::UnstructuredRestConnection::KnownApiUrls "KnownApiUrls".
     Self-hosted deployments are configured by URL as usual and are never
-    moved, as there is nowhere else to try.
+    moved, as there is nowhere else to try.  Connections use the
+    <tt>unstructured://</tt> scheme for HTTPS (including Unstructured's
+    hosted deployments) and <tt>unstructuredhttp://</tt> for self-hosted
+    plain-HTTP deployments; <tt>https://</tt> and <tt>http://</tt> URLs
+    preserve their respective transport schemes.
 
     @par The Platform API
 
@@ -174,6 +181,43 @@ printf("%y\n", result.extracted_data[0].data);
 
 
 public namespace UnstructuredRestClient {
+#! Module-private: returns a URL or request target for an exception or a log message
+/** The password of the URL and every value of its query and fragment are masked, as they can hold credentials
+*/
+string sub get_diagnostic_url(string url) {
+    return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
+}
+
+#! Module-private: maps Unstructured connection schemes to their HTTP transport schemes
+string sub normalize_transport_url(string url) {
+    string rv = url;
+    rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
+    rv =~ s/^unstructured:\/\//https:\/\//i;
+    return rv;
+}
+
+#! Module-private URL normalizer shared by Platform URL derivation and known-deployment matching
+string sub normalize_endpoint_url(string url) {
+    string norm = UnstructuredRestClient::normalize_transport_url(url);
+    hash<UrlInfo> info = parse_url(norm);
+    string scheme = (info.protocol ?? "").lwr();
+    string host = (info.host ?? "").lwr();
+    if (host =~ /:/) {
+        host = "[" + host + "]";
+    }
+    string userinfo = "";
+    if (info.username.val() || info.password.val()) {
+        userinfo = (info.username ?? "") + (info.password.val() ? ":" + info.password : "") + "@";
+    }
+    *int port = info.port;
+    if ((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
+        remove port;
+    }
+    string path = info.path ?? "";
+    path =~ s/\/+$//;
+    return sprintf("%s://%s%s%s%s", scheme, userinfo, host, port ? ":" + port : "", path);
+}
+
 public class UnstructuredRestClientBase {
     public {
         #! Default Unstructured partition API URL
@@ -206,19 +250,32 @@ public class UnstructuredRestClientBase {
         };
     }
 
+    #! Normalizes an Unstructured connection URL scheme to its HTTP transport scheme
+    /** Maps \c unstructuredhttp:// to \c http:// and \c unstructured:// to \c https:// (case-insensitively),
+        leaving \c http://, \c https://, and any other URL scheme unchanged.
+
+        @param url a connection or transport URL
+
+        @return the URL with any Unstructured connection scheme replaced by its HTTP transport scheme
+
+        @since %UnstructuredRestClient 1.0
+    */
+    private:hierarchy static string normalizeTransportUrl(string url) {
+        return UnstructuredRestClient::normalize_transport_url(url);
+    }
+
     #! Returns the Transform API URL paired with the given partition API URL
     /** @param url a partition API URL
 
         @return the paired Transform API URL from @ref TransformUrlMap, or \a url itself (without a trailing
-        slash) when it is not one of Unstructured's own deployments
+        slash, with any Unstructured connection scheme normalized to its transport scheme) when it is not one
+        of Unstructured's own deployments
 
         @since %UnstructuredRestClient 1.0
     */
     static string getTransformUrlFor(string url) {
-        string base = url;
+        string base = UnstructuredRestClientBase::normalizeTransportUrl(url);
         base =~ s/\/+$//;
-        # the connection scheme of this module is HTTPS
-        base =~ s/^unstructured:\/\//https:\/\//i;
         return TransformUrlMap{base} ?? base;
     }
 
@@ -226,6 +283,9 @@ public class UnstructuredRestClientBase {
     static hash<auto> getOptions(hash<auto> opts) {
         hash<auto!> rv;
         rv += DefaultOptions + opts;
+        if (rv.url.typeCode() == NT_STRING) {
+            rv.url = UnstructuredRestClientBase::normalizeTransportUrl(rv.url);
+        }
         # the Transform API URL is an option of this module, not of the REST client
         delete rv.transform_url;
         if (rv.apikey) {
@@ -363,7 +423,7 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(UnstructuredRestClientBase::getOptions(opts), shared_mgr) {
         if (opts.transform_url.val()) {
-            transform_url = opts.transform_url;
+            transform_url = UnstructuredRestClientBase::normalizeTransportUrl(opts.transform_url);
         }
     }
 
@@ -373,7 +433,8 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @return the copy
     */
     RestClient::AbstractRestClient copyWithUrl(string new_url) {
-        UnstructuredRestClientIo rv = cast<UnstructuredRestClientIo>(RestClientIo::copyWithUrl(new_url));
+        UnstructuredRestClientIo rv = cast<UnstructuredRestClientIo>(
+            RestClientIo::copyWithUrl(UnstructuredRestClientBase::normalizeTransportUrl(new_url)));
         rv.transform_url = transform_url;
         rv.sleeper = sleeper;
         rv.clock = clock;
@@ -461,7 +522,10 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw REST-RESPONSE-ERROR any other error response of the submission
 
         Once the job is accepted, every exception's argument has its \c job_id and \c poll_url, so that the job
-        can be followed rather than submitted again.
+        can be followed rather than submitted again.  \c poll_url is the location of the job as the server gave it:
+        it can carry a credential that the server issued for the job (such as a signature in its query), so it must
+        not be logged as given; the message of the exception gives the location with its password and the values of
+        its query masked.
 
         @par Example
         @code{.py}
@@ -540,11 +604,13 @@ printf("%y\n", result.extracted_data[0].data);
                 try {
                     r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !ex.arg."transient") {
+                    # ex.arg is read as a hash: it is of any type for an exception of another origin (qore#9047)
+                    hash<auto> poll_arg = get_exception_arg_hash(ex.arg);
+                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !poll_arg."transient") {
                         rethrow;
                     }
                     # the job may still exist: polled again after the interval, until the bound expires
-                    last_error = ex.arg{"status_code", "code", "message"};
+                    last_error = poll_arg{"status_code", "code", "message"};
                     return {"status": "processing", "pending": True};
                 }
                 remove last_error;
@@ -591,9 +657,12 @@ printf("%y\n", result.extracted_data[0].data);
                 final_status = terminal_status;
             } else {
                 throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
-                    "%y%s", milliseconds(max_wait_ms), job_id, location,
+                    "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
-                    job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
+                    job_info + {
+                        "last_status": get_exception_arg_hash(ex.arg).last_status.status,
+                        "last_error": last_error,
+                    };
             }
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
@@ -641,7 +710,8 @@ printf("%y\n", result.extracted_data[0].data);
                 case "FUTURE-TIMEOUT":
                 case "HTTPCLIENT-TIMEOUT":
                     throw "UNSTRUCTURED-EXTRACT-TIMEOUT", sprintf("the extraction request %s %s did not complete "
-                        "within its bound of %dms (%s: %s)", method, target.path, timeout_ms, ex.err, ex.desc),
+                        "within its bound of %dms (%s: %s)", method,
+                        UnstructuredRestClient::get_diagnostic_url(target.path), timeout_ms, ex.err, ex.desc),
                         job_info;
                 case "REST-RESPONSE-ERROR":
                     UnstructuredRestClientIo::throwExtractError(ex, job_info);
@@ -656,7 +726,8 @@ printf("%y\n", result.extracted_data[0].data);
                     # once the job is accepted, every error says which job it is, so that it can be followed
                     if (job_info) {
                         throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the extraction job %y at %y "
-                            "failed: %s: %s", job_info.job_id, job_info.poll_url, ex.err, ex.desc),
+                            "failed: %s: %s", job_info.job_id,
+                            UnstructuredRestClient::get_diagnostic_url(job_info.poll_url), ex.err, ex.desc),
                             job_info + {"error": ex.err, "transient": False};
                     }
             }
@@ -682,8 +753,10 @@ printf("%y\n", result.extracted_data[0].data);
         @ref True for the statuses in @ref ExtractTransientPollCodes, which are polled again
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
-        int status_code = ex.arg.status_code ?? 0;
-        auto body = ex.arg.body;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash (qore#9047)
+        hash<auto> exarg = get_exception_arg_hash(ex.arg);
+        int status_code = exarg.status_code.typeCode() == NT_INT ? exarg.status_code : 0;
+        auto body = exarg.body;
         *string code = body.typeCode() == NT_HASH && body.code.typeCode() == NT_STRING ? body.code : NOTHING;
         *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
             ? body.message
@@ -746,13 +819,13 @@ printf("%y\n", result.extracted_data[0].data);
         link =~ s/#.*$//;
         if (link =~ /[\r\n\\]/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: %y",
-                location);
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         *list<*string> parts = (link =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?]*)(.*)$/);
         if (!parts) {
             if (link =~ /^\/\//) {
                 throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: "
-                    "%y", location);
+                    "%y", UnstructuredRestClient::get_diagnostic_url(location));
             }
             # a path relative to the extract endpoint, or a complete path
             if (link =~ /^\//) {
@@ -769,7 +842,8 @@ printf("%y\n", result.extracted_data[0].data);
         if (UnstructuredRestClientIo::getOrigin(parts[0], parts[1])
                 != UnstructuredRestClientIo::getUrlOrigin(getUrl())) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a job location on another origin "
-                "than the Transform API (%y); it is not polled, as the API key would be sent there", location);
+                "than the Transform API (%y); it is not polled, as the API key would be sent there",
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         string path = parts[2] ?? "";
         if (!path.val() || path =~ /^\?/) {
@@ -781,25 +855,30 @@ printf("%y\n", result.extracted_data[0].data);
         };
     }
 
-    #! Returns the origin of a URL, lower case and with its default port
+    #! Returns the origin of the Transform API URL, lower case and with its default port
+    /** The user information of the URL (credentials that the client sends to its own server) is not part of its
+        origin
+    */
     private static string getUrlOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?#]*)/);
+        string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        *list<*string> parts = (norm =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin", url);
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
+                UnstructuredRestClient::get_diagnostic_url(url));
         }
         return UnstructuredRestClientIo::getOrigin(parts[0], parts[1]);
     }
 
-    #! Returns an origin from a scheme and an authority, lower case and with the default port
+    #! Returns an origin from a scheme and the authority of a job location, lower case and with the default port
+    /** Only standard HTTP/HTTPS transport schemes match a normalized Transform API URL; Qore connection schemes
+        (\c unstructured://, \c unstructuredhttp://) are never mapped here so a server-sent \c Location header using
+        either scheme is rejected symmetrically as another origin.
+    */
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
         }
         string s = scheme.lwr();
-        # the connection scheme of this module maps to HTTPS
-        if (s == "unstructured") {
-            s = "https";
-        }
         string a = authority.lwr();
         if (a !~ /:[0-9]+$/) {
             a += s == "http" ? ":80" : ":443";
@@ -1111,25 +1190,69 @@ public class UnstructuredPlatformRestClientIo inherits RestClientIo::RestClientI
             : RestClientIo(UnstructuredPlatformRestClientIo::getPlatformOptions(opts), shared_mgr) {
     }
 
-    #! Returns the Platform API URL paired with the given partition API URL
-    /** @param url a partition API URL, or @ref nothing
+    #! Returns a copy of the client for another URL
+    /** Preserves the requested URL as the target Platform API URL instead of replacing it with
+        @ref DefaultPlatformUrl, while normalizing any Unstructured connection scheme to its HTTP
+        transport scheme.
 
-        @return the paired Platform API URL, or @ref DefaultPlatformUrl when the partition URL is
-        not one of Unstructured's own deployments - a self-hosted deployment has to set
-        \c platform_url explicitly, and there is nothing to derive it from
+        @param new_url the URL of the copy
+
+        @return the copy
     */
-    static string getPlatformUrl(*string url) {
-        return (url.val() ? PlatformUrlMap{url} : NOTHING) ?? DefaultPlatformUrl;
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        return RestClientIo::copyWithUrl(UnstructuredRestClientBase::normalizeTransportUrl(new_url));
+    }
+
+    #! Constructs a sibling instance preserving the requested target URL as \c platform_url
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        hash<auto!> copy_opts = opts;
+        if (copy_opts.url.typeCode() == NT_STRING) {
+            copy_opts.platform_url = UnstructuredRestClientBase::normalizeTransportUrl(copy_opts.url);
+        }
+        return RestClientIo::copySelf(copy_opts);
+    }
+
+    #! Returns the Platform API URL paired with the given partition API URL
+    /** @param url a partition API URL (with either an HTTP transport scheme or an Unstructured connection
+        scheme), or @ref nothing
+
+        @return the paired Platform API URL for one of Unstructured's own deployments, @ref DefaultPlatformUrl
+        when \a url is @ref nothing or empty, or @ref nothing when \a url is a self-hosted or custom endpoint
+        (a self-hosted deployment must configure \c platform_url explicitly so its API key is never sent to
+        Unstructured's hosted Platform API)
+    */
+    static *string getPlatformUrl(*string url) {
+        if (!url.val()) {
+            return DefaultPlatformUrl;
+        }
+        string base = UnstructuredRestClient::normalize_endpoint_url(url);
+        return PlatformUrlMap{base};
     }
 
     #! Returns options for the Platform API client
-    /** Replaces the partition API URL with the paired Platform API URL unless \c platform_url
+    /** Replaces a known hosted partition API URL with its paired Platform API URL unless \c platform_url
         says otherwise, then applies the shared API key header mapping.
+
+        @throw UNSTRUCTURED-PLATFORM-URL-ERROR \c url is a non-hosted/self-hosted endpoint and
+        \c platform_url was not provided
     */
     static hash<auto> getPlatformOptions(hash<auto> opts) {
         hash<auto!> rv = opts;
-        rv.url = (remove rv.platform_url)
-            ?? UnstructuredPlatformRestClientIo::getPlatformUrl(opts.url);
+        *string explicit_platform_url = remove rv.platform_url;
+        if (exists explicit_platform_url) {
+            rv.url = explicit_platform_url;
+        } else if (!opts.url.val()) {
+            rv.url = DefaultPlatformUrl;
+        } else {
+            *string derived = UnstructuredPlatformRestClientIo::getPlatformUrl(opts.url);
+            if (!derived.val()) {
+                throw "UNSTRUCTURED-PLATFORM-URL-ERROR",
+                    sprintf("cannot derive a Platform API URL for non-hosted endpoint %y; "
+                        "set the 'platform_url' option explicitly",
+                        UnstructuredRestClient::get_diagnostic_url(opts.url));
+            }
+            rv.url = derived;
+        }
         return UnstructuredRestClientBase::getOptions(rv);
     }
 }
@@ -1170,11 +1293,25 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
                 "deployment and is rejected by the others; when the configured deployment "
                 "rejects the key, the connection tries the other known deployments on the "
                 "next ping and moves itself to whichever one accepts it.\n\n"
+                "The connection uses `unstructured://` for HTTPS (the default, including "
+                "Unstructured's hosted deployments) and `unstructuredhttp://` for self-hosted "
+                "plain-HTTP deployments.\n\n"
                 "Auth: the `unstructured-api-key` header, which the ping verifies.",
             "cls": Class::forName("UnstructuredRestConnection"),
             "auto_url": True,
-            "schemes": {"unstructured": True},
-            "base_scheme_map": {"http": "unstructured", "https": "unstructured"},
+            "schemes": {
+                "unstructured": True,
+                "unstructuredhttp": True,
+            },
+            # AbstractConnection::getRealUrl() reverses this map (value -> key) to resolve the
+            # connection scheme to a real transport; mapping both "http" and "https" to the single
+            # "unstructured" scheme made that reverse lookup ambiguous and forced plain-HTTP URLs
+            # to HTTPS.  Keep "unstructured://" as HTTPS for backwards compatibility and map plain
+            # HTTP to "unstructuredhttp://".
+            "base_scheme_map": {
+                "https": "unstructured",
+                "http": "unstructuredhttp",
+            },
             "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",
@@ -1235,14 +1372,19 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
 
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
         load_module("UnstructuredDataProvider");
-        # both APIs take this connection's credentials, so the provider is given a client for each;
-        # the key is passed as well because the provider declares it required, and the clients take
-        # precedence over it
-        return create_object("UnstructuredDataProvider", {
+        # both APIs take this connection's credentials, so the provider is given a client for each
+        # when a Platform API URL is available (known hosted deployment or explicit platform_url);
+        # for a self-hosted connection without platform_url, pass url = real_url so partition/extract
+        # work while any Platform child lookup refuses with UNSTRUCTURED-PLATFORM-URL-ERROR
+        hash<auto> dp_opts = {
             "restclient": getAsync(),
-            "platformclient": getPlatformClient(),
             "apikey": opts.apikey,
-        });
+            "url": real_url,
+        };
+        if (opts.platform_url.val() || exists UnstructuredPlatformRestClientIo::getPlatformUrl(real_url)) {
+            dp_opts.platformclient = getPlatformClient();
+        }
+        return create_object("UnstructuredDataProvider", dp_opts);
     }
 
     private setChildCapabilities() {
@@ -1266,9 +1408,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         element list when the key is valid and \c 401 when it is not, so the credentials are
         actually verified; no document content is submitted, so no partitioning work is done.
 
-        When the configured deployment rejects the key, the other deployments in
-        @ref KnownApiUrls are tried, and the connection moves to whichever one accepts it; see
-        @ref adoptWorkingApiUrl().
+        When the configured deployment is one of @ref KnownApiUrls and rejects the key, the other
+        deployments in @ref KnownApiUrls are tried, and the connection moves to whichever one
+        accepts it; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g.,
+        self-hosted) URL are never retried against or moved to another deployment.
 
         Set both the \c ping_method and \c ping_path options to use the standard
         @ref RestClient::RestConnection "RestConnection" ping instead — for a self-hosted
@@ -1302,8 +1445,11 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @ref UnstructuredRestClient::UnstructuredPlatformRestClientIo "UnstructuredPlatformRestClientIo" for the deployment this connection targets
 
         The Platform API takes the same API key as the partition API, so this reuses the
-        connection's credentials; its host is derived from the connection URL unless the
-        \c platform_url option overrides it.
+        connection's credentials; its host is derived from the connection URL for known hosted
+        deployments unless the \c platform_url option overrides it.
+
+        @throw UNSTRUCTURED-PLATFORM-URL-ERROR the connection targets a non-hosted/self-hosted
+        endpoint and \c platform_url was not configured
     */
     UnstructuredPlatformRestClientIo getPlatformClient(*hash<auto> rtopts) {
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
@@ -1343,8 +1489,19 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @return @ref True if the server rejected the API key
     */
     private static bool isApiKeyRejection(hash<ExceptionInfo> ex) {
-        return ex.err == "REST-RESPONSE-ERROR"
-            && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code")) {
+            return False;
+        }
+        return ex.arg.status_code == 401 || ex.arg.status_code == 403;
+    }
+
+    #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls
+    /** Maps Unstructured connection schemes to HTTP/HTTPS, lowercases scheme and host, strips
+        default ports (\c :443 for \c https, \c :80 for \c http), and strips trailing slashes
+        from the path.
+    */
+    private static string normalizeEndpointUrl(string url) {
+        return UnstructuredRestClient::normalize_endpoint_url(url);
     }
 
     #! Moves the connection to the known deployment that accepts its API key
@@ -1355,6 +1512,9 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         that reads as a bad key rather than a bad URL, which is exactly the wrong thing to go
         looking at.
 
+        Only connections whose configured URL matches an entry in @ref getKnownApiUrls() are
+        retried; a self-hosted or custom deployment's credentials are never sent to another origin.
+
         The choice is made on the fixed order of @ref KnownApiUrls so that a working connection
         cannot move merely because one deployment answered more slowly, and the rejections are
         logged so that the choice can be seen.
@@ -1364,33 +1524,53 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @return @ref True if another deployment accepted the key and the connection was moved
     */
     private bool adoptWorkingApiUrl(UnstructuredRestClientIo client) {
-        list<string> rejected = ();
-        foreach string candidate in (getKnownApiUrls()) {
+        *softlist<string> known_urls = getKnownApiUrls();
+        if (!known_urls) {
+            return False;
+        }
+        string current_norm = UnstructuredRestConnection::normalizeEndpointUrl(real_url);
+        list<hash<auto>> candidates = ();
+        bool is_known = False;
+        foreach string candidate in (known_urls) {
             string candidate_url = AbstractConnection::getRealUrl(candidate,
                 getConnectionSchemeInfo(), getType());
-            if (candidate_url == real_url) {
+            string candidate_norm = UnstructuredRestConnection::normalizeEndpointUrl(candidate_url);
+            if (candidate_norm == current_norm) {
+                is_known = True;
                 continue;
             }
+            candidates += {
+                "candidate": candidate,
+                "candidate_url": candidate_url,
+            };
+        }
+        if (!is_known) {
+            # Never send a self-hosted or custom deployment's credentials to other origins
+            return False;
+        }
+        list<string> rejected = ();
+        foreach hash<auto> entry in (candidates) {
             try {
                 UnstructuredRestConnection::pingApi(
-                    cast<UnstructuredRestClientIo>(client.copyWithUrl(candidate_url)));
+                    cast<UnstructuredRestClientIo>(client.copyWithUrl(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
-                rejected += sprintf("%s (%s)", candidate_url, ex.err);
+                rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
                 continue;
             }
             info("connection %y: the API key is not accepted by %y but is accepted by %y; moving "
-                "the connection there%s", name, real_url, candidate_url,
+                "the connection there%s", name, UnstructuredRestClient::get_diagnostic_url(real_url),
+                UnstructuredRestClient::get_diagnostic_url(entry.candidate_url),
                 rejected ? sprintf("; also rejected by: %y", rejected) : "");
             # correct this object as well as the stored connection, so that clients created before
             # the platform reloads the connection already target the right deployment
-            setRealUrl(candidate);
-            doUpdateOptions(self, {"url": candidate});
+            setRealUrl(entry.candidate);
+            doUpdateOptions(self, {"url": entry.candidate});
             return True;
         }
         if (rejected) {
             info("connection %y: the API key is not accepted by %y or by any other known "
-                "deployment: %y", name, real_url, rejected);
+                "deployment: %y", name, UnstructuredRestClient::get_diagnostic_url(real_url), rejected);
         }
         return False;
     }

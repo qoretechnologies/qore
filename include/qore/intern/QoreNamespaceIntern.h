@@ -65,13 +65,74 @@
 
 class qore_root_ns_private;
 class qore_ns_private;
+
+//! How a public declaration that a parse makes again relates to the one that an imported namespace inherited
+/** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
+    constants, enums, hashdecls, typedefs and functions from its parent (qore#5331), and does not export them
+    (qore#8994, qore#9051).  When a parse in it declares an inherited class, constant, enum or typedef again as public
+    (qore#8975 for typedefs):
+    - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
+      and the parsed one dropped, and the redeclaration adds no export (#5331);
+    - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
+      into the Program, also a module of the same name loaded again from another source): the inherited one is kept
+      and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
+      (qore#8948);
+    - otherwise (another module, or code outside a module redeclaring a module's declaration): it is a duplicate
+      declaration, and the parse fails (qore#8948).
+*/
+enum class QoreInheritedRedeclaration {
+    KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
+    KEEP_EXPORT,    //!< keep the inherited declaration; exported as the Program's own
+    DUPLICATE,      //!< a duplicate declaration
+};
+
+//! Returns how a public redeclaration of an inherited public declaration is handled
+/** @param existing_module the module of the inherited declaration, if any
+    @param new_module the module of the declaration that the parse makes, if any
+*/
+DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char* existing_module,
+        const char* new_module) {
+    if (!existing_module) {
+        return QoreInheritedRedeclaration::KEEP;
+    }
+    if (new_module && !strcmp(existing_module, new_module)) {
+        return QoreInheritedRedeclaration::KEEP_EXPORT;
+    }
+    return QoreInheritedRedeclaration::DUPLICATE;
+}
+
+//! Makes room for one more element in a vector, growing its capacity geometrically
+/** Called before a change that must be recorded in the vector, so that the record cannot fail once the change is
+    made (q_inherited_redeclaration(), qore#8948); a growth of one element at a time would copy the vector on each
+    call
+*/
+template <typename T>
+DLLLOCAL inline void q_reserve_one(std::vector<T>& v) {
+    if (v.size() == v.capacity()) {
+        v.reserve(v.empty() ? 4 : v.size() * 2);
+    }
+}
+
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
+
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
 #endif
+
+//! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)
+//! finds in the target namespace is the definition to import (qore#8863)
+/** True if both come from the same binary module, which the importing Program merged itself by loading it (a Program
+    that is not given the system API gets a module's API from the load); a definition that the Program copied from its
+    parent or that no module owns is not, so that an import into a Program that has the system API still fails
+
+    @param source_module the module of the definition to import, or nullptr
+    @param target_module the module of the definition in the target namespace, or nullptr
+*/
+DLLLOCAL bool qore_import_is_own_module_definition(const char* source_module, const char* target_module);
+
 class qore_class_private;
 class QoreModuleContext;
 class BuiltinFunctionVariantBase;
@@ -87,6 +148,12 @@ struct TypedefEntry {
     QoreTypeRefSlot typeInfo;
     bool pub = false;                            //!< is this typedef public?
     bool mod_imported = false;                   //!< copied in by importing a module; never exported again
+    //! copied into a Program from its parent, which does not export it (qore#9051); not copied: set by the namespace
+    //! copy that makes the copy
+    bool inherited = false;
+    //! the Program's own source declares the typedef again, so the Program exports it although it was copied in
+    //! (\c inherited or \c mod_imported, qore#8975); not copied
+    bool redeclared_export = false;
     std::string from_module;                     //!< module that defined this typedef
     //! the namespace that declares the typedef while the Program that declares it is parsed, in which its type is
     //! resolved; not copied: a copy imported into another Program has the resolved type
@@ -115,11 +182,12 @@ struct TypedefEntry {
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
-    /** A public typedef the Program received by importing another module is not: a module exports only its own
-        declarations and the modules it reexports.
+    /** A public typedef the Program received by importing another module or inherited from its parent is not: a
+        module exports only its own declarations and the modules it reexports (qore#9051), unless the Program's own
+        source declares it again (qore#8975)
     */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !mod_imported;
+        return pub && (redeclared_export || (!mod_imported && !inherited));
     }
 
     DLLLOCAL ~TypedefEntry() {
@@ -228,6 +296,13 @@ public:
     std::vector<std::string> pending_enum_names;     // Enums added in pending parse
     std::vector<std::string> pending_typedef_names;  // Typedefs added in pending parse
     std::vector<std::string> pending_ns_names;       // Child namespaces added in pending parse
+    // the names of the inherited classes, constants and enums that the pending parse declares too and that are
+    // exported as the Program's own declarations from then on (qore#8948)
+    std::vector<std::string> pending_class_exports;
+    std::vector<std::string> pending_const_exports;
+    std::vector<std::string> pending_enum_exports;
+    // the same for typedefs (qore#8975)
+    std::vector<std::string> pending_typedef_exports;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
@@ -353,7 +428,13 @@ public:
         if (!(po & PO_NO_TYPEDEF)) {
             for (const auto& i : old.typedefMap) {
                 if (i.second->pub || q_inherit_all_user_code) {
-                    typedefMap[i.first] = new TypedefEntry(*i.second);
+                    std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
+                    // the Program that the namespace is copied into does not export the public typedefs that it
+                    // inherited, as it does not export the classes that it inherited (qore#9051)
+                    td->inherited = td->pub;
+                    TypedefEntry*& slot = typedefMap[i.first];
+                    assert(!slot);
+                    slot = td.release();
                 }
             }
         }

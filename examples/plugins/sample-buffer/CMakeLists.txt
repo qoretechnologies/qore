@@ -8,6 +8,8 @@ add_dependencies(${sample_buffer_plugin_name} libqore)
 target_include_directories(${sample_buffer_plugin_name} PRIVATE
     ${CMAKE_BINARY_DIR}
     ${CMAKE_SOURCE_DIR}/include)
+# not linked with libqore, so it gets the include directories of libqore's public headers here (qore#8642)
+qore_add_libqore_include_dirs(${sample_buffer_plugin_name})
 target_compile_definitions(${sample_buffer_plugin_name} PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H

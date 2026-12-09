@@ -29,13 +29,17 @@
 */
 
 #include "qore_logger.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "QC_LoggerEvent.h"
 #include "QC_LoggerLevel.h"
 #include "QoreLoggerEvent.h"
 
-SimpleRefHolder<DateTimeNode> QoreLoggerEvent::startTime;
-Sequence QoreLoggerEvent::sequence(1);
-QoreThreadLock QoreLoggerEvent::m;
+static QoreNeverDestroyed<SimpleRefHolder<DateTimeNode>> logger_event_startTime_storage;
+SimpleRefHolder<DateTimeNode>& QoreLoggerEvent::startTime = logger_event_startTime_storage.value;
+static QoreNeverDestroyed<Sequence> logger_event_sequence_storage(1);
+Sequence& QoreLoggerEvent::sequence = logger_event_sequence_storage.value;
+static QoreNeverDestroyed<QoreThreadLock> logger_event_m_storage;
+QoreThreadLock& QoreLoggerEvent::m = logger_event_m_storage.value;
 QoreForkHandlerRegistration* QoreLoggerEvent::sequence_fork_reg = nullptr;
 QoreForkHandlerRegistration* QoreLoggerEvent::m_fork_reg = nullptr;
 
@@ -58,6 +62,14 @@ void QoreLoggerEvent::init(ExceptionSink* xsink) {
 }
 
 void QoreLoggerEvent::del() {
+    // the start time is released when the module is deleted, while the types still exist; its holder is never
+    // destroyed (qore#8833)
+    SimpleRefHolder<DateTimeNode> st;
+    {
+        AutoLocker al(m);
+        st = startTime.release();
+    }
+
     qore_unregister_fork_handler(m_fork_reg);
     m_fork_reg = nullptr;
     qore_unregister_fork_handler(sequence_fork_reg);

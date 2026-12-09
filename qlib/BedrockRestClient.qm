@@ -168,6 +168,18 @@ hash<ChatResponse> r = p.chat((
     exchange takes only their trust options and \c ssl_verify_cert @ref True "True" (see
     @ref awsrestclient_tls_verification).
 
+    The \c ssl_pinned_cert option of a client or connection pins the certificate of the Bedrock Runtime server
+    (\c bedrock-runtime.\{region\}), which is then accepted if and only if its certificate is the pinned one (see
+    @ref restclient_service_tls).  The control-plane endpoint (\c bedrock.\{region\}), which the connection ping and
+    the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
+    nor is an opt-out given with the pin, which relies on it (see
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is always verified, with the trust
+    options of the client, whatever the process-wide TLS verification mode (see
+    @ref BedrockRestClient::BedrockRestConnection::getControlPlaneOptions() "getControlPlaneOptions()").  The same
+    holds for a runtime client whose shared connection manager pins the certificate: in the %BedrockDataProvider
+    module, its control-plane requests use a copy of that manager without the pin, which keeps its other settings and
+    its trust options (or else takes those of the client).
+
     @section bedrockrestclientrelnotes Release Notes
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
@@ -672,6 +684,26 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         return regex_subst(runtime_url, "bedrock-runtime\\.", "bedrock.");
     }
 
+    #! Returns the options of a client of the control-plane endpoint from the options of a runtime client
+    /** The control-plane endpoint is another server than the runtime endpoint: the certificate pinned with
+        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor are the opt-outs given with
+        the pin, which rely on it; its TLS options are those of
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", with which the control-plane server
+        of a pinned runtime client is always verified, and its other options are those of the runtime client
+
+        @param opts the options of the runtime client (ex: the options of a connection)
+        @param runtime_url the URL of the runtime endpoint
+
+        @return the options of the control-plane client, with its URL (see @ref getControlPlaneUrl())
+
+        @since BedrockRestClient 1.2 (qore#8723)
+    */
+    static hash<auto> getControlPlaneOptions(hash<auto> opts, string runtime_url) {
+        string control_url = BedrockRestConnection::getControlPlaneUrl(runtime_url);
+        return (opts - RestClient::ServiceTlsOptions)
+            + RestClient::rest_tls_options_for_url(opts, runtime_url, control_url) + {"url": control_url};
+    }
+
     #! Normalizes a saved connection configuration
     private static hash<auto> getConfig(hash<auto> config) {
         hash<auto> opts = config.opts ?? {};
@@ -695,9 +727,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         AbstractRestClient runtime = cast<AbstractRestClient>(getAsync());
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
         AbstractRestClient control = new AwsRestClient::AwsRestClientIo(
-            getLentTargetSource().getConnectionOptions() + {
-                "url": BedrockRestConnection::getControlPlaneUrl(runtime.getUrl()),
-            });
+            BedrockRestConnection::getControlPlaneOptions(getLentTargetSource().getConnectionOptions(),
+                runtime.getUrl()));
         try {
             hash<RestClient::RestResponseInfo> response = control.restGet("/foundation-models");
             if ((response.status_code / 100) != 2 || !exists response.body.modelSummaries) {
@@ -1558,8 +1589,6 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             push system_blocks, {"text": extra_system_prompt};
         }
 
-        # True if the last message sent is a user message of tool results, to which the next tool result is added
-        bool last_tool_results;
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
                 if (msg.content_parts) {
@@ -1595,16 +1624,11 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 };
                 # Converse requires the results of all the tool calls of an assistant turn in the one user message
                 # that follows it (HTTP 400 otherwise), so consecutive tool results share a user message, in order
-                if (last_tool_results) {
-                    push wire_messages[wire_messages.size() - 1].content, result;
-                } else {
-                    push wire_messages, {"role": "user", "content": (result,)};
-                    last_tool_results = True;
-                }
+                appendConverseMessage(\wire_messages, "user", (result,));
                 continue;
             }
-            last_tool_results = False;
 
+            int content_parts_start = content_blocks.size();
             if (msg.content_parts) {
                 foreach hash<QoreLlmUtils::ContentPart> part
                         in (msg.content_parts) {
@@ -1632,7 +1656,9 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                     }
                     addCachePoint(\content_blocks, part.cache_control);
                 }
-            } else if (msg.content.val()) {
+            }
+            # content parts that give no block: the text content is sent
+            if (content_blocks.size() == content_parts_start && msg.content.val()) {
                 push content_blocks, {"text": msg.content};
             }
 
@@ -1649,13 +1675,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 }
             }
 
-            if (!content_blocks) {
-                content_blocks = ({"text": ""},);
-            }
-            push wire_messages, {
-                "role": msg.role == "assistant" ? "assistant" : "user",
-                "content": content_blocks,
-            };
+            appendConverseMessage(\wire_messages, msg.role == "assistant" ? "assistant" : "user", content_blocks);
         }
 
         # auto!: the configuration takes values of different types
@@ -1778,9 +1798,11 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         @return \c ": " and the message, or an empty string if the exception has no response message
     */
     static string getErrorMessageSuffix(hash<ExceptionInfo> ex) {
-        auto message = ex.arg.typeCode() == NT_HASH && ex.arg.body.typeCode() == NT_HASH
-            ? (ex.arg.body.message ?? ex.arg.body.Message)
-            : NOTHING;
+        if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("body") || ex.arg.body.typeCode() != NT_HASH) {
+            return "";
+        }
+        hash<auto> body = {} + ex.arg.body;
+        auto message = body.message ?? body.Message;
         return message.typeCode() == NT_STRING && message.val() ? ": " + message : "";
     }
 
@@ -2037,6 +2059,48 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             };
         }
         return rv;
+    }
+
+    #! Adds a message with the given role and content blocks to the Converse messages
+    /** Converse requires the roles of the messages to alternate between \c user and \c assistant (HTTP 400
+        otherwise), so content for the role of the last message is added to that message, after its blocks: a user
+        message that follows tool results, for example, joins the user message of the tool results.  Claude
+        requires the \c toolResult blocks of a user message before its other blocks, so the \c toolResult blocks
+        of a merged user message come first, in their order, followed by its other blocks in their order.  An
+        empty message gets a single empty text block, which is dropped when content is added to the message.
+
+        @note Merged assistant messages keep the blocks of each message in place: the reasoning blocks of a later
+        message follow the content of the earlier one, so the merged message leads with reasoning only if the
+        first message does.  A provider returns one assistant message per turn with its reasoning first, so this
+        arises only for assistant messages that the caller split.
+    */
+    private:internal static appendConverseMessage(reference<list<hash<auto>>> wire_messages, string role,
+            list<hash<auto>> content_blocks) {
+        int last = wire_messages.size() - 1;
+        if (last < 0 || wire_messages[last].role != role) {
+            push wire_messages, {
+                "role": role,
+                "content": content_blocks ?: ({"text": ""},),
+            };
+            return;
+        }
+        if (!content_blocks) {
+            return;
+        }
+        list<hash<auto>> last_content = wire_messages[last].content;
+        if (last_content.size() == 1 && last_content[0].size() == 1 && last_content[0].text === "") {
+            last_content = content_blocks;
+        } else {
+            last_content += content_blocks;
+        }
+        if (role == "user") {
+            # the tool results first, then the other blocks, each in their order
+            list<hash<auto>> results = select last_content, exists $1.toolResult;
+            if (results) {
+                last_content = results + select last_content, !exists $1.toolResult;
+            }
+        }
+        wire_messages[last].content = last_content;
     }
 
     #! Adds a cache point after the last block when the block it follows is marked for the prompt cache
@@ -2304,7 +2368,8 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
             if (inlist(ex.err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED"))) {
                 rethrow;
             }
-            hash<auto> error = {} + ex + {"attempts": ex.arg.attempts ?? 1};
+            auto attempts = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("attempts") ? (ex.arg.attempts ?? 1) : 1;
+            hash<auto> error = {} + ex + {"attempts": attempts};
             throw "EMBEDDER-ERROR",
                 sprintf("Bedrock InvokeModel embed request for %y failed: %s",
                     config.model, ex.desc), error;

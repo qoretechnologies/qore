@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexDiagnosticsMapFixture.qm names the provider module of the diagnostics tests for QORE_DATA_PROVIDERS
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module ProviderIndexDiagnosticsMapFixture {
+    version = "1.0";
+    desc = "ProviderIndex diagnostics fixture: the data provider map";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Returns the provider module of the fixture, given by the test in the environment
+public hash<string, string> sub get_data_provider_map() {
+    return {
+        "diagfixture": getenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE")
+            ?? "ProviderIndexDiagnosticsMissingFixture",
+    };
+}

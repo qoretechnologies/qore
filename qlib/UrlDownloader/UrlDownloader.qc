@@ -155,10 +155,10 @@ public class UrlDownloader {
         @return the result of the download
 
         @throw DOWNLOAD-* one of the error codes in @ref UrlDownloadErrors, with a @ref UrlDownloadResult hash as
-        the exception argument, whose \c cause key has the original exception: \c PERMISSION-DENIED for an output
-        file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
-        URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
-        the caller names is the caller's input)
+        the exception argument, whose URLs have any password masked and whose \c cause key has the original
+        exception: \c PERMISSION-DENIED for an output file of a downloader whose creator is restricted from the file
+        system, and for a local file (a \c file:// URL) that the calling code may not read, also when a connection
+        name gives it (the URL of a connection that the caller names is the caller's input)
 
         @throw DOWNLOAD-ERROR also for an \c ftp or \c ftps URL of code restricted from the network (see
             @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -174,16 +174,17 @@ public class UrlDownloader {
             dl_scope = new CancellationScope(NOTHING, "download cancelled");
         } catch (hash<ExceptionInfo> ex) {
             res.cause = ex;
-            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s", get_masked_url(url), ex.err,
-                ex.desc), res;
+            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s",
+                get_masked_url(url), ex.err, ex.desc), getExceptionArg(res);
         }
         {
             AutoLock al(m);
             if (cancelled) {
-                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled", get_masked_url(url)), res;
+                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled",
+                    get_masked_url(url)), getExceptionArg(res);
             }
             if (tid) {
-                throw "DOWNLOAD-ERROR", "a download is already in progress", res;
+                throw "DOWNLOAD-ERROR", "a download is already in progress", getExceptionArg(res);
             }
             tid = gettid();
             scope = dl_scope;
@@ -224,7 +225,7 @@ public class UrlDownloader {
                 err.desc = "the download was cancelled";
             }
             res.cause = err;
-            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), res;
+            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), getExceptionArg(res);
         }
         return res;
     }
@@ -704,14 +705,19 @@ public class UrlDownloader {
     private:internal static string getConnectionUrl(string name) {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", name);
+            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name",
+                get_masked_url(name));
         }
         AbstractConnection conn;
         try {
             conn = get_connection(conn_name);
         } catch (hash<ExceptionInfo> ex) {
+            # the error of get_connection() gives the name, part of a URL that parse_url() refuses
+            if (!parseURL(name)) {
+                throw "DOWNLOAD-URL-ERROR", "\"<masked>\" is not a URL, and no connection with this name can be found";
+            }
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
-                "%s", name, ex.desc);
+                "%s", get_masked_url(name), ex.desc);
         }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {
@@ -721,17 +727,42 @@ public class UrlDownloader {
         return url;
     }
 
+    #! Returns the result of a download for the argument of its exception: its URLs have any password masked
+    /** The URLs are the caller's, and the argument of an exception is given in logs as its message is (qore#8912)
+    */
+    private:internal static hash<UrlDownloadResult> getExceptionArg(hash<UrlDownloadResult> res) {
+        res.url = get_masked_url(res.url);
+        if (exists res.effective_url) {
+            res.effective_url = get_masked_url(res.effective_url);
+        }
+        return res;
+    }
+
     #! Returns a URL without its user information
+    /** The user information is removed as @ref Qore::parse_url() "parse_url()" read it in \a info, which the user
+        name and the password of the request are taken from: it ends at the last \c "@" before the end of the
+        authority, so a raw \c "@" in the user name or the password is removed with it (qore#8827)
+
+        @throw DOWNLOAD-URL-ERROR the user information is not found where the parser read it; the message gives no
+        form of the URL
+    */
     private:internal static string getUrlWithoutUserInfo(string url, hash<UrlInfo> info) {
         if (!exists info.username && !exists info.password) {
             return url;
         }
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
+        *list<*string> parts;
         try {
-            return regex_subst(url, "^([^:]+://)[^@/]*@", "$1");
+            parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }
+        # parse_url() returns the user name and the password as given in the URL (it does not decode them)
+        string user_info = (info.username ?? "") + (exists info.password ? ":" + info.password : "") + "@";
+        if (!parts || !parts[1].startsWith(user_info)) {
+            throw "DOWNLOAD-URL-ERROR", "the user information of the URL is not where the URL parser read it";
+        }
+        return parts[0] + parts[1].substr(user_info.length());
     }
 }
 

@@ -337,7 +337,7 @@ private:
 static int socket_check_http_request(const QoreStringNode* method, const QoreStringNode* path,
         const QoreStringNode* http_version, const char* err, ExceptionSink* xsink) {
     if (q_check_http_request(method, path, nullptr, err, err, nullptr, xsink)
-        || q_check_http_text(http_version->c_str(), http_version->size(), "HTTP version", "HTTP versions", err,
+        || q_check_http_string(*http_version, "HTTP version", "HTTP versions", err,
             false, xsink)) {
         return -1;
     }
@@ -384,13 +384,33 @@ static int socket_check_head_response(bool head, const QoreHashNode* headers, co
     return 0;
 }
 
+// the names of the headers of an HTTP/1.1 response of the 3.0 poll operations (startPollSendHttp*Response*) are ASCII
+// HTTP tokens, as for requests and over HTTP/2 and HTTP/3 (q_check_http_field_name(): no character of a name is given):
+// a name such as "Host " or one with ':' would be written as given and read as another field; a pseudo-header field is
+// not sent over HTTP/1.1; the 2.x send methods give no headers here and are unchanged (sendHTTPResponseHeader() is
+// 3.0-only and is checked too)
+static int socket_check_http_response_names(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
+    if (!headers) {
+        return 0;
+    }
+    ConstHashIterator hi(headers);
+    while (hi.next()) {
+        const char* key = hi.getKey();
+        if (q_check_http_field_name(key, strlen(key), false, err, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int socket_check_http_response(const QoreStringNode* status_description, const QoreStringNode* http_version,
         const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
-    if (q_check_http_text(status_description->c_str(), status_description->size(), "HTTP status message",
+    if (q_check_http_string(*status_description, "HTTP status message",
             "HTTP status messages", err, false, xsink)
-        || q_check_http_text(http_version->c_str(), http_version->size(), "HTTP version", "HTTP versions", err, false,
+        || q_check_http_string(*http_version, "HTTP version", "HTTP versions", err, false,
             xsink)
-        || q_check_http_header_values(headers, err, xsink)) {
+        || q_check_http_header_values(headers, err, xsink)
+        || socket_check_http_response_names(headers, err, xsink)) {
         return -1;
     }
     return 0;
@@ -470,8 +490,10 @@ static int socket_exec_send_http_response(QoreObject* self, QoreSocketObject* s,
 
 static int socket_exec_send_http_chunked_body_trailer(QoreObject* self, QoreSocketObject* s,
         const QoreHashNode* trailer, int timeout_ms, ExceptionSink* xsink) {
-    // the values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(trailer, "SOCKET-SEND-ERROR", xsink)) {
+    // a trailer section is checked as over HTTP/2 and HTTP/3 (q_check_http_trailers()): a name that is not a token
+    // or a value with a CR or LF would end it and start another message, and a field that frames or routes the
+    // message, is specific to the connection, or is processed before the content cannot be in it
+    if (q_check_http_trailers(trailer, "SOCKET-SEND-ERROR", xsink)) {
         return -1;
     }
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -1719,6 +1741,8 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
     // the total size of the chunk data read; the body is not accumulated in callback or output stream mode, so
     // the limit is applied to this total
     int64 body_size = 0;
+    bool chunk_text_started = false;
+    const QoreEncoding* chunk_text_enc = nullptr;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked body read")) {
@@ -1813,8 +1837,10 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
                     return nullptr;
                 }
             } else {
+                const QoreEncoding* str_enc = qore_socket_resolve_text_encoding(s->getEncoding(),
+                    chunk_text_started, chunk_text_enc, static_cast<const char*>(chunk->getPtr()), chunk->size());
                 SimpleRefHolder<QoreStringNode> chunk_str(new QoreStringNode(
-                    static_cast<const char*>(chunk->getPtr()), chunk->size(), s->getEncoding()));
+                    static_cast<const char*>(chunk->getPtr()), chunk->size(), str_enc));
                 if (socket_exec_run_http_recv_data_callback(recv_callback, **chunk_str, xsink)) {
                     return nullptr;
                 }
@@ -2519,6 +2545,28 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     @ref httpclientiointro "HttpClientIo" and @ref restclientiointro "RestClientIo" modules built
     on top of the @ref asyncsocketiointro "AsyncSocketIo" event loop.
 
+    @anchor socket_http_fields
+    @par HTTP Header and Trailer Fields
+    The header fields given to the HTTP methods of this class are checked before anything is sent: a name or a string
+    value cannot contain NUL, NEL or another control character than horizontal tab, in any encoding (a value is
+    checked as text: in an encoding whose bytes are not those of its characters in UTF-8, such as EBCDIC, a CR or LF
+    is another byte); a value is not given in an error, and the error of a value names the field only if its name is
+    valid, while the error of a name with a control character gives it escaped.  Over HTTP/2 and HTTP/3 (the \c submitHttp2* and
+    \c submitQuic* methods), a name cannot have a separator, white space or \c ":" either (an HTTP token, but for
+    characters that are not ASCII, which are accepted), and a pseudo-header field can be given only for a request
+    (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); a string value is sent as UTF-8 text (a
+    string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as over HTTP/1.1;
+    the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as obs-text).  Over
+    HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
+    operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
+    sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
+    @ref Qore::format_date() "format_date()" and an HTTP-date format) to send it.  A trailer section, over HTTP/1.1
+    (ex: sendHTTPChunkedBodyTrailer() or a trailer callback) as over HTTP/2 and HTTP/3, cannot have a field whose
+    name is not a token, or a field that frames or routes the message, is specific to the connection, or is
+    processed before the content (RFC 9110 section 6.5.1: ex: \c Content-Length, \c Host, \c Authorization,
+    \c Content-Type), also given as a variant of its name in other characters than letters and digits
+    (ex: \c Content_Length).
+
     This class supports posting events to a @ref Qore::Thread::Queue "Queue". See @ref event_handling for more
     information.
 
@@ -2929,7 +2977,7 @@ AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS
     }
     @endcode
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
 
     @note This method properly handles the \c Content-Length header by calculating it from the body size, ignoring
     any \c Content-Length header passed in the \a headers argument.
@@ -3017,7 +3065,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
       headers) and \c "info" (header info) keys
     - If \c getState() returns \c "timeout": the idle timeout expired; connection should be closed
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
 
     @since %Qore 3.0
 */
@@ -3103,7 +3151,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe
     InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
+    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
+    given)
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 
@@ -3212,7 +3262,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
 
     @since %Qore 3.0
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
 */
 AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeader(int status_code,
         string status_description, string http_version, *hash<auto> headers,
@@ -3309,7 +3359,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
 
     @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe
     InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
+    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
+    given)
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 
@@ -3409,7 +3461,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
 
     @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
 
     @since %Qore 3.0
 */
@@ -4927,19 +4979,49 @@ int Socket::sendi8LSB(softint value = 0, timeout timeout_ms = -1) [flags=NAMED_A
 
     @par Example:
     @code{.py}
-string data = sock.recv(-1); # read all data available
+string data = sock.recv(-1); # read currently available data (up to ~2 MiB)
     @endcode
 
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
-    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
+    @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
+    data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
+    Socket's internal read-ahead buffer) and never waits for the remote end to close the connection; if no data is
+    available yet, waits up to \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed
+    the connection and no data remains, returns an empty string and closes the socket (if the last data and the peer's
+    close arrive in the same read, returns the data and closes the socket, so a subsequent call throws
+    \c SOCKET-NOT-OPEN rather than returning an empty string).  To read until the remote end closes the connection,
+    loop while Socket::isOpen() is @ref True and stop on an empty string (handling \c SOCKET-NOT-OPEN /
+    \c SOCKET-CLOSED if the socket may close concurrently), or use Socket::recvToOutputStream() with \a size \c -1:
+    @code{.py}
+string data = "";
+while (sock.isOpen()) {
+    string chunk = sock.recv(0, timeout_ms);
+    if (chunk.empty()) {
+        break;
+    }
+    data += chunk;
+}
+    @endcode
+    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed (or a negative value is
+    passed), then the call will not time out: for \a size \c > \c 0 it waits until all \a size bytes have been read or
+    the remote end closes the connection; for \a size \c <= \c 0 it waits until at least some data is available or the
+    remote end closes the connection (returning immediately once any data is available). Note that like all %Qore
+    functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make
+    the units clear (i.e. \c 2m = two minutes, etc.)
 
-    @return the data read, returned as a string tagged with the Socket's character encoding
+    @return the data read, returned as a string tagged with the Socket's character encoding; for the generic
+    \c "UTF-16" or \c "UTF-32" encoding, a leading byte order mark is resolved only on the first non-empty read of
+    the connection (keeping the generic tag on that first string so conversion strips the BOM, or resolving to
+    big-endian if no complete BOM is present — including when the first read is shorter than the 2-byte UTF-16 or
+    4-byte UTF-32 BOM), and subsequent reads are tagged with the resolved explicit \c "UTF-16BE"/\c "UTF-16LE" or
+    \c "UTF-32BE"/\c "UTF-32LE" encoding instead of the generic name (see @ref utf16_byte_order)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
-    @throw SOCKET-CLOSED the remote end has closed the connection.
+    @throw SOCKET-CLOSED the remote end closed the connection before \a size bytes were read (when \a size \c > \c 0),
+    or another thread closed the socket while the read was waiting (when \a size \c <= \c 0, a peer close returns any
+    remaining data or an empty string and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
     the rest of the data cannot be told apart from what follows it
@@ -4959,19 +5041,44 @@ string Socket::recv(softint size = 0, timeout timeout_ms = -1) [flags=NAMED_ARGS
 
     @par Example:
     @code{.py}
-binary data = sock.recvBinary(-1); # read all data available
+binary data = sock.recvBinary(-1); # read currently available data (up to ~2 MiB)
     @endcode
 
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
-    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
+    @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
+    data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
+    Socket's internal read-ahead buffer) and never waits for the remote end to close the connection; if no data is
+    available yet, waits up to \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed
+    the connection and no data remains, returns an empty binary and closes the socket (if the last data and the peer's
+    close arrive in the same read, returns the data and closes the socket, so a subsequent call throws
+    \c SOCKET-NOT-OPEN rather than returning an empty binary).  To read until the remote end closes the connection,
+    loop while Socket::isOpen() is @ref True and stop on an empty binary (handling \c SOCKET-NOT-OPEN /
+    \c SOCKET-CLOSED if the socket may close concurrently), or use Socket::recvToOutputStream() with \a size \c -1:
+    @code{.py}
+binary data = binary();
+while (sock.isOpen()) {
+    binary chunk = sock.recvBinary(0, timeout_ms);
+    if (!chunk) {
+        break;
+    }
+    data += chunk;
+}
+    @endcode
+    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed (or a negative value is
+    passed), then the call will not time out: for \a size \c > \c 0 it waits until all \a size bytes have been read or
+    the remote end closes the connection; for \a size \c <= \c 0 it waits until at least some data is available or the
+    remote end closes the connection (returning immediately once any data is available). Note that like all %Qore
+    functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make
+    the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return the data read, returned as a binary object
 
     @throw SOCKET-NOT-OPEN the socket is not connected
-    @throw SOCKET-CLOSED the remote end has closed the connection.
+    @throw SOCKET-CLOSED the remote end closed the connection before \a size bytes were read (when \a size \c > \c 0),
+    or another thread closed the socket while the read was waiting (when \a size \c <= \c 0, a peer close returns any
+    remaining data or an empty binary and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
     the rest of the data cannot be told apart from what follows it
@@ -5454,7 +5561,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5501,7 +5608,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5538,7 +5645,7 @@ sock.sendHTTPMessageWithCallback(send_callback, "POST", "/RPC2", "1.1", ("Conten
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5578,7 +5685,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, string body, timeout timeout_ms = -1) {
@@ -5632,7 +5739,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 
     @since %Qore 0.9.4
 */
@@ -5682,7 +5789,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, *binary body, timeout timeout_ms = -1) {
@@ -5728,7 +5835,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 
     @since %Qore 0.9.4
 */
@@ -5782,7 +5889,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection": "Keep-Alive", "Transfer-E
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
     @throw HTTP-CHUNK-ERROR the chunk size given is not greater than 0
     @throw HTTP-TRAILER-ERROR the trailer callback must return either @ref nothing or @ref hash_type "hash"; this
     exception is thrown is another type is returned
@@ -5842,7 +5949,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 
     @since %Qore 0.8.10
 */
@@ -5894,7 +6001,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
 
     @since %Qore 0.9.4
 */
@@ -5951,7 +6058,7 @@ sock.close();
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
     @throw HTTP2-ERROR the socket has an HTTP/2 session; a response header without a message body is an HTTP/1 message
 
     @since %Qore 3.0
@@ -6033,7 +6140,7 @@ sock.sendHTTPChunkedBodyTrailer({});
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or a trailer name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or a trailer name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a trailer field name is not an HTTP token, or a field cannot be in a trailer section (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110 section 6.5.1), also given as a variant of its name in other characters than letters and digits, as over HTTP/2 and HTTP/3 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 0.8.13
 */
@@ -6654,7 +6761,10 @@ string Socket::getEncoding() [guard=none; flags=CONSTANT] {
 }
 
 //! Sets the @ref character_encoding "character encoding" for the socket
-/** @param encoding the @ref character_encoding "character encoding" for the socket
+/** Setting the encoding also resets the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state so
+    the next non-empty string read is treated as the start of a new text stream (see @ref utf16_byte_order).
+
+    @param encoding the @ref character_encoding "character encoding" for the socket
 */
 nothing Socket::setEncoding(string encoding) [flags=NAMED_ARGS] {
     s->setEncoding(QEM.findCreate(encoding));
@@ -7161,7 +7271,8 @@ nothing Socket::setHttpFastRoutes(*HttpFastRoutes[QoreHttpFastRoutes] routes) {
 listener.setHttpFastExtraHeaders({"Alt-Svc": "h3=\":8443\"; ma=3600"});
     @endcode
 
-    @throw HTTP-FAST-ROUTE-ERROR a header is not valid
+    @throw HTTP-FAST-ROUTE-ERROR a header is not valid, or a value contains a NUL, a NEL or another control character
+    than horizontal tab (the value is not given in the exception)
 
     @since %Qore 3.0
 */
@@ -7179,6 +7290,9 @@ nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] 
             // the value can be an inline short string, which has no node (issue #7038)
             QoreStringNodeValueHelper t(v, QCS_UTF8, xsink);
             if (*xsink) {
+                return QoreValue();
+            }
+            if (fast_route_check_header_value(QoreStringMaker("header \"%s\"", hi.getKey()).c_str(), **t, xsink)) {
                 return QoreValue();
             }
             list.emplace_back(hi.getKey(), std::string(t->c_str(), t->size()));
@@ -7246,7 +7360,7 @@ controller.wakeSocket(sock);
 
     @since %Qore 3.0
 */
-nothing Socket::drainHttpConnection(bool idle = False) [flags=CONSTANT] {
+nothing Socket::drainHttpConnection(bool idle = False) {
     std::atomic<int>& draining = my_socket_priv::getPriv(*s)->http_draining;
     int level = idle ? 2 : 1;
     int cur = draining.load(std::memory_order_acquire);
@@ -7445,7 +7559,7 @@ sock.upgradeClientToSSL();
     @throw SOCKET-NOT-OPEN the socket must be open before making this call
     @throw SSL-TIMEOUT-ERROR timeout error negotiating SSL connection
 
-    @note if an SSL connection has already been established, this method call returns immediately without taking any further action
+    @note if an SSL connection has already been established, this method call returns immediately without taking any further action; upgrading a connection to TLS does not reset the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state (see @ref utf16_byte_order)
 
     @since %Qore 0.8.12 the timeout_ms parameter was added
 */
@@ -7464,7 +7578,7 @@ sock.upgradeServerToSSL();
     @throw SOCKET-NOT-OPEN the socket must be open before making this call
     @throw SSL-TIMEOUT-ERROR timeout error negotiating SSL connection
 
-    @note if an SSL connection has already been established, this method call returns immediately without taking any further action
+    @note if an SSL connection has already been established, this method call returns immediately without taking any further action; upgrading a connection to TLS does not reset the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state (see @ref utf16_byte_order)
 
     @since %Qore 0.8.12 the timeout_ms parameter was added
 */
@@ -8495,7 +8609,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
     @return the promised stream ID on success (positive integer), or -1 on error
 
     @throw SOCKET-NOT-OPEN The socket is not connected
-    @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL or another control character than horizontal tab
+    @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying
     the return value is positive.
@@ -8524,6 +8639,7 @@ int Socket::submitHttp2PushPromise(int stream_id, string path, *hash<auto> heade
 
     @throw HTTP2-ERROR no HTTP/2 session active or submission failed, or a \c content-length header that does not
     match the length of a non-empty body (qoretechnologies/qore#7212)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -8593,6 +8709,7 @@ nothing Socket::setHttp3ConnectProtocolEnabled(bool enabled = True) [flags=NAMED
     @param headers hash of response headers
 
     @throw HTTP2-ERROR no HTTP/2 session active or submission failed
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -8757,6 +8874,7 @@ int Socket::waitForHttp2StreamFlushed(int stream_id, timeout timeout_ms = 5s) [f
     @param headers response headers
 
     @throw HTTP2-ERROR if no HTTP/2 session is active or submission fails
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -8877,6 +8995,10 @@ int Socket::sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool 
     @throw HTTP2-ERROR if no HTTP/2 session is active or trailer submission fails, or on a server stream whose
     response has not been submitted, as the trailers would be a header block without a status
     (qoretechnologies/qore#7212)
+    @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
+    (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
+    section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character
+    than horizontal tab in any encoding; neither a name that is not a token nor a value is given, and nothing is sent
 
     @since %Qore 3.0
 */
@@ -8963,6 +9085,7 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     use handler-thread fallback
 
     @throw HTTP2-ERROR if no HTTP/2 session is available or submission fails
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -9092,6 +9215,7 @@ AbstractPollOperation<auto> Socket::startPollHttp2ClientMultiplex() {
     @return the stream ID assigned to this request
 
     @throw HTTP2-ERROR if no HTTP/2 session is active or an error occurs
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note This method requires an active HTTP/2 client session, typically established via
     @ref startPollHttp2ClientMultiplex()
@@ -9399,7 +9523,8 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
 
     @return the stream ID assigned to this request
 
-    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9414,7 +9539,8 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
 int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *data body,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
     (void)body;  // the body is read from the argument, where a short string is handled
-    // the method and path are sent as C strings, which would be cut at a NUL character
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by QuicSession when the request is submitted (q_check_http_fields())
     if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
@@ -9453,7 +9579,8 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
 
     @return the stream ID assigned to this request
 
-    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9465,7 +9592,8 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
 */
 int Socket::submitQuicRequestStreaming(string method, string path, *hash<auto> headers,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
-    // the method and path are sent as C strings, which would be cut at a NUL character
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by QuicSession when the request is submitted (q_check_http_fields())
     if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
@@ -9568,6 +9696,10 @@ sock.sendQuicClientTrailers(stream_id, {"x-checksum": checksum});
     @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error
     @throw QUIC-STREAM-CLOSED if the server stopped reading the stream (STOP_SENDING) or closed it without an error,
     as after its complete response to a request that it did not read to the end (RFC 9114 section 4.1.2)
+    @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
+    (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
+    section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character
+    than horizontal tab in any encoding; neither a name that is not a token nor a value is given, and nothing is sent
 
     @since %Qore 3.0
 */
@@ -9945,6 +10077,7 @@ nothing Socket::cancelQuicStreamRead(int session_id, int stream_id) {
     @throw QUIC-ERROR if no QUIC session with the given ID is active or submission fails
     @throw QUIC-HTTP3-ERROR a response has already been submitted on the stream, or a \c content-length header that
     does not match the length of a non-empty body (qoretechnologies/qore#7212)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note This method requires an active QUIC server session, typically established via
     @ref startPollQuicAccept()
@@ -10285,6 +10418,7 @@ AbstractPollOperation<auto> Socket::startPollQuicSendStreamingResponse(int sessi
     @throw QUIC-HTTP3-ERROR if the HTTP/3 layer is not initialized or submission fails
     @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
     (qoretechnologies/qore#7803)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -10504,6 +10638,7 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     @throw QUIC-ERROR if the session or stream is not found or submission fails
     @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
     (qoretechnologies/qore#7803)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -10732,6 +10867,7 @@ nothing Socket::flushQuicPendingData(int session_id) [flags=NAMED_ARGS] {
     @throw QUIC-ERROR if no QUIC session with the given ID is active
     @throw QUIC-HTTP3-ERROR if the HTTP/3 layer is not initialized, stream is not a CONNECT request,
         or submission fails
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */

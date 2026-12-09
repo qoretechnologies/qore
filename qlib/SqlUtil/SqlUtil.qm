@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 # requires the Util module
-%requires Util >= 1.0
+%requires Util >= 3.0
 
 # requires the DataProvider module
 %requires(reexport) DataProvider >= 1.0
@@ -214,11 +214,84 @@ module SqlUtil {
     the source's native type under its driver key. Reading a table after inserting rows preserves the declared
     start. PostgreSQL recognizes the owned sequence that supplies a serial default. A default referencing an
     independent sequence keeps its expression. See @ref SqlUtil::AbstractDatabase::getSequence() "getSequence()".
+
+    @section sqlutil_sandbox_table_names Table Names and Table Objects in Restricted Code and Code Without Database Access
+
+    A table in a sub-select (\c in_select, also in the \c "in_select"
+    @ref DataProvider::DataProviderExpression "data provider expression"), a join, a set operation, a member of a
+    recursive query or the source of an insert-select or a create-as-select is written in SQL that runs on the
+    connection of the table that generates it.  Code that has no access of its own to the application's data:
+    - code that is restricted or acts for restricted code: code that a restricting sandbox governs
+      (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also trusted code that such code
+      calls and the methods of a table or data provider that the host lent it
+    - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox
+
+    The application can give such code a table through a @ref dbdataproviderintro "DbDataProvider", whose connection
+    the code has no access to; a name or a table object of its own would give it any other table of that
+    connection.  For such code:
+    - a table name gives the table itself, for a name that the database resolves to the table
+      (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()"); for restricted code, a table
+      of a connection that its sandbox created (not one that the host created and lent it), resolved without the
+      application's table resolver, which such code does not get either
+      (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"); any other name raises
+      \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()")
+    - a table object is used if it is the table itself, a table object of the table's connection that the code was
+      given (one that was not created for such code, by its sandbox or by other code that served it, of a class that
+      restricted code did not declare), or, for restricted code, a table object of a connection that its sandbox
+      created (one that its sandbox created or of a class that restricted code did not declare); any other table
+      object raises \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); the same
+      rules apply to the table that a partition exchange moves the data of a partition into
+      (@ref SqlUtil::AbstractTable::exchangePartition() "AbstractTable::exchangePartition()")
+    - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" gives a new table object that is created
+      for such code, never one of the cache; @ref SqlUtil::TableCache::get() "TableCache::get()" returns nothing for
+      it and @ref SqlUtil::TableCache::put() "TableCache::put()" returns the table given without caching it; and a
+      description of the foreign constraints of a table with a table cache
+      (@ref SqlUtil::AbstractTable::getForeignConstraints() "AbstractTable::getForeignConstraints()") adds to the
+      cache a table object of another table only as a table name would give it; otherwise it raises
+      \c TABLE-ACCESS-DENIED.  This does not apply to a table that the code created with a datasource that it gave,
+      with which it reaches every table of the connection by its name: a template table
+      (the @ref SqlUtil::Table "Table" constructor with a description,
+      @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()"), a table of
+      @ref SqlUtil::Tables "Tables" from a method that takes a datasource
+      (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
+      @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
+      (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
+      the cache gets for them: so such code that the host lends a datasource or a database object uses them as
+      other code does.  A table object of the @ref SqlUtil::Table "Table" constructor with a table name is not such
+      a table, as the module creates them for such code on the connections of the tables that it holds as well; such
+      code that holds the datasource gets a table with a table cache from
+      @ref SqlUtil::Tables::get() "Tables::get()"
+
+    These rules keep such code to the tables that it was given only where it has no access to their connection.  A
+    table object gives its connection to the code that holds it
+    (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()") and runs any SQL on it
+    (@ref SqlUtil::AbstractTable::tryExec() "tryExec()",
+    @ref SqlUtil::AbstractTable::tryExecArgs() "tryExecArgs()",
+    @ref SqlUtil::AbstractTable::tryExecRaw() "tryExecRaw()"), so a host that lends such code a table object, rather
+    than a data provider, lends it the connection, with every table of it.
+
+    Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
+    trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
+    restrict, such as \c PO_NO_THREAD_CONTROL or \c PO_NO_PROCESS_CONTROL, resolves names as other code does; code
+    that any sandbox governs still does not get the application's table resolver.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
+    - added the @ref select_option_forshare "forshare" select option and
+      @ref SqlUtil::AbstractTable::supportsSharedRowLocks() "AbstractTable::supportsSharedRowLocks()" for shared row
+      locks (<tt>FOR SHARE</tt> on PostgreSQL and MySQL 8.0+, <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
+      before 8.0; raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+    - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+      @ref SqlUtil::AbstractTable::getStatementWithInfo() "AbstractTable::getStatementWithInfo()", and
+      @ref SqlUtil::AbstractTable::getRowIterator() "AbstractTable::getRowIterator()" now implicitly start a
+      transaction for \c forupdate and \c forshare selects and roll it back on error when the calling thread was not
+      already in a transaction, matching \c selectRow(), \c selectRows(), and \c select()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
@@ -257,6 +330,8 @@ module SqlUtil {
       functions @ref SqlUtil::sqlutil_get_sql_state() "sqlutil_get_sql_state()" and
       @ref SqlUtil::sqlutil_get_vendor_error_code() "sqlutil_get_vendor_error_code()"
       (<a href="https://github.com/qoretechnologies/qore/issues/6803">issue 6803</a>)
+    - datasource access from restored serialized data now honors the caller's database restriction
+      (\c PO_NO_DATABASE) for every way that a datasource is given (see @ref sqlutil_serialization)
     - fixed a schema alignment that turns a unique constraint into the primary key on the same columns on PostgreSQL
       and Oracle, which based the primary key on the constraint's index (\c "using index"), which the drop of the
       constraint drops, so that the SQL failed; the primary key gets an index of its own
@@ -278,10 +353,30 @@ module SqlUtil {
       6572</a>)
     - no text given to a select is written into its SQL where it could change the query: a
       @ref select_option_comment "comment" or @ref select_option_hint "hint" that could end its SQL comment or that
-      has a \c "%" placeholder character raises \c OPTION-ERROR (it is written right after the \c select keyword,
-      a hint first), a value given with
+      has a \c "%" placeholder character or a quote that is not closed in it raises \c OPTION-ERROR (it is written
+      right after the \c select keyword, a hint first), a value given with
       @ref SqlUtil::cop_value() "cop_value()" to an arithmetic column operator is an SQL literal of the database, as
       in the select list, and an alias referenced in a superquery or a window is given as an identifier (<a href="https://github.com/qoretechnologies/qore/issues/6574">issue 6574</a>)
+    - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option is
+      the expression of the column without its alias, generated as SQL, so a value, a quoted name or a cast in the
+      column is given as in the select list (see @ref select_option_column_positions)
+    - restricted code and code that may not access a database (\c PO_NO_DATABASE) get from a table name (in a
+      sub-select, join, set operation or the member of a recursive query, also through a data provider) only its own
+      table (a name that the database resolves to it, also with its schema; see
+      @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
+      table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED, and a table
+      object in such a query (also the source of an insert-select or a create-as-select, and the table of a partition
+      exchange) is used only if it was given to the code on the table's connection, or, for restricted code, if its
+      sandbox created the connection
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); such code gets
+      no cached table object from @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" or
+      @ref SqlUtil::TableCache "TableCache" and no object of another table in the table cache of a foreign-constraint
+      description, unless it created the described table with a datasource that it gave (see
+      @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
+      well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
+      "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
       @ref SqlUtil::AbstractSqlUtilBase::checkSqlStringValue() "AbstractSqlUtilBase::checkSqlStringValue()": a string
       given in an SQL string literal whose encoding is invalid or that has a NUL character is refused with
@@ -1111,6 +1206,8 @@ hash soh = (
     - @ref select_option_recursive "recursive": (@ref hash_type "hash") a recursive query (a recursive common table
       expression); the other options select from its rows
     - @ref select_option_forupdate_no_key "forupdate_no_key": (@c bool) explicitly permits concurrent key-share locks
+    - @ref select_option_forshare "forshare": (@ref bool_type "bool") acquires a shared row lock on the selected rows
+      (<tt>FOR SHARE</tt> / <tt>LOCK IN SHARE MODE</tt>) on drivers that support shared row locks
     - @ref select_option_lock_wait "lock_wait": (\c string or \c int) whether a locking select waits for the rows
       that other transactions have locked: \c "nowait", \c "skip_locked" or a number of seconds to wait
     - @ref select_option_forupdate "forupdate": (\c bool_type "bool") adds a \c "for update" clause to a select query
@@ -1141,8 +1238,9 @@ select /* foo bar *<!--%%-->/ ...
     @endcode
     @warning Oracle: using different comments in the same SQL can lead to new optimizer statement hard parsing.
     @note The comment is written into an SQL comment right after the \c select keyword, so a comment that contains
-    \c "/<!--%%-->*", \c "*<!--%%-->/", \c "%" (which some database drivers read as a placeholder) or a NUL
-    character raises an \c OPTION-ERROR exception
+    \c "/<!--%%-->*", \c "*<!--%%-->/", \c "%" (which some database drivers read as a placeholder), a NUL
+    character, or a single or double quote that is not closed in it (a doubled quote in a quoted text is a quote
+    character, as in SQL) raises an \c OPTION-ERROR exception
 
     @subsubsection select_option_hint Select Option "hint"
     In database query operations, various SQL implementations use hints as additions to the SQL standard that instruct the database engine on how to execute the query. For example, a hint may tell the engine to use as little memory as possible (even if the query will run slowly), or to use or not to use an index (even if the query optimizer would decide otherwise).
@@ -1157,8 +1255,8 @@ select /*+ full(a) *<!--%%-->/ ...
     @endcode
     The string is taken as-is and it's up to the caller to handle correct aliases in join functions etc.; as it is
     written into an SQL comment right after the \c select keyword, a hint that contains \c "/<!--%%-->*",
-    \c "*<!--%%-->/", \c "%" or a NUL character raises an \c OPTION-ERROR exception; a hint is written before a
-    comment
+    \c "*<!--%%-->/", \c "%", a NUL character or a single or double quote that is not closed in it raises an
+    \c OPTION-ERROR exception, as a @ref select_option_comment "comment" does; a hint is written before a comment
     @note Hints are platform dependent. Curently only Oracle and some versions of PostgreSQL hints are supported in Sqlutil module.
     @warning Use hints only when you know what you are doing.
 
@@ -1239,7 +1337,8 @@ hash<auto> sh = {
     - a simple string giving a column name; ex: \c "name"
     - a simple string with a column name preceded by a \c "-" sign; ex: \c "-name", meaning that that column should be sorted in descending order
     - a string giving a table or table alias and a column name in dot notation (for use with @ref select_option_join "joins"); ex: \c "q.name"
-    - a positive integer giving the column number for the ordering
+    - a positive integer giving the column number for the ordering: the expression of the column of the select list
+      in that position without its alias (see @ref select_option_column_positions)
     - a column alias of the query (made with @ref SqlUtil::cop_as() "cop_as()"), whose definition is used, except
       for an alias of a distinct column (@ref SqlUtil::cop_distinct() "cop_distinct()"), which is given by its name
     - a hash with the following keys:
@@ -1348,6 +1447,13 @@ hash<auto> sh = {
     The \c "groupby" option allows for aggregate SQL column operator functions to be used (ex: @ref cop_max(), cop_min()) in select statements.
     The \c "groupby" hash key should be assigned to a list of column specifiers or a single column specifier.  Column specifiers for the \c "groupby"
     key are strings giving column names, optionally in dot notation or positive column numbers.
+
+    @anchor select_option_column_positions
+    A positive column number in the \c "groupby" or @ref select_option_orderby "orderby" option stands for the
+    expression of the column of the select list in that position, without its alias: for a column given with
+    @ref SqlUtil::cop_as() "cop_as()", with another column operator that gives an alias (such as
+    @ref SqlUtil::cop_seq() "cop_seq()") or with an alias expression, the SQL of the expression is generated without
+    the alias, so a value, a quoted name or a cast in the column is given as in the select list.
 
     @subsubsection select_option_having Select Option "having"
     <b>Having Example:</b>
@@ -1466,7 +1572,8 @@ hash<auto> sh = {
     @endcode
 
     @note
-    - the \c "superquery", \c "forupdate" and \c "forupdate_no_key" options cannot be combined with set operators
+    - the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare" and \c "lock_wait" options cannot be
+      combined with set operators
     - \c INTERSECT and \c EXCEPT need MySQL 8.0.31 or MariaDB 10.3 or later; Firebird has only \c UNION; a set
       operator that the database does not support raises \c SET-OPERATOR-ERROR
 
@@ -1519,7 +1626,7 @@ row of the CTE that a row of the step is joined with
 
     The anchor and the step must give as many columns as the CTE has (without the depth column) in their
     \c "columns" options.  They cannot have the \c "orderby", \c "desc", \c "limit", \c "offset", \c "superquery",
-    \c "forupdate" and \c "forupdate_no_key" options or set operators.  The names of the CTE and of its columns are
+    \c "forupdate", \c "forupdate_no_key", \c "forshare" and \c "lock_wait" options or set operators.  The names of the CTE and of its columns are
     quoted with the rules of the database if they need it, as other @ref sql_identifiers "identifiers", and cannot
     have a \c "." (which a column reference reads as an alias and a column).
 
@@ -1564,7 +1671,8 @@ reaches 1024 levels; a \c max_depth above 1023 raises \c RECURSIVE-QUERY-ERROR
     - a recursive query raises \c RECURSIVE-QUERY-ERROR on a database that does not support it (Sybase, MySQL before
       8.0, MariaDB before 10.2.2, Oracle before 11.2, SQLite before 3.8.3, and any driver without an implementation),
       with an invalid \c "recursive" option, with \c "union": \c "distinct" on Oracle, SQL Server and Firebird, and
-      with the \c "superquery", \c "forupdate", \c "forupdate_no_key" and \c "partition" options
+      with the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare", \c "lock_wait" and
+      \c "partition" options
     - a recursive query cannot be a subquery or a select of a set operator or of a superquery, which raise
       \c RECURSIVE-QUERY-ERROR for it; it can be the select of an insert-select or a create-as-select (see
       @ref select_option_recursive_insert_create)
@@ -1612,7 +1720,7 @@ hash<auto> sh = {
 };
 *list<auto> rows = table.selectRows(sh);
     @endcode
-    \n The \c "forupdate" option allows for the rows selected to be locked for updating; to release the locks, call commit() or rollback() on the underlying datasource object.
+    \n The \c "forupdate" option allows for the rows selected to be locked for updating; to release the locks, call commit() or rollback() on the underlying datasource object.  If the calling thread is not already in a transaction, \c selectRow(), \c selectRows(), \c select(), \c getStatement(), \c getStatementWithInfo(), and \c getRowIterator() implicitly begin a transaction and roll it back automatically if preparing or executing the query fails (preserving an already-open caller transaction).
   The above example results in an SQL commit equivalent to the following:
     @code{.py}
 *list<auto> rows = table.vselectRows("select serviceid,service_methodid from schema.service_methods for update");
@@ -1640,9 +1748,56 @@ hash<auto> sh = {
     }
     @endcode
 
+    @subsubsection select_option_forshare Select Option "forshare"
+    <b>For Share Example:</b>
+    @code{.py}
+on_success ds.commit();
+on_error ds.rollback();
+
+hash<auto> sh = {
+    "columns": ("id", "status"),
+    "where": {"id": id},
+    "forshare": True,
+};
+*hash<auto> row = table.selectRow(sh);
+    @endcode
+    The \c "forshare" option acquires a shared row lock on the selected rows, allowing other transactions to acquire
+    shared locks on the same rows concurrently while blocking conflicting exclusive locks (\c forupdate,
+    \c forupdate_no_key) and updates or deletes until the holding transaction calls \c commit() or \c rollback() on
+    the underlying datasource.  Just as with @ref select_option_forupdate "forupdate", a successful select with
+    \c "forshare": \c True acquires the thread transaction lock if the calling thread is not already in a transaction
+    (and rolls back an implicitly started transaction if the query fails).
+
+    @ref SqlUtil::AbstractTable::supportsSharedRowLocks() "AbstractTable::supportsSharedRowLocks()" reports whether
+    the driver supports \c "forshare".  Each driver handles \c "forshare": \c True as follows:
+    |!Database|!Behavior
+    |PostgreSQL (\c pgsql, \c jdbc)|emits <tt>FOR SHARE</tt>; combines with @ref select_option_lock_wait "lock_wait" \
+(\c "nowait", \c "skip_locked")
+    |MySQL 8.0 and later|emits <tt>FOR SHARE</tt>; combines with @ref select_option_lock_wait "lock_wait" \
+(\c "nowait", \c "skip_locked")
+    |MariaDB and MySQL before 8.0|emits <tt>LOCK IN SHARE MODE</tt>; combines with \
+@ref select_option_lock_wait "lock_wait" where the server supports it
+    |Oracle, SQL Server, Sybase, SQLite3, Firebird, and other drivers|raises \c FORSHARE-NOT-SUPPORTED without \
+opening a transaction
+
+    Option rules:
+    - \c "forshare": \c False is accepted on all drivers and leaves the query as a normal non-locking select
+    - combining \c "forshare": \c True with @ref select_option_forupdate "forupdate": \c True,
+      @ref select_option_forupdate_no_key "forupdate_no_key": \c True, or @ref select_option_superquery "superquery"
+      (on the outer query or inside a \c superquery), or using it in an @ref op_in_select() subquery raises
+      \c OPTION-ERROR
+    - combining \c "forshare": \c True with @ref select_option_set_operators "set operators" (on the outer query or
+      any set-operation operand) raises \c SELECT-ERROR
+    - combining \c "forshare" with @ref select_option_recursive "recursive" raises \c RECURSIVE-QUERY-ERROR
+    - combining \c "forshare": \c True with @ref select_option_lock_wait "lock_wait" appends the lock-wait clause on
+      drivers that support both shared row locks and the requested \c lock_wait mode
+
+    @since %SqlUtil 3.11.0
+
     @subsubsection select_option_lock_wait Select Option "lock_wait"
     With a locking select (@ref select_option_forupdate "forupdate", also with
-    @ref select_option_forupdate_no_key "forupdate_no_key"), @c lock_wait tells what the select does with a row that
+    @ref select_option_forupdate_no_key "forupdate_no_key", or @ref select_option_forshare "forshare"), @c lock_wait
+    tells what the select does with a row that
     another transaction has locked:
     - \c "nowait": the select fails at once with the database's error for a lock that is not available
       (<tt>FOR UPDATE NOWAIT</tt>)
@@ -2354,10 +2509,10 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
     after the statement. A maintenance window must cover planning and execution when returning standalone
     DDL on other engines; a population check at planning time describes the data visible to that transaction.
 
-    SqlUtil does not use a session-dependent ALTER for these populated Oracle or Firebird columns. MySQL lacks MariaDB's
-    statement-scoped time-zone setting. On these drivers, a supplied zone for a populated column raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED; use an explicit column migration
-    (see @ref oracle_timestamp_migration for Oracle). The SQL Server drivers also refuse recognized
+    Oracle uses online redefinition for populated timestamp conversions when the table and session support it.
+    See @ref oracle_timestamp_migration for privileges, interruption recovery and manual migration.
+    Firebird and MySQL require an explicit column migration and raise @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+    when a zone is supplied for a populated conversion. The SQL Server drivers also refuse recognized
     @c datetimeoffset transitions. SQL Server @c timestamp is a row version. SQLite has no native zoned
     timestamp type.
 
@@ -3024,7 +3179,7 @@ list<auto> rows = source_table.selectRows({
 # ds is the Datasource of the database
 code error_callback = sub (int ac, string type, string name, *string table, *string new_name, *string info,
         string sql, hash<ExceptionInfo> ex) {
-    if (ac == AbstractDatabase::AC_Create && type == "materialized_view" && ex.arg.alterr == "OCI-01031") {
+    if (ac == AbstractDatabase::AC_Create && type == "materialized_view" && sqlutil_get_sql_state(ex) == "OCI-01031") {
         # try to drop any table created to back the materialized view, ignoring ORA-00942 "table or view does not
         # exist" errors but rethrowing all others; note that Oracle reports SQLCODE as the negative of the ORA number;
         # the name is used only if it is a plain name, and it is in a string literal, in which each single quote is
@@ -3861,6 +4016,13 @@ public namespace SqlUtil {
             @since %SqlUtil 3.11.0
         */
         *string column_prefix;
+
+        #! The select list of the select generated, as written after the \c select keyword
+        /** For a driver that makes another select with the same columns from the select generated
+
+            @since %SqlUtil 3.11.0
+        */
+        *string select_list;
     }
 
     #! a hash of default column operator descriptions
@@ -5968,6 +6130,22 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     */
     public const string OP_IN_SELECT = "in_select";
 
+    #! The data provider expression signature type of a table argument: a table name or a table object
+    /** A table object is used under the rules of
+        @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; a table name is
+        resolved on the connection of the table that generates the SQL with
+        @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()" (see
+        @ref sqlutil_sandbox_table_names)
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<DataProviderSignatureTypeInfo> DataProviderSignatureTableValueType
+            = <DataProviderSignatureTypeInfo>{
+        "type": new QoreUnionDataType((AbstractDataProviderTypeMap."string",
+            AbstractDataProviderType::get(new Type("object<AbstractTable>")))),
+        "type_code": ST_Value,
+    };
+
     #! Returns the SQLSTATE or the alternative error code of a database driver's exception
     /** The native drivers give it in the \c "alterr" key of the exception's argument (the pgsql and mysql drivers give
         the SQLSTATE there, the oracle driver its error code, ex: \c "OCI-00054"); the jdbc driver gives the Java
@@ -5975,14 +6153,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @param ex the exception
 
-        @return the SQLSTATE or the alternative error code, or @ref nothing if the exception has none
+        @return the SQLSTATE or the alternative error code, or @ref nothing if the exception has none; it never
+        raises an exception, whatever the type of the exception's argument (a hash, a hashdecl instance without the
+        \c "alterr" member, an object that is not a Java exception, or @ref nothing)
 
         @since %SqlUtil 3.11.0
     */
     public *string sub sqlutil_get_sql_state(hash<ExceptionInfo> ex) {
         switch (ex.arg.typeCode()) {
-            case NT_HASH:
-                return ex.arg.alterr.typeCode() == NT_STRING ? ex.arg.alterr : NOTHING;
+            case NT_HASH: {
+                # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                return arg.alterr.typeCode() == NT_STRING ? arg.alterr : NOTHING;
+            }
             case NT_OBJECT:
                 try {
                     *string rv = ex.arg.getSQLState();
@@ -6000,14 +6183,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @param ex the exception
 
-        @return the vendor error code, or @ref nothing if the exception has none
+        @return the vendor error code, or @ref nothing if the exception has none; it never raises an exception,
+        whatever the type of the exception's argument (a hash, a hashdecl instance without the \c "alterr_code"
+        member, an object that is not a Java exception, or @ref nothing)
 
         @since %SqlUtil 3.11.0
     */
     public *int sub sqlutil_get_vendor_error_code(hash<ExceptionInfo> ex) {
         switch (ex.arg.typeCode()) {
-            case NT_HASH:
-                return ex.arg.alterr_code.typeCode() == NT_INT ? ex.arg.alterr_code : NOTHING;
+            case NT_HASH: {
+                # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                return arg.alterr_code.typeCode() == NT_INT ? arg.alterr_code : NOTHING;
+            }
             case NT_OBJECT:
                 try {
                     return ex.arg.getErrorCode().toInt();
@@ -6277,28 +6465,40 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "type": DET_Operator,
                 "name": "in_select",
                 "display_name": "in_select",
-                "short_desc": "check if a value is in a sub-select; args: value, table name for the subselect, "
-                    "subselect query hash",
-                "desc": "check if a value is in a sub-select; args: value, table name for the subselect, subselect "
-                    "query hash",
+                "short_desc": "check if a value is in a sub-select; args: value, table name or table object for the "
+                    "subselect, subselect query hash",
+                "desc": "check if a value is in a sub-select; args: value, table name or table object for the "
+                    "subselect, subselect query hash",
                 "symbol": "in_select",
                 "groups": "Comparison",
                 "args": (
                     DataProviderSignatureAnyType,         # any value, expression, or field reference
-                    DataProviderSignatureStringValueType, # table name
+                    DataProviderSignatureTableValueType,  # table name or table object
                     DataProviderSignatureHashValueType,   # query hash
                 ),
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                object subtable = info.table.getSubtableFromString(args[1], info.query_options);
+                # a name and a table object are used under the caller policy of getSubtableFromString() and
+                # getSubtableFromObject(), as with op_in_select() (qore#8947)
+                AbstractTable subtable = args[1] instanceof AbstractTable
+                    ? info.table.getSubtableFromObject(args[1])
+                    : info.table.getSubtableFromString(args[1], info.query_options);
                 list<auto> subargs;
+                *hash<auto> subhash;
+                if (args[2]) {
+                    subhash = {} + args[2];
+                    AbstractDatabase::checkDriverOptions(\subhash, subtable.getDriverOptionKeys());
+                }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
-                if (exists args[2].recursive) {
+                if (exists subhash.recursive) {
                     throw "RECURSIVE-QUERY-ERROR", "a subquery cannot be a recursive query";
                 }
-                string subsql = subtable.getSelectSql(args[2], \subargs);
+                if (subhash.forshare) {
+                    throw "OPTION-ERROR", "the \"forshare\" select option cannot be used in a subquery";
+                }
+                string subsql = subtable.getSelectSql(subhash, \subargs);
                 # the subquery's bind arguments must go to the query's argument list; appending to the
                 # local parameter silently dropped them, executing the subquery with NULL binds and
                 # returning wrong (typically empty) results
@@ -7983,19 +8183,31 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_IN_SELECT: {
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg,
                     *hash<auto> opt) {
-                object subtable;
+                # a name and a table object are used under the caller policy of getSubtableFromString() and
+                # getSubtableFromObject() (qore#8947)
+                AbstractTable subtable;
                 if (arg.table.typeCode() == NT_STRING) {
                     subtable = info.table.getSubtableFromString(arg.table, opt);
                 } else {
-                    subtable = arg.table;
+                    subtable = info.table.getSubtableFromObject(arg.table instanceof Table
+                        ? cast<Table>(arg.table).getTable()
+                        : arg.table);
                 }
 
                 list<auto> subargs;
+                *hash<auto> subhash;
+                if (arg.select_hash) {
+                    subhash = {} + arg.select_hash;
+                    AbstractDatabase::checkDriverOptions(\subhash, subtable.getDriverOptionKeys());
+                }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
-                if (exists arg.select_hash.recursive) {
+                if (exists subhash.recursive) {
                     throw "RECURSIVE-QUERY-ERROR", "a subquery cannot be a recursive query";
                 }
-                string subsql = subtable.getSelectSql(arg.select_hash, \subargs);
+                if (subhash.forshare) {
+                    throw "OPTION-ERROR", "the \"forshare\" select option cannot be used in a subquery";
+                }
+                string subsql = subtable.getSelectSql(subhash, \subargs);
                 info.args += subargs;
                 return sprintf("%s in (%s)", cn, subsql);
             },
@@ -8656,6 +8868,10 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         by the default serializer, which keeps no credentials (see @ref sqlutil_serialization), it gets
         @ref SqlUtil::SqlUtilNoCredentials "SqlUtilNoCredentials" (an empty string), and is not called if a credential
         resolver is registered (see sqlutil_register_ds_credential_resolver()).
+
+        @note The callback is not called for code that is restricted from the \c DATABASE domain
+        (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): restoring serialized data raises \c PERMISSION-DENIED for it, as
+        for the other ways that a datasource is given to restored data
     */
     public sub sqlutil_register_ds_deserializer(*code new_ds_get) [dom=PROCESS_CONTROL] {
         # the deserializer is process-wide and is given every caller's datasource configuration (qore#6747); code
@@ -8845,6 +9061,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             return sqlutil_resolve_ds(type, dsh.ds_masked);
         }
         if (ds_get) {
+            # the deserializer gives the host's datasource, a connection that code restricted from the DATABASE domain
+            # must not get from data that it supplies
+            check_caller_database();
             # a registered deserializer never gets masked credentials, which would make it log in with them: for data
             # with no credentials, it gets the empty string (SqlUtilNoCredentials)
             return ds_get(type, exists dsh.ds_masked ? SqlUtilNoCredentials : dsh.ds ?? "");
@@ -8915,12 +9134,17 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         #! Returns the cached table for the given connection key and table name, if any
         /** Declares the \c PROCESS_CONTROL domain as put() does: the table holds the connection of the code that
             cached it, and a description can be given for any connection; code restricted from the domain gets cached
-            tables only through getCached(), for its own datasource (qore#6337)
+            tables only through getCached(), for its own datasource (qore#6337).  Code that has no access of its own
+            to the application's data (see @ref sqlutil_sandbox_table_names) gets no cached table, as from getCached():
+            this method returns nothing for it, and it resolves its tables itself (since %SqlUtil 3.11.0)
 
             @param dskey the key of the connection, as returned by
             @ref SqlUtil::AbstractSqlUtilBase::makeDatasourceKey() "AbstractSqlUtilBase::makeDatasourceKey()" (since
             %SqlUtil 3.11.0; before, the description of the connection, which no longer identifies it, issue #6988)
             @param name the table name
+
+            @return the cached table, or nothing if there is none or the calling code has no access of its own to the
+            application's data
         */
         static *AbstractTable get(string dskey, string name) [dom=PROCESS_CONTROL] {
             # a table cached by other code holds its connection: sandboxed code gets cached tables only through
@@ -8929,6 +9153,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
                 # the key is not shown, as it has the user name and the database name of the connection (issue #6988)
                 throw "PERMISSION-DENIED", sprintf("sandboxed code cannot read table %y of a connection from the "
                     "process-wide table cache; use sqlutil_get_cached_table() with its own datasource", name);
+            }
+            # never a cached table for code without access of its own to the application's data, as in getCached():
+            # such code would use an object that other code created as one that it was given (qore#8947; see
+            # AbstractTable::getSubtableFromObject())
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return;
             }
             return TableCache::getIntern(dskey, name);
         }
@@ -8946,11 +9176,22 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()", which resolves tables for the code
             that generates SQL, also for code restricted from the \c PROCESS_CONTROL domain of put(): such code
             gets a table from the cache only if its datasource is the one given, and a table that it resolves is
-            not cached, as the key is the one that the datasource gives (qore#6337)
+            not cached, as the key is the one that the datasource gives (qore#6337).  Code that has no access of its
+            own to the application's data (see @ref sqlutil_sandbox_table_names) gets a new table object that is
+            created for it, never a cached one, which it would use as a table object that it was given (see
+            @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; since
+            %SqlUtil 3.11.0)
 
             @since %SqlUtil 3.2.0
         */
         static AbstractTable getCached(AbstractDatasource ds, string name) {
+            # code without access of its own to the application's data gets a new table object, which is created for
+            # it and not cached: a cached object was created by other code, and such code would use it in a query
+            # of another table as an object that it was given (qore#8947; see
+            # AbstractTable::getSubtableFromObject())
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return new Table(ds, name).getTable();
+            }
             string dskey = AbstractSqlUtilBase::makeDatasourceKey(ds);
             *AbstractTable cached = TableCache::getIntern(dskey, name);
             # the key is the one that the datasource gives, which a subclass of AbstractDatasource chooses:
@@ -8970,10 +9211,27 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         }
 
         #! Caches the given table unless another thread cached one first; returns the table in the cache
+        /** Code that has no access of its own to the application's data (see @ref sqlutil_sandbox_table_names)
+            neither fills the cache nor gets a cached table from it: the table given is returned and not cached (since
+            %SqlUtil 3.11.0)
+
+            @param dskey the key of the connection, as returned by
+            @ref SqlUtil::AbstractSqlUtilBase::makeDatasourceKey() "AbstractSqlUtilBase::makeDatasourceKey()"
+            @param name the table name
+            @param t the table to cache
+
+            @return the table in the cache, or \a t if the calling code has no access of its own to the application's
+            data
+        */
         static AbstractTable put(string dskey, string name, AbstractTable t) [dom=PROCESS_CONTROL] {
             # a table placed by sandboxed code would be given to other callers (qore#6747); any manager: a cache of
             # the tables that callers resolve on their own threads (qore#7838)
             DataProvider::checkSharedRegistration("SqlUtil table cache", "table", name);
+            # code without access of its own to the application's data would get the table that other code cached,
+            # as from get(), and a table that it placed would be given to other callers (qore#8947)
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return t;
+            }
             return TableCache::putIntern(dskey, name, t);
         }
 
@@ -9020,9 +9278,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @endcode
 
-        A join or a sub-select can name its table instead of supplying a table object; the
-        @ref DataProvider::DataProviderExpression "advanced expression" form of \c "in_select" can only name it, since an
-        expression must stay serializable.  Resolving that name produces an AbstractTable that reads its entire
+        A join or a sub-select can name its table instead of supplying a table object, also in the
+        @ref DataProvider::DataProviderExpression "advanced expression" form of \c "in_select", which a serializable
+        expression must use.  Resolving that name produces an AbstractTable that reads its entire
         description from the database on first use, so an application that already holds resolved table objects
         should register them here; otherwise every SQL-generation call for such a query re-reads the description
         of every referenced table.
@@ -9061,7 +9319,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     # process-wide registry getter (qore#8245)
     #! Returns the table resolver registered with sqlutil_register_table_resolver(), if any
     /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that a
-        sandbox governs, also a trusted (governed) sandbox, code that is restricted or acts for restricted code, or code
+        sandbox governs, also a trusted (governed) sandbox, or code that has no access of its own to the application's
+        data (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for restricted code, or code
         restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): the resolver is code of the
         application that registered it, which runs with that code's access and returns tables that access the database
 
@@ -9070,13 +9329,29 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.2.0
     */
     public *code sub sqlutil_get_table_resolver() {
-        # the resolver is host code that runs with its own Program's access: code that a sandbox governs, that is
-        # restricted or that may not access a database does not get it (qore#8800)
-        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
-            || SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+        # the resolver is host code that runs with its own Program's access: it is not handed out to code that any
+        # sandbox governs, also a trusted one (qore#8800), nor to code without access of its own to the application's
+        # data (qore#8947)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || sqlutil_caller_lacks_host_data_access()) {
             return;
         }
         return table_resolve;
+    }
+
+    # returns True if the calling code has no access of its own to the application's data, so that it gets from a
+    # table name only the tables that it was given (qore#8947; see sqlutil_sandbox_table_names):
+    # - it is restricted (SandboxManager::isRestricted()): a restricting sandbox governs it, also when it acts for
+    #   restricted code (trusted code that restricted code calls, the code of an object or callback that restricted
+    #   code created, the methods of a table that the host lent it), also through a policy barrier.  A trusted
+    #   (governed) sandbox, which a host attaches to trusted code only to interrupt it and limit its resources, does
+    #   not confine the code: its code keeps the rights of trusted code
+    # - or it may not access a database (PO_NO_DATABASE): isCallerRestricted(DOM_DATABASE) answers the parse option of
+    #   the calling code, also without a sandbox.  The database domain is never lent: a method of a table or data
+    #   provider that the host created and lent lends only the file system, network and external information domains,
+    #   so it answers for the borrower, as isLentToRestricted(DOM_DATABASE) would
+    # Other parse options, such as those of thread or process control, say nothing about which tables a name may reach
+    bool sub sqlutil_caller_lacks_host_data_access() {
+        return SandboxManager::isRestricted() || SandboxManager::isCallerRestricted(DOM_DATABASE);
     }
 
     # process-wide registry getter (qore#8245)
@@ -9094,7 +9369,9 @@ sqlutil_register_table_resolver(\sqlutil_get_cached_table());
         @param ds the connection to resolve the table on
         @param name the table name as given
 
-        @return the table for the given name, resolved once per connection and name
+        @return the table for the given name, resolved once per connection and name; for code that has no access of its
+        own to the application's data (see @ref sqlutil_sandbox_table_names), a new table object that is created for
+        it and not cached (since %SqlUtil 3.11.0)
 
         @note
         - cached tables keep the description they were created with, exactly as any other table object does;
@@ -9750,7 +10027,8 @@ int num = l.size();
                     h{name}.cache();
                     continue;
                 }
-                Table t(ds, name);
+                # a table created with the datasource that the calling code gave (qore#8947)
+                Table t(ds, name, {"caller_datasource": True});
                 t.cache(("table_cache": self));
                 h{name} = t.getTable();
             }
@@ -9820,11 +10098,16 @@ AbstractTable t = tables.table_name;
         }
 
         #! gets a table from the database or from the cache if already cached; if the table does not exist, then @ref nothing is returned
+        /** @note The table is created with the datasource that the calling code gives, so the cache gets the target
+            tables of its foreign constraints also for code without access of its own to the application's data (see
+            @ref sqlutil_sandbox_table_names)
+        */
         *AbstractTable getIfExists(AbstractDatasource ds, string name) {
             if (h{name})
                 return h{name};
 
-            Table t(ds, name);
+            # a table created with the datasource that the calling code gave (qore#8947)
+            Table t(ds, name, {"caller_datasource": True});
             if (!t.checkExistence())
                 return;
             t.cache(("table_cache": self));
@@ -9832,11 +10115,16 @@ AbstractTable t = tables.table_name;
         }
 
         #! gets a table from the database or from the cache if already cached
+        /** @note The table is created with the datasource that the calling code gives, so the cache gets the target
+            tables of its foreign constraints also for code without access of its own to the application's data (see
+            @ref sqlutil_sandbox_table_names)
+        */
         AbstractTable get(AbstractDatasource ds, string name) {
             if (h{name})
                 return h{name};
 
-            Table t(ds, name);
+            # a table created with the datasource that the calling code gave (qore#8947)
+            Table t(ds, name, {"caller_datasource": True});
             t.cache(("table_cache": self));
             return h{name} = t.getTable();
         }
@@ -10370,8 +10658,10 @@ list l = col.getModifySql(t, newcol);
             @return a list of sql strings that can be used to modify the column to the new definition; if the column definitions are identical then an empty list is returned
             @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
             @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+            @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
          */
         list<auto> getModifySql(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
+            t.checkAlignmentRecovery();
             checkTimestampAlignment(t, c, opt, t.getName());
             return getCheckedModifySql(t, c, opt);
         }
@@ -10379,6 +10669,7 @@ list l = col.getModifySql(t, newcol);
         #! Checks the live source before a rename, returning the generator to run under the final DDL names
         /** @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
             @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
+            @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         */
         code<list<auto>(AbstractTable, AbstractColumn)> prepareTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt,
                 string target_table) {
@@ -10396,6 +10687,11 @@ list l = col.getModifySql(t, newcol);
         #! Whether the driver can embed the chosen zone in the column's ALTER statement
         private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
             return False;
+        }
+
+        #! Target-aware support check for drivers whose online migration supports only certain destination types
+        private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+            return supportsTimestampSourceZone(t, zone);
         }
 
         #! True for a change between a wall clock and a timestamp representing an instant
@@ -10418,7 +10714,7 @@ list l = col.getModifySql(t, newcol);
                     throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
                         target_table, target.name);
                 }
-                if (supportsTimestampSourceZone(t, zone)) {
+                if (supportsTimestampSourceZone(t, target, zone)) {
                     return;
                 }
             }

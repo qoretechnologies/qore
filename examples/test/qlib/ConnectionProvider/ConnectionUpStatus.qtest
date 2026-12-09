@@ -786,11 +786,20 @@ string sub own_ping(string url) {
         assertEq("OK", p.callFunction("do_ping", conn));
         assertUp(conn, start, "a lent IPv6 connection pinged by restricted code");
 
-        # the host "::1:<port>" with the default port: its URL without brackets would read as the lent target
+        # the host "::1:<port>" with the default port: its URL without brackets would read as the lent target; it is
+        # an IPv6 address only if the port has at most 4 digits, and otherwise the URL is refused before any check, as
+        # a host in brackets must be an IPv6 address (qore#8827)
         conn = new RestConnection("lent6", "test", own, {"monitor": False});
-        assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, sprintf("http://[::1:%d]/", rest_port6)),
+        string err = rest_port6 <= 9999 ? "PERMISSION-DENIED" : "HTTP-CLIENT-URL-ERROR";
+        assertEq(err, p.callFunction("retarget", conn, sprintf("http://[::1:%d]/", rest_port6)),
             "an IPv6 host that names the lent port");
-        assertDown(conn, "^PERMISSION-DENIED: ", "a retargeted lent IPv6 connection");
+        assertDown(conn, "^" + err + ": ", "a retargeted lent IPv6 connection");
+        # a host of that form with a port of 4 digits, which is an IPv6 address whatever port the server has, reaches
+        # the check of the target
+        conn = new RestConnection("lent6", "test", own, {"monitor": False});
+        assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, "http://[::1:1234]/"),
+            "an IPv6 host of the form \"::1:<port>\"");
+        assertDown(conn, "^PERMISSION-DENIED: ", "a lent IPv6 connection retargeted to \"::1:1234\"");
 
         # another IPv6 target: refused before any connection is attempted
         Socket listener();
@@ -992,13 +1001,21 @@ string sub own_ping(string url) {
             # a socket path with "%2e"
             (socket_own, "http://socket=" + encode_url(pct_path, True)),
         );
-        if (rest_port6) {
+        if (rest_port6 && rest_port6 <= 9999) {
             # the IPv6 host "::1:<port>" with the default port
             push cases, (sprintf("http://[::1]:%d", rest_port6), sprintf("http://[::1:%d]/", rest_port6));
+        } else if (rest_port6) {
+            # "::1:<port>" is not an IPv6 address when the port has 5 digits: the URL is refused before any check, as
+            # a host in brackets must be an IPv6 address (qore#8827)
+            assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;", \parse_url(),
+                sprintf("http://[::1:%d]/", rest_port6));
         }
-        # a host with "?" followed by a port and a path: the client's host is "127.0.0.1?x", but the URL without its
-        # path reads as host "127.0.0.1" with the default port and a query
-        push cases, ("http://127.0.0.1", sprintf("http://127.0.0.1?x:%d/", rest_port));
+        # a "?" followed by an "@" and a port: the client took the text up to the "@" for user information and
+        # connected to the port after the "@", while the URL without its path reads as the host before the "?" with
+        # the default port and a query; the user information ends at the "?", and as release 2.2.1 read it up to the
+        # "@", the URL is refused before any check (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(),
+            sprintf("http://127.0.0.1?x:p@127.0.0.1:%d/", rest_port));
 
         code make_http = AbstractConnection sub (string url, *hash<auto> opts) {
             return new HttpConnection("http", "test", url, {"monitor": False}, opts ?? {});
@@ -1050,10 +1067,12 @@ string sub own_ping(string url) {
         }
 
         foreach hash<auto> kind in ({"name": "HTTP", "make": make_http}, {"name": "JSON-RPC", "make": make_jsonrpc}) {
-            # a proxy host with "?" followed by a port and a path reads as the proof's proxy without its path
+            # a proxy URL with "?" followed by user information and a port read as the proof's proxy without its path;
+            # the user information ends at the "?", and as release 2.2.1 read it up to the "@", the HTTP client refuses
+            # the URL, and the check of the JSON-RPC connection refuses it before (qore#8827)
             AbstractConnection pconn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": "http://127.0.0.1"});
-            assertEq("PERMISSION-DENIED", p.callFunction("proxy_ping", pconn, "http://127.0.0.1?x:3129/"),
-                kind.name + ": a proxy host with \"?\"");
+            assertEq(kind.name == "HTTP" ? "HTTP-CLIENT-URL-ERROR" : "PERMISSION-DENIED", p.callFunction("proxy_ping",
+                pconn, "http://127.0.0.1?x:p@127.0.0.1:3129/"), kind.name + ": a proxy host with \"?\"");
 
             string label = sprintf("%s: credentials in the proxy option", kind.name);
             AbstractConnection conn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": proxy});

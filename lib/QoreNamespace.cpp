@@ -90,6 +90,7 @@
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -278,6 +279,7 @@ StaticSystemNamespace* staticSystemNamespace;
 // the structured information of runtime errors that match a language trap; see QoreRuntimeDiagnostic.h
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxNetworkFixture = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 // the hashdecls of the data breakpoints of the debugger (qore#5565)
 const TypedHashDecl* hashdeclDataBreakpointTarget = nullptr;
@@ -2030,7 +2032,8 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
         assert(false);
         if (xsink) {
             xsink->raiseException("NAMESPACE-PURGE-ERROR", "cannot purge namespace '%s': it is attached to a "
-                "namespace tree; only an unattached namespace can be purged", priv->path.c_str());
+                "namespace tree; only an unattached namespace can be purged",
+                qore_msg_text(priv->path.c_str()).c_str());
         }
         return;
     }
@@ -2742,6 +2745,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclNetworkSecurityConfigInfo = init_hashdecl_NetworkSecurityConfigInfo(qns);
     hashdeclSandboxConfigInfo = init_hashdecl_SandboxConfigInfo(qns);
     hashdeclImmediateCallerInfo = init_hashdecl_ImmediateCallerInfo(qns);
+    hashdeclSandboxNetworkFixture = init_hashdecl_SandboxNetworkFixture(qns);
     hashdeclSandboxTimeZonePathInfo = init_hashdecl_SandboxTimeZonePathInfo(qns);
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
@@ -2878,6 +2882,8 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
     qns.addSystemClass(initHostAttestationSnapshotClass(qns));
     qns.addSystemClass(initHostAttestationClass(qns));
+    // the network fixture lease class (qore#8854): before SandboxManager, whose leaseNetworkFixture() returns one
+    qns.addSystemClass(initSandboxNetworkLeaseClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));
@@ -5169,6 +5175,10 @@ void qore_ns_private::parseCommit() {
     pending_enum_names.clear();
     pending_typedef_names.clear();
     pending_ns_names.clear();
+    pending_class_exports.clear();
+    pending_const_exports.clear();
+    pending_enum_exports.clear();
+    pending_typedef_exports.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5230,6 +5240,29 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
             enumList.parseRemove(name.c_str());
         }
         pending_enum_names.clear();
+
+        // the inherited declarations that the transaction declared too are no longer exported (qore#8948)
+        for (const auto& name : pending_class_exports) {
+            classList.setExported(name.c_str(), false);
+        }
+        pending_class_exports.clear();
+        for (const auto& name : pending_const_exports) {
+            constant.setInheritedExported(name.c_str(), false);
+        }
+        pending_const_exports.clear();
+        for (const auto& name : pending_enum_exports) {
+            if (QoreEnumDecl* ed = enumList.find(name.c_str())) {
+                qore_enum_decl_private::get(*ed)->setModuleImported(true);
+            }
+        }
+        pending_enum_exports.clear();
+        for (const auto& name : pending_typedef_exports) {
+            typedef_map_t::iterator i = typedefMap.find(name);
+            if (i != typedefMap.end()) {
+                i->second->redeclared_export = false;
+            }
+        }
+        pending_typedef_exports.clear();
 
         // remove only typedefs added in this pending transaction
         for (const auto& name : pending_typedef_names) {
@@ -6396,10 +6429,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     if (pns->may_have_user_exports) {
         markMayHaveUserExports();
     }
-    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names);
+    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names, &pending_const_exports);
 
     // assimilate classes
-    classList.assimilate(pns->classList, *this, &pending_class_names);
+    classList.assimilate(pns->classList, *this, &pending_class_names, &pending_class_exports);
 
     // assimilate hashdecls
     hashDeclList.assimilate(pns->hashDeclList, *this, &pending_hashdecl_names);
@@ -6415,23 +6448,48 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         EnumListIterator eli(pns->enumList);
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
-            if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
+            if (!existing || !qore_enum_decl_private::get(*existing)->isPublic() || !eli.isPublic()) {
+                continue;
+            }
+            // only an enum that EnumList::assimilate() keeps in place of the parsed one; a duplicate is an error
+            // there (q_inherited_redeclaration(), qore#8948)
+            if (q_inherited_redeclaration(qore_enum_decl_private::get(*existing)->getModuleName(),
+                    qore_enum_decl_private::get(*eli.get())->getModuleName())
+                    != QoreInheritedRedeclaration::DUPLICATE) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
         }
     }
 
     // assimilate enums
-    enumList.assimilate(pns->enumList, *this, &pending_enum_names);
+    enumList.assimilate(pns->enumList, *this, &pending_enum_names, &pending_enum_exports);
 
     // assimilate typedefs with duplicate checking
     for (auto i = pns->typedefMap.begin(); i != pns->typedefMap.end();) {
         // check for duplicate typedef name
-        if (typedefMap.find(i->first) != typedefMap.end()) {
-            std::string nspath;
-            getPath(nspath, true);
-            parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
-                nspath.c_str());
+        typedef_map_t::iterator ti = typedefMap.find(i->first);
+        if (ti != typedefMap.end()) {
+            TypedefEntry* existing = ti->second;
+            // a child Program can parse a user module that redeclares a public typedef inherited from the parent
+            // Program: the inherited typedef is kept and the parsed one dropped, as given by
+            // q_inherited_redeclaration() (qore#8975), as for classes, constants and enums (#5331, qore#8948); a
+            // typedef that the Program's own source declared is a duplicate
+            QoreInheritedRedeclaration redecl = (imported && (existing->inherited || existing->mod_imported)
+                    && existing->pub && i->second->pub)
+                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
+                std::string nspath;
+                getPath(nspath, true);
+                parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
+                    nspath.c_str());
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
+                // the Program declares the typedef, so it exports the inherited one as its own from now on; the
+                // record for the rollback is made before the setting is changed, so that the change is always
+                // recorded
+                pending_typedef_exports.push_back(i->first);
+                existing->redeclared_export = true;
+            }
             delete i->second;
             i = pns->typedefMap.erase(i);
             continue;

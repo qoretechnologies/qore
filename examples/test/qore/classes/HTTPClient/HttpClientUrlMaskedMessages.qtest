@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The URL errors of HTTPClient and FtpClient never give the password of a URL (qore#8912): a URL whose text before
+    the first "://" is not a scheme, which can follow the password in a URL without a scheme, is refused with a fixed
+    message (qore#8959), a scheme is given only if it is a valid one, and a credential origin, which can have a
+    password, is not given at all
+*/
+
+%modern
+
+%requires ../../../TestCertificates.qm
+%requires QUnit
+
+%exec-class HttpClientUrlMaskedMessagesTest
+
+public class HttpClientUrlMaskedMessagesTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each URL
+        const Secret = "SECRET";
+
+        #! a URL without a scheme whose query has a "://", so that the text before it holds the password
+        const NoSchemeUrl = "user:" + Secret + "@host/p?r=http://x";
+    }
+
+    constructor() : Test("HTTPClient and FtpClient URL masking test", "1.0") {
+        addTestCase("HTTPClient URL protocol", \httpUrlTest());
+        addTestCase("HTTPClient proxy URL protocol", \proxyUrlTest());
+        addTestCase("FtpClient URL protocol", \ftpUrlTest());
+        addTestCase("HTTPClient credential origin", \credentialOriginTest());
+        set_return_value(main());
+    }
+
+    httpUrlTest() {
+        checkError("HTTP-CLIENT-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            sub () {
+            new HTTPClient({"url": NoSchemeUrl});
+        });
+        HTTPClient hc();
+        checkError("HTTP-CLIENT-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            \hc.setURL(), NoSchemeUrl);
+        # a protocol that is a scheme is still given
+        checkError("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol 'gopher' is not supported", \hc.setURL(),
+            "gopher://user:" + Secret + "@host/");
+    }
+
+    proxyUrlTest() {
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
+        checkError("HTTP-CLIENT-URL-ERROR", "^proxy URL cannot be parsed: the text before \"://\" is not a valid URL "
+            "scheme", \hc.setProxyURL(), NoSchemeUrl);
+        checkError("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol 'socks5' is not supported for proxies",
+            \hc.setProxyURL(), "socks5://user:" + Secret + "@host/");
+    }
+
+    ftpUrlTest() {
+        checkError("FTP-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            sub () {
+            new FtpClient(NoSchemeUrl);
+        });
+        FtpClient fc();
+        checkError("FTP-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            \fc.setURL(), NoSchemeUrl);
+        checkError("UNSUPPORTED-PROTOCOL", "'gopher' not supported", \fc.setURL(),
+            "gopher://user:" + Secret + "@host/");
+    }
+
+    credentialOriginTest() {
+        checkError("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "credential origin contains a NUL character", sub () {
+            new HTTPClient({"url": "https://127.0.0.1:1"}, new SSLCertificate(TestCertificates::CertPem),
+                new SSLPrivateKey(TestCertificates::KeyPem), ("https://user:" + Secret + "@host\x00x",));
+        });
+    }
+
+    #! checks that the call raises the error and that its description does not give the password
+    private checkError(string err, string desc_re, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(err + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            assertRegex(desc_re, ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+        }
+    }
+}

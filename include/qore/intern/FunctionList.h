@@ -64,6 +64,12 @@ protected:
     //! true if the function is shared with another entry: this entry is a copy of it, or it was copied by reference
     //! (qore#7588); atomic, as the entry of a Program is copied for its child Programs under its read lock
     std::atomic<bool> shares_function{false};
+    //! true if the entry is a copy of an entry with a public user variant in the namespace of the Program's parent,
+    //! which the Program inherited (qore#9051)
+    /** The Program does not export the function, as it does not export the classes that it inherited; set by the copy
+        of the list before the Program can be used, and never changed afterwards
+    */
+    bool inherited = false;
     //! the order in which the function was declared; a copy has the number of the entry that it is a copy of (issue #7171)
     uint64_t decl_seq = qore_next_decl_seq();
 
@@ -185,8 +191,11 @@ public:
         return fn()->hasPublic();
     }
 
+    //! Returns true if the function is exported when the Program it belongs to is imported as a module
+    /** A function that the Program inherited from its parent is not (qore#9051)
+    */
     DLLLOCAL bool isUserPublic() const {
-        return fn()->hasUserPublic();
+        return !inherited && fn()->hasUserPublic();
     }
 
     DLLLOCAL bool hasBuiltin() const {

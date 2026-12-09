@@ -29,7 +29,7 @@
 
 %requires(reexport) Util
 %requires Logger
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.14
 %requires AsyncSocketIo
 %requires FtpClientIo
 %requires HttpClientIo
@@ -277,8 +277,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 */
 /** @page connectionproviderrelnotes Release Notes
 
-
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
+      if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
       \c ssl_pinned_cert option, which pins the certificate of the server, also for the \c conn:// file locations of
       the connection (issue #8723)
@@ -445,7 +446,13 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       - @ref ConnectionProvider::FtpConnection::getAsync() "FtpConnection::getAsync()" returns a
         @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation"
     - added support for named-connection file locations (\c "conn://" in the \c FileLocationHandler module):
-      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect"
+      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect", whose \c fixed_opts and
+        \c secret_opts members name the options that a location cannot change or give
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+      - @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" and
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "AbstractConnection::getFileLocationRedirect()"
       - @ref ConnectionProvider::AbstractConnection::supportsFileLocations() "AbstractConnection::supportsFileLocations()"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationHandler() "AbstractConnection::getFileLocationHandler()"
@@ -518,6 +525,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       option nor an \c "ftppoller" option can set another verification than the connection's, which the new
       \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+    - the errors of a connection option of type \c date, or of an option with allowed values or allowed element
+      values, given a string that is not valid in its encoding, raise \c CONNECTION-OPTION-ERROR and describe the
+      string without its value; they raised \c ENCODING-CONVERSION-ERROR or gave its invalid bytes; the module
+      requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected
@@ -944,7 +955,15 @@ public hashdecl FileLocationRedirect {
     string scheme;
 
     #! The location string for the target scheme, without the scheme prefix
-    /** @note This value may contain password information; never include it in error messages or log output; use
+    /** The \c conn:// location handler parses \c "<scheme>://<location>" with @ref Qore::parse_url() "parse_url()"
+        and refuses the location with \c LOCATION-ERROR unless it names the host, port, user name and password that
+        the connection's redirect for a plain path names, so that the path of a location cannot change the target
+        of the connection; a connection whose target handler reads user information from the location must
+        therefore give a path in which a \c "\@" cannot be taken for the end of user information (an HTTP connection
+        percent-encodes it, and an FTP connection refuses it;
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @note This value may contain password information; never include it in error messages or log output; use
         @ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()" instead
     */
     string location;
@@ -958,13 +977,38 @@ public hashdecl FileLocationRedirect {
         without a value is accepted), as the default that applies without it is the connection's setting as well.
         The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
-        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
-        location cannot turn off the TLS verification of the connection
-        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+        A connection names here every option of \c opts, and every option of the target scheme's handler, that
+        decides where its requests and credentials go, the identity that its client presents, or how the server is
+        authenticated: its proxy, its credentials, its client certificate and key, a pinned server certificate, its
+        TLS verification and similar options.  @ref ConnectionProvider::FtpConnection "FtpConnection" fixes
+        \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
+        @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" (\c max_response_body_size, \c proxy, \c ssl_cert_data,
+        \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and
+        \c ssl_verify_cert)
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since ConnectionProvider 3.1
     */
     *list<string> fixed_opts;
+
+    #! Options of \c fixed_opts whose value the connection keeps secret
+    /** A location option with one of these names that has a value is refused whatever its value, also the
+        connection's own, so that a location cannot be used to test a guess of the connection's value; one without
+        a value is accepted only if \c opts gives no value for it either.  The \c conn:// location handler raises
+        \c LOCATION-ERROR with the same message in either case.
+
+        @ref ConnectionProvider::HttpConnection "HttpConnection" keeps the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions" secret in this way
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @since ConnectionProvider 3.1
+    */
+    *list<string> secret_opts;
 }
 
 #! config informaton
@@ -1091,7 +1135,7 @@ public AbstractConnection sub get_connection(string conn) {
         }
         if (host) {
             throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; "
-                "tried the following connection provider modules: %y; errors: %y", conn, pl, el);
+                "tried the following connection provider modules: %y; errors: %y", get_masked_url(conn), pl, el);
         }
         priv_throw_unknown_connection(conn, el);
     }
@@ -1100,7 +1144,8 @@ public AbstractConnection sub get_connection(string conn) {
         priv_throw_unknown_connection(conn);
     }
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; no "
-        "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable", conn);
+        "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable",
+        get_masked_url(conn));
 }
 
 #! returns all known connections as a hash keyed by connection identifier; values are AbstractConnection objects; @ref nothing is returned if no connections are known
@@ -1195,8 +1240,8 @@ bool sub priv_is_caller_scoped(Program p) {
 # for an unknown name, without the host's modules; only the errors of the modules that resolve names for the calling
 # code are given (qore#6844)
 sub priv_throw_unknown_connection(string conn, *list<string> el) {
-    throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s", conn,
-        el ? sprintf("; errors: %y", el) : "");
+    throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s",
+        get_masked_url(conn), el ? sprintf("; errors: %y", el) : "");
 }
 
 # creates the Programs of the connection provider modules that the host configured with QORE_CONNECTION_PROVIDERS
@@ -1243,7 +1288,8 @@ class PrivProviderProgramLoader {
 
     #! returns True if the entry is a module name, which the module path resolves, and not a path
     private:internal static bool isModuleName(string mod) {
-        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+        # "\z" and not "$", which also matches before a final newline
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
     }
 
     #! creates the capability; the method is called by name, so that the module can be loaded by any Program
@@ -1311,7 +1357,9 @@ class PrivProviderProgramLoader {
 # returns the connection from the module; for code that may not receive the host's secrets, only from a module that
 # resolves names for the calling code, otherwise NOTHING
 *ConnectionProvider::AbstractConnection sub priv_try_get_connection(string mod, string conn, bool host) {
-    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, conn), host);
+    # the script path is given in the positions of the errors of the module: the identifier, which can be a URL, is
+    # given with any password masked (qore#8912)
+    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, get_masked_url(conn)), host);
     return p ? p.callFunction("get_mod_connection", conn) : NOTHING;
 }
 } # Priv nsmrspace

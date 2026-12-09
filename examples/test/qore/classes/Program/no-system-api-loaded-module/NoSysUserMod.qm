@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%requires qore >= 3.0
+
+module NoSysUserMod {
+    version = "1.0";
+    desc = "a user module that needs no system API, for the PO_NO_SYSTEM_API child tests (qore#8863)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%new-style
+%require-types
+%strict-args
+
+public namespace NoSysUserMod {
+    public const Marker = 1;
+}

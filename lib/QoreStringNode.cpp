@@ -337,7 +337,7 @@ QoreStringNode* QoreStringNode::makeView(QoreStringNode* parent, size_t byte_off
         size_t prefix = pp->getAsciiPrefix();
         prefix = prefix > byte_offset ? std::min(prefix - byte_offset, byte_len) : 0;
         qore_string_private* cp = new qore_string_private;
-        cp->encoding = pp->getEncoding();
+        cp->encoding = pp->getSliceEncoding(byte_offset, byte_len);
         cp->adoptCopy(pp->effective_buf() + byte_offset, byte_len, prefix);
         return new QoreStringNode(cp);
     }
@@ -355,7 +355,7 @@ QoreStringNode* QoreStringNode::makeView(QoreStringNode* parent, size_t byte_off
     // ctor does not allocate a buffer, so there is nothing to free.
     qore_string_private* vp = new qore_string_private;
     vp->len = byte_len;
-    vp->encoding = actual_parent->getEncoding();
+    vp->encoding = pp->getSliceEncoding(byte_offset, byte_len);
     vp->view_parent = actual_parent;
     vp->view_offset = actual_offset;
     // the view starts with the part of the known ASCII prefix of its parent that it contains (see
@@ -412,7 +412,7 @@ QoreStringNode* QoreStringNode::substr(qore_offset_t offset, ExceptionSink* xsin
         return nullptr;
     }
     if (byte_len < QORE_VIEW_SUBSTR_THRESHOLD) {
-        QoreStringNode* ns = new QoreStringNode(priv->getEncoding());
+        QoreStringNode* ns = new QoreStringNode(priv->getSliceEncoding(byte_offset, byte_len));
         ns->concat(priv->effective_buf() + byte_offset, byte_len);
         return ns;
     }
@@ -429,7 +429,7 @@ QoreStringNode* QoreStringNode::substr(qore_offset_t offset, qore_offset_t lengt
     }
     // (makeView() copies a part that does not reach the end of the string, issue #6239)
     if (byte_len < QORE_VIEW_SUBSTR_THRESHOLD) {
-        QoreStringNode* ns = new QoreStringNode(priv->getEncoding());
+        QoreStringNode* ns = new QoreStringNode(priv->getSliceEncoding(byte_offset, byte_len));
         ns->concat(priv->effective_buf() + byte_offset, byte_len);
         return ns;
     }
@@ -559,7 +559,7 @@ QoreStringNode* QoreStringNode::extract(qore_offset_t offset, qore_offset_t num,
 
 QoreStringNode* QoreStringNode::extract(qore_offset_t offset, qore_offset_t num, QoreValue strn,
         ExceptionSink* xsink) {
-    QoreStringNodeValueHelper tmp(strn, priv->encoding, xsink);
+    QoreStringNodeValueHelper tmp(strn, priv->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return nullptr;
     }

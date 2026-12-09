@@ -173,7 +173,22 @@ exported class under API 2.4 (#8758): a binary module makes its blocking waits q
 types with it (see derived-type-retirement.md "Quiescent waits (1c)"); its deleted `operator new` (it is stack-only) adds
 no symbol, and a module built with the previous headers does not use it (its waits hold back the free of retired
 declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
-library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
+library (modules are opened with lazy binding) and the dynamic linker ends the whole process with a symbol lookup
+error at its first wait (with immediate binding, `RTLD_NOW` or `-z now`, the load fails instead).
+
+`QoreClass::setReleasePrivateDataAfterDestructors()` (qore/QoreClass.h, with the feature macro
+`_QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS` in qore/Qore.h) adds a nonvirtual exported member function under
+API 2.4 (#8753): a builtin class marked with it (and without a destructor) keeps its private data until all the
+destructors of an object have run; the flag is in the private part of the class, so the layout of `QoreClass` is unchanged, and a module built
+with the previous headers does not use it.
+
+`AbstractHttpPollConnectionPriv` (qore/AbstractHttpPollConnection.h) gets an exported destructor, the exported
+`getLink()` and a private `std::atomic<AbstractHttpPollConnectionLink*>` member under API 2.4 (#9092): the HTTP client
+poll operations hold a weak, checked link to their connection in place of a raw pointer.  The member changes the
+layout of the class and of `HttpClientConnectionBase` (qore/HttpClientConnection.h), which derives from it; the change
+is recorded without an API increment because both classes are new in Qore 3.0, no released module uses them, and no
+binary module in the Qore module repositories creates or derives from them (only `libqore`'s own HTTP/1, HTTP/2 and
+HTTP/3 connections do); a module built against the earlier 2.4 headers that derives from either class must be rebuilt.
 
 ## Guard
 

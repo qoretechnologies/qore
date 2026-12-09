@@ -149,7 +149,8 @@ public class VoyageDataProviderCommon inherits DataProvider::AbstractDataProvide
             if (inlist(ex.err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED"))) {
                 rethrow;
             }
-            rethrow ex.err, sprintf("%s (request path: %y)", ex.desc, ex.arg.request_path ?? path), ex.arg;
+            rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
+                get_exception_arg_hash(ex.arg).request_path ?? path), ex.arg;
         }
     }
 

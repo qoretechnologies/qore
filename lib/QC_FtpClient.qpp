@@ -140,7 +140,9 @@ FtpClient ftp("ftp://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" or \c "ftps" are allowed as the protocol in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
+
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
 */
 FtpClient::constructor(string url) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreFtpClientClass> f(new QoreFtpClientClass(url, xsink), xsink);
@@ -889,7 +891,9 @@ ftp.setURL("ftps://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" and "ftps" are allowed as the protocol (scheme) in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
+
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
 */
 nothing FtpClient::setURL(string url) [flags=NAMED_ARGS] {
     f->setURL(url, xsink);

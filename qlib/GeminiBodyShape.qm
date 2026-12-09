@@ -1943,7 +1943,11 @@ public hash<auto> sub shapeChatBody(list<hash<QoreLlmUtils::ChatMessage>> messag
     \c functionResponse parts in one Gemini user turn.  Gemini requires
     that turn to contain exactly one response for every function call in
     the preceding model turn.  When a result omits its function name, the
-    shaper recovers it from the preceding call's stable id.
+    shaper recovers it from the preceding call's stable id.  Gemini requires the roles of the turns to alternate,
+    so consecutive messages that map to the same role (\c user and \c tool messages, or \c assistant messages) are
+    sent as one turn with their parts in order, except that the \c functionResponse parts of a merged user turn
+    come first; a user message that follows tool results joins the turn of the \c functionResponse parts, after
+    them.  When the content parts of a message give no part, its text content is sent.
 
     @par Example
     An operations assistant can request service status and alert details in
@@ -2011,7 +2015,7 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
 
     foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
         if (msg.role != "tool" && tool_response_parts) {
-            push contents, {"role": "user", "parts": tool_response_parts};
+            appendContent(\contents, "user", tool_response_parts);
             tool_response_parts = ();
         }
         if (msg.role == "system") {
@@ -2058,16 +2062,14 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
                 push parts, part;
             }
         }
-        if (!parts) {
-            parts = ({"text": msg.content ?? ""},);
+        # content parts that give no part: the text content is sent
+        if (!parts && msg.content.val()) {
+            parts = ({"text": msg.content},);
         }
-        push contents, {
-            "role": msg.role == "assistant" ? "model" : "user",
-            "parts": parts,
-        };
+        appendContent(\contents, msg.role == "assistant" ? "model" : "user", parts);
     }
     if (tool_response_parts) {
-        push contents, {"role": "user", "parts": tool_response_parts};
+        appendContent(\contents, "user", tool_response_parts);
     }
 
     hash<auto!> body;
@@ -2119,6 +2121,41 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
         "body": body,
         "stringified_arguments": stringified_arguments,
     };
+}
+
+#! Adds a turn with the given role and parts to the contents of a request
+/** Gemini requires the roles of the turns to alternate between \c user and \c model, so parts for the role of the
+    last turn are added to that turn, after its parts: a user message that follows tool results, for example, joins
+    the user turn of the \c functionResponse parts.  The \c functionResponse parts of a merged user turn come
+    first, in their order, followed by its other parts in their order.  An empty turn gets a single empty text
+    part, which is dropped when parts are added to the turn.
+*/
+sub appendContent(reference<list<hash<auto>>> contents, string role, list<hash<auto>> parts) {
+    int last = contents.size() - 1;
+    if (last < 0 || contents[last].role != role) {
+        push contents, {
+            "role": role,
+            "parts": parts ?: ({"text": ""},),
+        };
+        return;
+    }
+    if (!parts) {
+        return;
+    }
+    list<hash<auto>> last_parts = contents[last].parts;
+    if (last_parts.size() == 1 && last_parts[0].size() == 1 && last_parts[0].text === "") {
+        last_parts = parts;
+    } else {
+        last_parts += parts;
+    }
+    if (role == "user") {
+        # the function responses first, then the other parts, each in their order
+        list<hash<auto>> responses = select last_parts, exists $1.functionResponse;
+        if (responses) {
+            last_parts = responses + select last_parts, !exists $1.functionResponse;
+        }
+    }
+    contents[last].parts = last_parts;
 }
 
 #! Makes a request body use a cached content resource
@@ -2457,9 +2494,12 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     auto body = GeminiBodyShape::requestErrorBody(ex);
     *string msg;
     switch (body.typeCode()) {
-        case NT_HASH:
-            msg = body.error.message ?? body.error.status ?? body.message;
+        case NT_HASH: {
+            hash<auto> bh = {} + body;
+            *hash<auto> err_obj = bh.error.typeCode() == NT_HASH ? {} + bh.error : NOTHING;
+            msg = err_obj.message ?? err_obj.status ?? bh.message;
             break;
+        }
         case NT_STRING:
             msg = body;
             break;
@@ -2467,7 +2507,8 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     if (!msg.val()) {
         return ex.desc;
     }
-    return sprintf("%s (HTTP %s: %s)", ex.desc, ex.arg.status_code ?? "?", trim(msg));
+    auto status = ex.arg.hasKey("status_code") ? (ex.arg.status_code ?? "?") : "?";
+    return sprintf("%s (HTTP %s: %s)", ex.desc, status, trim(msg));
 }
 
 #! Returns the response body carried by a REST exception, deserialized when it is JSON text
@@ -2476,7 +2517,7 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     @return the response body: a hash for a JSON error object, otherwise the body as received, or @ref nothing
 */
 auto sub requestErrorBody(hash<ExceptionInfo> ex) {
-    if (ex.arg.typeCode() != NT_HASH) {
+    if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("body")) {
         return NOTHING;
     }
     auto body = ex.arg.body;
@@ -2549,7 +2590,7 @@ public hashdecl GeminiToolSchemaTooComplexInfo {
 */
 public *hash<GeminiToolSchemaTooComplexInfo> sub getToolSchemaTooComplexInfo(hash<auto> request_body,
         hash<ExceptionInfo> ex) {
-    if (ex.arg.typeCode() != NT_HASH || ex.arg.status_code != 400) {
+    if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code") || ex.arg.status_code != 400) {
         return NOTHING;
     }
     *list<auto> declarations = request_body.tools[0].functionDeclarations;
@@ -2557,10 +2598,10 @@ public *hash<GeminiToolSchemaTooComplexInfo> sub getToolSchemaTooComplexInfo(has
         return NOTHING;
     }
     auto body = GeminiBodyShape::requestErrorBody(ex);
-    if (body.typeCode() != NT_HASH || body.error.typeCode() != NT_HASH) {
+    if (body.typeCode() != NT_HASH || !body.hasKey("error") || body.error.typeCode() != NT_HASH) {
         return NOTHING;
     }
-    hash<auto> error = body.error;
+    hash<auto> error = {} + body.error;
     string message = error.message.typeCode() == NT_STRING ? error.message : "";
     string status = error.status.typeCode() == NT_STRING ? error.status : "";
     *hash<auto> calling = request_body.toolConfig.functionCallingConfig;
@@ -2615,6 +2656,11 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
     abstract string getDefaultModel();
 
     #! Builds the configured REST client for this provider's transport
+    /** @note A provider that supports @ref QoreLlmUtils::LlmBackendConfig::tls_options
+        (@ref QoreLlmUtils::AbstractLlmProvider::supportsTlsOptions() "supportsTlsOptions()" returns @ref True) gives
+        the options of @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the
+        client, and so must an override of its implementation, or the TLS options are silently dropped
+    */
     abstract RestClientIo::RestClientIo createRestClient();
 
     #! Returns the generateContent REST path for the given request

@@ -38,6 +38,7 @@
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_SandboxManager.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/CallReferenceNode.h"
 
 #include <atomic>
@@ -548,7 +549,7 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            host);
+            qore_msg_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -582,6 +583,29 @@ hashdecl PortRangeInfo {
     int high;
     //! Protocol (QSEC_NET_TCP, QSEC_NET_UDP, or QSEC_NET_ALL)
     int proto;
+}
+
+//! The fixture that a network fixture lease allows: one numeric address, one port and one protocol
+/** Every member must be given; @ref Qore::SandboxManager::leaseNetworkFixture() "SandboxManager::leaseNetworkFixture()"
+    refuses a fixture that lacks one with \c SANDBOX-ERROR.
+
+    @see @ref sandbox_network_leases
+
+    @since %Qore 3.0 (qore#8854)
+*/
+hashdecl SandboxNetworkFixture {
+    //! a numeric IPv4 or IPv6 address, such as \c "127.0.0.1" or \c "::1": not a host name, range or zone; an
+    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; addresses that name no single
+    //! host (IPv4 multicast \c 224.0.0.0/4, the limited broadcast address \c 255.255.255.255 and IPv6 multicast
+    //! \c ff00::/8; a subnet-directed broadcast address cannot be told from a host address and is not refused), IPv6
+    //! addresses whose zone a lease cannot name (link-local \c fe80::/10 and site-local \c fec0::/10) and the IPv6
+    //! forms that carry an IPv4 address that they are routed to (IPv4-compatible, NAT64 \c 64:ff9b::/96, 6to4
+    //! \c 2002::/16 and Teredo \c 2001::/32) are refused, and a lease of an address never allows those forms of it
+    *string address;
+    //! the port: 1 - 65535
+    *int port;
+    //! the protocol: @ref Qore::QSEC_NET_TCP "QSEC_NET_TCP" or @ref Qore::QSEC_NET_UDP "QSEC_NET_UDP"
+    *int proto;
 }
 
 //! Filesystem path access rule
@@ -808,6 +832,45 @@ sm.setWallTimeLimit(5000);  # 5 seconds per call
     blockPrivateNetworks(), is seen entirely or not at all.  Use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
     (\c %ifdef HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    @anchor sandbox_network_leases
+    @par Network Fixture Leases
+    A network fixture lease (leaseNetworkFixture()) lets the code that a manager governs connect to one fixture, such
+    as a test server that the host runs, for a limited time, without changing the rules of the manager: while the lease
+    is active, a connection to its one numeric address, port and protocol is allowed, and every other connection is
+    judged by the rules as before, including the denied ranges, blockLocalhost(), blockPrivateNetworks() and its rule
+    for non-global IPv6 addresses, the allowed ports and the default policy.  The lease governs the next check of
+    everything that the manager governs, as a rule change does (see @ref sandbox_live_rules), also of the sockets and
+    clients, such as those of a connection pool, that were created before it.  It ends when it is revoked
+    (@ref Qore::SandboxNetworkLease::revoke() "SandboxNetworkLease::revoke()", from any thread, any number of times),
+    when all the leases of the manager are revoked (revokeNetworkLeases()), when its timeout expires, and when the
+    @ref Qore::SandboxNetworkLease "SandboxNetworkLease" object is destroyed; then every connection is judged by the
+    rules alone again, also by a copy of the manager made while the lease was active, which shares the lease.  A
+    lease is never inherited by a forked process.  Only trusted code can grant, inspect, use or revoke a lease:
+    sandboxed code, and code whose functional domains are restricted, gets \c SANDBOX-ACCESS-ERROR, also for a manager
+    that its own %Program created.  A call reference or closure that trusted code creates for a lease method or for
+    leaseNetworkFixture() or revokeNetworkLeases() works also when sandboxed code calls it, as for the other methods
+    of a manager, so it is a capability; and a lease object that other code keeps keeps the lease active until its
+    timeout: revoke a lease whose object was handed to other code explicitly (see
+    @ref Qore::SandboxNetworkLease "SandboxNetworkLease").  getConfiguration() does not report leases.  The rules,
+    the check of a host before it is resolved and the other details are described in @ref sandbox_net_leases.  Use
+    @ref Qore::Option::HAVE_SANDBOX_NETWORK_LEASE "HAVE_SANDBOX_NETWORK_LEASE" to check for this feature
+    (\c %ifdef HAVE_SANDBOX_NETWORK_LEASE).
+    @code{.py}
+# a test server of the host on the loopback interface, which the sandbox denies (blockLocalhost())
+Socket server();
+server.bind("127.0.0.1:0");
+server.listen();
+int port = server.getSocketInfo().port;
+
+# the code that the manager governs may connect to it, and to nothing else that the rules deny, for at most 5 minutes
+SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+    "address": "127.0.0.1",
+    "port": port,
+    "proto": QSEC_NET_TCP,
+}, 5m);
+on_exit lease.revoke();
+    @endcode
 
     @since Qore 3.0
 */
@@ -1733,7 +1796,9 @@ hash<FilesystemSecurityConfigInfo> SandboxManager::getFilesystemConfiguration() 
 }
 
 //! Adds an allowed hostname pattern for network connections
-/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com")
+/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com"); a string in another
+    encoding is converted to the default encoding, in which the host names checked are compared with it (see
+    checkNetworkConnect())
 
     @par Example:
     @code{.py}
@@ -1751,12 +1816,24 @@ sm.addNetworkAllowedHost(host_pattern: "*.trusted-domain.org");
     @note The change governs the next check of everything that the manager governs, also when the manager is in
     use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
+
+    @throw SANDBOX-CONFIG-ERROR \a host_pattern is empty or contains a NUL character
+    @throw ENCODING-CONVERSION-ERROR \a host_pattern cannot be converted to the default encoding
 */
 nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedHost()", xsink)) {
         return QoreValue();
     }
-    sm->network().addAllowedHost(host_pattern->c_str(), xsink);
+    // the pattern is kept in the default encoding, in which checkNetworkConnect() and the network checks compare host
+    // names with it; one with a NUL character would be kept cut at the NUL character (qore#9064)
+    TempEncodingHelper p(host_pattern, QCS_DEFAULT, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    if (q_check_host_service(*p, nullptr, "SANDBOX-CONFIG-ERROR", xsink)) {
+        return QoreValue();
+    }
+    sm->network().addAllowedHost(p->c_str(), xsink);
 }
 
 //! Adds an allowed IP range in CIDR notation
@@ -1946,6 +2023,68 @@ nothing SandboxManager::setNetworkDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
     sm->network().setDefaultPolicy(allow);
 }
 
+//! Grants a lease that allows the code that the manager governs to connect to one fixture until the lease ends
+/** While the lease is active, a connection to the fixture's address and port with its protocol is allowed, whatever
+    the rules of the manager say, and every other connection is judged by the rules as before; see
+    @ref sandbox_network_leases.
+
+    @param fixture the fixture: its \c address, \c port and \c proto must all be given
+    @param timeout the lifetime of the lease, which must be positive: the lease ends by itself after it at the latest
+
+    @return the lease; it is revoked when the object is destroyed, so it must be kept for as long as the lease is to
+    last
+
+    @par Example:
+    @code{.py}
+SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+    "address": "::1",
+    "port": port,
+    "proto": QSEC_NET_TCP,
+}, 10m);
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
+    @throw SANDBOX-ERROR the fixture lacks its address, port or protocol, its address is not a numeric IPv4 or IPv6
+    address, is the unspecified address, a multicast or broadcast address or an IPv6 address that the fixture
+    refuses (see @ref Qore::SandboxNetworkFixture "SandboxNetworkFixture"), its port is not in the range 1 - 65535, its protocol
+    is not @ref Qore::QSEC_NET_TCP "QSEC_NET_TCP" or @ref Qore::QSEC_NET_UDP "QSEC_NET_UDP", or the timeout is not
+    positive
+
+    @note A lease cannot be passed to another manager; a copy of the manager (copy()) made while the lease is active
+    shares it until it ends, which only this manager or the lease object can bring about early: the copy's
+    revokeNetworkLeases() ends only its own leases (except when out of memory, see revokeNetworkLeases())
+
+    @since %Qore 3.0 (qore#8854); use
+    @ref Qore::Option::HAVE_SANDBOX_NETWORK_LEASE "HAVE_SANDBOX_NETWORK_LEASE" to check for this feature
+*/
+SandboxNetworkLease SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixture> fixture, timeout timeout)
+        [flags=NAMED_ARGS] {
+    return qore_sandbox_grant_network_lease(sm, fixture, timeout, xsink);
+}
+
+//! Revokes every network fixture lease that was granted on this manager
+/** For a host that ends the leases of a sandbox without the lease objects at hand, such as when the sandbox is
+    cleared or replaced; the lease objects remain, and report that their leases are no longer active.  The leases end
+    in the copies of the manager as well.  On a copy, the leases of the manager that it was copied from are not
+    revoked (nor counted), but the copy no longer honors them; only if the memory to remove their grants from the
+    copy cannot be allocated are they revoked, as the copy would otherwise go on honoring them.
+
+    @return the number of the leases of this manager that this call revoked: those that were neither revoked nor
+    expired before (the leases of another manager that it revokes when out of memory are not counted)
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
+
+    @see @ref sandbox_network_leases
+
+    @since %Qore 3.0 (qore#8854)
+*/
+int SandboxManager::revokeNetworkLeases() {
+    if (qore_sandbox_network_lease_check_caller("SandboxManager::revokeNetworkLeases()", xsink)) {
+        return QoreValue();
+    }
+    return qore_network_security_manager_ops(sm->network()).revokeLeases();
+}
+
 //! Gets the current network default policy
 /** @return @ref Qore::True "True" if default is allow, @ref Qore::False "False" if default is deny
 */
@@ -2099,7 +2238,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (!q_absolute_path(root->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", root->c_str());
+            "got '%s'", qore_msg_path(*root).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
@@ -2114,7 +2253,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            root->c_str());
+            qore_msg_path(*root).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
@@ -2149,11 +2288,13 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     metadata endpoint issued, calls this before it serves a cached value, so that a caller receives only what it could
     have fetched itself (see @ref sandbox_network).
 
-    @param host the host name or IP address of the destination
+    @param host the host name or IP address of the destination; a string in another encoding is converted to the
+    default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, or \a port is not a
-    valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
+    NUL character, or \a port is not a valid port
+    @throw ENCODING-CONVERSION-ERROR \a host cannot be converted to the default encoding
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
     @note This method is in the \c NETWORK @ref function_domains "functional domain", as it resolves names: code
@@ -2168,7 +2309,17 @@ SandboxManager::checkNetworkConnect("169.254.169.254", 80);
     @since %Qore 3.0
 */
 static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=NETWORK] {
-    qore_sandbox_check_network_connect(host->c_str(), port, xsink);
+    // the host is resolved, checked and named in the default encoding, as the host of an HTTPClient URL (qore#9064)
+    TempEncodingHelper h(host, QCS_DEFAULT, xsink);
+    if (!h) {
+        return QoreValue();
+    }
+    // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
+    // not (qore#9064)
+    if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        return QoreValue();
+    }
+    qore_sandbox_check_network_connect(h->c_str(), port, xsink);
 }
 
 //! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path
@@ -3175,9 +3326,12 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     Before anything is marked, every object that the walk reaches, of a selected class or not, is checked: an object
     that records the provenance of a sandbox (also an object of a library class that restricted code created, see
     @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a selected class
-    that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  References, and
-    weak references to lists and hashes, are not followed (for code that a sandbox governs they are refused, as by
-    checkProcessWideRegistrationOf()); the private data of a builtin class is read only through its registered
+    that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  Weak references
+    to lists and hashes are not followed, and references are refused, for code that a sandbox governs, as by
+    checkProcessWideRegistrationOf(); for code that no sandbox governs, a weak reference to a list or a hash is not
+    followed, and a reference (an element, a member, or one that a closure captured) is followed to the local variable
+    or object member that it designates, and refuses the publication if it designates any other storage (a global,
+    thread-local or static class variable); the private data of a builtin class is read only through its registered
     visitor.
 
     The publication waits for no lock that other code can hold: the lock of each object (and of each variable that a
@@ -3251,8 +3405,10 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
       or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
       access level, what closures captured and the private data that the visitors of builtin classes read, as by the
-      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
-      governs they are refused, as by the publication)
+      publication; references and weak references to lists and hashes are refused for code that a sandbox governs;
+      for code that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an
+      element, a member, or one that a closure captured) is followed as by the publication (to the local variable or
+      object member that it designates; any other storage refuses the value)
     - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
       classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in
@@ -3756,11 +3912,12 @@ static nothing SandboxManager::releaseProgramCacheValues(object owner) {
 
     @return the value that \a update returns
 
-    @note An object that a process-wide registration accepted (isRegisteredObject()) can be updated in a scope too, by
-    the code of its own class: a registered object is changed in it only if no code that a sandbox governs was entered
-    since the scope opened (see @ref sandbox_registered_objects)
+    @note An update scope is only for a shared object: an object that a process-wide registration accepted
+    (isRegisteredObject()) and that is not shared gets none, and code that a sandbox governs changes it only with the
+    checks of @ref sandbox_registered_objects "registered objects"; a class that caches state in a registered object
+    that is not shared writes it without a scope (see isSharedObject())
 
-    @throw SHARED-OBJECT-ERROR \a obj is neither shared nor registered; the calling code is sandboxed; \a update is not a closure that a
+    @throw SHARED-OBJECT-ERROR \a obj is not shared; the calling code is sandboxed; \a update is not a closure that a
     method of a class of \a obj created in the code of the calling %Program, or it has already run in an update
     scope
 
@@ -4614,4 +4771,77 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
         }
     }
     return rv.release();
+}
+
+//! A network fixture lease of a sandbox manager
+/** Created only by @ref Qore::SandboxManager::leaseNetworkFixture() "SandboxManager::leaseNetworkFixture()"; it allows
+    the code that the manager governs to connect to one fixture while it is active (see @ref sandbox_network_leases).
+    The lease ends when revoke() is called, when its manager revokes all of its leases, when its timeout expires, and
+    when this object is destroyed.
+
+    Only trusted code can use a lease: sandboxed code, and code whose functional domains are restricted, gets
+    \c SANDBOX-ACCESS-ERROR from revoke() and isActive(), also when a lease object reaches it, and cannot delete it
+    (\c SANDBOX-OBJECT-ACCESS-ERROR: its sandbox did not create it).  The object has no accessor for its fixture, and
+    cannot be copied (\c SANDBOX-ERROR) or serialized.
+
+    A call reference or closure that trusted code creates for a method of a lease
+    (such as <tt>\\lease.revoke()</tt>), or of its manager, runs as the code that created it, as for the configuration
+    methods of a manager, so it works also when sandboxed code calls it: such a reference is a capability that the host
+    gives only to code that may use it.  Other code that a lease object reaches can keep it, which keeps the lease
+    active until its timeout expires even after the host has dropped its own reference: a host that hands the object
+    to any other code revokes the lease explicitly (revoke() or
+    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()") when it no longer needs
+    it.
+
+    @since %Qore 3.0 (qore#8854)
+*/
+qclass SandboxNetworkLease [arg=QoreSandboxNetworkLease* lease; ns=Qore; flags=final];
+
+//! Objects of this class cannot be created by Qore code
+/** @see @ref Qore::SandboxManager::leaseNetworkFixture() "SandboxManager::leaseNetworkFixture()"
+ */
+private SandboxNetworkLease::constructor() {
+    assert(false);
+}
+
+//! Revokes the lease when the object is destroyed
+/** The lease is also revoked when the last reference to the object is released without the destructor being run
+ */
+SandboxNetworkLease::destructor() {
+    lease->revoke();
+    lease->deref(xsink);
+}
+
+//! Objects of this class cannot be copied
+/** @throw SANDBOX-ERROR always
+ */
+SandboxNetworkLease::copy() {
+    xsink->raiseException("SANDBOX-ERROR", "SandboxNetworkLease objects cannot be copied");
+}
+
+//! Revokes the lease
+/** Idempotent, and callable from any thread: once it returns, no check of the manager, or of a copy of it, allows a
+    connection because of this lease; a check in progress completes against the rules that it began with.
+
+    @return @ref True if this call revoked the lease, @ref False if it had already ended (revoked, or expired)
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
+ */
+bool SandboxNetworkLease::revoke() {
+    if (qore_sandbox_network_lease_check_caller("SandboxNetworkLease::revoke()", xsink)) {
+        return QoreValue();
+    }
+    // an expired lease is ended, but revoking it still removes its grant
+    bool active = lease->isActive();
+    return lease->revoke() && active;
+}
+
+//! Returns @ref True if the lease is neither revoked nor expired
+/** @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
+ */
+bool SandboxNetworkLease::isActive() {
+    if (qore_sandbox_network_lease_check_caller("SandboxNetworkLease::isActive()", xsink)) {
+        return QoreValue();
+    }
+    return lease->isActive();
 }

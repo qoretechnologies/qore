@@ -291,7 +291,8 @@ ReadOnlyFile::constructor(string path, *string encoding, *string encoding_errors
 
     if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe)) {
         if (!*xsink) {
-            xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'", path->c_str());
+            xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'",
+                qore_msg_path(*path).c_str());
         }
         return;
     }
@@ -370,7 +371,8 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
 
     const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
     if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe) && !*xsink) {
-        xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'", path->c_str());
+        xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'",
+            qore_msg_path(*path).c_str());
     }
 }
 
@@ -911,10 +913,9 @@ while (exists (*string line = f.readLine(False))) {
     @ref Qore::StreamReader::readLine() "StreamReader::readLine()"; this byte order applies to the lines read after
     it, also after the position in the file is changed, until the file is opened again, closed or redirected (see
     File::redirect()) or its @ref character_encoding "character encoding" is set.  The start of the file is offset 0
-    of a regular file; a byte order mark at the start of the data of a pipe, a socket or a device is part of the
-    line read.  ReadOnlyFile::read() and ReadOnlyFile::getchar() resolve a byte order mark at the start of a regular
-    file and use its byte order in the same way; they also resolve one at the start of the data of a pipe, a FIFO or
-    stdin, which a line read does not.
+    of a regular file, and the first data read from a pipe, a FIFO or stdin, as with ReadOnlyFile::read() and
+    ReadOnlyFile::getchar(), which resolve a byte order mark there and use its byte order in the same way; this
+    applies to lines read with or without the \a eol argument
 
     @see
     - @ref Qore::FileLineIterator
@@ -1391,6 +1392,11 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     @note with \a as_string, the string read is checked with the @ref encoding_errors "encoding_errors" option of the
     object when the read is complete; an \c INVALID-ENCODING exception is then raised by the poll operation; a
     character cut off by \a max_bytes is not an error
+
+    @note with \a as_string in an encoding with a byte order mark (\c UTF-16, \c UTF-32 and their forms with a byte
+    order), a leading byte order mark is removed; in generic \c "UTF-16" or \c "UTF-32" the returned string is tagged
+    with the explicit byte-order encoding (or big-endian if no mark was seen), and later reads of the file (such as
+    read(), readLine(), or getchar() after a \a max_bytes poll read) continue in that byte order
 
     @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to read a file from the filesystem; the
     @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns the file's

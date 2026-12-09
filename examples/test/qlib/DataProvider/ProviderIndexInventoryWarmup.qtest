@@ -7,6 +7,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex >= 1.1
+%requires ../../ProviderIndexTestHelper.qm
 %requires IndexIdentityFixture
 %requires yaml
 %exec-class ProviderIndexInventoryWarmupTest
@@ -21,16 +22,12 @@ class ProviderIndexInventoryWarmupTest inherits QUnit::Test {
     constructor() : Test("Provider index inventory warmup", "1.0", \ARGV) {
         root = make_tmp_dir("provider-index-inventory-");
         on_exit remove_tree(root);
-        *string old_directory = getenv(ProviderIndexEnvVar);
+        *string old_directory = ProviderIndexTestHelper::save_provider_index_dir();
         auto old_env = ENV{ProviderIndexEnvVar};
         int old_options = DataProvider::getOptions();
         on_exit {
             DataProvider::setOptions(old_options);
-            if (exists old_directory) {
-                ProviderIndexUtil::setEnvironmentVariable(old_directory);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-            }
+            ProviderIndexTestHelper::restore_provider_index_dir(old_directory);
             if (exists old_env) {
                 ENV{ProviderIndexEnvVar} = old_env;
             } else {

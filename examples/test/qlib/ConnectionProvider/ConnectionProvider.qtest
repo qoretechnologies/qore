@@ -15,6 +15,7 @@
 %requires HttpClientIo
 %requires ConnectionProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %include ../../qore/classes/FtpServer.qc
 
@@ -63,6 +64,37 @@ public class ConnectionProviderTest inherits QUnit::Test {
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\r");})());
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\r\n");})());
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\n");})());
+
+        # a raw '#' before the '@' that release 2.2.1 took for the end of the user information is refused, and the
+        # message has no text of the URL; otherwise the user name and a password of digits would be the host and the
+        # port of the connection (qore#8827)
+        foreach string url in ("http://user:12#secret@proxy", "http://user:pw@host:1#secret@proxy",
+                "http://user:@#secret@proxy:3128", "http://user:pw@host#x@y") {
+            assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority: it ends at a raw '#', '\\?' or '/' "
+                "before an '@' that can end user information;", sub () { new HttpConnection("x", "x", url); });
+        }
+        # the safe URL masks the password that the parser finds
+        map assertEq($1.value, new HttpConnection("x", "x", $1.key).safe_url, $1.key), {
+            "http://user:pw@host:8080/p#frag": "http://user:<masked>@host:8080/p#frag",
+            "http://user:secret@proxy/p#frag@x": "http://user:<masked>@proxy/p#frag@x",
+            "http://host/p#a@b": "http://host/p#a@b",
+            "http://host:80/p#a@b": "http://host:80/p#a@b",
+        }.pairIterator();
+        # a user name and a password in brackets before a raw '#' are refused, and the message has no text of the URL;
+        # otherwise the user name and the password would be the host of the connection; the authority is checked
+        # before the host, so the message says how to give the '#' (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority:",
+            sub () { new HttpConnection("x", "x", "http://[u:secret]#x@proxy:3128"); });
+        # other parts than those of the connection's URL (as of the root directory that FilesystemConnection gives)
+        # are rebuilt: the URL as given is not used for them
+        SafeUrlPartsConnection spc("http://user:pw@host/d#a:b");
+        assertEq("http://user:<masked>@host/d#a:b", spc.safe_url);
+        assertEq("http://user:<masked>@host", spc.getRootSafeUrl());
+        # a URL with an '@' and a ':' in a fragment after the path, where release 2.2.1 read a password up to the
+        # fragment's '@' and the text after it as the host, is refused (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority: it ends at a raw '#', '\\?' or '/' before "
+            "an '@' that can end user information;",
+            sub () { new SafeUrlPartsConnection("http://user:pw@host/d#a:b@c"); });
     }
 
     cacheTest() {
@@ -72,16 +104,24 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     indexedSchemeFallbackTest() {
-        string dir = tmp_location() + "/scheme_index_test_" + get_random_string(8);
-        mkdir(dir);
+        *string saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        string dir = make_tmp_dir("scheme_index_test_");
         on_exit {
-            unlink(dir + "/qore-data-index.yaml");
-            unlink(dir + "/qore-data-index.msgpack");
-            unlink(dir + "/qore-routing-index.yaml");
-            rmdir(dir);
+            # the index writer adds files with content-hashed names (qore-data-index-<sha256>.msgpack and
+            # qore-data-index-manifest-<sha256>.msgpack): the whole directory is removed, so that no file that it
+            # writes is left, whatever its name (qore#8940)
+            remove_tree(dir);
+            assertFalse(is_dir(dir), "the index directory of the test is removed");
+            # the index directory setting is restored (by the on_exit block below, which runs first), so a later
+            # lookup of the index directory in the process does not re-create the removed directory (qore#8940)
+            ProviderIndexUtil::tryGetIndexDir();
+            assertFalse(is_dir(dir), "a later index directory lookup does not re-create the test's directory");
+            assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+                "the index directory setting is restored");
         }
 
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "schememap": {
                 "rest": {
@@ -922,6 +962,16 @@ class SlowPingMonitor inherits TestPollingConnectionMonitor {
     constructor(*LoggerInterface logger) : TestPollingConnectionMonitor(logger) {
         # the ping timeout does not end an in-flight ping, so that only its cancellation does
         ping_timeout = Unbounded;
+    }
+}
+
+#! a connection that gives the safe URL of its URL with another path, as FilesystemConnection gives its root directory
+class SafeUrlPartsConnection inherits HttpConnection {
+    constructor(string url) : HttpConnection("x", "x", url) {
+    }
+
+    string getRootSafeUrl() {
+        return getSafeUrl(urlh + {"path": "/"});
     }
 }
 

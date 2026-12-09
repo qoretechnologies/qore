@@ -297,6 +297,28 @@ sub splitCases() {
     string utf16 = convert_encoding("a\0b", "UTF-16LE");
     emit("utf16-nul", map convert_encoding($1, "UTF-8"), splitParams(utf16, convert_encoding("\0", "UTF-16LE")));
 
+    # generic UTF-16 BOM handling in qore_rt_pseudo_string_split_guarded_aot() (qore#9024)
+    string bom_le = force_encoding((<fffe> + binary(convert_encoding("A,B,€", "UTF-16LE"))).toString(), "UTF-16");
+    list<string> bom_le_pieces = splitParams(bom_le, ",");
+    emit("generic-utf16-le-bom-enc", map $1.encoding(), bom_le_pieces);
+    emit("generic-utf16-le-bom-text", map convert_encoding($1, "UTF-8"), bom_le_pieces);
+
+    string bom_be = force_encoding((<feff> + binary(convert_encoding("A,\uFEFFB,C", "UTF-16BE"))).toString(), "UTF-16");
+    list<string> bom_be_pieces = splitParams(bom_be, ",");
+    emit("generic-utf16-be-bom-enc", map $1.encoding(), bom_be_pieces);
+    emit("generic-utf16-be-bom-text", map convert_encoding($1, "UTF-8"), bom_be_pieces);
+
+    string bom_nb = force_encoding(binary(convert_encoding("A,\uFEFFB,C", "UTF-16BE")).toString(), "UTF-16");
+    list<string> bom_nb_pieces = splitParams(bom_nb, ",");
+    emit("generic-utf16-nobom-enc", map $1.encoding(), bom_nb_pieces);
+    emit("generic-utf16-nobom-text", map convert_encoding($1, "UTF-8"), bom_nb_pieces);
+
+    try {
+        emit("generic-utf16-odd", splitParams(force_encoding(<fffe41>.toString(), "UTF-16"), ","));
+    } catch (hash<ExceptionInfo> ex) {
+        emitError("generic-utf16-odd", ex);
+    }
+
     # errors: the separator cannot be converted to the base's encoding, and a malformed stateful base
     try {
         emit("conversion", splitParams(convert_encoding("a,b", "ASCII"), "日"));

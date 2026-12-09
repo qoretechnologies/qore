@@ -1,0 +1,263 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The errors of user modules that give a URL give it with any password masked (qore#8912)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+# removes the credentials of the cloud services from the environment: the cases use only placeholder secrets
+%requires ../../LiveProviderTest.qm
+%requires AwsRestClient
+%requires AzureAuth
+%requires DebugMcpServer
+%requires FileLocationHandler
+%requires GcpAuth
+%requires GitLabDataProvider
+%requires GitLabRestClient
+%requires JsonLd
+%requires LinkedInDataProvider
+%requires PineconeRestClient
+%requires RestClient
+%requires RestSchemaActions
+%requires UrlDownloader
+
+%exec-class QlibUrlMaskedMessagesTest
+
+public class QlibUrlMaskedMessagesTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each URL
+        const Secret = "SECRET";
+    }
+
+    constructor() : Test("user module URL masking test", "1.0") {
+        addTestCase("GitLab project URL", \gitLabProjectUrlTest());
+        addTestCase("GitLab host name", \gitLabHostnameTest());
+        addTestCase("Pinecone index host", \pineconeIndexHostTest());
+        addTestCase("LinkedIn upload URL", \linkedInUploadUrlTest());
+        addTestCase("REST schema host source", \restSchemaHostTest());
+        addTestCase("debug server URL", \debugMcpUrlTest());
+        addTestCase("JSON-LD remote context", \jsonLdRemoteContextTest());
+        addTestCase("download connection name", \urlDownloaderTest());
+        addTestCase("download exception argument", \urlDownloaderArgTest());
+        addTestCase("AWS STS endpoint", \awsStsEndpointTest());
+        addTestCase("AWS IMDS endpoint", \awsImdsEndpointTest());
+        addTestCase("AWS ECS credentials URL", \awsEcsUrlTest());
+        addTestCase("Azure token endpoint", \azureEndpointTest());
+        addTestCase("GCP metadata endpoint", \gcpEndpointTest());
+        addTestCase("sealed OAuth2 token URL", \sealedOAuth2TokenUrlTest());
+        addTestCase("SFTP location", \sftpLocationTest());
+
+        set_return_value(main());
+    }
+
+    gitLabProjectUrlTest() {
+        checkError("GITLAB-PROJECT-URL-ERROR", "has no path", \GitLabProjectIdByUrlDataProvider::getProjectPath(),
+            "https://user:" + Secret + "@gitlab.example.com");
+        checkError("GITLAB-PROJECT-URL-ERROR", "names the GitLab instance but no project",
+            \GitLabProjectIdByUrlDataProvider::getProjectPath(), "https://user:" + Secret + "@gitlab.example.com/-/x");
+    }
+
+    gitLabHostnameTest() {
+        checkError("GITLAB-HOSTNAME-ERROR", "names scheme", \GitLabRestClientBase::getUrlForHostname(),
+            "ftp://user:" + Secret + "@gitlab.example.com");
+    }
+
+    pineconeIndexHostTest() {
+        checkError("VECTOR-STORE-ERROR", "scheme other than", \PineconeVectorStore::checkIndexHost(),
+            "http://user:" + Secret + "@x.pinecone.io");
+        checkError("VECTOR-STORE-ERROR", "carries credentials", \PineconeVectorStore::checkIndexHost(),
+            "https://user:" + Secret + "@x.pinecone.io");
+    }
+
+    linkedInUploadUrlTest() {
+        checkError("LINKEDIN-UPLOAD-ERROR", "not an absolute URL", \LinkedInDataProviderBase::splitAbsoluteUrl(),
+            "user:" + Secret + "@host");
+    }
+
+    restSchemaHostTest() {
+        hash<RestSchemaHostSourceInfo> src = <RestSchemaHostSourceInfo>{
+            "name": "test",
+            "action": "lookup",
+            "key_option": "key",
+            "host_field": "host",
+            "allowed_host_suffixes": "example.com",
+        };
+        checkError("REST-SCHEMA-HOST-ERROR", "uses scheme", \RestSchemaHostRouter::checkResolvedHost(), src,
+            "http://user:" + Secret + "@api.example.com");
+    }
+
+    debugMcpUrlTest() {
+        checkError("DEBUG-MCP-ERROR", "must start with ws:// or wss://", sub () {
+            new DebugMcpRemoteSession("http://user:" + Secret + "@127.0.0.1:1");
+        });
+    }
+
+    jsonLdRemoteContextTest() {
+        JsonLdContext processor();
+        hash<JsonLdActiveContext> ctx = JsonLdContext::newActiveContext("http://example.com/");
+        checkError("JSON-LD-ERROR", "no document loader", \processor.processContext(), ctx,
+            "http://user:" + Secret + "@example.com/ctx");
+        checkError("JSON-LD-ERROR", "no document loader", \processor.processContext(), ctx,
+            {"@version": 1.1, "@import": "http://user:" + Secret + "@example.com/import"});
+    }
+
+    #! the result of a download in the argument of its exception has its URLs with their password masked
+    urlDownloaderArgTest() {
+        Socket s = bindClosedPort();
+        UrlDownloader dl();
+        # an HTTP URL (the url key) and a file location URL (also the effective_url key): the connection is refused
+        foreach string scheme in ("http", "sftp") {
+            string url = sprintf("%s://user:%s@127.0.0.1:%d/file", scheme, Secret, s.getSocketInfo().port);
+            try {
+                dl.download(url);
+                fail(scheme + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("^DOWNLOAD-", ex.err, ex.desc);
+                assertEq(get_masked_url(url), ex.arg.url, scheme);
+                if (scheme == "sftp") {
+                    assertEq(get_masked_url(url), ex.arg.effective_url, scheme);
+                }
+                assertEq(-1, sprintf("%y", ex.arg).find(Secret), scheme + ": the password is not in the argument");
+            }
+        }
+    }
+
+    urlDownloaderTest() {
+        UrlDownloader dl();
+        checkError("DOWNLOAD-URL-ERROR", "no connection with this name", \dl.download(), "user:" + Secret + "@host");
+    }
+
+    awsStsEndpointTest() {
+        # the port is bound but not listening until the case ends, so a connection to it is refused
+        Socket s = bindClosedPort();
+        checkError("AWSRESTCLIENT-STS-ERROR", "AssumeRole call to", \AwsRestClientBase::assumeRole(), {
+            "aws_keyid": "keyid",
+            "aws_secret": "secret",
+            "aws_role_arn": "arn:aws:iam::123456789012:role/test",
+            "aws_sts_endpoint": sprintf("http://user:%s@127.0.0.1:%d", Secret, s.getSocketInfo().port),
+        });
+    }
+
+    awsImdsEndpointTest() {
+        Socket s = bindClosedPort();
+        checkError("AWSRESTCLIENT-IMDS-ERROR", "IMDSv2 token request to", \AwsRestClientBase::getImdsCredentials(), {
+            "aws_imds_url": sprintf("http://user:%s@127.0.0.1:%d", Secret, s.getSocketInfo().port),
+            "aws_imds_timeout": 5000,
+        });
+    }
+
+    awsEcsUrlTest() {
+        Socket s = bindClosedPort();
+        # live-provider-optin: saved and restored; the URL is a local port that refuses the connection
+        *string full = getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI");
+        on_exit {
+            if (exists full) {
+                setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", full);
+            } else {
+                unsetenv("AWS_CONTAINER_CREDENTIALS_FULL_URI");
+            }
+        }
+        setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", sprintf("http://user:%s@127.0.0.1:%d/creds", Secret,
+            s.getSocketInfo().port));
+        checkError("AWSRESTCLIENT-IMDS-ERROR", "ECS credentials request to", \AwsRestClientBase::getEcsCredentials());
+    }
+
+    azureEndpointTest() {
+        checkError("AZURE-AUTH-ERROR", "has no host", \AzureAuth::getEntraTokenClientCredentials(), ("tenant",
+            "client", "client-secret", "scope", {"base_url": "https://user:" + Secret + "@/"}));
+    }
+
+    gcpEndpointTest() {
+        checkError("GCP-AUTH-ERROR", "has no host", \GcpAuth::getAccessTokenFromMetadataServer(), (("scope",),
+            {"metadata_endpoint": "https://user:" + Secret + "@/"}));
+    }
+
+    sealedOAuth2TokenUrlTest() {
+        Socket s = bindClosedPort();
+        SealedOAuth2Credentials creds({
+            "client_id": "client",
+            "client_secret": "client-secret",
+            "token_url": sprintf("https://user:%s@127.0.0.1:%d/token", Secret, s.getSocketInfo().port),
+            "grant_types": ("client_credentials",),
+        });
+        checkError("OAUTH2-SEALED-ERROR", "the OAuth2 token request to .* failed", \creds.requestToken(),
+            {"grant_type": "client_credentials"});
+    }
+
+    sftpLocationTest() {
+        # whether the ssh2 module can be loaded is decided as FileLocationHandlerSftp decides it: with
+        # load_module("ssh2") in this Program
+        bool have_ssh2;
+        try {
+            load_module("ssh2");
+            have_ssh2 = True;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        # a port on 127.0.0.1 that does not listen, so that no server is contacted when the module is loaded
+        Socket s = bindClosedPort();
+        int port = s.getSocketInfo().port;
+        string location = sprintf("sftp://user:%s@127.0.0.1:%d/file", Secret, port);
+        if (!have_ssh2) {
+            # the error gives the location with its password masked
+            checkError("LOAD-MODULE-ERROR", "the ssh2 module cannot be loaded",
+                \FileLocationHandler::getBinaryFileFromLocation(), location);
+            return;
+        }
+        # the connection to the port of the location is refused, and the error does not give the password
+        try {
+            FileLocationHandler::getBinaryFileFromLocation(location);
+            fail("SOCKET-CONNECT-ERROR: expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, ex.desc);
+            assertRegex(sprintf("127\\.0\\.0\\.1:%d\\b", port), ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+        }
+    }
+
+    #! returns a socket bound to a port on 127.0.0.1 that does not listen, so that a connection to it is refused
+    static Socket bindClosedPort() {
+        Socket s();
+        s.bind("127.0.0.1:0");
+        return s;
+    }
+
+    private checkError(string err, string desc_re, code c, ...) {
+        # a single list argument gives the arguments of the call
+        *softlist<auto> args = argv.size() == 1 && argv[0].typeCode() == NT_LIST ? argv[0] : argv;
+        try {
+            call_function_args(c, args);
+            fail(err + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            assertRegex(desc_re, ex.desc);
+            # the URL is given, with its password masked
+            assertRegex("<masked>", ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+        }
+    }
+}

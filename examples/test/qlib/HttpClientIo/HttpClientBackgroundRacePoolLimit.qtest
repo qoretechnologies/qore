@@ -1,0 +1,508 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - background happy-eyeballs races over QUIC and TLS connections on I/O controller watches
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the winner of a synchronous happy-eyeballs race that went on in the background (the caller's deadline
+    passed first) is pooled only within the pool's limit (qore#8956): when the pool of the origin already holds
+    max_connections_per_host open connections, the winner is closed, as the unwaited winner of an async race is
+    (qore#8913); otherwise it is pooled.  Before the fix, the winner was pooled beyond the limit.
+
+    The race is started with a deadline that has passed already, so it is handed over to the background at its first
+    wait, whatever the speed of the machine.  The server only selects HTTP/1.1 with ALPN, so the HTTP/2 candidate
+    fails after its TLS handshake and the race starts an HTTP/1.1 candidate, which wins; the TLS handshakes wait for a
+    gate that the test opens once the pool holds the connections of the case, so the race cannot end before.  The
+    HTTP/3 candidate stays connecting: a UDP socket on the port of the server receives its datagrams and never reads
+    them.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires Logger
+# the gated server of the races
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientBackgroundRacePoolLimitTest
+
+#! Starts synchronous races that go on in the background, and gives the test the pool and the connections made
+class BackgroundRaceManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager submitted
+        hash<string, HttpClientConnection> made = {};
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Starts a synchronous happy-eyeballs race whose caller's deadline has passed already
+    /** The caller claims the creation of the key, as getConnection() does, and the race is handed over to the
+        background at its first wait, as its deadline has passed; the race then owns the claim
+
+        @return the error raised to the caller of the race
+    */
+    hash<ExceptionInfo> startBackgroundRace(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        int claim;
+        bool handed_over = False;
+        on_exit if (claim && !handed_over) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock al(create_mutex);
+            if (creating{key}) {
+                throw "TEST-ERROR", sprintf("the creation of %s is claimed already", key);
+            }
+            claim = claimCreationLocked(key);
+        }
+        try {
+            createConnectionHappyEyeballs(url_info, key, clock_get_monotonic_us(), claim, \handed_over);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!handed_over) {
+                rethrow;
+            }
+            return ex;
+        }
+        throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Records a connection when it is submitted (the race candidates and the connections added), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        record(conn);
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    private:internal record(HttpClientConnection conn) {
+        AutoLock al(made_lock);
+        made{string(conn.getConnectionId())} = conn;
+    }
+
+    #! Returns the connections that the manager submitted, of the given protocol if any
+    list<HttpClientConnection> getMade(*string protocol) {
+        AutoLock al(made_lock);
+        return (select made.values() ?? (), !protocol || $1.getProtocol() == protocol) ?? ();
+    }
+
+    #! Creates an HTTP/1.1 connection for the key and pools it, as a synchronous request that creates a connection
+    #! while a race runs does
+    HttpClientConnection addPooledHttp1(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        HttpClientConnection conn = createConnection(url_info, key, "h1");
+        AutoWriteLock al(pool_lock);
+        if (!pool.hasKey(key)) {
+            pool{key} = ();
+        }
+        push pool{key}, conn;
+        conn.setControllerRef(controller);
+        submitConnectionToController(key, conn);
+        return conn;
+    }
+
+    #! Returns the connections in the pool of the key
+    list<HttpClientConnection> getPooled(string key) {
+        AutoReadLock al(pool_lock);
+        return pool{key} ?? ();
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns the number of in-flight calls and races of the manager
+    int getInFlight() {
+        return in_flight.getCount();
+    }
+
+    #! Waits until nothing is in flight: a race that goes on in the background is counted until it has ended
+    /** @return @ref True if nothing is in flight
+    */
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+
+    #! Waits at most @p timeout_ms for the in-flight calls and work that the current thread is not inside of to end
+    /** @return 0 when they have ended, or \c ETIMEDOUT
+    */
+    int waitForOthers(timeout timeout_ms) {
+        return in_flight.waitForOthers(timeout_ms);
+    }
+
+    #! Returns the names of the locks of the manager that the current thread holds
+    list<string> getHeldLocks() {
+        list<string> rv = ();
+        if (async_race_lock.lockOwner()) {
+            push rv, "races";
+        }
+        if (pool_lock.lockOwner()) {
+            push rv, "pool";
+        }
+        if (create_mutex.lockOwner()) {
+            push rv, "creation";
+        }
+        return rv;
+    }
+}
+
+#! An appender that throws for, or closes the manager at, the first message of a callback worker that matches a pattern
+class BackgroundStepAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        BackgroundRaceManager mgr;
+        int test_tid;
+        string pattern;
+        #! "throw", "close" or "probe"
+        string action;
+        #! gets {"tid": <TID>, "err": <exception of closeAll() or NOTHING>} when the action has been taken, or
+        #! {"tid": <TID>, "others": <waitForOthers() result>, "in_flight": <count>} for "probe"
+        Queue done;
+        bool acted = False;
+        #! the messages for which the appender was called with a lock of the manager held
+        list<string> locked = ();
+        #! every message
+        list<string> messages = ();
+    }
+
+    constructor(BackgroundRaceManager mgr, int test_tid, string pattern, string action, Queue done)
+            : LoggerAppenderWithLayout("background-step", new LoggerLayoutPattern("%m")) {
+        self.mgr = mgr;
+        self.test_tid = test_tid;
+        self.pattern = pattern;
+        self.action = action;
+        self.done = done;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        list<string> held = mgr.getHeldLocks();
+        bool act;
+        {
+            AutoLock al(m);
+            push messages, params;
+            if (held) {
+                push locked, sprintf("%s (%s)", params, held.join(", "));
+            }
+            if (!acted && gettid() != test_tid && regex(params, pattern)) {
+                acted = True;
+                act = True;
+            }
+        }
+        if (!act) {
+            return;
+        }
+        if (action == "throw") {
+            done.push({"tid": gettid()});
+            throw "TEST-APPENDER-ERROR", sprintf("appender error for: %s", params);
+        }
+        if (action == "probe") {
+            # 1 ms: the count does not fall while the server holds the handshake of the HTTP/1.1 candidate
+            done.push({"tid": gettid(), "others": mgr.waitForOthers(1), "in_flight": mgr.getInFlight()});
+            return;
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.closeAll();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        done.push({"tid": gettid(), "err": err});
+    }
+
+    #! Returns the messages for which the appender was called with a lock of the manager held
+    list<string> getLocked() {
+        AutoLock al(m);
+        return locked;
+    }
+
+    #! Returns the messages that contain the given text
+    list<string> getMessages(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0) ?? ();
+    }
+}
+
+class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a race that does not end fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the connect timeout of the races, which must not end by themselves: longer than any wait of a case
+        const LongConnectTimeout = 60s;
+
+        #! the close reason of a winner that was not pooled
+        const FullReason = "pool .* was full when it won its protocol race";
+    }
+
+    constructor() : Test("HttpClientBackgroundRacePoolLimitTest", "1.0") {
+        # positive cases: the winner is pooled
+        addTestCase("the winner of a background race is pooled in an empty pool", \testPoolLimit(), (1, 0, 0, True));
+        addTestCase("the winner of a background race is pooled under the limit", \testPoolLimit(), (2, 1, 0, True));
+        addTestCase("the winner of a background race is pooled with no limit", \testPoolLimit(), (0, 2, 0, True));
+        addTestCase("a closed pooled connection does not count against the limit", \testPoolLimit(),
+            (1, 0, 1, True));
+        # negative cases: the pool is full, and the winner is closed
+        addTestCase("the winner of a background race is closed when the pool holds the limit", \testPoolLimit(),
+            (1, 1, 0, False));
+        addTestCase("the winner of a background race is closed when the pool holds a limit of two", \testPoolLimit(),
+            (2, 2, 0, False));
+        addTestCase("the winner of a background race is closed when the open pooled connections reach the limit "
+            "beside a closed one", \testPoolLimit(), (1, 1, 1, False));
+        # the logger in the step of the race (qore#8913)
+        addTestCase("an exception of the logger for a message of the step of a background race does not close its "
+            "pooled winner", \testLoggerInStep(), ("throw",));
+        addTestCase("an appender of the manager's logger closes the manager for a message of the step of a "
+            "background race", \testLoggerInStep(), ("close",));
+        addTestCase("an appender of the manager's logger closes the manager for a message of a step of a background "
+            "race that watches the race again", \testLoggerInStep(), ("close-watching",));
+        addTestCase("a step of a background race that watches the race again gives its count back before it passes "
+            "its messages on", \testLoggerInStep(), ("probe-watching",));
+        set_return_value(main());
+    }
+
+    #! The winner of a synchronous race that went on in the background is pooled only within the pool's limit
+    /** The race is handed over to the background with the server's gate closed; the pool then gets \a open_pooled
+        connections (connecting until the gate opens, which counts as open) and \a closed_pooled closed connections,
+        as requests that create connections while the race runs do, and the gate is opened: the race ends with its
+        HTTP/1.1 winner pooled, or closed if the pool holds \a max open connections
+
+        @param max the max_connections_per_host option (0: unlimited)
+        @param open_pooled the number of open connections added to the pool while the race runs
+        @param closed_pooled the number of closed connections added to the pool while the race runs
+        @param expect_pooled @ref True if the winner must be pooled
+    */
+    testPoolLimit(int max, int open_pooled, int closed_pooled, bool expect_pooled) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        BackgroundRaceManager mgr = newManager(max);
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        assertEq(1, mgr.getInFlight(), "the race goes on in the background");
+        assertTrue(exists mgr.getClaim(key), "the race in the background keeps the claim of the key");
+        list<HttpClientConnection> candidates = mgr.getMade();
+
+        # the connections of requests that the pool got while the race ran
+        list<HttpClientConnection> added = ();
+        for (int i = 0; i < closed_pooled; ++i) {
+            HttpClientConnection conn = mgr.addPooledHttp1(url);
+            conn.close();
+            push added, conn;
+        }
+        list<HttpClientConnection> added_open = ();
+        for (int i = 0; i < open_pooled; ++i) {
+            push added_open, mgr.addPooledHttp1(url);
+        }
+        added += added_open;
+
+        server.open();
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race in the background ends");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        assertEq(0, mgr.getInFlight(), "the race is no longer counted in the manager's in-flight calls");
+
+        # the winner is the race's HTTP/1.1 candidate; every other candidate is closed
+        list<HttpClientConnection> race_conns = select mgr.getMade(), !inlist_hard($1, added);
+        list<HttpClientConnection> winners = select race_conns, $1.getProtocol() == "h1";
+        assertEq(1, winners.size(), "the race made one HTTP/1.1 candidate");
+        HttpClientConnection winner = winners[0];
+        assertEq(candidates.size() + 1, race_conns.size(), "the race made its HTTP/1.1 candidate after the handover");
+        foreach HttpClientConnection conn in (race_conns) {
+            if (conn !== winner) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s candidate is closed", conn.getProtocol()));
+            }
+        }
+        foreach HttpClientConnection conn in (added_open) {
+            assertTrue(conn.waitForReady(GuardMs), "a connection added to the pool is ready");
+        }
+
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        list<hash<auto>> winner_closes = (select mgr.getStats().recent_closes,
+            $1.connection_id == winner.getConnectionId()) ?? ();
+        if (expect_pooled) {
+            assertEq(HttpClientConnectionState::Ready, winner.getConnectionState(), "the winner is ready");
+            assertEq(added.size() + 1, in_pool.size(), "the winner is pooled beside the connections added");
+            assertTrue(inlist_hard(winner, in_pool), "the pool holds the winner");
+            assertEq((), winner_closes, "the winner was not closed");
+        } else {
+            assertEq(HttpClientConnectionState::Closed, winner.getConnectionState(), "the winner is closed");
+            assertRegex(FullReason, winner.getCloseReason() ?? "", "the close reason names the full pool");
+            assertEq(1, winner_closes.size(), "the close of the winner is recorded once");
+            assertRegex(FullReason, winner_closes[0].reason ?? "", "the recorded close names the full pool");
+            assertEq(added.size(), in_pool.size(), "the pool holds only the connections added");
+            assertFalse(inlist_hard(winner, in_pool), "the winner is not pooled");
+            # the pool does not exceed the limit
+            int open_in_pool = (select in_pool, !$1.isClosed()).size();
+            assertEq(max, open_in_pool, "the pool holds the limit of open connections");
+        }
+        foreach HttpClientConnection conn in (added) {
+            assertTrue(inlist_hard(conn, in_pool), "the pool keeps the connections added");
+        }
+        hash<auto> stats = mgr.getStats();
+        assertEq(in_pool.size(), stats.total_connections, "the statistics count the connections of the pool");
+        assertEq(added_open.size() + (expect_pooled ? 1 : 0), stats.total_usable_connections,
+            "the statistics count the open connections of the pool");
+
+        # a later request is made on a pooled connection; no other connection is made
+        int made = mgr.getMade().size();
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h1", resp.protocol);
+        assertEq(made, mgr.getMade().size(), "no other connection was made");
+        assertEq(1, server.getRequestCount(), "the request was answered");
+    }
+
+    #! The logger of the manager in the step that pools the winner of a race that went on in the background
+    /** An appender of the manager's logger acts on the message with which the step reports the winner that it pooled,
+        on the callback worker that takes the step (qore#8913):
+        - \c throw: it raises an exception, which is discarded: the winner stays pooled and ready, the race ends and
+          a later request is made on the winner.  Before the fix, the step closed its candidates, the winner that it
+          had pooled among them
+        - \c close: it calls closeAll(), which does not wait for the step that it is called in and closes the
+          manager.  Before the fix, closeAll() waited for the step until the end of its drain
+        - \c close-watching: it calls closeAll() for the message with which the step starts the HTTP/1.1 candidate
+          (the server refused HTTP/2 via ALPN); the step then watches the race again, so the race goes on, and
+          closeAll() waits for the step of that watch, which ends the race and releases its claim and count; the
+          server holds the TLS handshake of the HTTP/1.1 candidate (its second connection) until then, so that no
+          step can pool a winner first
+        - \c probe-watching: for the same message, it waits for the in-flight calls that its thread is not inside of
+          (as closeAll() does) for 1 ms: the step gave the count of the race back before it passed its messages on,
+          as the count is the next watch's, so the wait times out; the race then goes on to pool its winner.  A step
+          that kept the count while it passed its messages on would let a closeAll() in the logger return without
+          waiting for the race
+
+        The appender is never called with a lock of the manager held.
+
+        @param action \c "throw", \c "close", \c "close-watching" or \c "probe-watching"
+    */
+    testLoggerInStep(string action) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        BackgroundRaceManager mgr = newManager(0);
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue done();
+        bool watching = action =~ /-watching$/;
+        string pattern = watching
+            ? "refused HTTP/2 via ALPN; starting HTTP/1.1"
+            : "the winner of the race for .* that went on in the background";
+        BackgroundStepAppender appender(mgr, gettid(), pattern, (action =~ x/^([a-z]+)/)[0], done);
+        Logger logger("background-step", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        mgr.setLogger(logger);
+        # the appender refers to the manager
+        on_exit mgr.setLogger();
+
+        if (watching) {
+            # the HTTP/2 candidate is the first connection to pass the gate, the HTTP/1.1 candidate the second
+            server.holdFrom(2);
+        }
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        server.open();
+        hash<auto> result = done.get(GuardMs);
+        # closeAll() has been called in the step: the HTTP/1.1 candidate (closed by it) may go on
+        server.openLate();
+        assertTrue(result.tid != gettid(), "the appender acts on a callback worker");
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race in the background ends");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
+
+        if (action == "probe-watching") {
+            assertEq(ETIMEDOUT, result.others, "the step gave the count of the race back before its messages");
+            assertEq(1, result.in_flight, "the race is counted once, for the next watch");
+        }
+
+        list<HttpClientConnection> winners = mgr.getMade("h1");
+        assertEq(1, winners.size(), "the race made one HTTP/1.1 candidate");
+        assertEq((), appender.getMessages("timed out"), "closeAll() and the destructor never time out in their drain");
+        if (action == "close-watching") {
+            # the step that closed the manager watched the race again: no step pooled a winner
+            assertEq((), appender.getMessages("pooled"), "the race ended without a winner");
+            assertEq(NOTHING, result.err, sprintf("closeAll() in the step succeeds: %y", result.err));
+            foreach HttpClientConnection conn in (mgr.getMade()) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("closeAll() closed the %s candidate", conn.getProtocol()));
+            }
+            assertEq((), mgr.getPooled(key), "the pool is empty");
+            assertThrows("HTTPCLIENT-SHUTDOWN", sub () { mgr.request(url, "GET", "/"); });
+            return;
+        }
+        HttpClientConnection winner = winners[0];
+        if (action == "throw" || action == "probe-watching") {
+            assertEq(HttpClientConnectionState::Ready, winner.getConnectionState(), "the winner stays ready");
+            assertTrue(inlist_hard(winner, mgr.getPooled(key)), "the winner stays pooled");
+            hash<auto> resp = mgr.request(url, "GET", "/");
+            assertEq(200, resp.status_code, "a later request succeeds");
+            assertEq(1, mgr.getMade("h1").size(), "the later request is made on the winner");
+        } else {
+            assertEq(NOTHING, result.err, sprintf("closeAll() in the step succeeds: %y", result.err));
+            assertEq(HttpClientConnectionState::Closed, winner.getConnectionState(), "closeAll() closed the winner");
+            assertEq((), mgr.getPooled(key), "the pool is empty");
+            assertThrows("HTTPCLIENT-SHUTDOWN", sub () { mgr.request(url, "GET", "/"); });
+        }
+    }
+
+    #! Returns a manager for automatic protocol selection with HTTP/3 and the given limit of connections per host
+    private BackgroundRaceManager newManager(int max_connections_per_host) {
+        return new BackgroundRaceManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": LongConnectTimeout,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+            "max_connections_per_host": max_connections_per_host,
+        });
+    }
+}

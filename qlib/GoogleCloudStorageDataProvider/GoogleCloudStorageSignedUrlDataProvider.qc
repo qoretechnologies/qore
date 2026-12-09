@@ -276,13 +276,14 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             text = FileLocationHandler::getTextFileFromLocation(location);
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("cannot read the service-account key at %y to "
-                "determine the signing service account: %s: %s", location, ex.err, ex.desc), ex;
+                "determine the signing service account: %s: %s",
+                get_masked_url(location), ex.err, ex.desc), ex;
         }
         try {
             return parse_json(text).client_email;
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("the service-account key at %y is not valid JSON: "
-                "%s", location, ex.desc), ex;
+                "%s", get_masked_url(location), ex.desc), ex;
         }
     }
 
@@ -326,7 +327,8 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
 
     #! Returns the IAM Credentials client, creating it on first use
     /** The IAM Credentials API is a different host from Google Cloud Storage, so it needs its own
-        client; it is created lazily because most providers never sign anything.
+        client; it is created lazily because most providers never sign anything.  It does not follow redirects, as
+        its requests carry the bearer token.
     */
     private RestClientIo::RestClientIo getIamClient() {
         if (iam) {
@@ -335,11 +337,18 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         iam_mutex.lock();
         on_exit iam_mutex.unlock();
         if (!iam) {
-            # the IAM endpoint's TLS certificate and host name are verified with the provider's trust options
-            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+            # the IAM endpoint's TLS certificate and host name are verified with the provider's trust options and a
+            # setting that turns verification on (qore#8724)
+            hash<auto!> opts = {
                 "url": GoogleCloudStorageRestClient::IamCredentialsUrl,
                 "data": "json",
-            }, auth.tls_trust));
+                # a redirect is not followed, so that the bearer token and the payload are never sent elsewhere
+                "max_redirects": 0,
+            };
+            # the context may have been given by the caller (the (rest, auth) constructor): only the options of a
+            # credential exchange are taken from it, never an opt-out, a pin or a client certificate
+            opts += RestClient::rest_credential_tls_options(auth.tls_trust);
+            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
         }
         return iam;
     }

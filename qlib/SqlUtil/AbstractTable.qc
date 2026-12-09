@@ -139,6 +139,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "superquery": Type::Hash,
             "forupdate": Type::Boolean,
             "forupdate_no_key": Type::Boolean,
+            "forshare": Type::Boolean,
             # the lock wait of a locking select (since SqlUtil 3.11.0)
             "lock_wait": Type::NothingType,
             "partition": Type::String,
@@ -168,13 +169,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryRefusedOptions = ("superquery", "forupdate", "forupdate_no_key",
-            "lock_wait", "partition");
+            "forshare", "lock_wait", "partition");
 
         #! the select options that the anchor and the step of a recursive query cannot have
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryMemberRefusedOptions = ("recursive", "superquery", "forupdate",
-            "forupdate_no_key", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all", "intersect", "except");
+            "forupdate_no_key", "forshare", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all",
+            "intersect", "except");
 
         #! the default name of the common table expression of a recursive query
         /** @since %SqlUtil 3.11.0
@@ -729,6 +731,24 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         hash m_customCopMap = {};
     }
 
+    private:internal {
+        # True if the object was created while code without access of its own to the application's data was served
+        # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
+        # given (see getSubtableFromObject()).  An object that the library creates for such code is owned by no
+        # sandbox, so its creation is recorded here: when it is constructed and when it is deserialized (a transient
+        # member is never taken from the data), and copy() keeps it
+        transient bool created_for_confined = sqlutil_caller_lacks_host_data_access();
+
+        # True if the object was created for such code with a datasource that the code gave itself (qore#8947): a
+        # template table, a table that a Tables cache or a schema alignment created with the datasource given to it,
+        # or a target table that the table cache of such an object gets (the internal option "caller_datasource" of
+        # getTable()); the code reaches every table of that connection by its name with the datasource, so the table
+        # caches of the foreign constraints of the object get the target tables as for other code (see
+        # checkCallerTableCacheName()).  A copy keeps it (the members of the object are copied), as a copy gives no
+        # more than the object; an object that is deserialized is not such an object
+        transient bool caller_datasource = False;
+    }
+
     #! creates the object; private constructor
     /** @param nds the AbstractDatasource for the connection to the database
         @param nname the name of the table
@@ -748,6 +768,9 @@ public class AbstractTable inherits AbstractSqlUtilBase {
 
     #! copies the object
     copy(AbstractTable old) {
+        # a copy of an object that was created for code without access of its own to the application's data, or a copy
+        # made for such code, is such an object as well (qore#8947)
+        created_for_confined = old.created_for_confined || sqlutil_caller_lacks_host_data_access();
         # copy container objects
         if (columns)
             columns @= columns.copy();
@@ -855,6 +878,23 @@ table.create();
     }
 
     private bool supportsNonKeyUpdateLocksImpl() {
+        return False;
+    }
+
+    #! Returns whether the driver supports shared row locks through the @ref select_option_forshare "forshare" select option
+    /** @return @ref True if the driver supports the @c forshare select option (emitting @c FOR @c SHARE or
+        @c LOCK @c IN @c SHARE @c MODE); @ref False if @c forshare raises @c FORSHARE-NOT-SUPPORTED
+
+        @note Shared row locks allow concurrent transactions to hold shared locks on the same rows while
+        excluding conflicting exclusive row locks and updates until the holding transaction ends.
+
+        @since %SqlUtil 3.11.0
+    */
+    bool supportsSharedRowLocks() {
+        return supportsSharedRowLocksImpl();
+    }
+
+    private bool supportsSharedRowLocksImpl() {
         return False;
     }
 
@@ -2251,6 +2291,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         @see inDb() for a method that tells if the table is already in the database or not
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
     */
     AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             *hash<auto> alignment) {
@@ -2303,6 +2344,7 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         @see inDb() for a method that tells if the table is already in the database or not
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
@@ -3121,6 +3163,11 @@ printf("%s;\n", sql);
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
+        that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
+        gets no table object of another table of a connection that it does not own, also not in its cache (since
+        %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -3149,6 +3196,11 @@ printf("%s;\n", sql);
 
         @throw OPTION-ERROR invalid or unsupported option passed
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
+        that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
+        gets no table object of another table of a connection that it does not own, also not in its cache (since
+        %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -3183,12 +3235,41 @@ printf("%s;\n", sql);
         }
         if (cache.hasKey(table))
             return cache{table}.describe();
-        Table t(ds, table);
+        # a table object of another table goes into the caller's table cache only if the caller could get it from
+        # the table's name (qore#8947); its description alone is read for the foreign constraint
+        if (cache) {
+            checkCallerTableCacheName(table);
+        }
+        # a target table of an object that the calling code created with a datasource that it gave is such an object
+        # as well
+        Table t(ds, table, caller_datasource ? {"caller_datasource": True} : NOTHING);
         if (cache) {
             #printf("*** adding %s to cache\n", name);
             cache.add(table, t.getTable());
         }
         return t.describe();
+    }
+
+    # the policy of getSubtableFromString() for a table object of the table with the given name that this object
+    # creates for the calling code in a table cache that the code gave: code without access of its own to the
+    # application's data gets no other table of a connection that it does not own (qore#8947), unless it created this
+    # object with a datasource that it gave itself, with which it reaches the table by its name anyway
+    private:internal checkCallerTableCacheName(string table) {
+        if (caller_datasource || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
+                || callerOwnsConnection()) {
+            return;
+        }
+        throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so "
+            "no table object of the table %y on this connection is added to the table cache that it gave (see "
+            "AbstractTable::getSubtableFromString())", getDesc(), table);
+    }
+
+    # returns True if the calling code, which has no access of its own to the application's data, may access a
+    # database and its sandbox created this table's connection, so that it gets the connection's tables from their
+    # names (qore#8947): code that may not access a database has no connection of its own; otherwise the code is
+    # restricted, and its sandbox tells the connections that it created from those that it was given
+    private:internal bool callerOwnsConnection() {
+        return !SandboxManager::isCallerRestricted(DOM_DATABASE) && SandboxManager::isObjectOwnedByCaller(ds);
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlocked(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
@@ -4645,6 +4726,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
     private string getInsertFromSelectSqlIntern(list<auto> cols, AbstractTable source, *hash<auto> select_hash,
             reference<list<auto>> args, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSqlDataCallbackOptions(), \opt);
+        # the policy of the caller for a table object first, as for the other uses of table objects (qore#8947)
+        getSubtableFromObject(source);
         validateSetOperationDatasource(source, "insert-select");
 
         # issue #3352: do not execute runtime DML while holding the lock
@@ -5972,6 +6055,7 @@ AbstractSQLStatement i = table.getRowIterator(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6023,6 +6107,7 @@ AbstractSQLStatement i = table.getRowIterator();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6048,6 +6133,7 @@ AbstractSQLStatement i = table.getStatement(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6074,6 +6160,7 @@ AbstractSQLStatement i = table.getStatement();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6110,6 +6197,9 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
           object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or
           @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any
           database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread
+          is not already in a transaction, a transaction is started implicitly and rolled back automatically if
+          preparing or executing the statement fails
 
         @see getStatementNoExecWithInfo()
 
@@ -6214,6 +6304,17 @@ AbstractSQLStatement i = table.getStatement();
 
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
+        bool rollback_on_error = False;
+        if (!no_exec && (sh.forupdate || sh.forshare)) {
+            rollback_on_error = !ds.currentThreadInTransaction();
+            if (rollback_on_error) {
+                ds.beginTransaction();
+            }
+        }
+        on_error if (rollback_on_error) {
+            ds.rollback();
+        }
+
         AbstractSQLStatement stmt = ds.getSQLStatement();
         stmt.prepare(sql);
         if (no_exec) {
@@ -6247,7 +6348,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectRowIntern(sh, \sql, opt);
@@ -6266,7 +6367,7 @@ AbstractSQLStatement i = table.getStatement();
         }
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6298,7 +6399,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since SqlUTil 1.7
@@ -6327,7 +6428,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
@@ -6346,7 +6447,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6378,7 +6479,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6407,7 +6508,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectIntern(sh, \sql, opt);
@@ -6419,7 +6520,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6451,7 +6552,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6479,7 +6580,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *hash<auto> opt) {
         return selectRowIntern(sh, NOTHING, opt);
@@ -6501,7 +6602,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *hash<auto> opt) {
         return selectRowsIntern(sh, NOTHING, opt);
@@ -6523,7 +6624,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \sh);
@@ -6537,7 +6638,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6626,9 +6727,11 @@ string sql = table.getSelectSql(sh, \args);
     /** The text cannot end the comment (\c "*" followed by \c "/") or open another one (\c "/" followed by \c "*",
         as comments nest in some databases), and cannot have the placeholder character \c "%", as some database
         drivers (ex: sqlite3) read placeholders in comments; a text with any of them is refused, as is a text with a
-        NUL character
+        NUL character.  A single or double quote in the text must be closed in it (a quoted text in it, in which a
+        doubled quote is a quote character, as in SQL)
 
-        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment
+        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment, or
+        a quote that is not closed in it
     */
     private static string checkCommentText(string option, string text) {
         if (text.find("*/") >= 0 || text.find("/*") >= 0 || text.find("\0") >= 0 || text.find("%") >= 0) {
@@ -6636,10 +6739,26 @@ string sql = table.getSelectSql(sh, \args);
                 "\"*/\", the placeholder character \"%%\", or a NUL character, as it is written into an SQL comment",
                 option);
         }
+        # a quote opens a quoted text that the same quote closes; a doubled quote in it closes it and opens another
+        *string quote;
+        foreach string c in (text =~ x/(['"])/g) {
+            if (!exists quote) {
+                quote = c;
+            } else if (c == quote) {
+                remove quote;
+            }
+        }
+        if (exists quote) {
+            throw "OPTION-ERROR", sprintf("the %y select option cannot contain a quote (%s) that is not closed in it, "
+                "as it is written into an SQL comment", option, quote);
+        }
         return text;
     }
 
-    private string getSelectSqlStringIntern(*hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    # "into" is the table name of a select into (a create-as-select on SQL Server), written after the select list of the
+    # select that gives the rows
+    private string getSelectSqlStringIntern(*hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
@@ -6653,12 +6772,12 @@ string sql = table.getSelectSql(sh, \args);
 
         # we first get column & table info in case we are referencing a table through a synonym
         # so the getSelectSqlName() will refer to the proper schema owner
-        return getSelectSqlStringIntern(qh, getSelectSqlName(qh), \args, NOTHING, opt);
+        return getSelectSqlStringIntern(qh, getSelectSqlName(qh), \args, NOTHING, opt, NOTHING, into);
     }
 
     # column & table information must be retrieved before calling this method
     private string getSelectSqlStringIntern(*hash<auto> qh, string from, reference<list<auto>> args,
-            *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map) {
+            *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map, *string into) {
         hash<QueryInfo> info = <QueryInfo>{
             "table": self,
             # make sure query_hash stays "hash<auto>"
@@ -6686,6 +6805,17 @@ string sql = table.getSelectSql(sh, \args);
         *list<string> setop_keys = map $1, keys info.query_hash, SetOperatorSql{$1};
         if (setop_keys) {
             prepareSetOperationsIntern(\info);
+        }
+
+        if (info.query_hash.forshare) {
+            if (info.query_hash.forupdate || info.query_hash.forupdate_no_key || info.query_hash.superquery) {
+                throw "OPTION-ERROR", "forshare cannot be combined with forupdate, forupdate_no_key, or superquery";
+            }
+            if (!supportsSharedRowLocks()) {
+                throw "FORSHARE-NOT-SUPPORTED",
+                    sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                        getDesc(), ds.getDriverName());
+            }
         }
 
         if (info.query_hash.forupdate_no_key) {
@@ -6749,6 +6879,8 @@ string sql = table.getSelectSql(sh, \args);
 
         string cstr;
         # make query
+        # the SQL of each column of the select list without its alias, for the numeric references of "groupby" and
+        # "orderby", which stand for the expression of the column
         list<auto> coll = ();
         if (info.query_hash.columns) {
             # column expressions
@@ -6761,13 +6893,16 @@ string sql = table.getSelectSql(sh, \args);
                             subquery_column_map{cv} = True;
                         }
                         ce += cn;
+                        coll += cn;
                         break;
                     }
 
                     case NT_HASH: {
                         if ((cv instanceof hash<DataProviderExpression>)
                             || (cv instanceof hash<DataProviderFieldReference>)) {
-                            ce += getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            ce += val;
+                            coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
                         } else {
                             if (!cv.cop)
                                 throw "SELECT-ERROR", sprintf("%s: missing column operator in \"columns\" hash element "
@@ -6777,8 +6912,10 @@ string sql = table.getSelectSql(sh, \args);
                                     "operator; keys provided: %y", getDesc(), $# + 1, info.query_hash.columns.lsize(),
                                     cv.keys());
                             try {
-                                string val = doColumnOperatorIntern(\info, cv);
+                                string expr;
+                                string val = doColumnOperatorIntern(\info, cv, \expr);
                                 ce += val;
+                                coll += expr;
                             } catch (hash<ExceptionInfo> ex) {
                                 # rethrow exception with additional contextual information
                                 rethrow ex.err, sprintf("%s: %s: in \"columns\" hash element %d/%d: %s", get_ex_pos(ex),
@@ -6802,12 +6939,15 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             cstr = foldl $1 + ", " + $2, ce.iterator();
-            coll = ce;
         } else {
             cstr = "*";
         }
 
-        string sql = sprintf("select %s from %s", cstr, getFromIntern(from, info.query_hash));
+        # the select list is kept for a driver that makes another select with it (ex: a locked page on Oracle)
+        info.select_list = cstr;
+        # the rows of a superquery are given by the superquery, and those of a set operation by a select from it
+        string sql = sprintf("select %s%s from %s", cstr, exists into && !info.query_hash.superquery && !setop_keys
+            ? " into " + into : "", getFromIntern(from, info.query_hash));
         if (info.query_hash.alias) {
             sql += " " + getSqlIdentifier(info.query_hash.alias);
         }
@@ -6825,7 +6965,8 @@ string sql = table.getSelectSql(sh, \args);
                 throw "SELECT-ERROR", sprintf("%s: don't know how to process join element of type %y; expecting a "
                     "join hash, an AbstractTable object, or a Table object", getDesc(), js.type());
 
-            AbstractTable t = jh.table;
+            # the policy of the caller for a table object (qore#8947)
+            AbstractTable t = getSubtableFromObject(jh.table);
             t.describe();
 
             string an = jh.alias ? getSqlIdentifier(jh.alias) : t.getSqlName();
@@ -7057,11 +7198,13 @@ string sql = table.getSelectSql(sh, \args);
 
         #printf("SQL: %s\nargs: %y\n", sql, args);
 
-        if (info.query_hash.forupdate && !info.query_hash.superquery) {
-            if (info.query_hash.forupdate_no_key) {
+        if ((info.query_hash.forupdate || info.query_hash.forshare) && !info.query_hash.superquery) {
+            if (info.query_hash.forshare) {
+                doForShare(\sql);
+            } else if (info.query_hash.forupdate_no_key) {
                 doForNonKeyUpdate(\sql);
             } else {
-                doForUpdate(\sql);
+                doForUpdateQueryIntern(info, \sql);
             }
             if (lock_wait) {
                 doLockWait(\sql, lock_wait.mode, lock_wait.seconds);
@@ -7086,10 +7229,16 @@ string sql = table.getSelectSql(sh, \args);
 
         if (setop_keys) {
             sql = doSetOperationsIntern(\info, sql, setop_keys, opt);
+            if (exists into && !info.query_hash.superquery) {
+                sql = sprintf("select * into %s from (%s) qore_setop_into", into, sql);
+            }
         }
 
         if (info.query_hash.superquery) {
             validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \info.query_hash.superquery);
+            if (info.query_hash.superquery.forshare) {
+                throw "OPTION-ERROR", "forshare cannot be used in a superquery";
+            }
             if (exists info.query_hash.superquery.partition) {
                 throw "PARTITION-ERROR", sprintf("%s: the named partition select qualifier cannot be applied to "
                     "a derived superquery table reference", getDesc());
@@ -7097,7 +7246,7 @@ string sql = table.getSelectSql(sh, \args);
             # the columns of the subquery are known names of the superquery; the map is "hash<auto>", as an alias in
             # the superquery's columns sets its expression in it (issue #6592)
             return getSelectSqlStringIntern(info.query_hash.superquery, sprintf("(%s) subquery", sql), \info.args,
-                subquery_column_map, opt, {} + (map {$1: True}, keys info.pseudo_column_map));
+                subquery_column_map, opt, {} + (map {$1: True}, keys info.pseudo_column_map), into);
         }
 
         return sql;
@@ -7107,13 +7256,13 @@ string sql = table.getSelectSql(sh, \args);
     /** The ordering and paging options of a select with set operators apply to the combined result, which is selected
         from as a superquery
 
-        @throw SELECT-ERROR the select has the \c "superquery" or \c "forupdate" option, which cannot be combined with
-        set operators
+        @throw SELECT-ERROR the select has the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare",
+        or \c "lock_wait" option, which cannot be combined with set operators
 
         @since %SqlUtil 3.11.0
     */
     private prepareSetOperationsIntern(reference<hash<QueryInfo>> info) {
-        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "lock_wait") {
+        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "forshare", "lock_wait") {
             if (info.query_hash{opt}) {
                 throw "SELECT-ERROR", sprintf("%s: the %y select option cannot be combined with the set operators "
                     "(%y)", getDesc(), opt, keys info.query_hash{keys SetOperatorSql});
@@ -7182,6 +7331,10 @@ string sql = table.getSelectSql(sh, \args);
                 if (sh) {
                     t.validateOptionsIntern("OPTION-ERROR", t.getSelectOptions(), \sh);
                 }
+                if (sh.forshare) {
+                    throw "SELECT-ERROR", sprintf("%s: a select of the %y select option cannot have the \"forshare\" "
+                        "select option", getDesc(), key);
+                }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
                 if (exists sh.recursive) {
                     throw "RECURSIVE-QUERY-ERROR", sprintf("%s: a select of the %y select option cannot be a "
@@ -7210,11 +7363,12 @@ string sql = table.getSelectSql(sh, \args);
             case NT_STRING:
                 return getSubtableFromString(table, opt);
             case NT_OBJECT:
+                # the policy of the caller for a table object (qore#8947)
                 if (table instanceof AbstractTable) {
-                    return table;
+                    return getSubtableFromObject(table);
                 }
                 if (table instanceof Table) {
-                    return cast<Table>(table).getTable();
+                    return getSubtableFromObject(cast<Table>(table).getTable());
                 }
                 break;
         }
@@ -7368,8 +7522,11 @@ string sql = table.getSelectSql(sh, \args);
     const RecursiveDepthWherePrefix = "35440:";
 
     #! Marks the object as the common table expression of a recursive query
-    private setRecursiveCte() {
+    private:internal setRecursiveCte() {
         recursive_cte = True;
+        # the module's own object for the query, which names the common table expression only: the code that the
+        # query is made for may use it in the query (qore#8947)
+        created_for_confined = False;
     }
 
     #! Returns the SQL of a recursive query (issue #3544)
@@ -7386,7 +7543,8 @@ string sql = table.getSelectSql(sh, \args);
         - \c select_sql: the select from the common table expression
         - \c rq: the prepared recursive query (see prepareRecursiveQueryIntern())
     */
-    private hash<auto> getRecursiveSelectSqlPartsIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    private hash<auto> getRecursiveSelectSqlPartsIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         foreach string key in (RecursiveQueryRefusedOptions) {
             if (exists qh{key}) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y select option cannot be combined with the "
@@ -7403,7 +7561,8 @@ string sql = table.getSelectSql(sh, \args);
         # the values are bound in the order of the SQL: the anchor, the step and the select from the CTE
         string anchor_sql = anchor_table.getSelectSqlStringIntern(rq.anchor, \args, opt);
         string step_sql = step_table.getSelectSqlStringIntern(rq.step, \args, opt);
-        string select_sql = cte.getSelectSqlStringIntern(qh - "recursive", cte.getSqlName(), \args, NOTHING, opt);
+        string select_sql = cte.getSelectSqlStringIntern(qh - "recursive", cte.getSqlName(), \args, NOTHING, opt,
+            NOTHING, into);
         string with_sql = sprintf("%s %s (%s) as (%s %s %s)", getRecursiveWithSqlImpl(), cte.getSqlName(),
             (foldl $1 + ", " + $2, (map cte.getColumnSqlName($1), rq.columns)), anchor_sql,
             rq.union_all ? "union all" : "union", step_sql);
@@ -7527,7 +7686,11 @@ string sql = table.getSelectSql(sh, \args);
             desc_columns{depth} = {"qore_type": Type::Int, "notnull": True};
             cols += depth;
         }
-        AbstractTable cte = new Table(ds, {"columns": desc_columns}, name).getTable();
+        # the template of the CTE is created by this table on its connection, not by the calling code with a
+        # datasource that it gave (qore#8947): it is created without the internal option "caller_datasource"
+        Tables cte_cache();
+        AbstractTable cte = AbstractTable::getTable(ds, name, {"template": cte_cache});
+        cte.setupTable({"columns": desc_columns}, {"table_cache": cte_cache});
         cte.setRecursiveCte();
 
         # the step references the CTE by a join
@@ -7746,11 +7909,12 @@ string sql = table.getSelectSql(sh, \args);
             if (table.typeCode() == NT_STRING) {
                 return getSubtableFromString(table, opt);
             }
+            # the policy of the caller for a table object (qore#8947)
             if (table instanceof AbstractTable) {
-                return table;
+                return getSubtableFromObject(table);
             }
             if (table instanceof Table) {
-                return cast<Table>(table).getTable();
+                return getSubtableFromObject(cast<Table>(table).getTable());
             }
         }
     }
@@ -7786,10 +7950,34 @@ string sql = table.getSelectSql(sh, \args);
         description of every referenced table.  Register
         @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" to use the cache provided by this module instead.
 
+        Code that has no access of its own to the application's data gets no table from the name of a table of a
+        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
+        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; a
+        trusted (governed) sandbox and other parse options, such as those of thread or process control, do not limit
+        which tables a name reaches.  Such code can be given a table,
+        for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a
+        name would give it any other table of that connection.  For such code:
+        - this table's own name gives this table: a name that the database resolves to this table as the table's own
+          driver resolves names, without a query of another table (see isOwnTableName())
+        - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
+          or a data provider of the host), for restricted code that is not restricted from database access (see
+          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), a name is
+          resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
+          that the application registered, which such code does not get either (see
+          @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
+        - any other name raises \c TABLE-ACCESS-DENIED; a table object can be given instead wherever a table name can
+          be given (join tables, \c in_select sub-selects, set operations and the members of recursive queries),
+          under the rules of getSubtableFromObject()
+
         @param table the table name to resolve
         @param opt optional call options; the \c "tablecode" option is used to resolve the name if present
 
         @return the table for the given name
+
+        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, or that is
+        restricted from database access, the name is not this table's own name, and the table's connection was not
+        created by the caller's sandbox
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -7799,10 +7987,145 @@ string sql = table.getSelectSql(sh, \args);
         - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()"
     */
     AbstractTable getSubtableFromString(string table, *hash<auto> opt) {
+        # the policy of sqlutil_get_table_resolver(): code without access of its own to the application's data gets
+        # no table of a connection that it does not own from a name (qore#8947)
+        if (sqlutil_caller_lacks_host_data_access()) {
+            if (isOwnTableName(table)) {
+                return self;
+            }
+            # code that may not access a database has no connection of its own; otherwise the code is restricted, and
+            # its sandbox tells the connections that it created from those that it was given
+            if (!callerOwnsConnection()) {
+                throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
+                    "database, so it cannot resolve the table name %y on this connection; give a table object that "
+                    "it was given on this connection instead (see AbstractTable::getSubtableFromObject())",
+                    getDesc(), table);
+            }
+            # its own connection: the name is resolved as the code could resolve it itself, not by the application's
+            # resolver
+            return opt.tablecode ? opt.tablecode(ds, table) : (new Table(ds, table)).getTable();
+        }
         if (opt.tablecode) {
             return opt.tablecode(ds, table);
         }
         return sqlutil_resolve_table(ds, table);
+    }
+
+    #! Returns the given table object if the calling code may use it in a query of this table
+    /** A table object that is used in a query of this table (a join table, an \c in_select sub-select, the table of a
+        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select, the
+        table that a partition exchange moves the data of a partition into) has its name, and for a class of the
+        caller any SQL, written in SQL that runs on this table's connection.
+        Code that has no access of its own to the application's data (the code that getSubtableFromString() resolves
+        no other name for; see @ref sqlutil_sandbox_table_names) may therefore use only:
+        - this table
+        - a table object that it was given, of this table's connection: an object that was not created for such code
+          (neither by its sandbox nor by other code, such as this module, while such code was served; also as a copy
+          or by deserialization), of a class that restricted code did not declare
+          (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()"); an
+          object that was created for such code is never one that such code was given, also when the host gives it
+          to other such code later, so a host creates the table objects that it gives beforehand
+        - for restricted code that is not restricted from database access, any table object of this table's
+          connection when its sandbox created the connection (see
+          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), where the
+          code may run any SQL itself: an object that its sandbox created, or one of a class that restricted code did
+          not declare
+
+        Any other object raises \c TABLE-ACCESS-DENIED; other code may use any table object.  The connection of the
+        object is compared with this table's by identity, so an object that answers with another connection is not
+        used.  Code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") without a sandbox
+        has no sandbox to record the objects that it creates: it cannot create a connection, and it uses only the
+        objects of this table's connection that were not created for it.
+
+        @param table the table object to use in a query of this table
+
+        @return \a table
+
+        @throw TABLE-ACCESS-DENIED the calling code has no access of its own to the application's data and may not
+        use the table object in a query of this table
+
+        @since %SqlUtil 3.11.0
+    */
+    AbstractTable getSubtableFromObject(AbstractTable table) {
+        if (table == self || !sqlutil_caller_lacks_host_data_access()) {
+            return table;
+        }
+        # the answer of a class of the caller is used only if it is this table's connection, where the query runs
+        if (table.getDatasource() == ds) {
+            bool db_denied = SandboxManager::isCallerRestricted(DOM_DATABASE);
+            bool restricted_class = SandboxManager::isFromRestrictedProgram(table);
+            # an object of its own connection, where it may run any SQL itself: one that it created, or one of a class
+            # that restricted code did not declare
+            if (!db_denied && SandboxManager::isObjectOwnedByCaller(ds)
+                    && (!restricted_class || SandboxManager::isObjectOwnedByCaller(table))) {
+                return table;
+            }
+            # an object that it was given: one that was not created for such code, of a class that restricted code did
+            # not declare; code restricted from database access without a sandbox owns every object for the owner
+            # checks
+            if (!restricted_class && !table.created_for_confined
+                    && (!SandboxManager::isObjectOwnedByCaller(table)
+                        || (db_denied && !SandboxManager::isSandboxed()))) {
+                return table;
+            }
+        }
+        throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so it "
+            "cannot use a table object in a query of this table unless the object was given to it on this table's "
+            "connection, or the object is of this table's connection and its sandbox created that connection (see "
+            "AbstractTable::getSubtableFromObject())", getDesc());
+    }
+
+    #! Returns @ref True if the given name is this table's own name
+    /** A name is the table's own name if the database resolves it to this table as the driver of the table resolves
+        a name for a new table object, also with the schema of the table where the driver supports one, without a
+        query of another table; code without access of its own to the application's data gets this table from it in
+        getSubtableFromString(), and the host code gets the same table from it.
+
+        The default implementation compares the name without a schema, ignoring case, as the identifiers of most
+        databases are not case-sensitive unless they are quoted, and a name with a schema with the name of the schema
+        that getOwnTableSchemaName() returns; a driver whose names resolve otherwise overrides isOwnTableNameImpl().
+
+        @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %SqlUtil 3.11.0
+    */
+    bool isOwnTableName(string table) {
+        return isOwnTableNameImpl(table);
+    }
+
+    #! Returns @ref True if the given name is this table's own name; see isOwnTableName()
+    /** @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %SqlUtil 3.11.0
+    */
+    private bool isOwnTableNameImpl(string table) {
+        string own = getName().lwr();
+        if (table.lwr() == own) {
+            return True;
+        }
+        # a name with the schema of the table, given as an ordinary identifier
+        *list<*string> l = (table =~ x/^(\w+)\.(.+)$/);
+        if (!l || l[1].lwr() != own) {
+            return False;
+        }
+        *string schema = getOwnTableSchemaName();
+        return exists schema && l[0].lwr() == schema.lwr();
+    }
+
+    #! Returns the name of the schema of the table that a name of the table can be given with, if any
+    /** The default implementation returns @ref nothing: a name with a schema is then not the table's own name (see
+        isOwnTableName())
+
+        @return the name of the schema of the table, or @ref nothing if the driver does not support a schema in a
+        table name
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getOwnTableSchemaName() {
     }
 
     private ensureColumnsForDpql() {
@@ -7904,9 +8227,8 @@ string sql = table.getSelectSql(sh, \args);
                     throw "SELECT-ERROR", sprintf("%s %d: %s does not support numeric column offsets for the %s "
                         "expression, and %d column%s %s given in the select argument", key, cv, ds.getDriverName(),
                         key, coll.size(), coll.size() == 1 ? "" : "s", coll.size() == 1 ? "was" : "were");
-                string val = coll[cv - 1];
-                val =~ s/ as .*$//;
-                ce += val;
+                # the SQL of the column's expression, without its alias
+                ce += coll[cv - 1];
             }
         };
 
@@ -7947,8 +8269,26 @@ string sql = table.getSelectSql(sh, \args);
         sql += " for update";
     }
 
+    #! Appends the locking clause of a select with the \c "forupdate" option
+    /** The default implementation calls doForUpdate(); a driver whose locking clause depends on the query overrides it
+
+        @param info the query information
+        @param sql the SQL of the select
+
+        @since %SqlUtil 3.11.0
+    */
+    private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
+        doForUpdate(\sql);
+    }
+
     private doForNonKeyUpdate(reference<string> sql) {
         throw "NONKEY-UPDATE-LOCK-NOT-SUPPORTED", "non-key update locks are not implemented by this driver";
+    }
+
+    private doForShare(reference<string> sql) {
+        throw "FORSHARE-NOT-SUPPORTED",
+            sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                getDesc(), ds.getDriverName());
     }
 
     #! Checks the @ref select_option_lock_wait "lock_wait" select option of a select
@@ -7956,8 +8296,8 @@ string sql = table.getSelectSql(sh, \args);
 
         @return a hash with \c mode (\c "nowait", \c "skip_locked" or \c "wait") and, for \c "wait", \c seconds
 
-        @throw SELECT-ERROR the select is not a locking select (it has no \c "forupdate" option, or it has a
-        \c "superquery"), the value of the option is not valid, or the database does not support the mode
+        @throw SELECT-ERROR the select is not a locking select (it has neither \c "forupdate" nor \c "forshare", or
+        it has a \c "superquery"), the value of the option is not valid, or the database does not support the mode
 
         @since %SqlUtil 3.11.0
     */
@@ -7981,9 +8321,9 @@ string sql = table.getSelectSql(sh, \args);
                 "\"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or equal to 0)",
                 getDesc(), v);
         }
-        if (!qh.forupdate || qh.superquery) {
+        if ((!qh.forupdate && !qh.forshare) || qh.superquery) {
             throw "SELECT-ERROR", sprintf("%s: the \"lock_wait\" select option (%y) needs a locking select: the "
-                "\"forupdate\" option without a \"superquery\"", getDesc(), v);
+                "\"forupdate\" or \"forshare\" option without a \"superquery\"", getDesc(), v);
         }
         if (!supportsLockWait(rv.mode)) {
             throw "SELECT-ERROR", sprintf("%s: the database (driver %y) does not support the %y mode of the "
@@ -8066,9 +8406,46 @@ string sql = table.getSelectSql(sh, \args);
             (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column);
     }
 
+    #! Returns the SQL of a column operator and gives the SQL of its expression without any alias that it gives
+    /** @param info the query information
+        @param cvc the column operator description hash
+        @param expr the SQL of the expression without its alias: for an operator that gives an alias (such as
+        @ref SqlUtil::cop_as() "cop_as()"), the SQL that it gives the alias to; for any other operator, the SQL
+        returned
+
+        @return the SQL of the column operator
+    */
+    private:internal string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc,
+            reference<string> expr) {
+        return doColumnOperatorIntern(\info, cvc.cop, cvc.arg,
+            (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column, \expr);
+    }
+
+    #! Returns the SQL of the expression of a select-list column given as an expression that gives it an alias
+    /** @param info the query information after the SQL of the column was generated; the alias expression records
+        the SQL of its expression under the alias
+        @param cv the column of the select list
+
+        @return the SQL of the expression without the alias, or @ref nothing if the column is not an alias
+        expression
+    */
+    private:internal static *string getSelectExpressionWithoutAliasIntern(hash<QueryInfo> info, hash<auto> cv) {
+        if (!(cv instanceof hash<DataProviderExpression>)) {
+            return;
+        }
+        if ((info.expression_map{cv.exp} ? cv.exp : OperatorAliasMap{cv.exp}) != COP_AS) {
+            return;
+        }
+        auto alias = cv.args[1];
+        if (alias.typeCode() == NT_STRING && info.pseudo_column_map{alias}.typeCode() == NT_STRING) {
+            return info.pseudo_column_map{alias};
+        }
+    }
+
     # "column" is the column designator of the operator as given, for an operator with "withcolumn"
+    # "expr" is given the SQL of the operator's expression without any alias that it gives
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, auto cop, auto arg, *string cve,
-            auto column) {
+            auto column, *reference<string> expr) {
         if (cop.typeCode() != NT_STRING) {
             throw "SELECT-ERROR", sprintf("%s: invalid column operator code %y; use column operator functions to "
                 "create valid column specifications with supported column operators", getDesc(), cop);
@@ -8144,13 +8521,29 @@ string sql = table.getSelectSql(sh, \args);
                     break;
                 }
             }
-            return cmd.code(cve, arg, \info.pseudo_column_map);
-        } else if (cmd.withcolumn) {
-            # the operator is given the query and the column designator, so it can use the type of the column
-            return cmd.code(cve, arg, info, column);
-        } else {
-            return cmd.code(cve, arg);
+            string sql = cmd.code(cve, arg, \info.pseudo_column_map);
+            # the expression without the alias: an operator that takes the alias as its argument (cop_as()) gives
+            # the alias to its column, and one that takes it in the "as" key of its argument (cop_seq()) gives its
+            # SQL without it when it is called without it; both are generated SQL, never SQL cut from other SQL
+            if (arg.typeCode() == NT_STRING) {
+                expr = cve ?? sql;
+            } else if (arg.typeCode() == NT_HASH && exists arg.as) {
+                hash<auto> aliases = {};
+                expr = cmd.code(cve, arg - "as", \aliases);
+            } else {
+                expr = sql;
+            }
+            return sql;
         }
+        string sql;
+        if (cmd.withcolumn) {
+            # the operator is given the query and the column designator, so it can use the type of the column
+            sql = cmd.code(cve, arg, info, column);
+        } else {
+            sql = cmd.code(cve, arg);
+        }
+        expr = sql;
+        return sql;
     }
 
     #! returns the SQL for a column designator
@@ -8266,10 +8659,16 @@ string sql = table.getSelectSql(sh, \args);
 
     private *string getWhereExpressionIntern(reference<hash<QueryInfo>> info, hash<DataProviderExpression> cond,
             *string cprefix) {
-        string sql = getExpressionIntern(\info, ER_Search, cond, AbstractDataProviderTypeMap."bool");
+        *string sql = getWhereExpressionConditionIntern(\info, cond, cprefix);
         if (sql) {
             return " where " + sql;
         }
+    }
+
+    #! Returns the SQL of the condition of a where expression, without the \c where keyword
+    private:internal *string getWhereExpressionConditionIntern(reference<hash<QueryInfo>> info,
+            hash<DataProviderExpression> cond, *string cprefix) {
+        return getExpressionIntern(\info, ER_Search, cond, AbstractDataProviderTypeMap."bool");
     }
 
     private *string getExpressionIntern(reference<hash<QueryInfo>> info, int role,
@@ -8304,6 +8703,25 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     private *string getWhereClauseIntern(reference<hash<QueryInfo>> info, *auto cond, *string cprefix) {
+        *string sql = getWhereConditionIntern(\info, cond, cprefix);
+        if (sql) {
+            return " where " + sql;
+        }
+    }
+
+    #! Returns the SQL of a where condition, without the \c where keyword, or @ref nothing if it gives no condition
+    /** For a driver that adds a condition of its own to the where clause of a select (ex: Oracle before 12c, which
+        limits the rows of a select with \c ROWNUM in its where clause)
+
+        @param info the query information; the arguments of the condition are added to its \c args
+        @param cond the where condition: a where hash, a list of where hashes or a where expression
+        @param cprefix the table or alias prefix of the columns, if any
+
+        @return the SQL of the condition, or @ref nothing if it gives no condition
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getWhereConditionIntern(reference<hash<QueryInfo>> info, *auto cond, *string cprefix) {
         if (!cond) {
             return;
         }
@@ -8313,7 +8731,7 @@ string sql = table.getSelectSql(sh, \args);
             getColumnsUnlocked();
         }
         if (cond instanceof hash<DataProviderExpression>) {
-            return getWhereExpressionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
+            return getWhereExpressionConditionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
         }
         if (!exists info.args) {
             info.args = ();
@@ -8336,7 +8754,7 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             if (wl) {
-                return " where " + (foldl $1 + " or " + $2, wl);
+                return foldl $1 + " or " + $2, wl;
             }
         } else {
             if (cond.typeCode() != NT_HASH) {
@@ -8346,7 +8764,7 @@ string sql = table.getSelectSql(sh, \args);
             # no plain-"hash" coercion here either; see the comment in the list branch above
             wl = getWhereClauseListIntern(\info, cond, cprefix);
             if (wl) {
-                return " where " + (foldl $1 + " and " + $2, wl);
+                return foldl $1 + " and " + $2, wl;
             }
         }
     }
@@ -11319,6 +11737,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11345,6 +11765,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11375,6 +11797,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11408,6 +11832,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11416,6 +11842,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     */
     exchangePartition(hash<auto> spec, AbstractTable exchange_table, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getExchangePartitionOptions(), \opt);
+        # the policy of the caller for the exchange table before the partition is resolved (qore#8947), which queries
+        # the database for a caller that may not use the exchange table otherwise; the string variant that is called
+        # once it is resolved checks it again, deliberately, as it does for its own callers
+        getSubtableFromObject(exchange_table);
 
         string partition_name;
         {
@@ -11800,6 +12230,14 @@ Indexes ix = table.getIndexes();
     }
 
     #! returns a ForeignConstraints object describing the foreign constraints that the table has on other tables
+    /** @param opt options; a \c table_cache key gives a @ref SqlUtil::Tables "Tables" cache, which gets a table object
+        for each target table that it does not have
+
+        @throw TABLE-ACCESS-DENIED the calling code has no access of its own to the application's data (see
+        @ref sqlutil_sandbox_table_names), it did not create this object with a datasource that it gave, a target
+        table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
+        code gets no table object of another table of a connection that it does not own, also not in its cache
+    */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
@@ -13041,6 +13479,9 @@ string sql = table.getCreateTableSql();
     }
 
     private validatePartitionExchangeTarget(AbstractTable exchange_table) {
+        # the policy of the caller for a table object first, as for the source of an insert-select: the exchange
+        # moves the data of the partition into the table of the object (qore#8947)
+        getSubtableFromObject(exchange_table);
         {
             l.lock();
             on_exit l.unlock();
@@ -13145,11 +13586,17 @@ list<auto> l = table.getAlignSql(table2);
         more information)
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         @throw TRIGGER-ERROR a partition template declares a trigger whose name matches a trigger cloned from its
         partitioned parent with a conflicting definition (PostgreSQL 13+)
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR a trigger \c WHEN expression could not be deparsed on the server for
         a reason other than an error in the expression itself (PostgreSQL: a role lacking \c TEMP privilege, a
         read-only session, or another server error); the alignment also runs temporary DDL on the server
+
+        @note in a transaction of the caller that is already aborted (PostgreSQL: SQLSTATE \c 25P02) the alignment
+        raises an error: the driver's error of the statement that the server refuses, or
+        \c TRIGGER-WHEN-NORMALIZATION-ERROR naming SQLSTATE 25P02; it is never classified as an error in a trigger
+        \c WHEN expression
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         return alignTable(t, opt);
@@ -13160,6 +13607,7 @@ list<auto> l = table.getAlignSql(table2);
         table when the SQL callback executes the rename. Both use the same source column population check.
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         @throw TRIGGER-ERROR as for getAlignSql(), raised when the returned code is run
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for getAlignSql(), raised when the returned code is run
     */
@@ -13221,9 +13669,17 @@ list<auto> l = table.getAlignSql(table2);
         return this.getAlignSqlUnlocked(t, opt, prepared);
     }
 
+    #! Checks for interrupted driver-specific table migrations before column or table alignment
+    /** @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @since SqlUtil 3.11.0
+    */
+    checkAlignmentRecovery() {
+    }
+
     #! Checks populated timestamp changes under the catalog names before a callback can execute any DDL
     private:internal hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepareTimestampAlignments(
             AbstractTable target, *hash<auto> opt) {
+        checkAlignmentRecovery();
         hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> plans = {};
         Columns desired = target.describe();
         foreach AbstractColumn current in (describe().iterator()) {
@@ -13993,6 +14449,12 @@ string sql = table.getAlignSqlString(table2);
 
         @throw ALIGN-TABLE-ERROR the argument must be of the same class as the current object; template table has no columns
         @throw OPTION-ERROR invalid or unsupported option passed
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @throw TRIGGER-ERROR as for @ref getAlignSql()
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for @ref getAlignSql(), including the note on an aborted
+        transaction of the caller
     */
     string getAlignSqlString(AbstractTable t, *hash<auto> opt) {
         return getCreateSqlImpl(getAlignSql(t, opt));
@@ -14918,8 +15380,9 @@ on_exit printf("SQL> %s\n", sql);
         }
         validateOptionsIntern("OPTION-ERROR", getCreateAsSelectOptions(), \opt);
 
+        # a database whose create-as-select is a select into gets the select with the table in its into clause
         hash<auto> select_parts = getSetOperationSelectSqlParts(source, select_hash, \args, opt,
-            "create-as-select");
+            "create-as-select", getCreateAsSelectIntoNameImpl(opt));
         # issue #6495: a recursive query is placed in the statement as the database needs it
         string create_sql = select_parts.rq
             ? getRecursiveCreateAsSelectSqlImpl(select_parts.with_sql, select_parts.select_sql, select_parts.rq,
@@ -14941,25 +15404,28 @@ on_exit printf("SQL> %s\n", sql);
         the parts of its SQL as getRecursiveSelectSqlPartsIntern() gives them
     */
     private hash<auto> getSetOperationSelectSqlParts(AbstractTable source, *hash<auto> select_hash,
-            reference<list<auto>> args, *hash<auto> opt, string operation) {
+            reference<list<auto>> args, *hash<auto> opt, string operation, *string into) {
+        # the policy of the caller for a table object (qore#8947)
+        getSubtableFromObject(source);
         validateSetOperationDatasource(source, operation);
 
         source.validateOptionsIntern("OPTION-ERROR", source.getSelectOptions(), \select_hash);
         args = ();
         if (exists select_hash.recursive) {
-            return source.getRecursiveSelectSqlParts(select_hash, \args, opt);
+            return source.getRecursiveSelectSqlParts(select_hash, \args, opt, into);
         }
-        return {"select_sql": source.getSelectSqlStringIntern(select_hash, \args, opt)};
+        return {"select_sql": source.getSelectSqlStringIntern(select_hash, \args, opt, into)};
     }
 
     #! Returns the parts of the SQL of a recursive query, after retrieving the table's column information
-    private hash<auto> getRecursiveSelectSqlParts(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    private hash<auto> getRecursiveSelectSqlParts(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
         }
-        return getRecursiveSelectSqlPartsIntern(qh, \args, opt);
+        return getRecursiveSelectSqlPartsIntern(qh, \args, opt, into);
     }
 
     #! Returns @ref True if the database binds values in a create-as-select statement
@@ -15219,11 +15685,30 @@ on_exit printf("SQL> %s\n", sql);
         @ref SqlUtil::Tables::populate() "Tables::populate()"): the table describes a table to create or align,
         not an existing one, so a driver reads nothing from the catalog for it but values of the connection, which it
         reads once for the cache with @ref SqlUtil::Tables::getConnectionValue() "Tables::getConnectionValue()";
-        the option is not validated and not kept by the table
+        the option is not validated and not kept by the table; the internal option \c caller_datasource
+        (@ref bool_type "bool") is given by the code that creates a table with a datasource that the calling code gave
+        it (the @ref SqlUtil::Table "Table" constructor with a description,
+        @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()", the methods of
+        @ref SqlUtil::Tables "Tables" that take a datasource and the schema alignment of
+        @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"): for code without access of
+        its own to the application's data, the table caches of the foreign constraints of the table then get their
+        target tables (see @ref sqlutil_sandbox_table_names); it is not passed to the driver
 
         @throw TABLE-DRIVER-ERROR no driver module could be loaded for the datasource, or it raised an error
     */
     static AbstractTable getTable(AbstractDatasource nds, string nname, *hash<auto> opts) {
+        # the internal option "caller_datasource" is for this method only (qore#8947): an object that is created for
+        # code without access of its own to the application's data with a datasource that it gave (see the member
+        # caller_datasource)
+        if (exists opts.caller_datasource) {
+            bool given_ds = (remove opts.caller_datasource).toBool();
+            AbstractTable t = AbstractTable::getTable(nds, nname, opts);
+            if (given_ds) {
+                t.caller_datasource = t.created_for_confined;
+            }
+            return t;
+        }
+
         string drv;
         string mn = AbstractDatabase::loadModule(nds, \drv);
 
@@ -15336,13 +15821,25 @@ on_exit printf("SQL> %s\n", sql);
         }
 
         getColumnsUnlocked();
-        foreignConstraints @= getForeignConstraintsImpl(opt);
+        ForeignConstraints fcs = getForeignConstraintsImpl(opt);
+        # the targets that the table cache gets are under the policy of getSubtableFromString(), as in
+        # getReferencedTableColumnsUnlocked() (qore#8947); they are checked before the constraints are stored, so that
+        # a refusal leaves them undescribed and a later call is checked again
+        if (opt.table_cache) {
+            foreach AbstractForeignConstraint fk in (fcs.iterator()) {
+                if (!opt.table_cache.hasKey(fk.target.table)) {
+                    checkCallerTableCacheName(fk.target.table);
+                }
+            }
+        }
+        foreignConstraints @= fcs;
 
         # update cached tables with foreign constraint source info
         if (opt.table_cache) {
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
-                    Table t(ds, fk.target.table);
+                    # see getReferencedTableColumnsUnlocked()
+                    Table t(ds, fk.target.table, caller_datasource ? {"caller_datasource": True} : NOTHING);
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());
@@ -15862,6 +16359,20 @@ on_exit printf("SQL> %s\n", sql);
         @since SqlUtil 3.11.0
     */
     private checkAlignChangesImpl(AbstractTable t, *hash<auto> opt) {
+    }
+
+    #! Returns the table name to write in the into clause of the select of a create-as-select, if any
+    /** A database whose create-as-select is a select into (SQL Server) returns the name of the table, which
+        is then written after the select list of the select given to getCreateAsSelectSqlImpl(); the default
+        implementation returns @ref nothing
+
+        @param opt the create-as-select options
+
+        @return the table name to write in the into clause of the select, or @ref nothing for no into clause
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getCreateAsSelectIntoNameImpl(*hash<auto> opt) {
     }
 
     #! Reimplement in subclasses to provide driver-specific create-as-select SQL

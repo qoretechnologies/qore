@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestSocketRecv.qm
 %requires Util
 %requires FsUtil
 %requires DataProvider
@@ -971,7 +972,7 @@ DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 60s);
         }
         *Socket child = listener.accept(Deadline);
         assertTrue(exists child, "the child reports");
-        string result = trim(child.recv(-1, Deadline));
+        string result = trim(TestSocketRecv::recv_until_close(child, Deadline));
         # the child's sandboxed reader starts a worker of its own, which runs the registration that a thread of the
         # parent was running
         assertEq("not refused; [\"eager-a\", \"lazy-b\", \"lazy-c\"]", result);
@@ -1014,14 +1015,20 @@ try {
 }
 p.parse(ReadOnlyFile::readTextFile(get_script_dir() + \"/restricted-code.q\"), \"restricted\");
 printf(\"%s\\n\", p.callFunction(\"test\"));
+printf(\"exec-mode: %d\\n\", int((new Program(PO_MODERN)).getExecMode()));
 ");
         string output = dir + "/output.txt";
-        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2>&1",
-            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""), TestInterpreter::qore_interpreter(), script,
-            output));
+        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            script, output));
         string out = ReadOnlyFile::readTextFile(output);
         assertEq(0, rc, out);
-        assertLines(("[] True 0 \"governed\"",), out);
+        assertLines((
+            "[] True 0 \"governed\"",
+            sprintf("exec-mode: %d", TestInterpreter::expected_exec_mode(get_script_path())),
+        ), out);
     }
 
     governedNowTest() {
@@ -1514,7 +1521,8 @@ printf(\"first reader: %y\\n\", result.get());
             "reader.parse(\"%requires DataProvider\\nstring sub read(string app) { return sprintf('%y', map $1.action, "
             "DataProviderActionCatalog::getActions(app, False)); }\\n\", \"reader\");\n"
             "reader.setSandboxManager(new SandboxManager());\n"
-            "printf(\"reader: %s\\n\", reader.callFunction(\"read\", \"NoWorkerApp\"));\n";
+            "printf(\"reader: %s\\n\", reader.callFunction(\"read\", \"NoWorkerApp\"));\n"
+            "printf(\"exec-mode: %d\\n\", int((new Program(PO_MODERN)).getExecMode()));\n";
         string trusted = "%requires DataProvider\n"
             "sub reg(string app, string action) {\n"
             "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": action,\n"
@@ -1543,17 +1551,23 @@ printf(\"first reader: %y\\n\", result.get());
                 LazyAppActionsSafetyTest::writeFile(dir + "/no-worker.q", "%modern\n%no-child-restrictions\n"
                     + loader.value.code + body);
                 string output = dir + "/output.txt";
-                int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2>&1",
+                int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1",
                     form.dir + PathSep + get_script_dir() + "/../../../../qlib" + PathSep
-                        + (ENV.QORE_MODULE_DIR ?? ""), TestInterpreter::qore_interpreter(), dir + "/no-worker.q", output));
+                        + (ENV.QORE_MODULE_DIR ?? ""),
+                    TestInterpreter::qore_interpreter(),
+                    TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+                    dir + "/no-worker.q", output));
                 string out = ReadOnlyFile::readTextFile(output);
                 string what = form.name + ", " + loader.key;
                 assertEq(0, rc, what + ": " + out);
                 # with a worker, the trusted registrations are deferred, and the worker runs them for the sandboxed
                 # reader; without one, nothing is deferred, and the sandboxed reader needs none
                 string deferred = loader.value.worker ? "trusted: True []" : "trusted: False [\"lazy-a\", \"pend\"]";
-                assertEq(2, LazyAppActionsSafetyTest::countLines((deferred, "reader: [\"lazy-a\", \"pend\"]"), out),
-                    what + ": " + out);
+                assertEq(3, LazyAppActionsSafetyTest::countLines((
+                    deferred,
+                    "reader: [\"lazy-a\", \"pend\"]",
+                    sprintf("exec-mode: %d", TestInterpreter::expected_exec_mode(get_script_path())),
+                ), out), what + ": " + out);
             }
         }
         if (forms.size() == 1) {
@@ -1777,9 +1791,16 @@ printf(\"first reader: %y\\n\", result.get());
             "    return app;\n"
             "}\n";
         string script = dir + "/" + name + ".q";
+        string mode_path = dir + "/exec-mode.txt";
+        string record_mode = sprintf("{\n"
+            "    File _qore_mode_f();\n"
+            "    _qore_mode_f.open2(%y, O_CREAT | O_TRUNC | O_WRONLY);\n"
+            "    _qore_mode_f.write(string(int((new Program(PO_MODERN)).getExecMode())));\n"
+            "    _qore_mode_f.close();\n"
+            "}\n", mode_path);
         if (pre) {
             LazyAppActionsSafetyTest::writeFile(dir + "/body.q", "%modern\n%requires DataProvider\n" + helpers + body);
-            LazyAppActionsSafetyTest::writeFile(script, "%modern\n" + pre
+            LazyAppActionsSafetyTest::writeFile(script, "%modern\n" + record_mode + pre
                 + "load_module(\"DataProvider\");\n"
                 # a global: the Program lives until the end of the process, after the exit hooks
                 + "our Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);\n"
@@ -1787,14 +1808,22 @@ printf(\"first reader: %y\\n\", result.get());
                 + "p.parse(ReadOnlyFile::readTextFile(get_script_dir() + \"/body.q\"), \"body\");\n"
                 + "p.run();\n");
         } else {
-            LazyAppActionsSafetyTest::writeFile(script, "%modern\n%requires DataProvider\n" + helpers + body);
+            LazyAppActionsSafetyTest::writeFile(script, "%modern\n%requires DataProvider\n" + helpers
+                + record_mode + body);
         }
         string output = dir + "/output.txt";
-        *string mode = TestInterpreter::exec_mode(get_script_path());
-        string command = sprintf("QORE_MODULE_DIR='%s' '%s' --enable-debug %s '%s' > '%s' 2>&1",
+        string command = sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1",
             get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
-            TestInterpreter::qore_interpreter(), mode ? "--exec-mode=" + mode : "", script, output);
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            script, output);
         int rc = system(command);
+        assertTrue(is_file(mode_path), sprintf("child %y must report its active exec mode", name));
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("child %y exec mode must match requested mode (expected=%s actual=%y)",
+                name, expected_mode, actual_mode));
         return {"rc": rc, "output": ReadOnlyFile::readTextFile(output)};
     }
 

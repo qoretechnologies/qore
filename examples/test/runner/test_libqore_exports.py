@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -99,10 +100,138 @@ class ExportListTest(unittest.TestCase):
         for name in ("my_dbg_x", "qore_debug_x", "dbg::x", "debug_x"):
             self.assertFalse(checker.is_hook(name), name)
 
+    def test_other_hook_names(self):
+        # qore#8563: the builtin functions, the camelCase methods and the classes of debug-only code
+        for name in ("f_dbg_node_info", "qore_intern_dbg_keyed_hash_site", "QoreJIT::dbgBgHold", "dbgX",
+                     "QoreDbgProcessEndProbe::callback", "QoreDbgStartHold::QoreDbgStartHold",
+                     "DbgMemberInitializer::parseInit", "QoreAOTDbgScheduleResult::operator=",
+                     "QoreDbgProcessEndProbe"):
+            self.assertTrue(checker.is_hook(name), name)
+        # the debugger's own classes and the names of other libraries are no hooks
+        for name in ("QoreDebugProgram::onStep", "QoreIRBuilder::createDebugStatement", "QoreJIT::dbgmeasure",
+                     "QoreJIT::debug", "f_debug_x", "llvm::BasicBlock::getFirstNonPHIOrDbgOrAlloca",
+                     "std::dbgX", "QoreDbgless::f"):
+            self.assertFalse(checker.is_hook(name), name)
+
+    def test_class_names_with_a_dbg_word(self):
+        # qore#8563 fu1: the classes of the sockets, the sandbox and the call dispatcher name their debug-only code
+        # with a "Dbg" word after the subsystem, not at the start of the name
+        for name in ("QoreSocketDbgConnectFailure::run", "QoreSocketDbgConnectFailureScope::QoreSocketDbgConnectFailureScope",
+                     "QoreCallDispatcherDbgUse::QoreCallDispatcherDbgUse", "QoreSandboxDbgDropPolicyHelper::apply",
+                     "ThreadLocalProgramData::DbgAttachFrame::DbgAttachFrame", "QoreCallDispatcherDbgUse"):
+            self.assertTrue(checker.is_hook(name), name)
+        for name in ("QoreSocketDebugX::run", "QoreSocket::connect", "QoreSandboxLimits::check", "Dbgless::f",
+                     "QoreCallDispatcher::dispatch"):
+            self.assertFalse(checker.is_hook(name), name)
+
+    def test_for_test_names(self):
+        # qore#8563 fu1: the methods that only the debug functions use are named "...ForTest"
+        for name in ("QoreJIT::lockForSyncCompileForTest", "QoreJIT::syncCompileWaitersForTest"):
+            self.assertTrue(checker.is_hook(name), name)
+        for name in ("QoreJIT::forTesting", "QoreJIT::ForTestX", "QoreJIT::compile"):
+            self.assertFalse(checker.is_hook(name), name)
+
+    def test_template_arguments(self):
+        self.assertEqual("", checker.template_arguments("qore_dbg_f(int, char const*)"))
+        self.assertEqual("QoreDbgSlot, std::allocator<QoreDbgSlot>", checker.template_arguments(
+            "std::vector<QoreDbgSlot, std::allocator<QoreDbgSlot> >::resize(unsigned long)"))
+        # the parentheses of a lambda are inside the brackets; those of the parameters end the arguments
+        self.assertEqual("C::dbgF(int)::{lambda()#1}", checker.template_arguments(
+            "void std::condition_variable::wait<C::dbgF(int)::{lambda()#1}>(std::unique_lock<std::mutex>&, X)"))
+
+    def test_template_instances_of_debug_only_types(self):
+        # qore#8563 fu1: an instance of a std template for a debug-only type, or for a lambda of a debug-only function,
+        # is exported as the type is, and is a debug hook although its name is not one
+        names = {
+            "std::vector<QoreDbgScanSlot, std::allocator<QoreDbgScanSlot> >::resize(unsigned long)":
+                "std::vector::resize<QoreDbgScanSlot>",
+            "std::vector<ThreadLocalProgramData::DbgAttachFrame, std::allocator<ThreadLocalProgramData::DbgAttachFrame> >"
+            "::back()": "std::vector::back<ThreadLocalProgramData::DbgAttachFrame>",
+            "std::__new_allocator<QoreDbgScanSlot>::allocate(unsigned long, void const*)":
+                "std::__new_allocator::allocate<QoreDbgScanSlot>",
+            "void std::condition_variable::wait<qore_socket_private::dbgWaitForCloseLockWait(int, "
+            "std::function<bool ()> const&)::{lambda()#1}>(std::unique_lock<std::mutex>&, "
+            "qore_socket_private::dbgWaitForCloseLockWait(int, std::function<bool ()> const&)::{lambda()#1})":
+                "std::condition_variable::wait<qore_socket_private::dbgWaitForCloseLockWait>",
+            "bool std::condition_variable::wait_for<long, std::ratio<1l, 1l>, QoreDbgFinishHoldReleaser::"
+            "~QoreDbgFinishHoldReleaser()::{lambda()#1}>(std::unique_lock<std::mutex>&, std::chrono::duration<long, "
+            "std::ratio<1l, 1l> > const&, QoreDbgFinishHoldReleaser::~QoreDbgFinishHoldReleaser()::{lambda()#1})":
+                "std::condition_variable::wait_for<QoreDbgFinishHoldReleaser>",
+            # a name that is a hook itself is reported as it is
+            "QoreJIT::dbgBgHold(int)": "QoreJIT::dbgBgHold",
+        }
+        for sig, expected in names.items():
+            self.assertEqual(expected, checker.hook_name(sig), sig)
+        # templates of other types, and functions that only take a debug-only type, are no hooks
+        for sig in ("std::vector<int, std::allocator<int> >::resize(unsigned long)",
+                    "std::unique_lock<std::mutex>::unlock()",
+                    "void std::condition_variable::wait<ThreadPool::waitStopped()::{lambda()#1}>(X, Y)",
+                    "QoreRuntime::use(QoreDbgScanSlot&)"):
+            self.assertIsNone(checker.hook_name(sig), sig)
+
+    def test_libcxx_names(self):
+        # the names of libc++ (std::__1, "[abi:...]" tags, 'lambda'()) are reported as those of libstdc++, so one
+        # allowlist serves both
+        names = {
+            "void std::__1::allocator_traits<std::__1::allocator<QoreDbgVisibleSlot>>::construct[abi:ne190102]"
+            "<QoreDbgVisibleSlot, QoreDbgVisibleSlot, 0>(std::__1::allocator<QoreDbgVisibleSlot>&, "
+            "QoreDbgVisibleSlot*, QoreDbgVisibleSlot&&)": "std::allocator_traits::construct<QoreDbgVisibleSlot>",
+            "QoreDbgVisibleSlot* std::__1::vector<QoreDbgVisibleSlot, std::__1::allocator<QoreDbgVisibleSlot>>::"
+            "__emplace_back_slow_path<QoreDbgVisibleSlot>(QoreDbgVisibleSlot&&)":
+                "std::vector::__emplace_back_slow_path<QoreDbgVisibleSlot>",
+            "void std::__1::__introsort<std::__1::_ClassicAlgPolicy, Waiter::dbgSortSlots(std::__1::vector<int, "
+            "std::__1::allocator<int>>&)::'lambda'(int, int)&, int*, false>(int*, int*, Waiter::dbgSortSlots("
+            "std::__1::vector<int, std::__1::allocator<int>>&)::'lambda'(int, int)&, "
+            "std::__1::iterator_traits<int*>::difference_type, bool)": "std::__introsort<Waiter::dbgSortSlots>",
+            "void std::condition_variable::wait<Waiter::dbgWaitReady()::'lambda'()>(std::unique_lock<std::mutex>&, "
+            "Waiter::dbgWaitReady()::'lambda'())": "std::condition_variable::wait<Waiter::dbgWaitReady>",
+            # libstdc++'s inline namespace and ABI tag
+            "std::__cxx11::list<QoreDbgSlot, std::allocator<QoreDbgSlot> >::_M_clear[abi:cxx11]()":
+                "std::list::_M_clear<QoreDbgSlot>",
+        }
+        for sig, expected in names.items():
+            self.assertEqual(expected, checker.hook_name(sig), sig)
+        # a hook of ours keeps its name; std names that are no inline namespace are kept
+        self.assertEqual("QoreJIT::dbgBgHold", checker.normalize("QoreJIT::dbgBgHold"))
+        self.assertEqual("std::vector::push_back", checker.normalize("std::__1::vector::push_back[abi:ne190102]"))
+        self.assertEqual("std::__detail::f", checker.normalize("std::__detail::f"))
+        self.assertEqual("ns::__1::f", checker.normalize("ns::__1::f"))
+        self.assertIsNone(checker.hook_name("std::__1::vector<int, std::__1::allocator<int>>::push_back[abi:ne190102]"
+                                            "(int&&)"))
+
+    def test_template_arguments_in_foreign_namespaces(self):
+        # qore#8563 fu2: a template argument from llvm, std or __gnu_cxx is not ours, whatever it is called: the
+        # library instantiates such templates for its own use (the LLVM debug records of the JIT)
+        for sig in ("std::vector<llvm::DbgVariableRecord*, std::allocator<llvm::DbgVariableRecord*> >::push_back"
+                    "(llvm::DbgVariableRecord* const&)",
+                    "llvm::SmallVectorImpl<llvm::DbgVariableIntrinsic*>::clear()",
+                    "bool llvm::isa_impl_cl<llvm::DbgDeclareInst, llvm::Instruction const*>::doit(llvm::Instruction "
+                    "const*)",
+                    "std::vector<std::dbgX, std::allocator<std::dbgX> >::size() const",
+                    "__gnu_cxx::__normal_iterator<llvm::DbgLabelInst*, std::vector<llvm::DbgLabelInst*, "
+                    "std::allocator<llvm::DbgLabelInst*> > >::operator++()"):
+            self.assertIsNone(checker.template_hook(sig), sig)
+            self.assertIsNone(checker.hook_name(sig), sig)
+        # a debug-only class of ours next to a foreign argument is still found
+        sig = "std::map<llvm::DbgVariableRecord*, QoreDbgSlot, std::less<llvm::DbgVariableRecord*> >::clear()"
+        self.assertEqual("QoreDbgSlot", checker.template_hook(sig), sig)
+        self.assertEqual("std::map::clear<QoreDbgSlot>", checker.hook_name(sig), sig)
+        # a real instance for a debug-only type of Qore is still reported
+        sig = ("std::vector<ThreadLocalProgramData::DbgAttachFrame, std::allocator<ThreadLocalProgramData::"
+               "DbgAttachFrame> >::push_back(ThreadLocalProgramData::DbgAttachFrame const&)")
+        self.assertEqual("ThreadLocalProgramData::DbgAttachFrame", checker.template_hook(sig), sig)
+        self.assertEqual("std::vector::push_back<ThreadLocalProgramData::DbgAttachFrame>", checker.hook_name(sig), sig)
+
+    def test_is_foreign(self):
+        for name in ("llvm::DbgVariableRecord", "std::dbgX", "__gnu_cxx::dbg_x", "std"):
+            self.assertTrue(checker.is_foreign(name), name)
+        for name in ("QoreDbgX", "ns::std::x", "stdx::Y", "llvmx::Dbg", "C::llvm"):
+            self.assertFalse(checker.is_foreign(name), name)
+
     @unittest.skipUnless(shutil.which("c++filt"), "no c++filt")
     def test_demangled_hooks(self):
         names = checker.demangle(checker.parse_nm(ELF_NM, "elf"))
-        hooks = sorted({q for q in map(checker.qualified_name, names) if checker.is_hook(q)})
+        hooks = sorted({q for q in map(checker.hook_name, names) if q})
         self.assertEqual(["qore_class_private::dbg_class_release", "qore_dbg_atomic", "qore_dbg_cxx_function",
                           "qore_dbg_exported_hook", "qore_rt_dbg_step"], hooks)
 
@@ -224,6 +353,28 @@ class AllowlistTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, ":1: expected the qualified name of a debug hook"):
             checker.read_allowlist(self.write("not_a_hook\n"))
 
+    def test_template_instance_entries(self):
+        path = self.write("std::vector::resize<ThreadLocalProgramData::DbgAttachFrame>  # why\n")
+        self.assertEqual({"std::vector::resize<ThreadLocalProgramData::DbgAttachFrame>"}, checker.read_allowlist(path))
+        # the argument must be a debug hook
+        with self.assertRaisesRegex(ValueError, ":1: expected"):
+            checker.read_allowlist(self.write("std::vector::resize<int>\n"))
+        # an argument from a foreign namespace (llvm, std, __gnu_cxx) is not a Qore debug hook (qore#8563 fu3)
+        for bad in ("std::vector::resize<llvm::DbgVariableRecord>",
+                    "std::vector::resize<std::dbgX>",
+                    "std::vector::resize<__gnu_cxx::dbg_x>"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, ":1: expected"):
+                    checker.read_allowlist(self.write(bad + "\n"))
+
+    def test_entry_with_a_library_spelling(self):
+        # an entry with an ABI tag or the inline namespace of a standard library would match no reported name
+        for bad in ("std::__1::vector::resize<QoreDbgX>", "std::vector::resize[abi:ne190102]<QoreDbgX>",
+                    "std::__cxx11::list::clear<QoreDbgX>"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, ":1: write the name without the ABI tags"):
+                    checker.read_allowlist(self.write(bad + "\n"))
+
     def test_entry_with_parameters(self):
         with self.assertRaisesRegex(ValueError, ":2: expected"):
             checker.read_allowlist(self.write("qore_dbg_a\nqore_dbg_b(int x)\n"))
@@ -296,6 +447,122 @@ int not_a_hook(void) { return 3; }
             rc = checker.main([self.allowlist, "--allowlist", self.allowlist])
         self.assertEqual(2, rc)
         self.assertIn("neither an ELF nor a Mach-O file", err.getvalue())
+
+
+class TemplateInstanceLibraryTest(unittest.TestCase):
+    """qore#8563 fu1: a C++ library that exports instances of std templates for a debug-only type and for a lambda of a
+    debug-only function (the exports that the checker did not see because it skipped every std:: name)
+
+    The planted leaks are found with libstdc++ (GCC) and with libc++ (clang, macOS), although the two export different
+    instances under different names: the test asserts on the planted names, not on the instances of one library.
+    libc++ hides most of its inline functions (std::condition_variable::wait<Pred> is never exported), and clang gives a
+    lambda the visibility of its function, so the wait in the hidden Waiter::dbgWaitReady() leaks only with GCC; the
+    std::sort in the visible Waiter::dbgSortSlots() leaks an instance for its lambda with both."""
+
+    HEADER = """\
+#include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
+#define HIDDEN __attribute__((visibility("hidden")))
+struct QoreDbgVisibleSlot { int x; };
+struct HIDDEN QoreDbgHiddenSlot { int x; };
+struct HIDDEN DbgDescending { bool operator()(int a, int b) const { return a > b; } };
+struct Waiter {
+    std::mutex m;
+    std::condition_variable cv;
+    bool ready = false;
+"""
+
+    #: the leaks: a std::vector of a type that is visible, a lambda of a hidden function as the template argument of
+    #: wait() (exported by GCC only), and a visible debug method that passes a lambda to std::sort
+    LEAKS = HEADER + """\
+    HIDDEN void dbgWaitReady() {
+        std::unique_lock<std::mutex> l(m);
+        cv.wait(l, [this] { return ready; });
+    }
+    void dbgSortSlots(std::vector<int>& v) { std::sort(v.begin(), v.end(), [](int a, int b) { return a > b; }); }
+};
+std::vector<QoreDbgVisibleSlot> make_slots() { std::vector<QoreDbgVisibleSlot> v; v.push_back({1}); return v; }
+void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
+"""
+
+    #: the same code with the types and the function hidden, the wait written as a loop and the sort given a
+    #: comparator of a hidden type
+    CLEAN = HEADER + """\
+    HIDDEN void dbgWaitReady() {
+        std::unique_lock<std::mutex> l(m);
+        while (!ready) {
+            cv.wait(l);
+        }
+    }
+    HIDDEN void dbgSortSlots(std::vector<int>& v) { std::sort(v.begin(), v.end(), DbgDescending()); }
+};
+HIDDEN std::vector<QoreDbgHiddenSlot> make_slots() { std::vector<QoreDbgHiddenSlot> v; v.push_back({1}); return v; }
+void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
+"""
+
+    #: the names that the planted code gives the exports that leak
+    PLANTED = ("QoreDbgVisibleSlot", "Waiter::dbgWaitReady", "Waiter::dbgSortSlots")
+
+    def build(self, source):
+        cxx = shutil.which("c++")
+        if not cxx or not shutil.which("nm") or not shutil.which("c++filt"):
+            self.skipTest("c++, nm and c++filt are required")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        src = os.path.join(tmp.name, "templates.cpp")
+        with open(src, "w") as f:
+            f.write(source)
+        lib = os.path.join(tmp.name, "libtemplates.dylib" if os.uname().sysname == "Darwin" else "libtemplates.so")
+        subprocess.run([cxx, "-std=c++17", "-shared", "-fPIC", "-o", lib, src], check=True)
+        return lib
+
+    @staticmethod
+    def exports(lib):
+        """Returns the demangled names of the symbols that the library exports, read independently of
+        exported_hooks()"""
+        fmt = checker.object_format(lib)
+        out = subprocess.run(checker.nm_command(fmt, lib), capture_output=True, text=True, check=True).stdout
+        return checker.demangle(checker.parse_nm(out, fmt))
+
+    def test_the_leaks_are_found(self):
+        lib = self.build(self.LEAKS)
+        hooks = checker.exported_hooks(lib)
+        # an instance of a std template for the visible type, the visible debug method, and an instance of a std
+        # template for its lambda
+        self.assertTrue([h for h in hooks if re.fullmatch(r"std::[\w:]+<QoreDbgVisibleSlot>", h)], hooks)
+        self.assertIn("Waiter::dbgSortSlots", hooks)
+        self.assertTrue([h for h in hooks if re.fullmatch(r"std::[\w:]+<Waiter::dbgSortSlots>", h)], hooks)
+        for name in hooks:
+            # every reported name is the visible debug method, or an instance of a template of the standard library
+            # (std, or libstdc++'s __gnu_cxx) for a planted name, without the ABI tags and the inline namespace of the
+            # standard library (libc++: std::__1, [abi:...])
+            self.assertTrue(name == "Waiter::dbgSortSlots"
+                            or re.fullmatch(r"(?:std|__gnu_cxx)::[\w:~]+<(?:%s)>" % "|".join(self.PLANTED), name), name)
+            self.assertNotRegex(name, r"\[abi:|^std::__(?:\d+|cxx11)::")
+        # every export that names a planted type or function is reported: also the instances that only one standard
+        # library exports (the wait<> for the lambda of the hidden Waiter::dbgWaitReady() with GCC)
+        leaks = [sig for sig in self.exports(lib) if any(p in sig for p in self.PLANTED)]
+        self.assertTrue(leaks)
+        for sig in leaks:
+            self.assertIsNotNone(checker.hook_name(sig), sig)
+
+    def test_main_fails_for_the_leaks(self):
+        lib = self.build(self.LEAKS)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = checker.main([lib])
+        self.assertEqual(1, rc)
+        self.assertIn("\n  Waiter::dbgSortSlots\n", out.getvalue())
+        self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<QoreDbgVisibleSlot>$")
+        self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<Waiter::dbgSortSlots>$")
+
+    def test_hidden_type_and_a_loop_export_nothing(self):
+        lib = self.build(self.CLEAN)
+        self.assertEqual([], checker.exported_hooks(lib))
+        # the clean variant exports none of the leaks, with either standard library
+        self.assertEqual([], [sig for sig in self.exports(lib) if any(p in sig for p in self.PLANTED)])
 
 
 @unittest.skipUnless(build_library(), "no libqore build in %s (QORE_TEST_BUILD_DIR)" % BUILD_DIR)

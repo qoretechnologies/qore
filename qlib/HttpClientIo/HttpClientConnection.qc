@@ -139,10 +139,55 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         #! The ID of the Program whose restricted code took the connection out of the pool (qore#7544)
         *int taker_pgm_id;
+
+        #! The outcome of the happy-eyeballs race of which the connection was a candidate, once the race ended
+        #! (qore#8913): \c error, the error of a race that failed (@ref nothing for a candidate that lost the race)
+        *hash<auto> race_outcome;
     }
 
     #! Returns the protocol identifier: "h1", "h2", or "h3"
     abstract string getProtocol();
+
+    #! Records the outcome of the async happy-eyeballs race of which the connection was a candidate; reserved for the
+    #! code of this module (qore#8913)
+    /** The connection manager records it, with the lock of its races held, before the race leaves the races in
+        flight, so that a caller that sees that the connection is no longer an unresolved race leg (see
+        @ref HttpClientConnectionManager::isUnresolvedRaceLeg()) also sees its outcome
+
+        @param access the token of the module
+        @param error the error of the race if it failed, or @ref nothing if another candidate won it (or the winner was
+        not pooled, as the pool of its origin was full)
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.0
+    */
+    final setRaceOutcomeFor(object access, *hash<ExceptionInfo> error) {
+        HttpClientIoSocketAccess::check(access);
+        race_outcome = {"error": error};
+    }
+
+    #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
+    /** Another candidate won the race and was pooled (or the winner was closed, as the pool of its origin was full):
+        the connection was closed, which is not a failed connection attempt (qore#8922)
+
+        @since HttpClientIo 1.0
+    */
+    bool lostRace() {
+        return exists race_outcome && !race_outcome.error;
+    }
+
+    #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
+    /** The race failed (no candidate connected, the race was abandoned, or the manager is shutting down), and its
+        error is the error of each of its candidates, for every caller that waited for the race (qore#8913)
+
+        @return the error of the race, or @ref nothing if the connection was not a candidate of a race that failed
+
+        @since HttpClientIo 1.0
+    */
+    *hash<ExceptionInfo> getRaceError() {
+        return race_outcome.error;
+    }
 
     #! Sets the owner of the connection, once (qore#7544)
     /** Called by the constructor of a protocol's connection with the result of its caller check
@@ -364,13 +409,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return allow_get_body;
     }
 
-    #! Rejects a GET request body unless GET request bodies are allowed on this connection
+    #! Checks the framing of a request: its body, and the header fields that frame it or are specific to the connection
     /** @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming, and
         the \c allow_get_body option of the connection manager is not set
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused on the protocol of this connection (see
+        @ref httpclientio_request_headers)
 
         @since HttpClientIo 1.0
     */
     checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
+        check_http_request_headers(headers, getProtocol() == "h1", body, body_streaming);
         if (!allow_get_body) {
             check_http_request_body(method, headers, body, body_streaming);
         }
@@ -414,6 +462,25 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             && (!max_concurrent_streams
                 || (getPollOperation().getActiveStreamCount() + getPendingStreamCount())
                     < max_concurrent_streams);
+    }
+
+    #! Returns True if a request could reserve a stream of the connection now (advisory, no side effects; qore#8896)
+    /** As @ref tryReserveStream() decides, without a reservation: a connection that restricted code took out of the
+        pool has none, otherwise see @ref canAcceptStream()
+
+        @note The connection manager's pool scan skips a leased connection before it calls this method, and a
+        connection that restricted code took is leased; but it is leased after it is taken (markTakenLocked() runs
+        under \c lock, setLeased() once \c lock is released), and a scan in between finds it taken and not leased:
+        the check of the taker refuses it then, as @ref tryReserveStream() does
+    */
+    bool hasFreeStream() {
+        {
+            AutoLock al(lock);
+            if (exists taker_pgm_id) {
+                return False;
+            }
+        }
+        return canAcceptStream();
     }
 
     #! Atomically checks capacity and reserves a stream slot
@@ -634,6 +701,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @throw HTTPCLIENT-STATE-ERROR if the connection is not ready
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released: the code that reserved the stream of the request (see
         @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
@@ -652,7 +720,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting request: %s %s", method, http_client_diagnostic_target(path));
         Promise p();
         Future f = p.getFuture();
         int stream_id;
@@ -696,6 +764,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */
@@ -713,7 +782,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, http_client_diagnostic_target(path));
         Promise p();
         Future f = p.getFuture();
         int stream_id;
@@ -1165,6 +1234,24 @@ public class HttpClientConnectionStatus {
     */
     bool isUnresolvedRaceLeg(HttpClientConnectionManager mgr) {
         return mgr.isUnresolvedRaceLeg(conn);
+    }
+
+    #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
+    /** See @ref HttpClientConnection::lostRace(): not a failed connection attempt (qore#8922)
+
+        @since HttpClientIo 1.0
+    */
+    bool lostRace() {
+        return conn.lostRace();
+    }
+
+    #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
+    /** See @ref HttpClientConnection::getRaceError() (qore#8913)
+
+        @since HttpClientIo 1.0
+    */
+    *hash<ExceptionInfo> getRaceError() {
+        return conn.getRaceError();
     }
 }
 

@@ -45,7 +45,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         bool connecting;
         #! True when the debug server closed the connection
         bool closed;
-        #! the URL of the debug server
+        #! the URL of the debug server with any password masked, for messages (qore#8912)
         string url;
         #! the name of the debug server, from its welcome
         string serverName = "";
@@ -69,9 +69,10 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
             url = "ws://" + url;
         }
         if (url !~ /^wss?:\/\//i) {
-            throw "DEBUG-MCP-ERROR", sprintf("the URL %y of the debug server must start with ws:// or wss://", url);
+            throw "DEBUG-MCP-ERROR", sprintf("the URL %y of the debug server must start with ws:// or wss://",
+                get_masked_url(url));
         }
-        self.url = url;
+        self.url = get_masked_url(url);
         # a negative response timeout waits for the answer until it arrives or the connection ends
         if (!exists response_timeout) {
             responseTimeout = DefaultResponseTimeout;

@@ -15,7 +15,8 @@
 
 #! getGlobalAsyncIoController() gives every caller the process-wide wrapper, which is shared (issues #8147, #8816)
 /** Code that is sandboxed or acts for sandboxed code gets the process-wide wrapper of restricted callers from
-    getGlobalAsyncIoController(), which never has a logger, and trusted code the one with its logger (issue #8816):
+    getGlobalAsyncIoController(), which is created without a logger and refuses setLogger(), and trusted code the
+    one with its logger (issue #8816):
     both are shared by every Program, so restricted code owns no part of them and cannot delete them
     (SHARED-OBJECT-ERROR), at every enforcement level, and nothing is transferred to the caller.  Code that a
     sandbox governs only for code safety and code under tenant isolation run an HTTP server with it; one tenant does
@@ -131,8 +132,8 @@ sub stop() {
         # is not deleted here
         assertEq({
             "get": "ok",
-            # the process-wide wrapper of restricted callers, which never has a logger, with each call: code that
-            # a sandbox governs cannot register process-wide (qore#8816)
+            # the process-wide wrapper of restricted callers (created without a logger and refusing setLogger()) with
+            # each call: code that a sandbox governs cannot register process-wide (qore#8816)
             "host_wrapper": False,
             "distinct": False,
             "shared": True,

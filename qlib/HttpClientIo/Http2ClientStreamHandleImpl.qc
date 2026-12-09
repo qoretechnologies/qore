@@ -144,6 +144,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream is not started and can be used again
@@ -219,7 +220,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
@@ -249,6 +250,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     #! Starts an SSE streaming request with I/O-thread event parsing
     /** @see HttpClientStreamHandle::startSseStreaming() for full documentation
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream is not started and can be used again
@@ -308,7 +310,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
@@ -481,10 +483,15 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING to clear
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, or the request body is not streamed
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a
+        trailer section (it frames or routes the message, is specific to the connection, or is processed before the
+        content), also given as a variant of its name, or a value contains a control character other than horizontal tab
+        (see @ref httpclientio_request_headers); the trailers set before are kept
 
         @since HttpClientIo 1.0
     */
     setTrailers(*hash<string, string> trailers) {
+        check_http_request_trailers(trailers);
         AutoLock al(lock);
         if (!streaming) {
             throw "HTTPCLIENT-STATE-ERROR", "not in streaming mode";

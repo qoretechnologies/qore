@@ -225,9 +225,9 @@ l50Xb2GWQesIt9k5jF5IOw==
             # fails
             string expected = http_version == "3.0"
                 ? "^WEBSOCKET-ERROR: HTTP/3 server at URL .* accepted the WebSocket CONNECT request but ended the "
-                    "stream with its response"
+                    "stream with its response; the resource is not a WebSocket endpoint"
                 : "^WEBSOCKET-ERROR: HTTP/2 server at URL .* accepted the WebSocket CONNECT request but the stream is "
-                    "closed";
+                    "closed .*; the resource is not a WebSocket endpoint";
             assertRegex(expected, err, http_version + ": the ended stream fails the handshake");
         }
     }

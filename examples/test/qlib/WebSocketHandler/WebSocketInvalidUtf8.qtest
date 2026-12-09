@@ -51,7 +51,10 @@ class EchoConnection inherits WebSocketConnection {
     }
 
     int gotRawMessage(hash<WsMsgInfo> msg) {
-        raw.push(msg);
+        # record data messages only (control frames such as the client's close answer also reach gotRawMessage())
+        if (msg.op == WSOP_Text || msg.op == WSOP_Binary) {
+            raw.push(msg);
+        }
         return WSC_Process;
     }
 

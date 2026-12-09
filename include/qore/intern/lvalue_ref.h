@@ -35,6 +35,7 @@
 #define _QORE_INTERN_LVALUE_REF_H
 
 class RSetHelper;
+class ClosureVarValue;
 
 class lvalue_ref {
 public:
@@ -122,5 +123,26 @@ public:
 */
 DLLLOCAL int qore_reference_binding_keeps_value(const ReferenceNode* r, const QoreTypeInfo* target_ti,
         ExceptionSink* xsink);
+
+//! The storage that holds the lvalue of a reference (qore_reference_root(); qore#9043)
+enum class QoreReferenceRoot : unsigned char {
+    //! a closure-bound variable (a local variable that a reference or a closure made thread-safe), or an element, a
+    //! key or a member of its value
+    Variable,
+    //! a member of the object of the reference (\c self), or an element or a key of one
+    Object,
+    //! any other storage: a global, thread-local or static class variable, or the temporary variable of a builtin
+    Other,
+};
+
+//! Returns the storage that holds the lvalue of a reference, through the references that its lvalue expression
+//! holds, for the walk that marks a registered graph (qore#9043)
+/** @param cvv set to the variable for QoreReferenceRoot::Variable; if that variable holds a reference itself, the
+    caller follows it
+    @param obj set to the object for QoreReferenceRoot::Object
+    @param desc set to the description of the storage for QoreReferenceRoot::Other
+*/
+DLLLOCAL QoreReferenceRoot qore_reference_root(const ReferenceNode* ref, const ClosureVarValue*& cvv,
+        QoreObject*& obj, const char*& desc);
 
 #endif

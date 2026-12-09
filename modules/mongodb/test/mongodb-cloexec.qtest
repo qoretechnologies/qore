@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the socket of a MongoDB connection created close-on-exec without SOCK_CLOEXEC (socket() and then fcntl() within the close-on-exec window), checked with a program started with fork() and exec() or posix_spawn() meanwhile
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires mongodb
+
+%exec-class MongoCloexecTest
+
+#! The socket of a MongoDB connection is never inherited by a program that the process starts (qore#8844)
+/** The module creates the socket with q_socket_cloexec(): with SOCK_CLOEXEC where the system has it, else (macOS)
+    with socket() and fcntl() within the close-on-exec window of the library, which fork() and the library's program
+    starts wait for.  A debug hook of the library holds the socket in that window (the system's SOCK_CLOEXEC is not
+    used then, debug builds) while another thread starts a program that lists its descriptors.  The server is a
+    listening socket that never answers, so no MongoDB server is needed.
+*/
+class MongoCloexecTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MongoCloexecTest", "1.0") {
+        addTestCase("a program started while the connection's socket is in its close-on-exec window", \windowTest());
+        set_return_value(main());
+    }
+
+    windowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        foreach string method in (("fork", "spawn")) {
+            SilentServer server();
+            on_exit server.close();
+            TmpDir dir();
+            *string err;
+            hash<auto> h = call_function("dbg_cloexec_window_check", dir.path, method, "code", sub () {
+                MongoClient client(server.uri(300));
+                try {
+                    client.ping();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+            });
+            assertEq("MONGODB-CLIENT-ERROR", err, method + ": the server never answers");
+            assertTrue(h.entered, method + ": the connection's socket was held in its close-on-exec window");
+            list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+            list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+            assertEq(before, during, method + ": the program inherited no socket of the connection");
+            assertTrue(h.waited, method + ": the program start waited for the window");
+        }
+    }
+}
+
+#! a server that accepts a client's connection and never answers
+class SilentServer {
+    private {
+        Socket listener();
+        Counter running(1);
+        Socket conn;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        background sub () {
+            on_exit running.dec();
+            try {
+                conn = listener.accept(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the listener was closed without a connection
+            }
+        }();
+    }
+
+    string uri(int timeout_ms) {
+        return sprintf("mongodb://127.0.0.1:%d/?connectTimeoutMS=%d&socketTimeoutMS=%d&serverSelectionTimeoutMS=%d",
+            listener.getSocketInfo().port, timeout_ms, timeout_ms, timeout_ms);
+    }
+
+    close() {
+        listener.close();
+        running.waitForZero();
+        if (conn) {
+            conn.close();
+        }
+    }
+}

@@ -71,7 +71,9 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         @return \a rest if it is a @ref RestClientIo::RestClientIo "RestClientIo" object, otherwise an asynchronous
         client created with the constructor options, connection path, and default headers of \a rest: an
         @ref EmpathicBuildingRestClientIo for an @ref EmpathicBuildingRestClient, otherwise a
-        @ref RestClientIo::RestClientIo "RestClientIo"
+        @ref RestClientIo::RestClientIo "RestClientIo"; the new client masks with the URL path mask of \a rest (see
+        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
+        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
 
         @throw EMPATHICBUILDING-CLIENT-ERROR \a rest is neither a @ref RestClientIo::RestClientIo "RestClientIo" nor a
         @ref RestClient::RestClient "RestClient" object
@@ -110,6 +112,8 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (headers) {
             opts.headers = headers;
         }
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        opts.url_path_mask_source = sync_rest;
         RestClientIo::RestClientIo rv = rest instanceof EmpathicBuildingRestClient
             ? new EmpathicBuildingRestClientIo(opts)
             : new RestClientIo::RestClientIo(opts);
@@ -168,10 +172,11 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (ex.arg.typeCode() != NT_HASH) {
             return {};
         }
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         return {
-            "request-uri": ex.arg.request_path,
-            "response-code": ex.arg.status_code,
-            "response-body": ex.arg.body,
+            "request-uri": arg.request_path,
+            "response-code": arg.status_code,
+            "response-body": arg.body,
         };
     }
 }

@@ -582,10 +582,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         Regex re(pattern);
         # a type that is a shared object caches what it compiles from itself in an update scope (qore#6843)
-        if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+        if (SandboxManager::isSharedObject(self)) {
             SandboxManager::updateSharedObject(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         } else {
-            pattern_cache = {"src": pattern, "re": re};
+            Priv::write_unshared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         }
         return re;
     }
@@ -1345,17 +1345,34 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             if (!can_share) {
                 return;
             }
-        } else {
-            # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
-            # is frozen in an update scope, as its reader can be restricted (qore#7882)
-            code mark_frozen = sub () {
+        } else if (SandboxManager::isSharedObject(self)) {
+            # a type that is a shared object before it is frozen (one that a publication marked: see
+            # SandboxManager::freezePublishedObjects()) is frozen in its update scope, as its reader can be restricted
+            SandboxManager::updateSharedObject(self, sub () {
                 frozen = True;
                 shared_object = True;
-            };
-            if (SandboxManager::isRegisteredObject(self)) {
-                SandboxManager::updateSharedObject(self, mark_frozen);
-            } else {
-                mark_frozen();
+            });
+        } else {
+            # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
+            # and that is not shared gets no update scope: code that a sandbox governs sets the flags with the checks
+            # of a registered object, which allow plain data; code under an isolation domain, which they refuse any
+            # change, cannot set them (qore#8934)
+            if (!Priv::write_unshared_cache(self, sub () {
+                frozen = True;
+                shared_object = True;
+            })) {
+                # the shared_object flag guards the type against changes (checkChange()): a type that already has
+                # it (one that host code created) is left as it is; one that does not cannot be frozen here.  The
+                # types and fields that a type left as it is holds are not frozen here either (freezeImpl() is not
+                # called): one that does not have the flag keeps it unset, and code under an isolation domain still
+                # cannot change it, as the core refuses it any change of a registered object
+                if (!shared_object) {
+                    throw "SANDBOX-REGISTRATION-ERROR", sprintf("a data provider type of class '%s' that a "
+                        "process-wide registration accepted and that is not shared cannot be frozen by code that a "
+                        "sandbox with an isolation domain governs, which cannot change it; freeze it with other code "
+                        "(qore#8934)", self.className());
+                }
+                return;
             }
         }
         # marked before the types and fields that it holds, so that a type that holds itself, directly or through
@@ -2339,6 +2356,37 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 }
 
 namespace Priv {
+#! Runs a write of a cache of an object of the module that is not shared (no update scope)
+/** For a registered object that is not shared, the write is checked as a change of a registered object (qore#8934):
+    code that a sandbox governs cannot store an object that no registration accepted, and code under an isolation
+    domain cannot change the object at all.  A cache only saves work, so a write that these checks refuse is skipped:
+    the caller uses what it computed, which is not kept, and its read does not fail
+
+    Every \c SANDBOX-REGISTRATION-ERROR that \a write raises is taken as such a refusal: \a write must therefore only
+    assign members of \a obj (as every caller's closure does), and never call other code, whose own
+    \c SANDBOX-REGISTRATION-ERROR would be taken as a refused write and skipped
+
+    @param obj the object whose cache is written
+    @param write the write: assignments of members of \a obj only
+
+    @return @ref True if the write was made, @ref False if the checks of a registered object refused it
+*/
+bool sub write_unshared_cache(object obj, code write) {
+    if (!SandboxManager::isRegisteredObject(obj)) {
+        write();
+        return True;
+    }
+    try {
+        write();
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+            return False;
+        }
+        rethrow;
+    }
+}
+
 #! Recursive info map: unique key -> True
 thread_local hash<string, bool> rimap;
 

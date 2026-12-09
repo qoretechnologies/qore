@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConvertApiRestClient
+%requires ConvertApiDataProvider
+
+%exec-class ConvertApiExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl CaErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the status code of a REST error
+hashdecl CaErrArgStatus {
+    int status_code;
+}
+
+class CaErrArgObject {
+}
+
+#! the shapes of the argument of an exception: the error that is raised must reach the caller whatever it is
+const ArgShapes = (
+    "hashdecl": <CaErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new CaErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# a provider whose requests fail with the given error
+class ConvertApiProbe inherits ConvertApiDataProvider::ConvertApiDataProvider {
+    public {
+        string fail_err = "REQUEST-FAILED";
+        auto fail_arg;
+    }
+
+    constructor() : ConvertApiDataProvider::ConvertApiDataProvider(
+            new ConvertApiRestClient::ConvertApiRestClientIo({"apikey": "k", "url": "http://127.0.0.1:1"})) {
+    }
+
+    auto doGetAny(string path) {
+        throw fail_err, "the request failed", fail_arg;
+    }
+}
+
+class ConvertApiExceptionArgReadsTest inherits QUnit::Test {
+    constructor() : Test("ConvertApiExceptionArgReads", "1.0") {
+        addTestCase("the error of a request is kept", \errorKept());
+        addTestCase("an unknown converter", \unknownConverter());
+        set_return_value(main());
+    }
+
+    errorKept() {
+        ConvertApiProbe prov();
+        list<string> failures = ();
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            prov.fail_arg = i.value;
+            try {
+                prov.getConverterInfo("docx", "pdf");
+                failures += sprintf("%s: no error", i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "REQUEST-FAILED") {
+                    failures += sprintf("%s: %s: %s", i.key, ex.err, ex.desc);
+                }
+            }
+        }
+        assertEq((), failures);
+    }
+
+    unknownConverter() {
+        ConvertApiProbe prov();
+        # a hash and a hashdecl instance with the status code 404 are an unknown converter
+        foreach auto arg in ({"status_code": 404}, <CaErrArgStatus>{"status_code": 404}) {
+            prov.fail_arg = arg;
+            assertThrows("CONVERTAPI-UNKNOWN-CONVERTER", sub () { prov.getConverterInfo("docx", "pdf"); });
+        }
+    }
+}

@@ -49,6 +49,7 @@
 
 #include <llvm/Config/llvm-config.h>
 #include "qore/intern/QoreHttpBodyCharset.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -562,7 +563,8 @@ const QURL_MAINTAIN_CASE = QURL_MAINTAIN_CASE;
     @par Example:
     @code{.py}
 resolve_url("", "urn:bad{value", RESOLVE_URL_RELATIVE_BASE | RESOLVE_URL_STRICT);
-# RESOLVE-URL-ERROR: URI reference 'urn:bad{value' has an invalid character '{' (code 123) in its path
+# RESOLVE-URL-ERROR: URI reference has an invalid character (a character that must be percent-encoded) in its
+#     path
     @endcode
 */
 const RESOLVE_URL_STRICT = QRU_STRICT;
@@ -1705,8 +1707,8 @@ string get_class_name(object object_value) [flags=CONSTANT,NAMED_ARGS] {
 hash<UrlInfo> h = parse_url(url_string, True);
     @endcode
 
-    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character (the URL is not
-    shown in the exception in this case, as it can contain a password)
+    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character; the message gives
+    no text of the URL (see @ref url_refusal_messages)
 
     @note
     - URLs with UNIX sockets are generally supported in Qore with the following syntax:
@@ -1714,6 +1716,42 @@ hash<UrlInfo> h = parse_url(url_string, True);
       path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example:
       \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the
       host portion of the URL and for the URL to include a URL path as well.
+    - the text before the first \c "://" outside the fragment must be a valid URL scheme (RFC 3986 section 3.1: a
+      letter followed by letters, digits, \c "+", \c "-" or \c "."; ex: \c "svn+ssh", \c "coap-tcp" or
+      \c "z39.50s", in any case); any other text before the \c "://" can hold the user information of the URL, and
+      the rest of the URL would be read as the host, so such a URL raises \c PARSE-URL-ERROR with a message that
+      gives no text of the URL (the builtin clients refuse it too, and do not connect to that host with a default
+      scheme); a URL without a \c "://" is parsed as a URL without a scheme, as before
+      @anchor url_scheme_refusal
+      (since %Qore 3.0) this also refuses a reference without a scheme whose path or query has a \c "://" (ex: a
+      path with a query that holds another URL), which was read with the text before the \c "://" as its scheme;
+      what is refused, and the errors that are raised for it:
+      - @ref Qore::parse_url() "parse_url()" and @ref Qore::get_safe_url() "get_safe_url()" raise
+        \c PARSE-URL-ERROR, and @ref Qore::parseURL() "parseURL()" returns @ref nothing
+      - @ref Qore::HTTPClient "HTTPClient" raises \c HTTP-CLIENT-URL-ERROR for the URL and the proxy URL, and
+        @ref Qore::FtpClient "FtpClient" \c FTP-URL-ERROR, in place of their errors for an unknown scheme
+      - the user modules that parse a URL with @ref Qore::parse_url() "parse_url()" raise its \c PARSE-URL-ERROR in
+        place of their own errors for an unknown scheme (ex: the \c SmtpClient, \c Pop3Client, \c ImapClient,
+        \c RedisClient, \c MllpClient and \c TelnetClient clients and the \c FtpPoller data provider), and a
+        connection with such a URL cannot be created (also a \c FilesystemConnection, whose constructor raises it)
+      - an error for a URL that is refused gives no text of the URL in any form, also not with its password masked,
+        as the credentials in it cannot be found reliably; the user modules give \c "<masked>" in its place where
+        their messages name the URL (ex: a connection identifier or a file location)
+    - @anchor url_refusal_messages
+      (since %Qore 3.0) the message of an exception for a URL that is refused, for any reason (ex: an invalid port,
+      an IPv6 address without a closing \c "]", or an invalid scheme), gives no text of the URL, also not with its
+      password masked, as the user information of a URL that cannot be parsed cannot be found reliably: this applies
+      to @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()",
+      @ref Qore::resolve_url() "resolve_url()" (the message names the argument, ex: \c "URI reference"), and the
+      @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" URLs, proxy URLs and redirect
+      locations (\c "<masked>" where a message names a location that cannot be parsed); the
+      @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" errors for a URL or a proxy URL that is
+      refused give the message of @ref Qore::parse_url() "parse_url()", after \c "proxy " for a proxy URL (ex:
+      <tt>proxy URL has an invalid empty port specification</tt>); %Qore 2 gave the URL in such
+      a message (ex: <tt>URL '...' has an invalid empty port specification</tt>), release 2.2.1 with its password; a
+      URL that is parsed is still given with its password masked where a message names it;
+      @ref Qore::get_masked_url() "get_masked_url()", with which modules give a URL in a message or a log, returns
+      \c "<masked>" for a URL that is refused
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -1723,7 +1761,39 @@ hash<UrlInfo> h = parse_url(url_string, True);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped
+    the text after the address was dropped; the user information, the host and the port end at the first \c "/",
+    \c "?" or \c "#" (RFC 3986 section 3.2), and a fragment is given at the end of the path (ex:
+    <tt>http://host:8080\#frag</tt> is the host \c "host", the port \c 8080 and the path \c "\#frag"); a URL with
+    an ambiguous authority, which ends at a raw \c "#", \c "?" or \c "/" before an \c "\@" that %Qore 2 took for
+    the end of the user information, raises \c PARSE-URL-ERROR with a message that gives no text of the URL, as the
+    text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
+    and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
+    user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
+    fragment that %Qore 2 took for the end of the user information as \c "%40", also in a URL without user information
+    (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>, in which %Qore 2 read the user information
+    <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com", or <tt>http://host?x\@b.com/p</tt>), and a \c "/"
+    or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
+    or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
+    it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
+    \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
+    the last \c "\@" before the path, also after a
+    \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
+    text after that \c "\@" was the host; the host ends at a \c "?" also when a \c "/" follows in the query;
+    an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
+    \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
+    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
+    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
+    password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
+    given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
+    scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
+    that text was returned as the \c protocol
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1761,8 +1831,8 @@ hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
 hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @endcode
 
-    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character (the URL is not
-    shown in the exception in this case, as it can contain a password)
+    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character; the message gives
+    no text of the URL (see @ref url_refusal_messages)
 
     @note
     - URLs with UNIX sockets are generally supported in Qore with the following syntax:
@@ -1770,6 +1840,12 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
       path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example:
       \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the
       host portion of the URL and for the URL to include a URL path as well.
+    - the text before the first \c "://" outside the fragment must be a valid URL scheme (RFC 3986 section 3.1: a
+      letter followed by letters, digits, \c "+", \c "-" or \c "."; ex: \c "svn+ssh", \c "coap-tcp" or
+      \c "z39.50s", in any case); any other text before the \c "://" can hold the user information of the URL, and
+      the rest of the URL would be read as the host, so such a URL raises \c PARSE-URL-ERROR with a message that
+      gives no text of the URL (the builtin clients refuse it too, and do not connect to that host with a default
+      scheme); a URL without a \c "://" is parsed as a URL without a scheme, as before
 
     @see
     - parseURL() for a version of this function that does not throw exceptions if the URL cannot be parsed
@@ -1777,7 +1853,39 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped
+    the text after the address was dropped; the user information, the host and the port end at the first \c "/",
+    \c "?" or \c "#" (RFC 3986 section 3.2), and a fragment is given at the end of the path (ex:
+    <tt>http://host:8080\#frag</tt> is the host \c "host", the port \c 8080 and the path \c "\#frag"); a URL with
+    an ambiguous authority, which ends at a raw \c "#", \c "?" or \c "/" before an \c "\@" that %Qore 2 took for
+    the end of the user information, raises \c PARSE-URL-ERROR with a message that gives no text of the URL, as the
+    text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
+    and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
+    user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
+    fragment that %Qore 2 took for the end of the user information as \c "%40", also in a URL without user information
+    (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>, in which %Qore 2 read the user information
+    <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com", or <tt>http://host?x\@b.com/p</tt>), and a \c "/"
+    or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
+    or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
+    it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
+    \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
+    the last \c "\@" before the path, also after a
+    \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
+    text after that \c "\@" was the host; the host ends at a \c "?" also when a \c "/" follows in the query;
+    an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
+    \c PARSE-URL-ERROR
+    (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
+    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
+    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
+    password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
+    given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
+    scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
+    that text was returned as the \c protocol
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -1814,7 +1922,8 @@ url = resolve_url("http://host/a/b/c.wsdl", "../d/ä e.xsd#frag", RESOLVE_URL_EN
     @throw RESOLVE-URL-ERROR the base URI has no scheme and @ref RESOLVE_URL_RELATIVE_BASE was not given; with
     @ref RESOLVE_URL_STRICT "RESOLVE_URL_STRICT": an argument does not match the RFC 3986
     \c URI-reference grammar; with
-    @ref RESOLVE_URL_ASCII "RESOLVE_URL_ASCII": an argument also contains a non-ASCII character
+    @ref RESOLVE_URL_ASCII "RESOLVE_URL_ASCII": an argument also contains a non-ASCII character; the message names
+    the argument (\c "base URI" or \c "URI reference") and gives no text of it (see @ref url_refusal_messages)
 
     @note
     - no scheme-specific normalization is performed; the scheme, authority, and case are returned as given
@@ -1863,6 +1972,11 @@ string resolve_url(string base, string reference, int options = 0) [flags=PURE,N
       path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example:
       \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the
       host portion of the URL and for the URL to include a URL path as well.
+    - the text before the first \c "://" outside the fragment must be a valid URL scheme (RFC 3986 section 3.1: a
+      letter followed by letters, digits, \c "+", \c "-" or \c "."; ex: \c "svn+ssh", \c "coap-tcp" or
+      \c "z39.50s", in any case); any other text before the \c "://" can hold the user information of the URL, and
+      the rest of the URL would be read as the host, so such a URL cannot be parsed, and @ref nothing is returned; a
+      URL without a \c "://" is parsed as a URL without a scheme, as before
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH options
@@ -1872,7 +1986,9 @@ string resolve_url(string base, string reference, int options = 0) [flags=PURE,N
     @since %Qore 3.0 a URL with a NUL character cannot be parsed, and @ref nothing is returned; previously the URL
     was cut at the NUL character; all that follows the \c ":" after an IPv6 address in brackets is its port, and
     anything but digits there means that the URL cannot be parsed, so @ref nothing is returned (ex:
-    <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of the text after the address was dropped
+    <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of the text after the address was dropped;
+    a URL whose text before the first \c "://" outside the fragment is not a valid URL scheme cannot be parsed, and
+    @ref nothing is returned (see the note above); previously that text was returned as the \c protocol
 */
 *hash<UrlInfo> parseURL(string url, bool keep_brackets = False) [flags=CONSTANT,NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets);
@@ -2122,18 +2238,65 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
 
     @return the URL string passed without any password information
 
-    @throw PARSE-URL-ERROR the URL cannot be parsed; the message of the exception has any password masked; a URL with a
-    NUL character cannot be parsed, and it is not shown in the exception
+    @throw PARSE-URL-ERROR the URL cannot be parsed, also when it has a NUL character; the message gives no text of the
+    URL (see @ref url_refusal_messages)
+
+    @note A URL with an ambiguous authority, which ends at a raw \c '#', \c '?' or \c '/' before an \c '@' that
+    %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has a
+    zone with a \c ':', or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold
+    part of a user name or a password that %Qore 2 read (see @ref parse_url()); a URL with an empty authority, whose
+    host and port are empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a
+    password in a URL that the parser does not find there (see @ref get_masked_url()), the URL is returned as
+    @ref get_masked_url() returns it, as given with the passwords masked, and not rebuilt from its parts, so that the
+    scheme keeps its case and a port 0 is kept, where %Qore 2 gave the URL rebuilt from the parts that it read (with
+    the scheme in lower case and without a port 0); a \c "#" in a password must be given as \c "%23"; a URL whose
+    text before the first \c "://" outside the fragment is not a valid URL scheme cannot be parsed (see
+    @ref parse_url()); a URL whose first \c "://" is in its fragment is returned as @ref get_masked_url() returns it,
+    as %Qore 2 took the text before it, which can hold user information, for the scheme, and so is a URL with a
+    \c ':' before its last \c '@' that the parser's reading does not account for (see @ref get_masked_url()), as a
+    raw delimiter can hide a password there from the parser; such a URL is returned masked although it can have no
+    password, as a fail-safe: the result is for display only, and code that needs the parts of a URL uses
+    @ref parse_url()
+
+    @note The URL is read as text, in any encoding (see @ref get_masked_url()); a URL returned as
+    @ref get_masked_url() returns it is in the encoding of the argument, one rebuilt from its parts is in UTF-8
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
     @since %Qore 1.13
+
+    @since %Qore 3.0 a URL whose text before the first \c "://" outside the fragment is not a valid URL scheme raises
+    \c PARSE-URL-ERROR with a message that gives no text of the URL; previously that text was taken for the scheme,
+    and a password in it was not masked
 */
 string get_safe_url(string url) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, QURL_KEEP_BRACKETS);
     if (!qurl.isValid()) {
         assert(*xsink);
         return QoreValue();
+    }
+    // a password that release 2.2.1 read in the URL and the parser does not find there, as with a raw '#', which ends
+    // the authority now (qore#8827): the URL is returned as given with the passwords masked, not rebuilt from the
+    // parts that the parser found, as they do not have that password
+    // the text of the URL in UTF-8, as the parser read it: the bytes of a string in an encoding such as EBCDIC or
+    // UTF-16 are not its text (qore#9022)
+    std::string raw;
+    bool converted;
+    if (!q_url_utf8_text(*url, raw, converted)) {
+        // not expected, as the parser read the string in UTF-8; nothing of it is given
+        return new QoreStringNode("<masked>", QCS_UTF8);
+    }
+    // a URL whose first "://" is in its fragment had the text before it taken for the scheme by release 2.2.1, with
+    // any user information in it: the URL is returned as get_masked_url() returns it (qore#8827); the parser refuses a
+    // URL whose text before a "://" outside the fragment is not a scheme (qore#8959)
+    // a URL with a ':' before its last '@' that the parser's reading does not account for, where a raw delimiter can
+    // hide a password from the parser, is returned as get_masked_url() returns it: a fail-safe rule for display only
+    // (qore#8827)
+    size_t hidden;
+    if (q_url_legacy_password_differs(raw) || q_url_misreads_scheme(raw) || q_url_may_hide_password(raw, hidden)) {
+        return converted
+            ? q_url_text_to_encoding(q_mask_url_password(raw), url->getEncoding())
+            : new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
     }
     if (!qurl.getPassword()) {
         url->ref();
@@ -2185,28 +2348,103 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 
 //! Returns a URL with any password masked, for messages and logs
 /** Unlike @ref get_safe_url(), this function never throws an exception, so it can be used to report an error with a
-    URL that cannot be parsed: a URL that can be parsed has the password that the parser finds replaced with
-    \c "<masked>" where it appears, and in any other string the text between the first \c ':' and the last \c '@'
-    before any query or fragment is masked.  The rest of the string is returned as given.
+    URL that cannot be parsed: a URL that @ref parse_url() refuses is returned as \c "<masked>", with no text of it,
+    as the user information in a URL that cannot be parsed cannot be found reliably (see
+    @ref url_refusal_messages).  In a URL that can be parsed, the password that the parser finds is replaced with
+    \c "<masked>" where it appears, and so is a password that %Qore 2 read in it where the parser finds none (as in
+    the text after an empty authority); when the two differ, all text from the first to the last character of
+    either is masked.
+
+    As a fail-safe, a URL with a \c ':' before its last \c '@' (after any scheme) that the parser's reading does
+    not account for also has the text between that \c ':' and the last \c '@' masked, as the \c ':' can end a
+    user name whose password a raw \c '#', \c '?' or \c '/' hides from the parser.  The \c ':' characters that
+    the parser's reading accounts for are those of the password that it finds (also an empty one), those in a host
+    in brackets (an IPv6 address), and the one before the port of the host that it finds, so that a password that
+    starts with digits before a raw \c '/' or \c '?' is not masked, as the parser and %Qore 2 read it as a port with
+    the rest of the password in the path or the query (ex: <tt>https://user:1234?pw\@host</tt> is returned unchanged,
+    as is <tt>http://host:8080/users/a\@b.com</tt>, which it cannot be told from); such a password must be given with
+    \c "%2F" or \c "%3F" in place of the \c '/' or \c '?' (see @ref parse_url()).  A URL with an authority
+    in which %Qore 2 read user information across a path, a query or a fragment up to a later \c '@' (most URLs with
+    a \c ':' and a later \c '@' after the authority) cannot be parsed (see @ref parse_url()), so it is returned as
+    \c "<masked>"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is parsed with no host and all
+    after the \c "//" as its path, and the password that %Qore 2 read in it is masked in place, as above; in any
+    other URL, a \c ':' in a path, a query or a fragment that comes before an \c '@' (as a
+    \c ':' followed by digits and a \c '/' in a path) is not accounted for, so such a URL is masked by this
+    fail-safe rule although it can have no password.  A URL without an \c '@', or without a \c ':' before its last
+    \c '@', is never masked when the parser
+    finds no password in it.  The result is for display only: code that needs the parts of a URL (its host, its path
+    or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
+    of the URL.  Any other URL in which the parser finds no password is returned unchanged
+
+    The URL is read as text, in any encoding: a string in an encoding in which the delimiters of a URL are not the
+    same bytes as in UTF-8 (such as UTF-16, UTF-32, UTF-7 or an EBCDIC encoding), and a string in an encoding other
+    than UTF-8 with characters other than ASCII, is masked in UTF-8, and the result is given in the encoding of the
+    argument; a string that cannot be converted to UTF-8, as it is not valid in its encoding, is returned as
+    \c "<masked>"
 
     @param url the URL to process
 
-    @return the URL with any password replaced with \c "<masked>"; a URL without a password is returned unchanged
+    @return the URL with any password replaced with \c "<masked>", in the encoding of the argument, or
+    \c "<masked>" for a URL that @ref parse_url() refuses or a string that is not valid in its encoding; a URL
+    without a password, and an empty string, is returned unchanged
 
     @par Example:
     @code{.py}
 logger.info("connecting to %s", get_masked_url(url));
     @endcode
 
-    @note The whole string is processed, including any part after a NUL character; a string with a NUL character
-    cannot be parsed as a URL, so the text between the first \c ':' and the last \c '@' is masked
+    @note A string with a NUL character cannot be parsed as a URL, so \c "<masked>" is returned for it
 
     @see get_safe_url()
 
     @since %Qore 3.0
 */
 string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
-    return new QoreStringNode(q_mask_url_password(std::string(url->c_str(), url->size())), url->getEncoding());
+    // a URL that the parser refuses is not given in any form (qore#8959); the text of the URL is masked in UTF-8, and
+    // the result given in the encoding of the argument (qore#9022)
+    return q_get_masked_url(url);
+}
+
+//! Returns the scheme of a URL for messages and logs: the scheme if it is a valid URL scheme, otherwise \c "<masked>"
+/** In a string without a scheme that has a \c "://" later, such as in its path or its query, the text before the
+    \c "://" can hold the user information of the URL and so its password.  This function returns the scheme only if
+    it is a valid scheme (RFC 3986 section 3.1: a letter followed by letters, digits, \c '+', \c '-' and \c '.'),
+    with the rule that @ref parse_url() applies (it refuses a URL whose text before the first \c "://" outside the
+    fragment is not a valid scheme, so its \c protocol is always a valid scheme), so that a scheme from any source
+    can be given in an error message without giving a password.
+
+    @param scheme the scheme to check, normally the \c protocol of the hash that @ref parse_url() returns
+
+    @return the scheme as given if it is a valid scheme (the scheme is read as text, in any encoding; see
+    @ref get_masked_url()), @ref nothing if the argument is @ref nothing, otherwise (also for an empty string)
+    \c "<masked>"
+
+    @par Example:
+    @code{.py}
+hash<UrlInfo> h = parse_url(url);
+if (h.protocol && h.protocol != "https") {
+    throw "URL-ERROR", sprintf("scheme %y in URL %y is not supported", get_masked_url_scheme(h.protocol),
+        get_masked_url(url));
+}
+    @endcode
+
+    @see get_masked_url()
+
+    @since %Qore 3.0
+*/
+*string get_masked_url_scheme(*string scheme) [flags=CONSTANT,NAMED_ARGS] {
+    if (!scheme) {
+        return QoreValue();
+    }
+    // the scheme is checked in UTF-8: the bytes of a string in an encoding such as EBCDIC or UTF-16 are not its text
+    // (qore#9022)
+    std::string utf8;
+    bool converted;
+    if (q_url_utf8_text(*scheme, utf8, converted) && QoreUriReference::isValidScheme(utf8.c_str(), utf8.size())) {
+        scheme->ref();
+        return scheme;
+    }
+    return new QoreStringNode("<masked>");
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments

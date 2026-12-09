@@ -26,6 +26,7 @@
 %modern
 %allow-weak-references
 
+%requires Util >= 3.0
 %requires reflection
 %requires json
 
@@ -1124,6 +1125,8 @@ public class LlmProviderRegistry {
 
         @return the registered factory, or @ref nothing if the mode is
         unknown and no module can be loaded for it
+        @throw LLM-CONFIG-ERROR the module of the mode cannot be loaded, or the caller is governed by a sandbox and the
+        module of the mode is not loaded: sandboxed code loads no provider module on demand (qore#9062)
     */
     static *AbstractLlmProviderFactory getFactory(string mode) {
         if (factory_cache{mode}) {
@@ -1132,6 +1135,14 @@ public class LlmProviderRegistry {
         *string module_name = ProviderModuleMap{mode};
         if (!module_name) {
             return NOTHING;
+        }
+        # sandboxed code loads no provider module (qore#9062)
+        if (SandboxManager::isSandboxed()) {
+            if (get_module_hash().hasKey(module_name)) {
+                return factory_cache{mode};
+            }
+            throw "LLM-CONFIG-ERROR", sprintf("provider module %y for mode %y is not loaded and cannot be loaded "
+                "from a sandbox", module_name, mode);
         }
         try {
             load_module(module_name);
@@ -1266,6 +1277,11 @@ public class AbstractLlmProvider {
         that calls a callback) cannot apply the options, and creating it with them raises \c LLM-CONFIG-ERROR.  A
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
+
+        @note The opt-in is inherited: a subclass of a provider that returns @ref True and that overrides the method
+        that creates the provider's client (ex: \c ensureRestClient() or \c createRestClient()) must give the
+        options of @ref getClientTlsOptions() to the client that it creates, or override this method to return
+        @ref False, or @ref LlmBackendConfig::tls_options is silently dropped.
 
         @return @ref True if the provider supports @ref LlmBackendConfig::tls_options
     */
@@ -1821,7 +1837,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         }
         # the argument can be a hash of a type that lacks these keys (such as the hash<ExceptionInfo> of a chained
         # error), whose missing members cannot be read: they are read from an untyped copy
-        hash<auto> arg = {} + ex.arg;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         if (exists arg.status_code) {
             rv.status = arg.status_code.toInt();
         }

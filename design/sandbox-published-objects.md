@@ -57,9 +57,11 @@ Publication mode of `QoreDetachedValueCheck`:
 - the shared count of values is bounded (1M), and every 4096 values the cancellation and interrupts of the thread
   (host: `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
   checked; a stop refuses
-- host mode (`pub_host`): references and weak list/hash references are skipped (not followed, as in the host marking
-  walk), and the private data of a builtin class with no rule is not read; governed mode refuses both, as the
-  registration check does; the object that a call reference or closure is bound to is skipped by the rule of the
+- host mode (`pub_host`): weak list/hash references are skipped (not followed, as in the host marking walk), every
+  reference (an element, a member, or one that a closure captured) is followed to the storage that it designates
+  (`QoreDetachedValueCheck::checkReference()`, as the host marking walk follows it, qore#9043), and the
+  private data of a builtin class with no rule is not read; governed mode refuses both, as the registration check
+  does; the object that a call reference or closure is bound to is skipped by the rule of the
   host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
   `QoreRegisteredGraphMarker::skipsBoundObject()`), and the contents of a `Queue` are not read (the marking walk does
   not read them), so the check covers exactly the graph that the marking walk registers: the host's own registry
@@ -164,6 +166,22 @@ The class code of a published object changes it afterwards only in an update sco
 object itself, never from data that a caller gives; every scope of the library and the standard modules is listed
 with the class of what it writes and checked by `examples/test/runner/test_shared_update_scopes.py` (see
 `design/shared-update-scopes.md`).
+
+Only a shared object gets an update scope (qore#8934).  A registered object is not shared when restricted code
+created it and host code registered it, or when host code created it without sharing it (a DataProvider type that is
+not frozen yet, which a registration reached through the graph of another value).  Its class code writes its caches
+without a scope, so code that a sandbox governs, including the object's own methods when its Program is the
+restricted one, writes them with the checks of a registered object: a cache that would hold an object that no
+registration accepted is refused, and code under an isolation domain cannot write any cache of the object.
+DataProvider (`Priv::write_unshared_cache()`) skips a write that is refused, as its caches only save work: the caller
+uses what it computed.  `freeze()` of a type or field is not a cache, as its flag guards the object against changes:
+when code under an isolation domain cannot set it, a type or field that already has it (one that host code created)
+is left as it is, and one that does not is refused with `SANDBOX-REGISTRATION-ERROR`.  The schema modules
+(`update_shared_cache()` in OpenApi3, Swagger and RestSchemaValidator) refuse it with `SANDBOX-REGISTRATION-ERROR`
+(fails closed), naming the only remedies that work: create the document with code that is not restricted (and that
+does not act for restricted code), which the module shares, or do not register it.  Sharing such a document
+afterwards does not help (its schema objects stay unshared and its methods run as the restricted Program), and
+`freezePublishedObjects()` refuses an object with the provenance of a sandbox.
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
