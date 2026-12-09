@@ -269,6 +269,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             \bodyLimitRequestTest());
         addTestCase("the winner of an async race that finds the pool full is closed, and the caller gets the pooled "
             "connection", \raceWinnerPoolFullTest());
+        addTestCase("the async fast path evicts the dead connections that it finds, also when it returns a pooled one",
+            \fastPathEvictionTest());
         set_return_value(main());
     }
 
@@ -819,6 +821,42 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(200, op_resp.status_code, "the poll operation");
         assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
             "the pool holds the synchronous request's connection only");
+    }
+
+    #! The async fast path evicts the dead connections that it finds, also when it returns a pooled connection
+    /** The scan adds every dead connection that it finds, also after the connection that it returns, as
+        getConnection()'s first scan does, which evicts them before it returns; the fast path of
+        acquireConnectionAsync() returned the connection first, and left the dead ones in the pool until a scan that
+        found no connection to reuse
+    */
+    fastPathEvictionTest() {
+        if (!server) {
+            testSkip("the test server was not started: " + (ServiceTlsPki::unavailable() ?? "unknown error"));
+            return;
+        }
+        RaceManager mgr(<HttpClientConnectionManagerOptions>{
+            "logger": new RaceLog(),
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        # two connections in the pool, in this order: the first one is reused, the second one is closed
+        HttpClientConnection first = mgr.leaseConnection(plain_url);
+        HttpClientConnection second = mgr.leaseConnection(plain_url);
+        assertTrue(first.waitForReady(60s), "the first connection is ready");
+        assertTrue(second.waitForReady(60s), "the second connection is ready");
+        assertNe(first.getConnectionId(), second.getConnectionId(), "two connections");
+        mgr.releaseConnection(first);
+        mgr.releaseConnection(second);
+        second.close();
+        assertEq((first.getConnectionId(), second.getConnectionId()),
+            (map $1.connection_id, mgr.getConnectionInfo(plain_url)), "both connections are in the pool");
+
+        *HttpClientConnection conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(plain_url, \conn), "the pooled connection is ready");
+        assertEq(first.getConnectionId(), conn.getConnectionId(), "the first connection is reused");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(plain_url)),
+            "the closed connection was evicted");
     }
 
     #! An async acquisition for an origin with a race finds the winner that another one pooled after its scan
