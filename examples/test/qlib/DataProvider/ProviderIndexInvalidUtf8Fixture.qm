@@ -1,0 +1,66 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexInvalidUtf8Fixture.qm registers apps/actions with invalid UTF-8 and non-UTF-8 failures for worker tests
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+module ProviderIndexInvalidUtf8Fixture {
+    version = "1.0";
+    desc = "ProviderIndex invalid UTF-8 worker failure fixture";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        # App failing with invalid UTF-8 description and colliding invalid-UTF-8 hash keys in ex.arg
+        DataProviderActionCatalog::registerPendingApp(ProviderIndexInvalidUtf8Fixture::BadUtf8App, sub () {
+            string k1 = binary_to_string(<fe>, "UTF-8");
+            string k2 = binary_to_string(<ff>, "UTF-8");
+            throw "QORE-TEST-WORKER-BAD-UTF8",
+                binary_to_string(binary("worker_bad") + <ff> + binary("ok"), "UTF-8"),
+                {k1: "first", k2: "second"};
+        });
+
+        # App with a failing action throwing an unconvertible US-ASCII-tagged string
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": ProviderIndexInvalidUtf8Fixture::PartialApp,
+            "display_name": ProviderIndexInvalidUtf8Fixture::PartialApp,
+            "short_desc": "invalid UTF-8 worker partial fixture",
+            "desc": "invalid UTF-8 worker partial fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+        });
+        DataProviderActionCatalog::registerPendingAppAction(ProviderIndexInvalidUtf8Fixture::PartialApp, "broken",
+                sub () {
+            throw "QORE-TEST-WORKER-ASCII", binary_to_string(<636166ff>, "US-ASCII");
+        });
+
+        # App with invalid UTF-8 in both app name and error code
+        string bad_app = binary_to_string(binary("QoreTestWorkerBadApp") + <ff>, "UTF-8");
+        string bad_err = binary_to_string(binary("QORE-TEST-WERR-") + <ff>, "UTF-8");
+        DataProviderActionCatalog::registerPendingApp(bad_app, sub () {
+            throw bad_err, "bad name and code";
+        });
+
+        # Healthy control app
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": ProviderIndexInvalidUtf8Fixture::HealthyApp,
+            "display_name": ProviderIndexInvalidUtf8Fixture::HealthyApp,
+            "short_desc": "healthy worker fixture",
+            "desc": "healthy worker fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+        });
+    };
+}
+
+public namespace ProviderIndexInvalidUtf8Fixture {
+public const BadUtf8App = "QoreTestWorkerBadUtf8App";
+public const PartialApp = "QoreTestWorkerPartialUtf8App";
+public const HealthyApp = "QoreTestWorkerHealthyUtf8App";
+}

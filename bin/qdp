@@ -2394,27 +2394,37 @@ class QdpCmd {
         return new Mapper(mapv);
     }
 
+    static string formatCreateIndexOutput(hash<auto> info) {
+        string out = sprintf("Created index %y: %d bytes in %y (%s)\n",
+            ProviderIndex::formatLoggedText(info.path), info.size, info.delta,
+            ProviderIndex::formatLoggedText(sprintf("%y", info.summary)));
+        # apps and actions that could not be initialized are recorded in the index as unavailable
+        if (info.summary.failed_apps || info.summary.failed_actions) {
+            list<hash<auto>> failures = info.summary.qualification.unavailable;
+            out += sprintf("%d app(s) and %d action(s) could not be initialized and are unavailable in the index:\n",
+                info.summary.failed_apps, info.summary.failed_actions);
+            map out += sprintf(" - %s\n", ProviderIndex::formatFailureSummaryEntry($1)), failures[0..19];
+            if (failures.size() > 20) {
+                out += sprintf(" - and %d more\n", failures.size() - 20);
+            }
+        }
+        return out;
+    }
+
     static createIndex() {
         *hash<auto> index = QdpCmd::getHash("index");
         try {
             hash<auto> info = ProviderIndex::createDataProviderIndex(
                 index ? cast<hash<DataProviderIndexInfo>>(index) : NOTHING
             );
-            printf("Created index %y: %d bytes in %y (%y)\n", info.path, info.size, info.delta, info.summary);
-            # apps and actions that could not be initialized are recorded in the index as unavailable
-            if (info.summary.failed_apps || info.summary.failed_actions) {
-                list<hash<auto>> failures = info.summary.qualification.unavailable;
-                printf("%d app(s) and %d action(s) could not be initialized and are unavailable in the index:\n",
-                    info.summary.failed_apps, info.summary.failed_actions);
-                map printf(" - %s%s: %s: %s\n", $1.app, $1.action ? "/" + $1.action : "", $1.error,
-                    $1.description), failures[0..19];
-                if (failures.size() > 20) {
-                    printf(" - and %d more\n", failures.size() - 20);
-                }
-            }
+            print(formatCreateIndexOutput(info));
             QdpCmd::exitProgram(0);
         } catch (hash<ExceptionInfo> ex) {
-            error("%s: %s", ex.err, ex.desc);
+            string err_str = ProviderIndex::formatLoggedText(
+                ex.err.typeCode() == NT_STRING ? ex.err : sprintf("%s", ex.err));
+            string desc_str = ProviderIndex::formatLoggedText(
+                ex.desc.typeCode() == NT_STRING ? ex.desc : sprintf("%s", ex.desc));
+            error("%s: %s", err_str, desc_str);
         }
     }
 
