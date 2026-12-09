@@ -203,23 +203,35 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
     public {
         Queue entered();
         Counter release(1);
+        Queue setup_started();
     }
 
     private {
         Mutex rec_m();
         int setup_calls = 0;
         int dereg_calls = 0;
+        bool hold;
     }
 
-    constructor() : ServerSentEventHandler() {
+    constructor(bool hold = True) : ServerSentEventHandler() {
+        self.hold = hold;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         string path = cx.raw_path;
-        entered.push(path);
-        release.waitForZero(30s);
+        if (path == "/ping") {
+            return <HttpResponseInfo>{"code": 200, "body": "pong", "hdr": {"Content-Type": "text/plain"}};
+        }
+        if (hold) {
+            entered.push(path);
+            release.waitForZero(30s);
+        }
 
         switch (path) {
+            case "/sock-no-ct":
+                return <HttpResponseInfo>{"code": 200};
+            case "/sock-plain-override":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"content-type": "text/plain"}};
             case "/sock-sse":
                 return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}};
             case "/sock-sse-lwr":
@@ -270,6 +282,7 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
             AutoLock al(rec_m);
             ++setup_calls;
         }
+        setup_started.push(cid);
         return ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
     }
 
@@ -311,6 +324,8 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             \testDrainCases());
         addTestCase("refusesLongLived() socket branch matches stream routing predicate during stop (qore#9042)",
             \testSocketBranchDrainCases());
+        addTestCase("refusesLongLived() sees server-configured Content-Type merged by sendReply() (qore#9042)",
+            \testConfiguredContentTypeDrain());
         set_return_value(main());
     }
 
@@ -442,11 +457,15 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
     }
 
     #! Runs one request against DrainSocketSseHandler during stop() drain and returns status, body, and call counts
-    private hash<auto> runSocketDuringStop(string method, string path) {
+    private hash<auto> runSocketDuringStop(string method, string path, *hash<auto> server_hdr) {
         DrainLogAppender appender();
         Logger logger("drain-sock-test", LoggerLevel::getLevelInfo());
         logger.addAppender(appender);
-        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s});
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s};
+        if (server_hdr) {
+            opts.hdr = server_hdr;
+        }
+        HttpServer hs(opts);
         DrainSocketSseHandler handler();
         hs.setDefaultHandler("drain-sock", handler);
         int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
@@ -522,5 +541,44 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
                 assertEq(tc.body, r.body.toString("utf8"), label + ": finite response body preserved");
             }
         }
+    }
+
+    testConfiguredContentTypeDrain() {
+        # Control: server-configured Content-Type: text/event-stream turns a bodyless 200 response into an SSE stream
+        {
+            HttpServer hs(<HttpServerOptionInfo>{
+                "logger": new Logger("drain-conf-ct-control", LoggerLevel::getLevelError()),
+                "hdr": {"content-type": MimeTypeSse},
+            });
+            DrainSocketSseHandler handler(False);
+            hs.setDefaultHandler("drain-sock", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+            on_exit hs.stop();
+
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("GET /sock-no-ct HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "configured-CT control: GET /sock-no-ct returns 200");
+            assertRegex("^text/event-stream", h."content-type",
+                "configured-CT control: server-configured Content-Type applied");
+            assertTrue(handler.setup_started.get(Timeout).val(),
+                "configured-CT control: SSE stream started when not stopping");
+            assertEq(1, handler.getSetupCalls(), "configured-CT control: setupAsyncSseConnection called once");
+        }
+
+        # During stop: bodyless 200 inheriting server-configured Content-Type: text/event-stream is refused with 503
+        hash<auto> r_refused = runSocketDuringStop("GET", "/sock-no-ct", {"content-type": MimeTypeSse});
+        assertEq(503, r_refused.code, "configured-CT stop: GET /sock-no-ct refused with 503");
+        assertEq(0, r_refused.setup_calls, "configured-CT stop: SSE stream never started");
+        assertEq(1, r_refused.dereg_calls, "configured-CT stop: deregisterConnection called once");
+
+        # During stop: handler overriding Content-Type to text/plain is NOT an SSE stream and passes through
+        hash<auto> r_override = runSocketDuringStop("GET", "/sock-plain-override", {"content-type": MimeTypeSse});
+        assertEq(204, r_override.code, "configured-CT stop: bodyless text/plain override allowed (204)");
+        assertEq(0, r_override.setup_calls, "configured-CT stop: override does not start SSE stream");
+        assertEq(0, r_override.dereg_calls, "configured-CT stop: override does not deregister");
     }
 }
