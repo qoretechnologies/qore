@@ -219,7 +219,10 @@ class CrLfInjectionTest inherits QUnit::Test {
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
-        # a value under a name that is only a colon is labeled without an offset, which such a name does not have
+        # a value under a name that is empty or only a colon is labeled without an offset, which such a name does
+        # not have
+        assertThrows("SOCKET-SEND-ERROR", "^the value of an HTTP header with an empty name contains a control "
+            "character;", \client.sendHTTPMessage(), ("GET", "/", "1.1", {"": "a\r\nb"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "^the value of an HTTP header whose name is a colon with no name after it "
             "\\(1 byte\\) contains a control character;", \client.sendHTTPMessage(),
             ("GET", "/", "1.1", {":": "a\r\nb"}, ""));
@@ -287,6 +290,8 @@ class CrLfInjectionTest inherits QUnit::Test {
                 ({"Authorization": "SECRET"}, "'authorization'"),
                 ({"Content-Type": "SECRET"}, "'content-type'"),
                 ({"X-L": ("ok", "SECRET\r\nX: 1")}, "control character"),
+                # an empty name has no byte that is not allowed, so no offset is given
+                ({"": "SECRET"}, "^an HTTP trailer field name is empty \\(0 bytes\\); a name is an HTTP token$"),
             )) {
             string label = sprintf("%y", (keys row[0])[0].size());
             try {
