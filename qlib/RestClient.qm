@@ -230,6 +230,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @ref RestClient::RestClientPool "RestClientPool", or be replaced by @ref restclientiointro "RestClientIo", whose
     token requests change no state of the client (they take a redirect limit of their own for each request).
 
+    A non-blocking token request (@ref RestClient::RestClient::startOAuth2PollSendRecv() "startOAuth2PollSendRecv()",
+    @ref RestClient::RestClient::startOAuth2PollRefreshToken() "startOAuth2PollRefreshToken()" and
+    @ref RestClient::RestClient::startPollCustomGetToken() "startPollCustomGetToken()", which the poll operations of
+    the module call from their event loops) does not wait for another thread's token request on the same synchronous
+    client: it fails with \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and can be started again when that request has
+    ended, so that an event loop is never blocked for as long as another thread's request can take.
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -4390,6 +4397,9 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Starts an OAuth2 token request in a non-blocking I/O operation
     /** @since %RestClient 2.0
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startOAuth2PollSendRecv() {
         return startOAuth2AuthPoll(getOAuth2LoginInfo(oauth2_grant_type));
@@ -4397,20 +4407,26 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Starts a custom token refresh request in a non-blocking I/O operation
     /** @since %RestClient 2.3
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startPollCustomGetToken() {
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
         # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
-        # operation starts
-        int max_redirects = enterTokenRequest();
+        # operation starts; the non-blocking request does not wait for another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
         on_exit exitTokenRequest(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 
     #! Starts an OAuth2 refresh token request in a non-blocking I/O operation
     /** @since %RestClient 2.0
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startOAuth2PollRefreshToken() {
         return refresh_token
@@ -5489,6 +5505,28 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return max_redirects;
     }
 
+    #! Enters a non-blocking token request of the client and returns the redirect limit to restore
+    /** As @ref enterTokenRequest(), but the lock is only taken if it is free or held by the calling thread: a
+        non-blocking token request, which a poll operation starts from its event loop, does not wait for another
+        thread's token request on the same client, which can take as long as that request's timeout (qore#9035)
+
+        @return the redirect limit of the client, to pass to @ref exitTokenRequest()
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client
+
+        @since %RestClient 2.7
+    */
+    private int enterNonBlockingTokenRequest() {
+        # Gate::tryEnter() returns 0 when the lock was acquired, also by the thread that already holds it
+        if (token_request_gate.tryEnter()) {
+            throw "RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", "another thread's token request is in progress on this "
+                "client; the non-blocking token request does not wait for it and can be started again when it ends";
+        }
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        return max_redirects;
+    }
+
     #! Leaves a token or credential request of the client: restores its redirect limit and releases the lock
     /** @param max_redirects the limit returned by @ref enterTokenRequest()
 
@@ -5508,8 +5546,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return sealed_creds.startPollRequestToken(login, getProxyURL());
         }
         # the request does not follow redirects, and the changes of the client's state below are serialized with the
-        # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts
-        int max_redirects = enterTokenRequest();
+        # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts;
+        # the non-blocking request does not wait for another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
         on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();

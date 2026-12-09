@@ -159,6 +159,7 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("token requests through a shared connection manager", \sharedManagerTest());
         addTestCase("token requests of clients that return redirect responses", \redirectPassthruTest());
         addTestCase("the client of a non-blocking token request used synchronously", \tokenClientSyncTest());
+        addTestCase("non-blocking token requests during another thread's token request", \nonBlockingStartTest());
         set_return_value(main());
     }
 
@@ -431,5 +432,56 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         });
         # the shared manager still follows redirects for its other requests
         checkRequestFollowsRedirect("the shared manager", sub () { bound.request(redirect.url, "GET", "/api"); });
+    }
+
+    #! Calls a non-blocking token start in another thread and returns its error code, "started" or "blocked"
+    /** The start returns at once whether it can start or not; the bounded wait only keeps a start that waits for the
+        lock (the fault this checks) from hanging the test: it is then reported as "blocked"
+    */
+    private string tryStart(code start) {
+        Queue result();
+        background sub () {
+            try {
+                start();
+                result.push("started");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        try {
+            return result.get(EventTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return "blocked";
+        }
+    }
+
+    nonBlockingStartTest() {
+        # thread A is held in its synchronous token request on the client; a non-blocking token request of the same
+        # client, which a poll operation starts from its event loop, fails at once instead of waiting for A (qore#9035)
+        InterleavedTokenClient rc(oauth2Options() + {"max_redirects": 3});
+        Counter done_a();
+        startTokenThread(rc, "A", done_a);
+        assertEq("A in", rc.events.get(EventTimeout));
+        string oauth2 = tryStart(sub () { rc.startOAuth2PollSendRecv(); });
+        string refresh = tryStart(sub () { rc.startOAuth2PollRefreshToken(); });
+        rc.release_a.push(True);
+        done_a.waitForZero();
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", oauth2, "startOAuth2PollSendRecv()");
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", refresh, "startOAuth2PollRefreshToken()");
+        # with no other token request, the non-blocking request starts, and does not follow the redirect
+        checkTokenRequest("RestClient OAuth2 (non-blocking, after the other token request)",
+            auto sub () { return runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+
+        # the same for a custom token request: thread A holds the lock in its OAuth2 token request on a client that
+        # also has custom token options
+        InterleavedTokenClient both(oauth2Options() + customTokenOptions() + {"oauth2_grant_type": "client_credentials",
+            "url": redirect.url});
+        startTokenThread(both, "A", done_a);
+        assertEq("A in", both.events.get(EventTimeout));
+        string custom = tryStart(sub () { both.startPollCustomGetToken(); });
+        both.release_a.push(True);
+        done_a.waitForZero();
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", custom, "startPollCustomGetToken()");
     }
 }
