@@ -50916,6 +50916,7 @@ DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = d
 }
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
+std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     DbgHttpHold h;
@@ -50931,6 +50932,11 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
         armed = DbgHttpHold();
         if (point == QoreDbgHttpHoldPoint::ContinuePoll) {
             qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
+                || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
+            bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)].reached;
+            qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
         }
     }
     ExceptionSink xsink;
@@ -51218,6 +51224,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
+    } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
+    } else if (!strcmp(name->c_str(), "abort-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -51271,6 +51281,9 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
+        qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
     }
     return QoreValue();
 }
@@ -51476,6 +51489,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
         }
     }
     qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }
 

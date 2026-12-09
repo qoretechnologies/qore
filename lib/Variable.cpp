@@ -4172,7 +4172,8 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // no_wait releases no value before the store); the note is made again in every build, as it is idempotent
         rw.obj->noteWatchedWriteAfterWalk();
         if (rw.obj->status == OS_DELETED) {
-            qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
+            qore_raise_deleted_object_for(vl.xsink, rw.obj->obj,
+                "write attempted to member \"%s\" in an already-deleted object",
                 rw.member.c_str());
             return -1;
         }
@@ -4236,7 +4237,8 @@ int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
     // ran can have compared the watches before the store (qore#5565)
     rw.obj->noteWatchedWriteAfterWalk();
     if (rw.obj->status == OS_DELETED) {
-        qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
+        qore_raise_deleted_object_for(vl.xsink, rw.obj->obj,
+            "write attempted to member \"%s\" in an already-deleted object",
             rw.member.c_str());
         return -1;
     }
