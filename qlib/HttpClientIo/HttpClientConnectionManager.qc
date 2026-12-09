@@ -2118,7 +2118,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "cookies": options.cookies ?? True,
                 "max_response_body_size": options.max_response_body_size,
                 "sensitive_headers": options.sensitive_headers,
-                "max_redirects": options.max_redirects,
+                "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
             });
             # the operation raises its own timeout error
             return op.startAsync().get();
@@ -8020,13 +8020,15 @@ printf("%d connection(s) migrated\n", migrated);
         @param body the request body as sent
         @param sensitive_headers optional additional sensitive header names for this request, merged with the
         manager's \c sensitive_headers option
-        @param max_redirects the maximum number of redirects of the request, if it is not the \c max_redirects
-        option of this manager (ex: 0 for a request that must not follow redirects, such as a token request)
+        @param max_redirects the maximum number of redirects of the request, if it is lower than the
+        \c max_redirects option of this manager (ex: 0 for a request that must not follow redirects, such as a token
+        request); see @ref getRequestMaxRedirects()
 
         @return a redirect follower for the request; the URLs in its errors are given with their password and the
         values of their sensitive query parameters masked
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
+        @throw HTTPCLIENT-OPTION-ERROR \a max_redirects is negative
 
         @since HttpClientIo 1.0
     */
@@ -8038,11 +8040,29 @@ printf("%d connection(s) migrated\n", migrated);
             all += sensitive_headers;
             merged = all;
         }
-        HttpRedirectFollower rf(url, path, method, headers, body, max_redirects ?? opts.max_redirects,
+        HttpRedirectFollower rf(url, path, method, headers, body, getRequestMaxRedirects(max_redirects),
             opts.redirect_passthru, merged);
         # the URLs in its errors are given with their sensitive query values masked
         rf.setDiagnosticMask(\http_client_diagnostic_target());
         return rf;
+    }
+
+    #! Returns the redirect limit of a request
+    /** @param max_redirects the limit of the request, if any
+
+        @return the \c max_redirects option of this manager without \a max_redirects, else the lower of the two: a
+        request can follow fewer redirects than the manager allows, never more (qore#9035)
+
+        @throw HTTPCLIENT-OPTION-ERROR \a max_redirects is negative
+    */
+    int getRequestMaxRedirects(*int max_redirects) {
+        if (!exists max_redirects) {
+            return opts.max_redirects;
+        }
+        if (max_redirects < 0) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("max_redirects must be >= 0, got %d", max_redirects);
+        }
+        return max_redirects < opts.max_redirects ? max_redirects : opts.max_redirects;
     }
 
     #! Returns the configured protocol mode (@c "auto", @c "h1", @c "h2", @c "h3")
