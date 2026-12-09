@@ -2904,19 +2904,6 @@ static size_t q_http_token_end(const char* name, size_t len) {
     return std::find_if_not(name, name + len, q_http_tchar) - name;
 }
 
-// true for a byte of a header field name: a character of an HTTP token, or a byte of a character that is not ASCII,
-// which HTTP/1.1 has accepted in a name (qore#9022) and which cannot end or split the field (a control or NEL
-// character is refused by the text rule); a separator, white space, ':' or a control character is not one
-static bool q_http_name_char(char ch) {
-    return q_http_tchar(ch) || static_cast<unsigned char>(ch) >= 0x80;
-}
-
-// returns the offset of the first byte of a header field name that is not q_http_name_char(), or its length
-static size_t q_http_name_end(const char* name, size_t len) {
-    assert(name || !len);
-    return std::find_if_not(name, name + len, q_http_name_char) - name;
-}
-
 // makes the label of a header field value for an error: the field is named only if its name is an ASCII HTTP token
 // (or a pseudo-header field name: ":" and a token), as a name that is not one can carry a value or a secret (a field
 // given as "name: value"), or a NEL or bytes that are not valid text; then only its length and the offset of its
@@ -2956,7 +2943,7 @@ static int q_check_http_utf8(const char* str, size_t len, const char* what, cons
     return q_check_http_string(text, what, what_plural, err, secret, xsink);
 }
 
-int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, bool non_ascii_ok, const char* err,
+int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
         ExceptionSink* xsink) {
     assert(name || !name_len);
     assert(err);
@@ -2979,20 +2966,15 @@ int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, b
                 : "no pseudo-header field can be given for a response or push promise"));
         return -1;
     }
-    // a name with a separator, white space, ':' or a control character (which an HTTP token, RFC 9110 section 5.6.2,
-    // does not have) could end the field and start another one, or be read as another field by a server that trims
-    // or maps characters (ex: "Host " as Host); over HTTP/2 and HTTP/3 a name is an ASCII token (RFC 9113 section
-    // 8.2.1, RFC 9114 section 4.2), as a character that is not ASCII could be folded to another field by a peer
-    // (ex: "ho\u017ft" to "HOST"); over HTTP/1.1 (non_ascii_ok) a character that is not ASCII is accepted, as HTTP/1.1
-    // has accepted it (qore#9022), and is checked as text with the value
-    size_t end = non_ascii_ok ? q_http_name_end(name, name_len) : q_http_token_end(name, name_len);
+    // a name is an ASCII HTTP token (RFC 9110 section 5.6.2): one with a separator, white space, ':' or a control
+    // character could end the field and start another one, or be read as another field by a server that trims or
+    // maps characters (ex: "Host " as Host), and one with a character that is not ASCII is not allowed over HTTP/2
+    // and HTTP/3 (RFC 9113 section 8.2.1, RFC 9114 section 4.2) and could be folded to another field by a peer (ex:
+    // "ho\u017ft" to "HOST"); over HTTP/1.1 too, where servers refuse it (Qore's HttpServer answers 400)
+    size_t end = q_http_token_end(name, name_len);
     if (!name_len || end != name_len) {
         xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
             "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
-        return -1;
-    }
-    // the bytes that are not ASCII are UTF-8 text without a NEL character
-    if (end && q_check_http_utf8(name, name_len, "HTTP header name", "HTTP header names", err, true, xsink)) {
         return -1;
     }
     return 0;
@@ -3004,7 +2986,7 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     assert(err);
     assert(xsink);
     // a name is a token, which has no control or NEL character, or a pseudo-header field that is valid here
-    if (q_check_http_field_name(name, name_len, request, false, err, xsink)) {
+    if (q_check_http_field_name(name, name_len, request, err, xsink)) {
         return -1;
     }
     // the label of the value is made only for a value that the single pass does not accept
@@ -3039,13 +3021,34 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
     };
     ConstHashIterator hi(headers);
     while (hi.next()) {
-        // the name is a hash key, which has no NUL character; a CR or LF in it would start another header; it is a
-        // string in the default encoding only for a name that the single pass does not accept; it is given escaped
-        // (qore#9022)
+        // the name is a hash key, which has no NUL character; a CR or LF in it would start another header; no
+        // character of it is given, only its length and the offset of its first byte that is not allowed, as a value
+        // or a secret can be in it (a field given as "name: value"), as over HTTP/2 and HTTP/3
         const char* key = hi.getKey();
-        if (!q_http_text_clean(key, strlen(key), QCS_DEFAULT)) {
+        size_t key_len = strlen(key);
+        if (!q_http_text_clean(key, key_len, QCS_DEFAULT)) {
             QoreString name(key, QCS_DEFAULT);
-            if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, false, xsink)) {
+            ExceptionSink name_xsink;
+            if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, true, &name_xsink)) {
+                // an exception other than the error of the name (ex: the cancellation of the thread) is raised as it
+                // is
+                QoreStringDataHelper name_err(name_xsink.getExceptionErr());
+                if (!name_err || strcmp(name_err.c_str(), err)) {
+                    xsink->assimilate(name_xsink);
+                    return -1;
+                }
+                // the first control character, DEL or NEL
+                const char* end = key + key_len;
+                const char* p = key;
+                for (; p < end; ++p) {
+                    if (q_http_bad_char(*p) || (*p == '\xc2' && p + 1 < end && p[1] == '\x85')) {
+                        break;
+                    }
+                }
+                name_xsink.clear();
+                xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name contains "
+                    "a control character or a NEL character, or is not text in its encoding (%zu bytes, first byte "
+                    "that is not allowed at offset %zu)", key_len, static_cast<size_t>(p - key)));
                 return -1;
             }
         }

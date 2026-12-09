@@ -3886,7 +3886,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             if (key[0] == ':') {
                 continue;
             }
-            if (q_check_http_field_name(key, strlen(key), false, true, "HTTP-HEADER-ERROR", xsink)) {
+            if (q_check_http_field_name(key, strlen(key), false, "HTTP-HEADER-ERROR", xsink)) {
                 action->deref(xsink);
                 return -1;
             }

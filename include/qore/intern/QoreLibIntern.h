@@ -2845,7 +2845,8 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
     exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and the error of a value names
     the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
     carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
-    allowed; the error of a name that has a control or NEL character gives it escaped (qore#9022)
+    allowed; the error of a name that has a control or NEL character gives only its length and the offset of that
+    character, as over HTTP/2 and HTTP/3
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
@@ -2872,16 +2873,15 @@ DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size
 
 //! checks the name of an HTTP header field to be sent
 /** The name must be an ASCII HTTP token (RFC 9110 section 5.6.2; RFC 9113 section 8.2.1 and RFC 9114 section 4.2
-    for HTTP/2 and HTTP/3, whose sessions send it in lower case); with \a non_ascii_ok (HTTP/1.1), bytes of
-    characters that are not ASCII are accepted too (qore#9022) and checked as text.  A pseudo-header field name
+    for HTTP/2 and HTTP/3, whose sessions send it in lower case), on every protocol.  A pseudo-header field name
     (\c ":authority", \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok
     (the fields of an HTTP/2 or HTTP/3 request).  No character of the name is given in the exception, only its length
     and the offset of its first byte that is not allowed.
 
     @return 0 if the name can be sent, -1 if not and an exception was raised
 */
-DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, bool non_ascii_ok,
-        const char* err, ExceptionSink* xsink);
+DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
+        ExceptionSink* xsink);
 
 //! checks the fields of an HTTP/2 or HTTP/3 header block to be submitted, with q_check_http_field()
 /** Every request, response and push promise that Http2Session and QuicSession submit is checked here, whichever API
