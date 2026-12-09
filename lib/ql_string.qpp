@@ -2897,6 +2897,8 @@ string ret = strmul("%s,", 3, 1); # returns "%s,%s,%s"
     @throw STRMUL-ERROR \a offset is < 0 or \a count < 0
     @throw INVALID-ENCODING \a offset is given and \a str is not valid in its encoding: its characters cannot be
     found, and no partial result is returned (since %Qore 3.0)
+    @throw ENCODING-CONVERSION-ERROR \a str is in a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated
+    code unit after a leading BOM (since %Qore 3.0)
  */
 string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    if (offset < 0)
