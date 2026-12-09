@@ -281,6 +281,11 @@ module SqlUtil {
 
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
+    - added the @ref select_option_forshare "forshare" select option and
+      @ref SqlUtil::AbstractTable::supportsSharedRowLocks() "AbstractTable::supportsSharedRowLocks()" for shared row
+      locks (<tt>FOR SHARE</tt> on PostgreSQL and MySQL 8.0+, <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
+      before 8.0; raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
@@ -1195,6 +1200,8 @@ hash soh = (
     - @ref select_option_recursive "recursive": (@ref hash_type "hash") a recursive query (a recursive common table
       expression); the other options select from its rows
     - @ref select_option_forupdate_no_key "forupdate_no_key": (@c bool) explicitly permits concurrent key-share locks
+    - @ref select_option_forshare "forshare": (@ref bool_type "bool") acquires a shared row lock on the selected rows
+      (<tt>FOR SHARE</tt> / <tt>LOCK IN SHARE MODE</tt>) on drivers that support shared row locks
     - @ref select_option_lock_wait "lock_wait": (\c string or \c int) whether a locking select waits for the rows
       that other transactions have locked: \c "nowait", \c "skip_locked" or a number of seconds to wait
     - @ref select_option_forupdate "forupdate": (\c bool_type "bool") adds a \c "for update" clause to a select query
@@ -1559,7 +1566,8 @@ hash<auto> sh = {
     @endcode
 
     @note
-    - the \c "superquery", \c "forupdate" and \c "forupdate_no_key" options cannot be combined with set operators
+    - the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare" and \c "lock_wait" options cannot be
+      combined with set operators
     - \c INTERSECT and \c EXCEPT need MySQL 8.0.31 or MariaDB 10.3 or later; Firebird has only \c UNION; a set
       operator that the database does not support raises \c SET-OPERATOR-ERROR
 
@@ -1612,7 +1620,7 @@ row of the CTE that a row of the step is joined with
 
     The anchor and the step must give as many columns as the CTE has (without the depth column) in their
     \c "columns" options.  They cannot have the \c "orderby", \c "desc", \c "limit", \c "offset", \c "superquery",
-    \c "forupdate" and \c "forupdate_no_key" options or set operators.  The names of the CTE and of its columns are
+    \c "forupdate", \c "forupdate_no_key", \c "forshare" and \c "lock_wait" options or set operators.  The names of the CTE and of its columns are
     quoted with the rules of the database if they need it, as other @ref sql_identifiers "identifiers", and cannot
     have a \c "." (which a column reference reads as an alias and a column).
 
@@ -1657,7 +1665,8 @@ reaches 1024 levels; a \c max_depth above 1023 raises \c RECURSIVE-QUERY-ERROR
     - a recursive query raises \c RECURSIVE-QUERY-ERROR on a database that does not support it (Sybase, MySQL before
       8.0, MariaDB before 10.2.2, Oracle before 11.2, SQLite before 3.8.3, and any driver without an implementation),
       with an invalid \c "recursive" option, with \c "union": \c "distinct" on Oracle, SQL Server and Firebird, and
-      with the \c "superquery", \c "forupdate", \c "forupdate_no_key" and \c "partition" options
+      with the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare", \c "lock_wait" and
+      \c "partition" options
     - a recursive query cannot be a subquery or a select of a set operator or of a superquery, which raise
       \c RECURSIVE-QUERY-ERROR for it; it can be the select of an insert-select or a create-as-select (see
       @ref select_option_recursive_insert_create)
@@ -1733,9 +1742,56 @@ hash<auto> sh = {
     }
     @endcode
 
+    @subsubsection select_option_forshare Select Option "forshare"
+    <b>For Share Example:</b>
+    @code{.py}
+on_success ds.commit();
+on_error ds.rollback();
+
+hash<auto> sh = {
+    "columns": ("id", "status"),
+    "where": {"id": id},
+    "forshare": True,
+};
+*hash<auto> row = table.selectRow(sh);
+    @endcode
+    The \c "forshare" option acquires a shared row lock on the selected rows, allowing other transactions to acquire
+    shared locks on the same rows concurrently while blocking conflicting exclusive locks (\c forupdate,
+    \c forupdate_no_key) and updates or deletes until the holding transaction calls \c commit() or \c rollback() on
+    the underlying datasource.  Just as with @ref select_option_forupdate "forupdate", a successful select with
+    \c "forshare": \c True acquires the thread transaction lock if the calling thread is not already in a transaction
+    (and rolls back an implicitly started transaction if the query fails).
+
+    @ref SqlUtil::AbstractTable::supportsSharedRowLocks() "AbstractTable::supportsSharedRowLocks()" reports whether
+    the driver supports \c "forshare".  Each driver handles \c "forshare": \c True as follows:
+    |!Database|!Behavior
+    |PostgreSQL (\c pgsql, \c jdbc)|emits <tt>FOR SHARE</tt>; combines with @ref select_option_lock_wait "lock_wait" \
+(\c "nowait", \c "skip_locked")
+    |MySQL 8.0 and later|emits <tt>FOR SHARE</tt>; combines with @ref select_option_lock_wait "lock_wait" \
+(\c "nowait", \c "skip_locked")
+    |MariaDB and MySQL before 8.0|emits <tt>LOCK IN SHARE MODE</tt>; combines with \
+@ref select_option_lock_wait "lock_wait" where the server supports it
+    |Oracle, SQL Server, Sybase, SQLite3, Firebird, and other drivers|raises \c FORSHARE-NOT-SUPPORTED without \
+opening a transaction
+
+    Option rules:
+    - \c "forshare": \c False is accepted on all drivers and leaves the query as a normal non-locking select
+    - combining \c "forshare": \c True with @ref select_option_forupdate "forupdate": \c True,
+      @ref select_option_forupdate_no_key "forupdate_no_key": \c True, or @ref select_option_superquery "superquery"
+      (on the outer query or inside a \c superquery), or using it in an @ref op_in_select() subquery raises
+      \c OPTION-ERROR
+    - combining \c "forshare": \c True with @ref select_option_set_operators "set operators" (on the outer query or
+      any set-operation operand) raises \c SELECT-ERROR
+    - combining \c "forshare" with @ref select_option_recursive "recursive" raises \c RECURSIVE-QUERY-ERROR
+    - combining \c "forshare": \c True with @ref select_option_lock_wait "lock_wait" appends the lock-wait clause on
+      drivers that support both shared row locks and the requested \c lock_wait mode
+
+    @since %SqlUtil 3.11.0
+
     @subsubsection select_option_lock_wait Select Option "lock_wait"
     With a locking select (@ref select_option_forupdate "forupdate", also with
-    @ref select_option_forupdate_no_key "forupdate_no_key"), @c lock_wait tells what the select does with a row that
+    @ref select_option_forupdate_no_key "forupdate_no_key", or @ref select_option_forshare "forshare"), @c lock_wait
+    tells what the select does with a row that
     another transaction has locked:
     - \c "nowait": the select fails at once with the database's error for a lock that is not available
       (<tt>FOR UPDATE NOWAIT</tt>)
@@ -6424,11 +6480,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                     ? info.table.getSubtableFromObject(args[1])
                     : info.table.getSubtableFromString(args[1], info.query_options);
                 list<auto> subargs;
+                *hash<auto> subhash;
+                if (args[2]) {
+                    subhash = {} + args[2];
+                    AbstractDatabase::checkDriverOptions(\subhash, subtable.getDriverOptionKeys());
+                }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
-                if (exists args[2].recursive) {
+                if (exists subhash.recursive) {
                     throw "RECURSIVE-QUERY-ERROR", "a subquery cannot be a recursive query";
                 }
-                string subsql = subtable.getSelectSql(args[2], \subargs);
+                if (subhash.forshare) {
+                    throw "OPTION-ERROR", "the \"forshare\" select option cannot be used in a subquery";
+                }
+                string subsql = subtable.getSelectSql(subhash, \subargs);
                 # the subquery's bind arguments must go to the query's argument list; appending to the
                 # local parameter silently dropped them, executing the subquery with NULL binds and
                 # returning wrong (typically empty) results
@@ -8125,11 +8189,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 }
 
                 list<auto> subargs;
+                *hash<auto> subhash;
+                if (arg.select_hash) {
+                    subhash = {} + arg.select_hash;
+                    AbstractDatabase::checkDriverOptions(\subhash, subtable.getDriverOptionKeys());
+                }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
-                if (exists arg.select_hash.recursive) {
+                if (exists subhash.recursive) {
                     throw "RECURSIVE-QUERY-ERROR", "a subquery cannot be a recursive query";
                 }
-                string subsql = subtable.getSelectSql(arg.select_hash, \subargs);
+                if (subhash.forshare) {
+                    throw "OPTION-ERROR", "the \"forshare\" select option cannot be used in a subquery";
+                }
+                string subsql = subtable.getSelectSql(subhash, \subargs);
                 info.args += subargs;
                 return sprintf("%s in (%s)", cn, subsql);
             },

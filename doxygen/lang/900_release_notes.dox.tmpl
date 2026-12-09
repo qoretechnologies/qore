@@ -3497,6 +3497,9 @@
       - the @ref select_option_lock_wait "lock_wait" select option gives a locking select \c NOWAIT, \c SKIP
         \c LOCKED or \c WAIT \c n on PostgreSQL, Oracle, MySQL and MariaDB, with the classification of the
         lock-not-available error (<a href="https://github.com/qoretechnologies/qore/issues/6803">issue 6803</a>)
+      - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
+        MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
+        (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module

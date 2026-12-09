@@ -409,6 +409,8 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
+      as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
       their parts, so a value or a quoted name with an SQL keyword in the select list is given as in the select list;
       a select with \c groupby or \c having is limited by a select from it
