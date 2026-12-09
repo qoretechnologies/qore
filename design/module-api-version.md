@@ -182,6 +182,12 @@ API 2.4 (#8753): a builtin class marked with it (and without a destructor) keeps
 destructors of an object have run; the flag is in the private part of the class, so the layout of `QoreClass` is unchanged, and a module built
 with the previous headers does not use it.
 
+`QoreExternalProgramHold` (with the feature macro `_QORE_HAS_EXTERNAL_PROGRAM_HOLD`, qore/QoreProgram.h) adds an
+exported class under API 2.4 (#8856), whose constructor and destructor are exported and whose data is private (a
+pointer): it holds a Program against its deletion without entering it, so that the reflection module can read the
+values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
+the previous headers does not use it.
+
 The three overloads of `qore_program_find_decl_namespace()` (for a `QoreClass`, a `TypedHashDecl` and a `QoreEnumDecl`,
 qore/QoreReflection.h) and `TypedHashDecl::getProgramDepRef()` (with the feature macro
 `_QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF`, qore/TypedHashDecl.h) add exported functions and a nonvirtual exported
