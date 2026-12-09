@@ -188,6 +188,7 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
         addTestCase("requests without trailers", \testNoTrailers());
         addTestCase("setTrailers() errors", \testErrors());
         addTestCase("refused trailer fields", \testRefused());
+        addTestCase("gRPC and non-ASCII trailer fields are sent", \testSent());
         set_return_value(main());
     }
 
@@ -231,6 +232,21 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
     globalTearDown() {
         if (server) {
             server.stop();
+        }
+    }
+
+    testSent() {
+        # the fields of gRPC (a status, a message and a binary status in base64) and a non-ASCII UTF-8 value are
+        # end-to-end trailer fields, and arrive on every protocol
+        hash<string, string> trailers = {
+            "grpc-status": "0",
+            "grpc-message": "deadline exceeded",
+            "grpc-status-details-bin": "CAASAm9r",
+            "x-u": "caf\u00e9 \u65e5\u672c",
+        };
+        foreach hash<auto> i in (urls.pairIterator()) {
+            assertEq("part1-part2|grpc-message=deadline exceeded,grpc-status=0,grpc-status-details-bin=CAASAm9r,"
+                "x-u=caf\u00e9 \u65e5\u672c", send(i.key, i.value, "/buffered", trailers), i.key);
         }
     }
 

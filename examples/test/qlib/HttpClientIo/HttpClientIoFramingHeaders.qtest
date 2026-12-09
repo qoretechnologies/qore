@@ -127,6 +127,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("a name with a secret is not given by the C++ checks", \testSecretNames());
         addTestCase("a name that is not a token is refused below the client", \testNotTokenBelowClient());
         addTestCase("text that is not valid in its encoding is refused below the client", \testInvalidText());
+        addTestCase("non-ASCII text values arrive", \testNonAscii());
         set_return_value(main());
     }
 
@@ -532,6 +533,22 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                     continue;
                 }
                 assertRefusedCall(call[1], sprintf("%s %s", call[0], hdr."X-I".encoding()), "not valid");
+            }
+        }
+    }
+
+    testNonAscii() {
+        # a non-ASCII value in UTF-8 arrives on every protocol, and one in another encoding arrives over HTTP/2 and
+        # HTTP/3 as UTF-8 text, to which it is converted
+        string u = "caf\u00e9 \u65e5\u672c";
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            assertEq("x-u=" + u, mgr.request(urls{protocol}, "GET", "/", {"X-U": u, "X-Echo": "x-u"}).body,
+                protocol);
+            if (protocol != "h1") {
+                assertEq("x-l=caf\u00e9", mgr.request(urls{protocol}, "GET", "/",
+                    {"X-L": convert_encoding("caf\u00e9", "ISO-8859-1"), "X-Echo": "x-l"}).body, protocol);
             }
         }
     }
