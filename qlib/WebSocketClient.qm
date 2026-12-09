@@ -7196,6 +7196,10 @@ ws.setEventQueue();
         # Validate status code BEFORE setting protocol flags — if validation
         # fails, the flags must remain False so fallback to H1 works correctly
         int status_code = rh.status_code ?? rh.headers.":status".toInt();
+        if (!status_code) {
+            raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+        }
         # any 2xx response to CONNECT establishes the tunnel (RFC 9110 section 9.3.6)
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
@@ -7228,8 +7232,8 @@ ws.setEventQueue();
         checkHandshakeCanceled();
         if (stream.isDone()) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but ended the stream with its "
-                "response; the stream was closed or reset after the CONNECT was accepted",
-                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
+                get_masked_url(http_opts.url));
         }
         Queue frame_queue();
         # an HTTP/2 stream's queue is registered before the frame state is installed, as the poll operation did:
@@ -7241,8 +7245,8 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the stream was closed or reset after the CONNECT was accepted", is_h3 ? "HTTP/3" : "HTTP/2",
-                get_masked_url(http_opts.url), ex.err, ex.desc);
+                "the resource is not a WebSocket endpoint, or the server reset the stream after accepting the CONNECT",
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later

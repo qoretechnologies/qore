@@ -8483,10 +8483,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
-                        # End/reset the stream before logging so even a throwing logger cannot leave the client
-                        # hanging (qore#9090); Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread
-                        # themselves.  setDedicatedExternal() runs only after start() returns, so the stream is never
-                        # externally managed here.
+                        # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                        # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves.
+                        # setDedicatedExternal() runs only after start() returns, so the stream is never
+                        # externally managed here (qore#9090).
                         try {
                             if (is_http3) {
                                 s.cancelQuicStream(cx."header-info".session_id, stream_id);
