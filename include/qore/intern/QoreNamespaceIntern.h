@@ -359,6 +359,10 @@ public:
     //! that the constants are kept in place of: compared with them once their values are initialized, as one with
     //! another value is an error (parseCheckConstantRedeclarations(); qore#9159)
     ConstantRedeclarationList pending_const_redecls;
+    //! the redeclarations of inherited typedefs that the pending parse makes and that the inherited typedefs are kept
+    //! in place of, with their names: compared with them once their types are resolved, as a redeclaration of
+    //! another type is an error (see parseInitTypedefs(); qore#8975)
+    std::vector<std::pair<std::string, std::unique_ptr<TypedefEntry>>> pending_typedef_redecls;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
@@ -987,6 +991,12 @@ public:
     DLLLOCAL void parseResolveAbstract();
     //! resolves the typedefs declared in this parse, each in the namespace that declares it
     DLLLOCAL int parseInitTypedefs();
+
+    //! Compares the redeclarations of inherited typedefs that the pending parse made with the typedefs kept in their
+    //! place, and raises a parse error for each of another type (qore#8975); releases the redeclarations
+    /** @return 0 if every redeclaration has the type of its typedef, -1 otherwise
+    */
+    DLLLOCAL int parseCheckTypedefRedeclarations();
     DLLLOCAL int parseInitConstants();
 
     //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace
