@@ -2058,6 +2058,11 @@
     functional domain and lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
 
+    @par Waiting in a Poll Operation
+    @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" reports whether the caller
+    runs a poll operation's continuePoll() or an I/O thread of an async I/O controller, where a wait for another
+    operation of the controller cannot complete (<a href="https://github.com/qoretechnologies/qore/issues/8896">issue 8896</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
