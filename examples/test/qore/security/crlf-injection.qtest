@@ -299,6 +299,8 @@ class CrLfInjectionTest inherits QUnit::Test {
         assertEq("abc", body.body);
         assertEq("abc", body.trailers."x-checksum");
         assertEq("0", body.trailers."grpc-status");
+        # a list gives one field for each value
+        assertEq(("1", "2"), body.trailers."x-l");
         assertNothing(body.trailers."content-length");
     }
 

@@ -223,6 +223,8 @@ class BadHandler inherits AbstractHttpRequestHandler {
                         # a name that is not a token, and a pseudo-header field, which a response cannot have
                         "token": {"x-a zqv": "1"},
                         "pseudo": {":zqv": "1"},
+                        # a string that cannot be converted to UTF-8, which HTTP/2 and HTTP/3 send
+                        "sjis": {"x-a": binary_to_string(<81ff41>, "SHIFT_JIS")},
                     }{hdr."x-kind"};
                     switch (hdr."x-api") {
                         case "ret":
@@ -606,14 +608,14 @@ class HttpServerMalformedResponseTest inherits QUnit::Test {
                 apis += "push";
             }
             foreach string api in (apis) {
-                foreach string kind in ("value", "lf", "list", "nul", "ctrl", "name", "nel", "token", "pseudo") {
+                foreach string kind in ("value", "lf", "list", "nul", "ctrl", "name", "nel", "token", "pseudo", "sjis") {
                     string what = sprintf("%s %s %s", protocol, api, kind);
                     hash<auto> r = mgr.request(url, "GET", "/bad/fields", {"x-api": api, "x-kind": kind});
                     assertEq(200, r.status_code, what);
                     # a CR or LF would end the field where an intermediary writes the response to HTTP/1.1
-                    assertRegex("^refused: HTTP-HEADER-ERROR: (HTTP header 'x-a' value contains a (control|NUL|NEL) "
-                        "character|an HTTP header field name (is not an HTTP token|\\([0-9]+ bytes\\) is a "
-                        "pseudo-header field))", bodyStr(r), what);
+                    assertRegex("^refused: HTTP-HEADER-ERROR: (HTTP header 'x-a' value (contains a (control|NUL|NEL) "
+                        "character|is not valid in its encoding)|an HTTP header field name (is not an HTTP token|"
+                        "\\([0-9]+ bytes\\) is a pseudo-header field))", bodyStr(r), what);
                     assertEq(-1, bodyStr(r).find("zqv"), what + ": neither the name nor the value is given");
                     assertFalse(exists r.headers."x-injected", what);
                 }
