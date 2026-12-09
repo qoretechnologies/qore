@@ -46,6 +46,9 @@ public class ConnectionSchemePendingSandboxTest inherits QUnit::Test {
         #! the kinds that sandboxes govern; "po-no-proc-only" is restricted, but not sandboxed
         const SandboxedKinds = select Kinds, $1 != "po-no-proc-only";
 
+        #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
+        const ChangesInInit = ("deregistered", "registered", "registered as pending again");
+
         #! the sandboxed code
         const SandboxSource = "
 auto sub call(string what, string scheme) {
@@ -82,6 +85,10 @@ auto sub run_bg(string what, string scheme) {
         int seq = 0;
         #! a prefix for the scheme names of this process
         string prefix = "pend9062-" + get_random_string(6).lwr() + "-";
+        #! the runs of the initializations of the schemes: scheme -> count
+        hash<string, int> init_runs = {};
+        #! the exceptions raised by the changes that the initializations make: scheme -> error
+        hash<string, string> init_errors = {};
     }
 
     constructor() : QUnit::Test("ConnectionSchemePendingSandbox", "1.0", \ARGV) {
@@ -98,6 +105,21 @@ auto sub run_bg(string what, string scheme) {
                     "initialization fails for it", bindCase(\lookupFailedInitKeptTest(), kind, what));
             }
         }
+        foreach string kind in (SandboxedKinds) {
+            foreach string what in (("getScheme", "getSchemeEx", "getLoadAll")) {
+                addTestCase(kind + ": a failed initialization that a sandboxed " + what + "() puts back leaves the "
+                    "registry revision as it was", bindCase(\failedInitRevisionTest(), kind, what));
+            }
+            foreach string what in (("getScheme", "getLoadAll")) {
+                foreach string change in (ChangesInInit) {
+                    addTestCase(kind + ": a failed initialization run by a sandboxed " + what + "() is not put back "
+                        "after the scheme was " + change + " while it ran", bindCase(\changedInInitTest(), kind, what,
+                        change));
+                }
+            }
+        }
+        addTestCase("a sandboxed getLoadAll() raises the first exception of its initializations",
+            \sandboxedFirstExceptionTest());
         addTestCase("a failed initialization does not drop the others for trusted code", \trustedFailedInitTest());
         set_return_value(main());
     }
@@ -136,13 +158,100 @@ auto sub run_bg(string what, string scheme) {
         checkRegistered(label, scheme);
     }
 
+    #! every sandboxed kind: a failed initialization that is put back is no change of the registry: its revision is
+    #! unchanged, a snapshot of the registry taken before stays valid, and a sandbox that fails it again and again
+    #! does not advance it either (qore#9062)
+    failedInitRevisionTest(string kind, string what) {
+        string label = kind + " " + what + " revision";
+        string scheme = registerPending(label, True);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> res = invoke(kind, what, scheme);
+            assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        }
+        assertEq(3, init_runs{scheme}, label + ": each lookup runs the initialization again");
+        assertEq(revision, ConnectionSchemeCache::getRegistryRevision(), label + ": the revision is unchanged");
+        assertEq("published", ConnectionSchemeCache::publishStableRegistrySnapshot(revision,
+            string sub () { return "published"; }), label + ": a snapshot taken before is still valid");
+        checkPending(label, scheme);
+        checkRegistered(label, scheme);
+    }
+
+    #! every sandboxed kind: the host changes the scheme in the initialization that a sandboxed lookup runs, and then
+    #! the initialization fails for the sandbox: the change is kept, and the initialization is not put back
+    changedInInitTest(string kind, string what, string change) {
+        string label = kind + " " + what + " " + change;
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        # set by the initialization that the host registers again in the initialization
+        bool new_init_ran;
+        code change_code;
+        switch (change) {
+            case "deregistered":
+                change_code = sub (string s) { ConnectionSchemeCache::deregisterScheme(s); };
+                break;
+            case "registered":
+                change_code = sub (string s) { ConnectionSchemeCache::registerScheme(s, info); };
+                break;
+            case "registered as pending again":
+                change_code = sub (string s) {
+                    ConnectionSchemeCache::registerPendingScheme(s, sub () {
+                        new_init_ran = True;
+                        ConnectionSchemeCache::registerScheme(s, info);
+                    });
+                };
+                break;
+        }
+        string scheme = registerPending(label, True, NOTHING, change_code);
+        hash<auto> res = invoke(kind, what, scheme);
+        assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        assertEq(NOTHING, init_errors{scheme}, label + ": the host's change was made");
+        switch (change) {
+            case "deregistered":
+                assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                    label + ": the scheme stays removed");
+                break;
+            case "registered":
+                assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+                checkRegistered(label, scheme);
+                assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
+                break;
+            case "registered as pending again":
+                checkPending(label, scheme);
+                checkRegistered(label, scheme);
+                assertTrue(new_init_ran, label + ": the new initialization is the pending one");
+                assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
+                break;
+        }
+    }
+
+    #! a sandboxed getLoadAll() with two initializations that fail for it raises the first one's exception, and keeps
+    #! both pending
+    sandboxedFirstExceptionTest() {
+        # the pending schemes that the failed rows of a broken registry left behind would run first
+        resolveLeftovers();
+        string first = registerPending("first-exception-1", True);
+        string second = registerPending("first-exception-2", True);
+        hash<auto> res = invoke("default", "getLoadAll", first);
+        assertEq("TEST-SANDBOX-INIT", res.err, "the initialization's exception is raised");
+        assertEq(first, res.desc, "the first initialization's exception is raised");
+        assertEq(1, init_runs{second}, "the second initialization ran too");
+        checkPending("first exception 1", first);
+        checkPending("first exception 2", second);
+        checkRegistered("first exception 1", first);
+        checkRegistered("first exception 2", second);
+    }
+
     #! trusted code: the first exception of a failed initialization is raised, the others are registered, and the
     #! failed one is not kept, as before
     trustedFailedInitTest() {
         string failing = registerPending("trusted-fail", False, True);
         string other1 = registerPending("trusted-ok1");
+        string failing2 = registerPending("trusted-fail2", False, True);
         string other2 = registerPending("trusted-ok2");
-        assertThrows("TEST-HOST-INIT", \ConnectionSchemeCache::getLoadAll());
+        assertThrows("TEST-HOST-INIT", failing, \ConnectionSchemeCache::getLoadAll());
+        assertEq(1, init_runs{failing2}, "trusted: the second failing initialization ran too");
+        assertFalse(inlist(failing2, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted: the second failed initialization of trusted code is not kept");
         assertTrue(inlist(other1, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
         assertTrue(inlist(other2, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
         assertFalse(inlist(failing, ConnectionSchemeCache::listAllSchemeNames()),
@@ -157,21 +266,39 @@ auto sub run_bg(string what, string scheme) {
 
     #! returns a test case that calls the given method with the given arguments; the arguments of a closure created in
     #! a loop would be the loop's variables, which have their last values when the case runs
-    private code bindCase(code method, string kind, *string what) {
-        return sub () { exists what ? method(kind, what) : method(kind); };
+    private code bindCase(code method, string kind, *string what, *string change) {
+        return sub () {
+            if (exists change) {
+                method(kind, what, change);
+            } else if (exists what) {
+                method(kind, what);
+            } else {
+                method(kind);
+            }
+        };
     }
 
     #! registers a pending scheme in the host
     /** @param label for the scheme name
         @param fail_sandboxed the initialization fails when a sandbox governs the caller
         @param fail_always the initialization always fails
+        @param change called by the initialization with the scheme before it fails; an exception that it raises is
+        recorded in @ref init_errors
 
         @return the scheme
     */
-    private string registerPending(string label, *bool fail_sandboxed, *bool fail_always) {
+    private string registerPending(string label, *bool fail_sandboxed, *bool fail_always, *code change) {
         string scheme = prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/g);
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
         ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            if (change) {
+                try {
+                    change(scheme);
+                } catch (hash<ExceptionInfo> ex) {
+                    init_errors{scheme} = sprintf("%s: %s", ex.err, ex.desc);
+                }
+            }
             if (fail_always) {
                 throw "TEST-HOST-INIT", scheme;
             }
@@ -183,6 +310,20 @@ auto sub run_bg(string what, string scheme) {
         assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()), scheme + ": pending");
         assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), scheme + ": not registered yet");
         return scheme;
+    }
+
+    #! resolves the pending schemes of this test that are still pending, as the host
+    private resolveLeftovers() {
+        hash<string, bool> registered = map {$1: True}, ConnectionSchemeCache::listSchemes();
+        foreach string scheme in (ConnectionSchemeCache::listAllSchemeNames()) {
+            if (scheme.equalPartial(prefix) && !registered{scheme}) {
+                try {
+                    ConnectionSchemeCache::getScheme(scheme);
+                } catch (hash<ExceptionInfo> ex) {
+                    # an initialization of trusted code that fails is not kept
+                }
+            }
+        }
     }
 
     #! checks that the scheme is still pending for the host: known, and not registered
