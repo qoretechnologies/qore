@@ -420,10 +420,10 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
             // A child Program can parse a user module that redeclares public API classes inherited from the parent
             // Program: the inherited class is kept and the parsed declaration dropped, as given by
-            // q_inherited_redeclaration() (#5331, qore#8948)
+            // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136)
             QoreInheritedRedeclaration redecl = (ns.imported && qore_class_private::isPublic(*existing)
                     && qore_class_private::isPublic(*i.second.cls))
-                ? q_inherited_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
+                ? q_inherited_api_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the class, so it exports the inherited one as its own from now on; the record

@@ -6521,14 +6521,9 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         EnumListIterator eli(pns->enumList);
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
-            if (!existing || !qore_enum_decl_private::get(*existing)->isPublic() || !eli.isPublic()) {
-                continue;
-            }
-            // only an enum that EnumList::assimilate() keeps in place of the parsed one; a duplicate is an error
-            // there (q_inherited_redeclaration(), qore#8948)
-            if (q_inherited_redeclaration(qore_enum_decl_private::get(*existing)->getModuleName(),
-                    qore_enum_decl_private::get(*eli.get())->getModuleName())
-                    != QoreInheritedRedeclaration::DUPLICATE) {
+            // EnumList::assimilate() keeps a public enum of an imported namespace in place of a public one that the
+            // parse declares again, whatever its module (q_inherited_api_redeclaration(), qore#8948, qore#9136)
+            if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
         }
