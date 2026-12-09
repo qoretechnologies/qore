@@ -3791,7 +3791,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
         step there (at \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only
         goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  These points
-        are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is
+        are called without the lock of the async races: \c "scanned" (acquireConnectionAsync(): the pool was scanned
+        and no connection could be given, before the lock of the async races; qore#8896), \c "watch"
+        (heWatchAsyncRaceIntern(): a watch of the race is
         counted in the in-flight calls and not yet submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
         in-flight calls), \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
@@ -4487,20 +4489,15 @@ printf("%d connection(s) migrated\n", migrated);
                     }
                     if (pool.hasKey(key)) {
                         foreach HttpClientConnection conn in (pool{key}) {
-                            if (isConnectionEvictableAtCheckout(conn)) {
+                            # the connections evicted at checkout; acquireConnectionAsyncIntern() evicts and counts
+                            # the same ones (qore#8896)
+                            if (isDeadAtCheckout(conn)) {
                                 push dead_conns, conn;
                                 continue;
                             }
-                            if (conn.isDraining()) {
-                                continue;
-                            }
-                            # a connection leased for a persistent session is the session's: it is neither
-                            # reused nor evicted here (#6194)
-                            if (conn.isLeased()) {
-                                continue;
-                            }
-                            if (!isConnectionAlive(conn)) {
-                                push dead_conns, conn;
+                            # a draining connection is not reused, and a connection leased for a persistent session
+                            # is the session's: it is neither reused nor evicted here (#6194)
+                            if (conn.isDraining() || conn.isLeased()) {
                                 continue;
                             }
                             # skip connections exclusively leased for a persistent session:
@@ -5954,6 +5951,8 @@ printf("%d connection(s) migrated\n", migrated);
         @throw SOCKET-SSL-ERROR a protocol refused the server certificate
         @throw NETWORK-ACCESS-DENIED the sandbox denied a protocol's connection
         @throw HTTPCLIENT-CONNECT-ERROR no protocol connected
+        @throw HTTPCLIENT-CAPACITY-ERROR no open connection of the origin can take a request and the
+        \c max_connections_per_host option allows no other one (see acquireConnectionAsync())
 
         @since HttpClientIo 1.0
     */
@@ -6045,6 +6044,10 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
 
+        # a test holds the caller here, after the scan and before the serialized section, while another caller
+        # pools a connection (qore#8896)
+        callAsyncRaceStepHook(key, "scanned");
+
         # Race section: serialized by async_race_lock.  Lock order is always
         # async_race_lock -> {pool_lock | create_mutex} (never the reverse; the
         # sync path never takes async_race_lock), so this cannot deadlock.
@@ -6104,6 +6107,27 @@ printf("%d connection(s) migrated\n", migrated);
             heWatchAsyncRace(driven_race);
         }
         return rv;
+    }
+
+    #! Internal: returns True if getConnection() evicts the connection at checkout
+    /** That is, a connection that is closed or draining without streams (@ref isConnectionEvictableAtCheckout()),
+        or, if it is neither draining nor leased, one whose operation failed or whose socket is closed, or that is
+        idle or older than the \c idle_timeout or \c max_age options allow (@ref isConnectionAlive()).  Shared by
+        getConnection() and acquireConnectionAsyncIntern(), so that both evict the same connections and count the
+        same ones against \c max_connections_per_host (qore#8896).
+
+        @param conn the connection
+
+        @return @ref True if the connection is evicted at checkout
+    */
+    private bool isDeadAtCheckout(HttpClientConnection conn) {
+        if (isConnectionEvictableAtCheckout(conn)) {
+            return True;
+        }
+        if (conn.isDraining() || conn.isLeased()) {
+            return False;
+        }
+        return !isConnectionAlive(conn);
     }
 
     #! Cancels and tears down any in-flight async happy-eyeballs race for a URL
@@ -6409,16 +6433,16 @@ printf("%d connection(s) migrated\n", migrated);
             return;
         }
         foreach HttpClientConnection conn in (pool{key}) {
-            if (conn.isClosed() || conn.isDraining()) {
-                continue;
-            }
-            # a connection leased for a session is the session's (the pinned one was checked above), and is never
-            # evicted here
-            if (conn.isLeased()) {
-                continue;
-            }
-            if (!isConnectionAlive(conn)) {
+            # the connections that getConnection() evicts at checkout (closed, draining without streams, or dead,
+            # idle-expired or past max_age) are reported, so that the caller evicts them as getConnection() does
+            # (qore#8896)
+            if (isDeadAtCheckout(conn)) {
                 push dead_conns, conn;
+                continue;
+            }
+            # a draining connection takes no new request, and a connection leased for a session is the session's (the
+            # pinned one was checked above), and is never evicted here
+            if (conn.isDraining() || conn.isLeased()) {
                 continue;
             }
             # a connection is handed only to code whose network sandbox allows it
