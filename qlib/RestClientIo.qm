@@ -3299,10 +3299,29 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Internal: shared request path for @ref restDoRequest() and @ref restDoRawRequest()
+        #! Sends a login, token or credential request of a subclass, which does not follow redirects
+        /** As @ref restDoRequest(), but the request does not follow redirects, also on a shared connection manager,
+            as a redirect would send its credentials again to the target of the redirect (see
+            @ref restclient_token_redirects; qore#9035)
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the request body, serialized with the client's data serialization
+            @param hdr the request headers, if any
+
+            @return the response
+
+            @since RestClientIo 1.0
+        */
+        private hash<RestClient::RestResponseInfo> restDoCredentialRequest(string method, string path, auto body,
+                *hash<auto> hdr) {
+            return restDoRequestIntern(method, path, body, hdr, False, NOTHING, NOTHING, NOTHING, 0);
+        }
+
         private hash<RestClient::RestResponseInfo> restDoRequestIntern(string method, string path,
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
-                *hash<RestClient::RestRequestContext> request_context) {
+                *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
@@ -3337,6 +3356,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             if (max_response_bytes) {
                 req_opts.max_response_body_size = max_response_bytes;
+            }
+            # the limit of a credential request (see restDoCredentialRequest())
+            if (exists max_redirects) {
+                req_opts.max_redirects = max_redirects;
             }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
