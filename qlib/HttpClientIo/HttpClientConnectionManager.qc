@@ -182,16 +182,6 @@ thread_local *int http_client_manager_deferred_log_depth;
 */
 thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred_logs;
 
-#! The exceptions of the logger for a deferred message that are raised, not discarded; module-private
-/** A cancellation of the thread, an interrupt of its Program, or a limit of its sandbox (qore#8913)
-*/
-const HttpClientDeferredLogStopErrors = {
-    "THREAD-CANCELLED": True,
-    "PROGRAM-INTERRUPTED": True,
-    "SANDBOX-TIMEOUT": True,
-    "SANDBOX-MEMORY-LIMIT": True,
-};
-
 #! A logger call deferred until the current thread leaves its deferred-log sections; module-private
 hashdecl HttpClientDeferredLogCall {
     #! The object called: the masking logger of a connection manager
@@ -214,12 +204,15 @@ hashdecl HttpClientDeferredLogCall {
 
     The messages are passed on in \c on_exit blocks, not in destructors, so that a cancellation of the thread ends a
     logger that blocks as anywhere else, except in the cleanups that the manager runs with the cancellation of the
-    thread deferred.  The level methods of the logger (as \c isEnabledFor()) are called at once.  An exception that the
-    logger raises for a deferred message is discarded, as the work that logged the message has been done by then; only a
-    \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED, \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised,
-    after the other messages were passed on.  A deferred message is passed on later than it was logged, so its event has
-    the time of its delivery, and the messages of two sections of different threads can reach the logger in another
-    order than they were logged.
+    thread deferred.  The level methods of the logger (as \c isEnabledFor()) are called at once.  Every exception that
+    the logger raises for a deferred message is discarded, as the work that logged the message has been done by then,
+    and the delivery is not a cancellation point itself: an exception raised in its place would replace the result of
+    the work (a connection taken from the pool with a stream reserved for its caller) and leak it.  A cancellation of
+    the thread, an interrupt of its Program or a limit of its sandbox that the logger raises stays pending, and is
+    raised at the next cancellation point of the thread, which the manager's own code handles; a message after it for
+    which the logger reaches a cancellation point of its own is lost, as the logger raises it again there.  A deferred
+    message is passed on later than it was logged, so its event has the time of its delivery, and the messages of two
+    sections of different threads can reach the logger in another order than they were logged.
 
     The state of a thread is kept in thread-local variables.  When they can no longer be assigned (\c DESTRUCTOR-ERROR:
     the thread is ending, or the variables of the Program were destroyed, as when a connection manager is deleted in the
@@ -243,8 +236,7 @@ class HttpClientDeferredLog {
     }
 
     #! Leaves a deferred-log section of the current thread; passes the deferred messages on when it was the outermost
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
+    /** Raises no exception of the logger (see deliverPending())
     */
     static leave() {
         # no section was entered when the variables of the thread could no longer be assigned
@@ -304,9 +296,6 @@ class HttpClientDeferredLog {
     }
 
     #! Unlocks @a m and leaves the section that lock() entered, which passes the deferred messages on
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static unlock(Mutex m) {
         on_exit HttpClientDeferredLog::leave();
         m.unlock();
@@ -320,9 +309,6 @@ class HttpClientDeferredLog {
     }
 
     #! Releases the read lock of @a rwl and leaves the section that readLock() entered
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static readUnlock(RWLock rwl) {
         on_exit HttpClientDeferredLog::leave();
         rwl.readUnlock();
@@ -336,9 +322,6 @@ class HttpClientDeferredLog {
     }
 
     #! Releases the write lock of @a rwl and leaves the section that writeLock() entered
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static writeUnlock(RWLock rwl) {
         on_exit HttpClientDeferredLog::leave();
         rwl.writeUnlock();
@@ -353,8 +336,8 @@ class HttpClientDeferredLog {
 
         @return 0 or \c ETIMEDOUT as Condition::wait()
 
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT from the wait, as from
+            Condition::wait(), also one that the logger raised for a message passed on before it
     */
     static int wait(Condition cond, Mutex m, timeout timeout_ms, code waiting) {
         if (http_client_manager_deferred_log_depth == 1 && http_client_manager_deferred_logs
@@ -390,11 +373,12 @@ class HttpClientDeferredLog {
     /** The messages are taken before they are passed on, so that the messages that the logger's own calls of the
         manager log are passed on in the logger's calls of their own
 
+        Every exception of the logger is discarded, and the delivery is no cancellation point (\c map, not a loop
+        statement): a pending cancellation, interrupt or sandbox limit is raised at the next cancellation point of the
+        thread (see the class)
+
         @param only_if_taken @ref True to pass nothing on if the list cannot be cleared (\c DESTRUCTOR-ERROR): its
         messages are dropped then
-
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message (the first one)
     */
     private static deliverPending(bool only_if_taken = False) {
         *list<hash<HttpClientDeferredLogCall>> calls;
@@ -411,20 +395,18 @@ class HttpClientDeferredLog {
             # be raised again, as it is destroyed before the list: see http_client_manager_deferred_log_depth)
             calls = http_client_manager_deferred_logs;
         }
-        *hash<ExceptionInfo> stop;
-        foreach hash<HttpClientDeferredLogCall> call in (calls) {
-            try {
-                call_object_method_args(call.logger, call.method, call.args);
-            } catch (hash<ExceptionInfo> ex) {
-                # the work that logged the message has been done: only a cancellation, an interrupt or a sandbox
-                # limit is raised
-                if (!stop && HttpClientDeferredLogStopErrors{ex.err}) {
-                    stop = ex;
-                }
-            }
-        }
-        if (stop) {
-            throw stop.err, stop.desc, stop.arg;
+        # an expression, not a loop statement, so that the delivery is no cancellation point
+        map HttpClientDeferredLog::deliverOne($1), calls;
+    }
+
+    #! Passes a deferred logger call on; discards every exception of the logger
+    /** The work that logged the message has been done; a cancellation, an interrupt or a sandbox limit that the logger
+        raises stays pending for the next cancellation point of the thread (see the class)
+    */
+    private static deliverOne(hash<HttpClientDeferredLogCall> call) {
+        try {
+            call_object_method_args(call.logger, call.method, call.args);
+        } catch () {
         }
     }
 }
@@ -1973,6 +1955,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid
         @throw HTTPCLIENT-CAPACITY-ERROR if no connection can be acquired
         @throw HTTPCLIENT-TIMEOUT \a timeout_ms ran out before a connection was acquired (since HttpClientIo 1.0)
+        @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
+        @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when a connection
+        would have to be waited for: the happy-eyeballs race of a new connection of the \c "auto" protocol, or a
+        connection that another request is creating; acquire a connection with @ref acquireConnectionAsync() and call
+        it again
     */
     HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
             *reference<bool> expired_before_wait) {
@@ -2567,6 +2554,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL if a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
+        @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when its
+        connection would have to be waited for (see the note below)
+
+        @note In the continuePoll() of a poll operation, a request is made on a connection of the pool or on one that
+        can be created without a wait: a request for an \c https origin with the \c "auto" protocol and no pooled
+        connection (which needs the happy-eyeballs race of HTTP/3 and TLS), or one that would wait for a connection
+        that another request is creating, fails at once with \c HTTPCLIENT-NOT-READY instead of waiting until its
+        timeout, as the wait could not end before the continuePoll() returns (qore#8896); acquire a connection with
+        @ref acquireConnectionAsync() and return to the controller, or make the request with @ref requestAsync() and
+        take its result once the continuePoll() has returned
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -2577,8 +2575,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
 
-        # a request with a limit of its own is made with a poll operation, which limits the body as it arrives
-        if (exists options.max_response_body_size) {
+        # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
+        # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
+        # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
+        # octets received, as they arrive, without the limit of the connection, which applies to a body received
+        # whole (qore#8896)
+        if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
@@ -2601,9 +2603,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             options.max_redirects);
         *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
+        # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
+        *code discarded = exists options.max_response_body_size
+            ? bool sub (hash<auto> response) { return rf.isFollowed(response.status_code ?? 0); }
+            : NOTHING;
         while (True) {
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
-                prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text);
+                prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
+                options.max_response_body_size, discarded);
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
@@ -3252,8 +3259,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Performs a single HTTP request with connection retry (no redirect following)
+    /** @param max_body the maximum size of the response body of this request, if given: the response is then received
+        as a stream, and its body is limited as it arrives (see @ref HttpClientStreamHandle::requestWithBodyLimit());
+        otherwise the \c max_response_body_size option limits it
+        @param discarded with \a max_body: a closure that returns @ref True for a response whose body the caller
+        discards (see @ref HttpClientStreamHandle::requestWithBodyLimit())
+    */
     private hash<auto> requestIntern(string url, string method, string path,
-            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text) {
+            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
+            *code discarded) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
@@ -3284,7 +3298,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     method, http_client_diagnostic_target(path), stream.wasConnectionReused(), timeout_retried,
                     request_deadline ? (request_deadline - clock_get_monotonic_us()) / 1000 : -1);
                 stream.setDecodeText(decode_text);
-                hash<auto> resp = stream.request(method, path, headers, body, timeout_ms);
+                # a request with a limit of its own receives its body as a poll operation does: limited as it arrives,
+                # without the limit of the connection, which applies to a body received whole (qore#8896)
+                hash<auto> resp = exists max_body
+                    ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
+                    : stream.request(method, path, headers, body, timeout_ms);
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
@@ -3795,7 +3813,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
         step there (at \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only
         goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  These points
-        are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is
+        are called without the lock of the async races: \c "scanned" (acquireConnectionAsync(): the pool was scanned
+        and no connection could be given, before the lock of the async races; qore#8896), \c "watch"
+        (heWatchAsyncRaceIntern(): a watch of the race is
         counted in the in-flight calls and not yet submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
         in-flight calls), \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
@@ -4391,6 +4411,28 @@ printf("%d connection(s) migrated\n", migrated);
         return !proxy_info && opts.enable_http3;
     }
 
+    #! Internal: raises \c HTTPCLIENT-NOT-READY if the calling thread runs a poll operation, where no wait can be made
+    /** The async I/O controller runs the continuePoll() methods of the poll operations written in %Qore one at a time
+        (see @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"): a wait of the
+        synchronous happy-eyeballs race, for a notifier on the controller, made in one completes only at its safety
+        bound, after the request's deadline, and a wait for a connection that another request is creating holds every
+        poll operation of the process (qore#8896).  A poll operation acquires a stream there when its connection
+        closed after the non-blocking acquisition (@ref acquireConnectionAsync()) gave it, as an HTTP/3 connection
+        does when the server refuses the client certificate after the handshake; the error makes it acquire a
+        connection again with @ref acquireConnectionAsync(), as when a connection refuses a request.
+
+        @param key the host:port pool key
+        @param what the wait that is not made, for the description
+
+        @throw HTTPCLIENT-NOT-READY the calling thread runs the continuePoll() of a poll operation
+    */
+    private static checkWaitAllowed(string key, string what) {
+        if (AsyncIoController::onIoExecutionPath()) {
+            throw "HTTPCLIENT-NOT-READY", sprintf("no connection to %s is ready, and %s cannot be waited for in a "
+                "poll operation; acquire a connection with acquireConnectionAsync() and retry", key, what);
+        }
+    }
+
     #! Internal: gets or creates a connection for the given URL info
     /** @param url_info parsed target URL, including host and port
         @param from_pool set to True when an existing connection is reused
@@ -4467,33 +4509,9 @@ printf("%d connection(s) migrated\n", migrated);
                     if (shutdown) {
                         throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                     }
-                    if (pool.hasKey(key)) {
-                        foreach HttpClientConnection conn in (pool{key}) {
-                            if (isConnectionEvictableAtCheckout(conn)) {
-                                push dead_conns, conn;
-                                continue;
-                            }
-                            if (conn.isDraining()) {
-                                continue;
-                            }
-                            # a connection leased for a persistent session is the session's: it is neither
-                            # reused nor evicted here (#6194)
-                            if (conn.isLeased()) {
-                                continue;
-                            }
-                            if (!isConnectionAlive(conn)) {
-                                push dead_conns, conn;
-                                continue;
-                            }
-                            # skip connections exclusively leased for a persistent session:
-                            # only their owning thread (via the pin above) may use them; a connection is
-                            # handed only to code whose network sandbox allows it
-                            if (!live_conn && !conn.isLeased() && conn.sandboxAllowsUse()
-                                && conn.tryReserveStream()) {
-                                live_conn = conn;
-                            }
-                        }
-                    }
+                    # the decision that acquireConnectionAsync() makes too, so that a poll operation is never given a
+                    # connection that this scan does not use (qore#8896); a stream of the connection is reserved
+                    live_conn = pickPooledConnectionLocked(key, \dead_conns, True);
                 }
                 # Evict dead connections outside the read lock (evictConnections
                 # acquires a write lock — doing it under the read lock would deadlock)
@@ -4555,6 +4573,7 @@ printf("%d connection(s) migrated\n", migrated);
                     # Condition::wait uses zero for an unlimited wait, while a zero connect timeout takes over.
                     int rc = ETIMEDOUT;
                     if (wait_ms != 0) {
+                        checkWaitAllowed(key, "the connection that another request is creating");
                         log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
                             key);
                         waited = True;
@@ -4650,6 +4669,7 @@ printf("%d connection(s) migrated\n", migrated);
             # stall unrelated pool operations.
             HttpClientConnection conn;
             if (protocol == "happy-eyeballs") {
+                checkWaitAllowed(key, "the happy-eyeballs race of HTTP/3 and HTTP/2");
                 # Synchronous request path: the blocking H3/H2 happy-eyeballs
                 # race (byte-identical to its pre-stopgap behavior).  The
                 # cancelable non-blocking happy-eyeballs race for poll-op
@@ -5883,8 +5903,9 @@ printf("%d connection(s) migrated\n", migrated);
         (@ref requestAsync()) does not need this method
         @throw HTTPCLIENT-URL-ERROR the URL is invalid
         @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
-        @throw HTTPCLIENT-CAPACITY-ERROR the protocol of the origin is set (no race), the pool of the origin holds
-        \c max_connections_per_host open connections, and none of them can take a request (qore#8964)
+        @throw HTTPCLIENT-CAPACITY-ERROR the pool of the origin holds \c max_connections_per_host open connections, and
+        none of them can take a request (qore#8964); checked before a connection is created, also before a race
+        (qore#8896)
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/2 or HTTP/1.1 was refused and no other protocol
         connected either (identical to the synchronous race), when the first step ends the race or \a conn_out is a
         candidate of a race that failed
@@ -5893,6 +5914,9 @@ printf("%d connection(s) migrated\n", migrated);
         above
         @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, or the race was abandoned or a step of the manager
         failed, as above
+
+        @note A pooled connection is given only if the caller's @ref acquireStream() can use it: not one leased for a
+        session (unless it is the pinned one) and not one without a free stream (qore#8896)
 
         @note Winner / error / cache semantics are identical to the synchronous
         race (both paths share @ref hePickReady() / @ref heCommitWinner() /
@@ -5930,6 +5954,8 @@ printf("%d connection(s) migrated\n", migrated);
         @throw SOCKET-SSL-ERROR a protocol refused the server certificate
         @throw NETWORK-ACCESS-DENIED the sandbox denied a protocol's connection
         @throw HTTPCLIENT-CONNECT-ERROR no protocol connected
+        @throw HTTPCLIENT-CAPACITY-ERROR no open connection of the origin can take a request and the
+        \c max_connections_per_host option allows no other one (see acquireConnectionAsync())
 
         @since HttpClientIo 1.0
     */
@@ -6021,6 +6047,10 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
 
+        # a test holds the caller here, after the scan and before the serialized section, while another caller
+        # pools a connection (qore#8896)
+        callAsyncRaceStepHook(key, "scanned");
+
         # Race section: serialized by async_race_lock.  Lock order is always
         # async_race_lock -> {pool_lock | create_mutex} (never the reverse; the
         # sync path never takes async_race_lock), so this cannot deadlock.
@@ -6045,6 +6075,7 @@ printf("%d connection(s) migrated\n", migrated);
             on_error defer_thread_cancel(\abandonAsyncRaceLocked(), key);
 
             string protocol;
+            *HttpClientConnection found;
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -6052,6 +6083,19 @@ printf("%d connection(s) migrated\n", migrated);
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
                 protocol = resolveProtocol(url_info, key);
+                # a race is not started for a full pool, as a connection is not created for one in
+                # startSingleConnectionAsync(): the caller gets the pooled connection that can take a request or the
+                # error of a full pool, as a synchronous request would; a race whose winner the full pool refuses would
+                # be started again on every step of a poll operation until its deadline (qore#8896)
+                if (protocol == "happy-eyeballs") {
+                    # a dead connection that the fast path did not see is left to the next scan
+                    list<HttpClientConnection> dead_conns = ();
+                    found = findAsyncReusableLocked(key, pinned, \dead_conns) ?? takeAtLimitForAsyncLocked(key);
+                }
+            }
+            if (found) {
+                conn_out = found;
+                return getAsyncReadyNotifier(found);
             }
 
             if (protocol != "happy-eyeballs") {
@@ -6066,6 +6110,57 @@ printf("%d connection(s) migrated\n", migrated);
             heWatchAsyncRace(driven_race);
         }
         return rv;
+    }
+
+    #! Internal: picks the pooled connection of a key that a request can use: the one decision of getConnection() and acquireConnectionAsync()
+    /** The synchronous scan of getConnection() and the async scans of acquireConnectionAsync() (see
+        @ref findAsyncReusableLocked()) share this decision, so that the connection that an async caller is given is
+        one that its acquireStream() uses: a poll operation that is given a connection that acquireStream() refuses
+        is given it again on every step until its deadline, as acquireStream() raises \c HTTPCLIENT-NOT-READY rather
+        than wait in a continuePoll() (qore#8896).
+
+        A connection that getConnection() evicts at checkout (closed, draining without streams, see
+        @ref isConnectionEvictableAtCheckout(); or, if it is neither draining nor leased, failed, with a closed socket,
+        idle-expired or past \c max_age, see @ref isConnectionAlive()) is added to \a dead_conns, also after the
+        connection returned was found, so that the caller evicts all of them; a draining connection takes no new
+        request, a connection leased for a persistent session is the session's (#6194; the pinned connection is
+        handled by the callers before the scan), and a connection is handed only to code whose network sandbox allows
+        it.  Of the others, the first with a free stream is returned.
+
+        @param key the pool key
+        @param dead_conns the connections that getConnection() evicts at checkout, added to; the caller evicts them
+        once it has released the pool's lock (see @ref evictConnections())
+        @param reserve @ref True to reserve a stream of the connection returned (@ref HttpClientConnection::tryReserveStream()),
+        as a synchronous request does; @ref False for a pure query (@ref HttpClientConnection::hasFreeStream()), as an
+        async caller holds no StreamHandle
+
+        @return the connection, or @ref nothing if the pool holds none that a request can use
+
+        @note Caller holds pool_lock (read or write).
+    */
+    private *HttpClientConnection pickPooledConnectionLocked(string key,
+            reference<list<HttpClientConnection>> dead_conns, bool reserve) {
+        *HttpClientConnection found;
+        foreach HttpClientConnection conn in (pool{key}) {
+            if (isConnectionEvictableAtCheckout(conn)) {
+                push dead_conns, conn;
+                continue;
+            }
+            if (conn.isDraining() || conn.isLeased()) {
+                continue;
+            }
+            if (!isConnectionAlive(conn)) {
+                push dead_conns, conn;
+                continue;
+            }
+            if (found || !conn.sandboxAllowsUse()) {
+                continue;
+            }
+            if (reserve ? conn.tryReserveStream() : conn.hasFreeStream()) {
+                found = conn;
+            }
+        }
+        return found;
     }
 
     #! Cancels and tears down any in-flight async happy-eyeballs race for a URL
@@ -6342,19 +6437,18 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: returns a pooled connection that an async caller can use, if any (qore#8964)
-    /** The connection is open, neither draining nor dead (see @ref isConnectionAlive()), and the network sandbox of
-        the caller allows its use.  The pinned connection of a persistent session to the key (see @ref pinConnection())
-        is preferred to every other connection of the pool, as getConnection() uses it before it scans the pool.  Any
-        other connection leased for a persistent session belongs to its session (#6194): it is not used, and it is never
-        reported dead, so that the caller does not evict it.  No stream is reserved: the async caller holds no
-        StreamHandle.
+    /** The pinned connection of a persistent session to the key (see @ref pinConnection()) is preferred to every other
+        connection of the pool if it is open, neither draining nor dead (see @ref isConnectionAlive()) and the network
+        sandbox of the caller allows its use, as getConnection() uses it before it scans the pool.  Otherwise the
+        connection is chosen as getConnection() chooses it (@ref pickPooledConnectionLocked(), qore#8896), without a
+        stream reserved: the async caller holds no StreamHandle.
 
         @param key the pool key
         @param pinned the pinned connection of a persistent session, if any (see @ref getPinnedConnection(), read by
         acquireConnectionAsyncIntern() before it takes any lock, so that pin_lock is never taken with another lock
         held; a pin set or cleared since then applies from the next call)
-        @param dead_conns the dead connections that the scan found before the connection returned, which the caller
-        evicts once it has released the pool's lock (see @ref evictConnections())
+        @param dead_conns the connections that getConnection() evicts at checkout, which the caller evicts once it has
+        released the pool's lock (see @ref evictConnections())
 
         @return the connection, or @ref nothing if the pool holds none that the caller can use
 
@@ -6367,28 +6461,7 @@ printf("%d connection(s) migrated\n", migrated);
                 && isConnectionAlive(pinned) && pinned.sandboxAllowsUse()) {
             return pinned;
         }
-        if (!pool.hasKey(key)) {
-            return;
-        }
-        foreach HttpClientConnection conn in (pool{key}) {
-            if (conn.isClosed() || conn.isDraining()) {
-                continue;
-            }
-            # a connection leased for a session is the session's (the pinned one was checked above), and is never
-            # evicted here
-            if (conn.isLeased()) {
-                continue;
-            }
-            if (!isConnectionAlive(conn)) {
-                push dead_conns, conn;
-                continue;
-            }
-            # a connection is handed only to code whose network sandbox allows it
-            if (!conn.sandboxAllowsUse()) {
-                continue;
-            }
-            return conn;
-        }
+        return pickPooledConnectionLocked(key, \dead_conns, False);
     }
 
     #! Internal: gives an async caller a pooled connection of a full pool (qore#8964)
@@ -6794,7 +6867,8 @@ printf("%d connection(s) migrated\n", migrated);
         on_exit {
             # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed
             # the next watch, which is counted itself (see heWatchAsyncRaceIntern()), and after it logged what it
-            # logged, also if the logger raises a cancellation
+            # logged, so that a closeAll() in another thread returns only after the step's messages were passed on;
+            # leave() raises no exception of the logger, and the count is released also if it raises another one
             try {
                 HttpClientDeferredLog::leave();
             } catch () {
@@ -8248,6 +8322,16 @@ printf("%d connection(s) migrated\n", migrated);
                 conns = select conns, $1.isClosed() || $1.getPollOperation().hasError()
                     || $1.getOutstandingStreamCount() == 0;
             }
+            # an HTTP/3 connection that failed without reaching a server records its address family before it leaves
+            # the pool, as in evictDeadConnections(): the creation that follows the eviction (getConnection(),
+            # acquireConnectionAsync()) would otherwise not see it in the pool (see getH3AvoidedFamilies()) and connect
+            # in the same family again (qore#8896)
+            int now = clock_get_monotonic_us();
+            foreach HttpClientConnection c in (conns) {
+                if (c.getProtocol() == "h3" && (c.isClosed() || c.getPollOperation().hasError())) {
+                    recordH3FamilyFailureLocked(key, c, c.getPollOperation().getError().err, now);
+                }
+            }
             if (pool.hasKey(key)) {
                 # Build a set of connection IDs to evict for O(1) lookup
                 hash<string, bool> evict_ids;
@@ -8372,12 +8456,12 @@ printf("%d connection(s) migrated\n", migrated);
         call the manager, including @ref closeAll(), or delete it: a message that the manager, a connection or a stream
         logs under a lock of the manager or in the step of a race is passed to the logger later, on the thread that
         logged it, when the lock is released, before the thread waits for another request's connection, or when the step
-        is done; its log event then has the time at which it is passed on.  An exception that the logger raises for such
-        a message is discarded, as the work that logged it has been done; a \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED,
-        \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised after the other messages were passed on.  The
-        level methods of the logger are called at once, and a thread whose thread-local variables can no longer be
-        assigned (a thread that is ending, or the cleanup of the modules at the end of the process) logs at once
-        (qore#8913)
+        is done; its log event then has the time at which it is passed on.  Every exception that the logger raises for
+        such a message is discarded, as the work that logged it has been done; a cancellation of the thread, an
+        interrupt of its Program or a limit of its sandbox stays pending and is raised at the next cancellation point of
+        the thread (a message after it for which the logger reaches a cancellation point is lost).  The level methods
+        of the logger are called at once, and a thread whose thread-local variables can no longer be assigned (a
+        thread that is ending, or the cleanup of the modules at the end of the process) logs at once (qore#8913)
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger

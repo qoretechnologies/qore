@@ -60,6 +60,17 @@ class TestLogAppender inherits LoggerAppenderWithLayout {
         }
         return False;
     }
+
+    int countMessages(string substr) {
+        AutoLock al(lm);
+        int n = 0;
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                ++n;
+            }
+        }
+        return n;
+    }
 }
 
 #! Tracks stop() on an AbstractSseEventSource to prove run.end() executes even if deregisterConnection() throws
@@ -260,6 +271,38 @@ class MissingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
     }
 }
 
+#! Socket handler implementing only setupAsyncSseConnectionHttp2() (not Http3) to test H2-vs-H3 precheck selection
+class Http2OnlySetupSseHandler inherits MissingSetupSseHandler {
+    public {
+        int h2_setup_calls = 0;
+    }
+
+    constructor() : MissingSetupSseHandler(False) {
+    }
+
+    HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
+        ++h2_setup_calls;
+        return new HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_cb, True);
+    }
+}
+
+#! Socket handler implementing only setupAsyncSseConnectionHttp3() (not Http2) to test H2-vs-H3 precheck selection
+class Http3OnlySetupSseHandler inherits MissingSetupSseHandler {
+    public {
+        int h3_setup_calls = 0;
+    }
+
+    constructor() : MissingSetupSseHandler(False) {
+    }
+
+    HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int session_id, int stream_id, *code<nothing()> wake_cb) {
+        ++h3_setup_calls;
+        return new HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_cb, True);
+    }
+}
+
 #! Http2SseStream subclass that can throw after setPeerCloseCallback() stores the callback or in setEndCallback()
 class ThrowingEndCbH2SseStream inherits HttpServerAsyncIo::Http2SseStream {
     private {
@@ -385,6 +428,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             \testHttp2MissingSetupMethodReturns500AndDeregisters());
         addTestCase("HTTP/3 missing setupAsyncSseConnectionHttp3() returns 500 before header (qore#8908)",
             \testHttp3MissingSetupMethodReturns500AndDeregisters());
+        addTestCase("HTTP/3 rejects handler implementing only setupAsyncSseConnectionHttp2() (qore#8908)",
+            \testHttp3RejectsHttp2OnlySetupHandler());
+        addTestCase("HTTP/2 rejects handler implementing only setupAsyncSseConnectionHttp3() (qore#8908)",
+            \testHttp2RejectsHttp3OnlySetupHandler());
         addTestCase("HTTP/1.x mid-stream close with throwing deregister runs once and stops source (qore#8908)",
             \testHttp1EndCallbackThrowsRunsSourceStop());
         addTestCase("HTTP/1.x raising listener logError in end callback still stops source (qore#8908)",
@@ -449,14 +496,21 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
     }
 
     private testHttp1MissingSetupForRequestChecksBeforeHeader() {
-        TestLogAppender appender();
-        Logger logger("sse-no-setup", LoggerLevel::getLevelInfo());
-        logger.addAppender(appender);
-        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        TestLogAppender server_appender();
+        Logger server_logger("sse-no-setup-srv", LoggerLevel::getLevelInfo());
+        server_logger.addAppender(server_appender);
+        TestLogAppender listener_appender();
+        Logger listener_logger("sse-no-setup-lst", LoggerLevel::getLevelInfo());
+        listener_logger.addAppender(listener_appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": server_logger});
         on_exit hs.stop();
         MissingSetupSseHandler handler(True);
         hs.setDefaultHandler("sse", handler);
-        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "logger": listener_logger,
+        }).port;
         hs.waitForAsyncIo();
 
         string cid;
@@ -475,6 +529,14 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         hs.stop();
         assertEq(cid, dereg_cid, "deregisterConnection called with cx.id");
         assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+        assertEq(1, listener_appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/1.x missing-setup SSE-HANDLER-ERROR logged once to listener logger");
+        assertEq(1, listener_appender.countMessages("setupAsyncSseConnectionForRequest"),
+            "HTTP/1.x missing-setup message logged once to listener logger");
+        assertTrue(listener_appender.hasMessage("cid " + cid + ":"),
+            "HTTP/1.x missing-setup log carries cid prefix");
+        assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/1.x missing-setup not duplicated to server logger when listener has its own logger");
     }
 
     private testHttp1HeaderSendFailureDeregisters() {
@@ -540,6 +602,12 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         hs.stop();
         assertEq(cid, dereg_cid, "deregisterConnection called with cx.id on handler_close refusal");
         assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
+            "handler_close SSE-HANDLER-ERROR logged once");
+        assertEq(1, appender.countMessages("connection close flag set"),
+            "handler_close refusal message logged once");
+        assertTrue(appender.hasMessage("cid " + cid + ":"),
+            "handler_close refusal log carries cid prefix");
     }
 
     private testHttp1SetupThrowsDeregisters() {
@@ -578,7 +646,9 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             logger.addAppender(appender);
             HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
             on_exit hs.stop();
-            # Malformed Content-Length makes submitHttp2StreamingResponseHeaders() throw deterministically
+            # Malformed Content-Length makes submitHttp2StreamingResponseHeaders() throw deterministically;
+            # submitResponseStreaming() skips validation if nghttp2 no longer knows the stream (Http2Session.cpp:1123),
+            # so the client must stay open until deregistration completes
             RecordingSseHandler handler(False, False, throws_err, {"Content-Length": "not-a-number"});
             hs.setDefaultHandler("sse", handler);
             int port = hs.addListener(<HttpListenerOptionInfo>{
@@ -774,6 +844,12 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/2 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/2 missing-setup deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/2 missing-setup SSE-HANDLER-ERROR logged once");
+        assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp2"),
+            "HTTP/2 missing-setup error logged once to server logger");
+        assertTrue(appender.hasMessage("cid " + cid.split(":")[0] + ":"),
+            "HTTP/2 missing-setup log carries cid prefix");
     }
 
     private testHttp3MissingSetupMethodReturns500AndDeregisters() {
@@ -809,6 +885,87 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/3 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/3 missing-setup deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/3 missing-setup SSE-HANDLER-ERROR logged once");
+        assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp3"),
+            "HTTP/3 missing-setup error logged once to server logger");
+        assertTrue(appender.hasMessage("cid " + cid.split(":")[0] + ":"),
+            "HTTP/3 missing-setup log carries cid prefix");
+    }
+
+    private testHttp3RejectsHttp2OnlySetupHandler() {
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender appender();
+        Logger logger("sse-h3-only-h2-setup", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        Http2OnlySetupSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h3");
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/sse",
+            {"Accept": "text/event-stream"});
+        string cid = handler.entered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/3 H2-only-setup cid has <cx.id>:<stream_id> form");
+        assertEq(500, resp.status_code,
+            "HTTP/3 handler with only setupAsyncSseConnectionHttp2() returns 500 before sending 200 stream header");
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        mgr.closeAll();
+        hs.stop();
+        assertEq(cid, dereg_cid, "HTTP/3 H2-only-setup deregisterConnection called with <cx.id>:<stream_id>");
+        assertEq(1, handler.getDeregistered().size(),
+            "HTTP/3 H2-only-setup deregisterConnection called exactly once after stop");
+        assertEq(0, handler.h2_setup_calls, "setupAsyncSseConnectionHttp2() was never called on HTTP/3");
+        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/3 H2-only-setup SSE-HANDLER-ERROR logged once");
+    }
+
+    private testHttp2RejectsHttp3OnlySetupHandler() {
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender appender();
+        Logger logger("sse-h2-only-h3-setup", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        Http3OnlySetupSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/sse",
+            {"Accept": "text/event-stream"});
+        string cid = handler.entered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/2 H3-only-setup cid has <cx.id>:<stream_id> form");
+        assertEq(500, resp.status_code,
+            "HTTP/2 handler with only setupAsyncSseConnectionHttp3() returns 500 before sending 200 stream header");
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        mgr.closeAll();
+        hs.stop();
+        assertEq(cid, dereg_cid, "HTTP/2 H3-only-setup deregisterConnection called with <cx.id>:<stream_id>");
+        assertEq(1, handler.getDeregistered().size(),
+            "HTTP/2 H3-only-setup deregisterConnection called exactly once after stop");
+        assertEq(0, handler.h3_setup_calls, "setupAsyncSseConnectionHttp3() was never called on HTTP/2");
+        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/2 H3-only-setup SSE-HANDLER-ERROR logged once");
     }
 
     private testHttp1EndCallbackThrowsRunsSourceStop() {

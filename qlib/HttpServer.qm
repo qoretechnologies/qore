@@ -7880,7 +7880,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            logErrorIntern("%s", str);
+            if (ex.err == "SSE-HANDLER-ERROR") {
+                logErrorToListener(listener, "cid %d: %s", cx.id, str);
+            } else {
+                logErrorIntern("%s", str);
+            }
         }
     }
     #! @endcond
@@ -8490,6 +8494,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
+                        # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                        # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves.
+                        # setDedicatedExternal() runs only after start() returns, so the stream is never
+                        # externally managed here (qore#9090).
+                        try {
+                            if (is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                            } else {
+                                s.resetHttp2Stream(stream_id);
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the socket is closed
+                        }
                         if (ex.err == "SOCKET-NOT-OPEN") {
                             logErrorToListener(listener, "cid %d: %s extended CONNECT handler %y: socket closed by "
                                 "remote", cx.id, proto_label, cx.handler_name);
@@ -8499,22 +8516,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 : get_exception_string(ex);
                             logErrorToListener(listener, "cid %d: error in %s extended CONNECT handler %y: %s",
                                 cx.id, proto_label, cx.handler_name, desc);
-                        }
-                        # End/reset the stream if the handler did not take ownership so the client sees the failure
-                        # at once instead of hanging until timeout (qore#9090)
-                        if (!request_helper.isDedicatedExternal()) {
-                            try {
-                                if (is_http3) {
-                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                                } else {
-                                    s.resetHttp2Stream(stream_id);
-                                }
-                                if (ctrl) {
-                                    ctrl.wakeSocket(s);
-                                }
-                            } catch (hash<ExceptionInfo> ex1) {
-                                # the stream has already ended or the controller/socket is closed
-                            }
                         }
                     }
                     # a handler that did not take over the end of the stream does not need the holder: the request
@@ -8965,8 +8966,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Uses \c "<cx.id>:<stream_id>" on HTTP/2 and HTTP/3, and \c "<cx.id>" on HTTP/1.x.
     */
     private:internal static string getSseCid(hash<auto> cx) {
-        if ((cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id) {
-            return sprintf("%d:%d", cx.id, cx."header-info".stream_id);
+        if (cx."header-info".http2 || cx."header-info".http3) {
+            int stream_id = cx."header-info".stream_id;
+            return sprintf("%d:%d", cx.id, stream_id);
         }
         return string(cx.id);
     }
@@ -9027,7 +9029,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             string err = sprintf("SSE response (Content-Type: %s) returned from handler %y with "
                 "connection close flag set — SSE requires a persistent connection",
                 MimeTypeSse, cx.handler_name);
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
             deregisterSseConnection(listener, handler, cx, getSseCid(cx));
             throw "SSE-HANDLER-ERROR", err;
@@ -9036,7 +9037,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 "handler does not inherit AbstractHttpSocketHandlerInterface (class: %y) — SSE "
                 "requires a handler that implements setupAsyncSseConnection{,Http2,Http3}()",
                 MimeTypeSse, cx.handler_name, handler.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         } else if (sse_is_http2 || sse_is_http3) {
@@ -9054,7 +9054,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (!handler.hasCallableMethod(setup_method)) {
                     string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
                         "handler does not implement %s()", MimeTypeSse, cx.handler_name, setup_method);
-                    logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
                     throw "SSE-HANDLER-ERROR", err;
@@ -9181,8 +9180,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ctrl.wakeSocket(s);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
-                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
+                # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves (qore#8926)
                 if (cb_handed_over && sse_conn) {
                     # notifyPeerClosed() is one-shot: runs the end callback only if it has not run yet
                     try {
@@ -9193,23 +9192,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     }
                 } else {
                     if (headers_submitted) {
-                        # End/reset the stream so the client sees the failure at once instead of timing out (qore#8926)
                         try {
                             if (sse_conn) {
-                                # sse_conn.abort() invokes wake_cb (ctrl.wakeSocket(s)) internally
                                 sse_conn.abort();
+                            } else if (sse_is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
                             } else {
-                                if (sse_is_http3) {
-                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                                } else {
-                                    s.resetHttp2Stream(stream_id);
-                                }
-                                if (ctrl) {
-                                    ctrl.wakeSocket(s);
-                                }
+                                s.resetHttp2Stream(stream_id);
                             }
                         } catch (hash<ExceptionInfo> ex1) {
-                            # the stream has already ended or the controller/socket is closed
+                            # the stream has already ended or the socket is closed
                         }
                     }
                     if (!deregistered) {
@@ -9222,6 +9214,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (headers_submitted && !request_helper.isDedicated()) {
                     request_helper.setDedicated();
                 }
+                logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
+                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
             }
         } else if (async_response_out) {
             # HTTP/1.x SSE path — use the poll-op state machine in the
@@ -9250,7 +9244,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     string err = sprintf("handler %y (class %y) gets the socket of its request but does not "
                         "implement setupAsyncSseConnectionForRequest(), which sets up an HTTP/1.x event stream "
                         "without the connection's socket", cx.handler_name, handler.className());
-                    logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
                     throw "SSE-HANDLER-ERROR", err;
@@ -9277,8 +9270,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
             bool close_cb_registered = False;
+            *HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
             try {
-                HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
                 if (server_header) {
                     # the server makes the stream's poll operation from the connection's socket and keeps it: the
                     # handler, its connection and its event source get the socket of the request and a stream that
@@ -9348,7 +9341,23 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     cx.id, cx.handler_name, ex.err, ex.desc);
                 logViaHandlerIfPossible(handler, cx.id, sprintf("error setting up the event stream: %s: %s", ex.err,
                     ex.desc));
-                if (!close_cb_registered) {
+                if (close_cb_registered) {
+                    # when server_header is set, async_response_out is replaced below so the controller never
+                    # receives poll_op; take and run its close callback here (one-shot), guarding both the take
+                    # and invocation so async_response_out = {close, sent} always runs
+                    if (server_header && poll_op) {
+                        try {
+                            *code<nothing()> end_cb = poll_op.takeCloseCallback();
+                            if (end_cb) {
+                                end_cb();
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            logErrorToListener(listener,
+                                "cid %d: error closing SSE connection %y of handler %y: %s",
+                                cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                        }
+                    }
+                } else {
                     deregisterSseConnection(listener, handler, cx, cid);
                 }
                 # the server sent the stream's header: the connection, which serves no other request, is closed
@@ -9379,7 +9388,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!(rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
             string err = sprintf("handler %y returned an sse_source of class %y; expecting "
                 "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, rv.sse_source.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         }
         Priv::SseEventSourceRun run(rv.sse_source, listener, cx.id, cx.handler_name, getHandlerPoolSubmitter(), use);
