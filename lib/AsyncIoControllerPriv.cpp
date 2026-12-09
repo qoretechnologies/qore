@@ -4495,6 +4495,13 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             app_scope.reset(new AioCallbackAppScope(async_item.app_pgm_id));
         }
 
+#ifdef DEBUG
+        if (async_item.type == DT_CALLBACK && async_item.timer_id > 0 && ctrl
+                && qore_dbg_timer_before_call_hold_armed.load(std::memory_order_relaxed)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::TimerBeforeCall);
+        }
+#endif
+
         // Check if the item's program or owner is shutting down — if so, skip
         // the callback.  For program shutdown: avoids PROGRAM-ERROR once ptid
         // is set.  For owner shutdown: caller (e.g. a connection manager's
@@ -4640,11 +4647,11 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                     method_name = "callback";
                     bool run_cb = true;
                     if (async_item.timer_id > 0 && ctrl) {
-#ifdef DEBUG
-                        if (qore_dbg_timer_before_call_hold_armed.load(std::memory_order_relaxed)) {
-                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::TimerBeforeCall);
-                        }
-#endif
+                        // Claim the dispatched timer entry under the controller lock before invoking the callback
+                        // (qore#8925). A narrow residual window remains between this claim returning true and
+                        // callback->invoke() pinning any target object, during which a concurrent cancelTimer()
+                        // returns false and the callback still runs; timer owners such as Http2SseStream and
+                        // Http3SseStream keep their weak-reference / generation / deleted-object tolerance for it.
                         run_cb = ctrl->claimDispatchedTimer(async_item.timer_id);
                         async_item.timer_id = 0;
                     }

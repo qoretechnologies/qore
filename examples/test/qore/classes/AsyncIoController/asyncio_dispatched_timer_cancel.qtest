@@ -5,11 +5,14 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/aio-cancel-modules"
 %requires QUnit
 %requires Logger
 %requires HttpServerAsyncIo
+%requires AioCancelBgLib
 
 %exec-class AsyncIoDispatchedTimerCancelTest
 
@@ -78,9 +81,17 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
             \testCancelAfterCallbackStarted());
         addTestCase("sandboxed caller cannot cancel host dispatched timer, can cancel own",
             \testSandboxIsolationOnDispatchedTimer());
+        addTestCase("owner-shutdown discard at enqueue leaves no cancellable entry",
+            \testOwnerShutdownDiscardAtEnqueueLeavesNoEntry());
+        addTestCase("non-code timer without timer callback leaves no cancellable entry",
+            \testNoCallbackNonCodeTimerLeavesNoEntry());
+        addTestCase("module for_app and work-generation checks enforced on dispatched timers",
+            \testModuleForAppAndWorkGenOnDispatchedTimer());
 %ifdef QoreDebug
         addTestCase("worker-popped timer cancelled before claim never runs",
             \testWorkerDispatchedTimerCancelledBeforeInvoke());
+        addTestCase("owner-shutdown discard in workerLoop leaves no cancellable entry",
+            \testOwnerShutdownDiscardInWorkerLeavesNoEntry());
         addTestCase("non-code timer callback cancelled after dispatch never runs",
             \testNonCodeTimerCallbackCancelledAfterDispatch());
 %endif
@@ -171,12 +182,11 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
             stream.setHeartbeat(1);
             assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
                 "Http2SseStream heartbeat timer fired and is held");
-            # close() cancels heartbeat_timer_id via AsyncIoController::cancelTimer()
-            try {
-                stream.close();
-            } catch (hash<ExceptionInfo> ex) {
-                # Unconnected socket may raise on END_STREAM send; timer cancellation already ran in markStreamClosed()
-            }
+            # close() cancels heartbeat_timer_id via AsyncIoController::cancelTimer() and handles transport errors
+            # internally without throwing
+            stream.close();
+            assertTrue(stream.isDisconnected(), "Http2SseStream is marked disconnected after close()");
+            assertFalse(stream.isOpen(), "Http2SseStream is not open after close()");
             delete stream;
 
             call_function("dbg_async_io_hold_timer_callbacks", False);
@@ -204,10 +214,9 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
             stream.setHeartbeat(1);
             assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
                 "Http3SseStream heartbeat timer fired and is held");
-            try {
-                stream.close();
-            } catch (hash<ExceptionInfo> ex) {
-            }
+            stream.close();
+            assertTrue(stream.isDisconnected(), "Http3SseStream is marked disconnected after close()");
+            assertFalse(stream.isOpen(), "Http3SseStream is not open after close()");
             delete stream;
 
             call_function("dbg_async_io_hold_timer_callbacks", False);
@@ -325,6 +334,208 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
         assertEq((), logger.takeErrors(), "no callback errors");
     }
 
+    #! Owner-shutdown discard at enqueue() (releaseWorkItem) must claim dispatched_timers so cancelTimer() returns False
+    testOwnerShutdownDiscardAtEnqueueLeavesNoEntry() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold and owner-shutdown hooks");
+        }
+        string owner = makeOwner("discard-enqueue");
+        Queue ran_q();
+        bool released = False;
+        bool owner_marked = False;
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        on_exit {
+            if (!released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+        }
+
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push(1); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before enqueue");
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        released = True;
+        assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"),
+            "premise: released into enqueue() owner-shutdown discard");
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: discarded timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left after enqueue() owner-shutdown discard");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Non-code timer fired when no global timer callback is registered must not leak a dispatched_timers entry
+    testNoCallbackNonCodeTimerLeavesNoEntry() {
+        AsyncIoController::setTimerCallback();
+        int id = AsyncIoController::addTimerDelay(0s, "no-callback-data");
+        int nthreads = AsyncIoController::getInfo().io_threads ?? 1;
+        # Wait until the I/O thread has processed AddTimer (id is in mono_timer_set or already expired/discarded)
+        AsyncIoController::waitForProcessing(HangGuard);
+        Queue q();
+        # Schedule nthreads consecutive monotonic 0s follow-up timers: getThreadForTimer() routes by id % nthreads, so
+        # one follow-up lands on id's exact I/O thread with a strictly larger (deadline_us, id) key and cannot dispatch
+        # until id has been popped and its dispatched_timers entry claimed/cleaned up in Pass 2
+        for (int i = 0; i < nthreads; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { q.push(1); });
+        }
+        for (int i = 0; i < nthreads; ++i) {
+            assertEq(1, q.get(HangGuard), sprintf("premise: follow-up timer %d/%d ran", i + 1, nthreads));
+        }
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left for non-code timer with no timer callback");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Module-code for_app and module-thread work-generation (adder_gen) checks apply on the dispatched timer path
+    testModuleForAppAndWorkGenOnDispatchedTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold hooks");
+        }
+        string mod_app_src = "%modern
+%requires AioCancelBgLib
+int sub add_call(Queue q, string own, string tag) {
+    return AioCancelBgLib::Lib::addImmediateTimerCall(q, own, tag);
+}
+bool sub cancel_call(int id) {
+    return AioCancelBgLib::Lib::cancelTimerCall(id);
+}
+int sub add_direct(Queue q, string own, string tag) {
+    return AsyncIoController::addTimer(now_us(), sub () { q.push(tag); }, own);
+}
+bool sub cancel_direct(int id) {
+    return AsyncIoController::cancelTimer(id);
+}
+auto sub add_and_cancel_bg(Queue q, string own, string tag, Queue added_q, Counter go_cancel) {
+    return AioCancelBgLib::Lib::addAndCancelImmediateTimerBg(q, own, tag, added_q, go_cancel);
+}
+auto sub cancel_bg(int id) {
+    return AioCancelBgLib::Lib::cancelTimerBg(id);
+}
+";
+        Program app1(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        SandboxManager sm1();
+        sm1.setNetworkDefaultPolicy(True);
+        app1.setSandboxManager(sm1);
+        app1.parse(mod_app_src, "dispatched-mod-app1");
+
+        Program app2(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        SandboxManager sm2();
+        sm2.setNetworkDefaultPolicy(True);
+        app2.setSandboxManager(sm2);
+        app2.parse(mod_app_src, "dispatched-mod-app2");
+
+        # 1. for_app check on dispatched timer:
+        #    - module code for restricted app1 cannot cancel host's, app2's, or app1's own direct (non-module)
+        #      dispatched timer (kills caller for_app = false)
+        #    - module code for restricted app1 CAN cancel a dispatched timer that module code added for app1 (kills
+        #      dit->second.for_app = false)
+        #    - app1 CAN directly cancel its own direct dispatched timer
+        {
+            string owner = makeOwner("mod-for-app");
+            Queue host_q();
+            Queue app1_q();
+            Queue app1_direct_q();
+            bool released = False;
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit {
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+            }
+
+            int host_id = AsyncIoController::addTimer(now_us(), sub () { host_q.push("host-ran"); }, owner);
+            int app1_id = app1.callFunction("add_call", app1_q, owner, "app1-ran");
+            int app1_direct_id = app1.callFunction("add_direct", app1_direct_q, owner, "app1-direct-ran");
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 3, HangGuard),
+                "premise: host, module-for-app, and app-direct timers fired and are held");
+
+            assertFalse(app1.callFunction("cancel_call", host_id),
+                "module code for restricted app1 cannot cancel host dispatched timer");
+            assertFalse(app2.callFunction("cancel_call", app1_id),
+                "module code for restricted app2 cannot cancel app1 dispatched timer");
+            assertFalse(app1.callFunction("cancel_call", app1_direct_id),
+                "module code for restricted app1 cannot cancel app1's direct (non-module) dispatched timer");
+            assertTrue(app1.callFunction("cancel_call", app1_id),
+                "module code for restricted app1 can cancel its own module-added dispatched timer (for_app == true)");
+            assertTrue(app1.callFunction("cancel_direct", app1_direct_id),
+                "app1 can directly cancel its own direct dispatched timer");
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(3, call_function("dbg_async_io_release_held_timer_callbacks"), "all three held timers released");
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertEq("host-ran", host_q.get(HangGuard), "host timer still ran");
+            assertEq(0, app1_q.size(), "app1 module-cancelled dispatched timer did not run");
+            assertEq(0, app1_direct_q.size(), "app1 direct-cancelled dispatched timer did not run");
+        }
+
+        # 2. adder_gen / restrict_app.none check on dispatched timer: a module-started background thread cancels only
+        #    its own work-generation dispatched timer; neither the originating app nor another bg thread can cancel it
+        {
+            string owner = makeOwner("mod-work-gen");
+            Queue bg_ran_q();
+            Queue added_q();
+            Queue bg_res_q();
+            Counter go_cancel(1);
+            Counter bg_done(1);
+            bool released = False;
+            bool bg_started = False;
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit {
+                if (go_cancel.getCount()) {
+                    go_cancel.dec();
+                }
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+                if (bg_started) {
+                    bg_done.waitForZero(HangGuard);
+                }
+            }
+
+            bg_started = True;
+            background sub () {
+                on_exit bg_done.dec();
+                bg_res_q.push(app1.callFunction("add_and_cancel_bg", bg_ran_q, owner, "bg-own-ran", added_q,
+                    go_cancel));
+            }();
+
+            int bg_id = added_q.get(HangGuard);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+                "premise: module background-thread timer fired and is held");
+
+            assertFalse(app1.callFunction("cancel_call", bg_id),
+                "originating restricted app cannot cancel its module-started thread's dispatched timer");
+            assertFalse(app1.callFunction("cancel_bg", bg_id),
+                "different module-started thread (different work_gen) cannot cancel the dispatched timer");
+
+            go_cancel.dec();
+            auto bg_res = bg_res_q.get(HangGuard);
+            assertEq(NT_HASH, bg_res.typeCode(), sprintf("expected hash from add_and_cancel_bg, got: %y", bg_res));
+            assertEq(bg_id, bg_res.id, "returned timer ID matches");
+            assertTrue(bg_res.canceled,
+                "module-started thread can cancel its own dispatched timer (same adder_gen)");
+            assertEq(0, bg_done.waitForZero(HangGuard), "background helper thread finished");
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"), "held bg timer released");
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertEq(0, bg_ran_q.size(), "cancelled module bg-thread dispatched timer did not run");
+        }
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
 %ifdef QoreDebug
     #! Timer is already popped by a worker in QoreCallDispatcher::workerLoop() when cancelTimer() runs
     testWorkerDispatchedTimerCancelledBeforeInvoke() {
@@ -427,6 +638,66 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
             assertFalse(AsyncIoController::cancelTimer(id), "cancelTimer() returns False after timer already ran");
             assertEq((), logger.takeErrors(), "no callback errors");
         }
+    }
+
+    #! Owner marked shutting down AFTER worker popped the timer item (workerLoop skip branch) must claim dispatched_timers
+    testOwnerShutdownDiscardInWorkerLeavesNoEntry() {
+        Queue ran_q();
+        string owner = makeOwner("worker-shutdown-discard");
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        bool io_released = False;
+        bool owner_marked = False;
+        Counter reached(1);
+        Counter release(1);
+        Counter bg_done(1);
+        bool bg_started = False;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            dbg_http_hold_clear();
+            if (!io_released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+            if (bg_started) {
+                bg_done.waitForZero(HangGuard);
+            }
+        }
+
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push(1); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before enqueue");
+
+        dbg_http_hold_at("timer-before-call", reached, release);
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        io_released = True;
+        bg_started = True;
+        background sub () {
+            on_exit bg_done.dec();
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        }();
+
+        assertEq(0, reached.waitForZero(HangGuard),
+            "premise: worker popped timer item and is parked before shutdown check");
+        assertEq(0, ran_q.size(), "premise: callback has not run while worker is parked");
+
+        # Mark owner shutting down while the worker is holding the popped item -> workerLoop() hits owner_shutting_down
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        release.dec();
+        assertEq(0, bg_done.waitForZero(HangGuard), "worker finished discarded item cleanly");
+
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: worker-discarded timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left after workerLoop() owner-shutdown discard");
+        assertEq((), logger.takeErrors(), "no callback errors");
     }
 
     #! Non-code timer (delivered via setTimerCallback) cancelled after dispatch never invokes timer callback
