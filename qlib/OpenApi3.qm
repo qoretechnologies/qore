@@ -902,6 +902,8 @@ public class ParameterGroup inherits Qore::Serializable {
         not declare is reported as unknown rather than folded into one of them.
     */
     addParameter(string key, ParameterObject p) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "add a parameter");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "add a parameter");
         if (p.inLoc == "query" && !p.content && p.schema && p.schema.type == "object") {
@@ -1656,6 +1658,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
+        # a published document is immutable, except in its type builds, which cache the schema objects that they
+        # create (qore#6947)
+        if (load_complete && !isTypeBuildActive()) {
+            RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
+        }
         so_map{name}{hash_str} := so;
     }
 
@@ -1787,7 +1794,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @throws MISSING-TARGET-URL no target URL provided for the schema
     */
     private string getTargetUrlImpl() {
-        return sprintf("%s://%s%s", scheme, host, basePath);
+        return sprintf("%s://%s%s", scheme, host, getEffectiveBasePath(basePath) ?? "");
     }
 
     #! processes a client-side REST request and returns a hash that can be used to make the outgoing client-side HTTP request
@@ -1986,9 +1993,11 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             path = "/" + path;
         }
         # issue #4087: remove the base path if it matches the prefix of the path
-        if (basePath) {
-            if (!path.comparePartial(basePath)) {
-                splice path, 0, basePath.length();
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (bp) {
+            if (!path.comparePartial(bp)) {
+                splice path, 0, bp.length();
             }
         }
     }
@@ -2640,8 +2649,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         }
 
         # add the basePath to the request
-        if (exists basePath) {
-            rv.uri_path = h.method = basePath + (h.method =~ /^\// ? "" : "/") + h.method;
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (exists bp) {
+            rv.uri_path = h.method = bp + (h.method =~ /^\// ? "" : "/") + h.method;
         }
 
         # rebuild URI query after processing
@@ -8137,6 +8148,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since OpenApi3 1.0
     */
     setEnumDisplayNames(hash<string, string> display_names) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self,
+            "set the display names of the values");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "set the display names of the values");
         if (!enumValues) {

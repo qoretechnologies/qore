@@ -123,7 +123,10 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     }
 
     #! Sets a mime type in the consumes hash for the operation
+    /** @throw SCHEMA-PUBLISHED-ERROR the operation is part of a published schema, which is immutable (qore#6947)
+    */
     setConsumes(string mime_type) {
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(op, "add a media type to the operation");
         op.consumes{mime_type} = True;
     }
 

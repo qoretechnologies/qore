@@ -837,6 +837,8 @@ public class ParameterGroup inherits ObjectBase {
 
     #! Adds a parameter to the group
     addParameter(string key, AbstractSwaggerParameterObject p) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "add a parameter");
         # a shared schema cannot be changed by sandboxed code (qore#6843)
         SandboxManager::checkSharedObjectChange(self, "add a parameter");
         if (p.inLoc == "query" && cast<OtherParameter>(p).type == "object") {
@@ -1295,6 +1297,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
+        # a published document is immutable, except in its type builds, which cache the schema objects that they
+        # create (qore#6947)
+        if (!isTypeBuildActive()) {
+            RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
+        }
         so_map{name}{hash_str} := so;
     }
 
@@ -1668,6 +1675,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     setReadOnlyProperties() {
         # a shared schema cannot be changed by sandboxed code; a call that changes nothing is not refused (qore#6843)
         if (!readonly_properties) {
+            # a published document is immutable, except in its type builds, which can create schema objects
+            # (qore#6947)
+            if (!isTypeBuildActive()) {
+                RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self,
+                    "record a read-only property");
+            }
             SandboxManager::checkSharedObjectChange(self, "record a read-only property");
         }
         readonly_properties = True;
@@ -1949,7 +1962,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         @throws MISSING-TARGET-URL no target URL provided for the schema
     */
     private string getTargetUrlImpl() {
-        return sprintf("%s://%s%s", schemes ? schemes.firstKey() : "http", host, basePath);
+        return sprintf("%s://%s%s", schemes ? schemes.firstKey() : "http", host,
+            getEffectiveBasePath(basePath) ?? "");
     }
 
     #! processes a client-side REST request and returns a hash that can be used to make the outgoing client-side HTTP request
@@ -2148,9 +2162,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             path = "/" + path;
         }
         # issue #4087: remove the base path if it matches the prefix of the path
-        if (basePath) {
-            if (!path.comparePartial(basePath)) {
-                splice path, 0, basePath.length();
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (bp) {
+            if (!path.comparePartial(bp)) {
+                splice path, 0, bp.length();
             }
         }
     }
@@ -2411,8 +2427,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
 
         # add the basePath to the request
-        if (exists basePath) {
-            rv.uri_path = h.method = basePath + (h.method =~ /^\// ? "" : "/") + h.method;
+        # the base path of the view that the calling code runs the schema in, if any (qore#6947)
+        *string bp = getEffectiveBasePath(basePath);
+        if (exists bp) {
+            rv.uri_path = h.method = bp + (h.method =~ /^\// ? "" : "/") + h.method;
         }
 
         # rebuild URI query after processing
@@ -3147,6 +3165,8 @@ public class PathItemObject inherits ParameterGroup, RestSchemaValidator::Abstra
 
     #! Try to merge another PathItemObject description for the same path into this one
     merge(string path, hash<auto> oh, SwaggerSchema swagger) {
+        # a published schema is immutable (qore#6947)
+        RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "merge a path item");
         foreach string m in ("get", "put", "post", "delete", "options", "head", "patch") {
             *OperationObject op = operations{m};
             if (!op) {

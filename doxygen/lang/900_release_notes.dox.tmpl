@@ -671,6 +671,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/7305">7305</a>, <a href="https://github.com/qoretechnologies/qore/issues/7338">7338</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/7577">7577</a>).
 
+    @par A Published REST Schema Is Immutable
+    The public mutators of a REST schema that a process-wide publication registered and shares, such as
+    @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "setBasePath()", raise
+    \c SCHEMA-PUBLISHED-ERROR, and REST clients and handlers keep their base path and logger in a view of their schema
+    (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()"; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+
     @par A Trusted RestHandler Whose Sandboxed Classes Are Below Trusted Ones Calls setHandlerSocketView()
     A trusted @ref RestHandler::RestHandler "RestHandler" that hands its HTTP/1.x requests to REST classes or stream
     handlers of a sandboxed %Program below its trusted classes calls @ref HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() "setHandlerSocketView()"

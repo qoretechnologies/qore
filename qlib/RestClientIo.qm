@@ -32,7 +32,7 @@
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 1.0
+%requires(reexport) RestSchemaValidator >= 2.5
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
@@ -933,6 +933,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! Schema validator for serialization/deserialization
             RestSchemaValidator::AbstractRestSchemaValidator validator;
 
+            #! The base path that the options give for the validator, which this client uses in a view of it (see
+            #! @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView()), so that a schema that other users
+            #! share is not changed (qore#6947); cleared by setValidator()
+            *string validator_view_base_path;
+
             #! RWLock protecting mutable config state below; readers (requests) take a shared
             #! lock so they run concurrently; writers (config methods) take an exclusive lock
             RWLock config_lock();
@@ -1548,7 +1553,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 validator = cast<RestSchemaValidator::AbstractRestSchemaValidator>(opts.validator);
                 *string base_path = opts.swagger_base_path ?? opts.validator_base_path;
                 if (base_path) {
-                    validator.setBasePath(base_path);
+                    # kept in the client: the validator can be shared, also published (qore#6947)
+                    validator_view_base_path = base_path;
                 }
             } else {
                 if (opts.openapi3 && opts.swagger) {
@@ -1565,7 +1571,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 }
                 *string base_path = opts.swagger_base_path ?? opts.validator_base_path;
                 if (base_path && !(validator instanceof RestSchemaValidator::NullRestSchemaValidator)) {
-                    validator.setBasePath(base_path);
+                    # kept in the client: a loaded schema can be shared, also published (qore#6947)
+                    validator_view_base_path = base_path;
                 }
             }
 
@@ -2701,6 +2708,21 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
         setValidator(RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
             AutoWriteLock al(config_lock);
             validator = new_validator;
+            # the base path of the options was given for the validator replaced; the new one uses its own
+            remove validator_view_base_path;
+        }
+
+        #! Runs code with the base path that this client gives a validator, if any (qore#6947)
+        /** @param v the validator
+            @param base_path the base path of the client for \a v, or @ref nothing "NOTHING" for none
+            @param code the code to run
+        */
+        private static auto runInValidatorView(RestSchemaValidator::AbstractRestSchemaValidator v, *string base_path,
+                code code) {
+            if (!exists base_path) {
+                return code();
+            }
+            return v.runInView(<RestSchemaValidator::RestSchemaViewInfo>{"base_path": base_path}, code);
         }
 
         #! Sets the connection path prepended to all request paths
@@ -4864,8 +4886,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         #! Caller holds config_lock; resolving never mutates client configuration
         private hash<RestClient::RestRequestContext> resolveRequestTargetIntern(
                 hash<RestClient::RestRequestTarget> target, string method) {
-            string path = RestClient::rest_request_path(target,
-                validator.managesUriPath() ? validator.getBasePath() : connection_path);
+            string path = RestClient::rest_request_path(target, validator.managesUriPath()
+                ? RestClientIo::runInValidatorView(validator, validator_view_base_path, \validator.getBasePath())
+                : connection_path);
             return <RestClient::RestRequestContext>{
                 "path": HttpClientIo::encode_http_request_target(prepareRequestPath(method, path),
                     pre_encoded_urls, encode_chars),
@@ -4913,6 +4936,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             *string req_body_encoding;
             *HttpAuthenticator req_basic_auth;
             RestSchemaValidator::AbstractRestSchemaValidator req_validator;
+            *string req_view_base_path;
             {
                 AutoReadLock al(config_lock);
                 hdr = {} + headers + hdr;
@@ -4927,6 +4951,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method);
                 }
                 req_validator = request_context.validator;
+                if (req_validator == validator) {
+                    req_view_base_path = validator_view_base_path;
+                }
             }
 
             path = request_context.path;
@@ -4942,8 +4969,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 serialized_body = body;
             } else {
                 body = preprocessRequestBody(body);
-                hash<RestSchemaValidator::RestRequestClientInfo> req = req_validator.processRequest(
-                    method, path, body, hdr, req_sct);
+                string req_path = path;
+                *hash<auto> req_hdr = hdr;
+                hash<RestSchemaValidator::RestRequestClientInfo> req = RestClientIo::runInValidatorView(
+                    req_validator, req_view_base_path, hash<RestSchemaValidator::RestRequestClientInfo> sub () {
+                        return req_validator.processRequest(method, req_path, body, req_hdr, req_sct);
+                    });
                 serialized_body = req.body;
                 if (exists body && !hdr."content-type") {
                     hdr."content-type" = req.content;
@@ -5417,9 +5448,13 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Snapshot validator for thread-safe access
             RestSchemaValidator::AbstractRestSchemaValidator resp_validator;
+            *string resp_view_base_path;
             {
                 AutoReadLock al(config_lock);
                 resp_validator = request_context ? request_context.validator : validator;
+                if (resp_validator == validator) {
+                    resp_view_base_path = validator_view_base_path;
+                }
             }
 
             auto resp_body = raw.body;
@@ -5442,9 +5477,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             *data response_body_raw = raw.body;
             if (exists resp_body && content_type && !content_encoded) {
                 try {
-                    hash<RestSchemaValidator::RestResponseClientInfo> parsed =
-                        resp_validator.parseResponse(
-                            method, path, raw.status_code, resp_body, raw.headers);
+                    hash<RestSchemaValidator::RestResponseClientInfo> parsed = RestClientIo::runInValidatorView(
+                        resp_validator, resp_view_base_path,
+                        hash<RestSchemaValidator::RestResponseClientInfo> sub () {
+                            return resp_validator.parseResponse(method, path, raw.status_code, resp_body,
+                                raw.headers);
+                        });
                     resp_body = parsed.body;
                 } catch (hash<ExceptionInfo> ex) {
                     # like RestClient, an error response is reported as REST-RESPONSE-ERROR with its raw body
