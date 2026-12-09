@@ -2863,6 +2863,14 @@ enum q_http_name_rule_e : unsigned char {
     QHNR_TOKEN_SKIP_PSEUDO = 2,
 };
 
+//! lowers an ASCII letter, whatever the locale of the process; any other byte is returned as it is
+/** The C library's tolower() depends on the locale (LC_CTYPE), which an embedding application or a module can set: in
+    tr_TR.ISO-8859-9, for example, \c 'I' lowers to a byte that is not ASCII
+*/
+static inline char q_http_ascii_tolower(unsigned char c) {
+    return static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
     horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the

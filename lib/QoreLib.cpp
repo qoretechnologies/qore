@@ -3150,7 +3150,9 @@ static bool q_http_field_name_folds_to(const char* name, size_t name_len, const 
             return false;
         }
         bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (alnum ? (qore_tolower(c) != f) : (f != '-')) {
+        // lowered as ASCII: the C library's tolower() depends on the locale of the process (LC_CTYPE), in which 'I'
+        // can lower to another byte (ex: tr_TR.ISO-8859-9), so that a field would not be found
+        if (alnum ? (q_http_ascii_tolower(c) != f) : (f != '-')) {
             return false;
         }
     }

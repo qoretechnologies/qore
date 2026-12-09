@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# HTTP field names are lowered and compared as ASCII, whatever the LC_CTYPE locale of the process, which an embedding
+# application or a native extension can set: in tr_TR.ISO-8859-9, the C library's tolower() lowers 'I' to 0xFD (a
+# dotless i), so that a trailer field such as "IF-MATCH" was not found by the trailer refusal and an HTTP/2 header such
+# as "CONNECTION" was not found by the filter of connection-specific fields and was sent with a byte that is not ASCII
+# (qore#9020).  The names are built from their bytes, so that each has the letter 'I' (0x49) that such a locale lowers
+# to another byte.
+#
+# The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
+# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9 (ex: localedef -i tr_TR -f ISO-8859-9 <dir>/tr_TR.ISO-8859-9 and
+# LOCPATH=<dir>); without one it is skipped (macOS lowers 'I' to 'i' in its tr_TR locales).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HttpFieldNamesCtypeLocaleTest
+
+class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
+    public {
+        #! locales in which tolower('I') can be another byte than 'i', by their glibc and BSD names
+        const Locales = ("tr_TR.ISO-8859-9", "tr_TR.iso88599", "tr_TR.ISO8859-9", "az_AZ.ISO-8859-9");
+    }
+
+    private {
+        string locale;
+        *string skip_reason;
+    }
+
+    constructor() : Test("HttpFieldNamesCtypeLocaleTest", "1.0") {
+        addTestCase("HTTP/1.1 trailer names are folded as ASCII", \trailerTest());
+        addTestCase("HTTP/2 header names are lowered as ASCII", \http2Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            skip_reason = "the library has no debug builtins (dbg_set_ctype_locale())";
+            return;
+        }
+        foreach string name in (Locales) {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            *hash<auto> h = call_function("dbg_set_ctype_locale", name);
+            if (h && h.tolower_I != ord("i")) {
+                locale = h.locale;
+                break;
+            }
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        if (!locale) {
+            skip_reason = "no locale in which the C library lowers 'I' to another byte than 'i' is installed (ex: "
+                "glibc's tr_TR.ISO-8859-9)";
+        }
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            call_function("dbg_set_ctype_locale", "C");
+        }
+    }
+
+    #! returns a string made of the given bytes (ASCII)
+    private static string ascii(list<int> bytes) {
+        return foldl $1 + $2, (map chr($1), bytes);
+    }
+
+    trailerTest() {
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        # "IF-MATCH", "AUTHORIZATION" and "PROXY-AUTHORIZATION" (I = 0x49), and a variant with '_'
+        list<string> names = (
+            ascii((0x49, 0x46, 0x2d, 0x4d, 0x41, 0x54, 0x43, 0x48)),
+            ascii((0x41, 0x55, 0x54, 0x48, 0x4f, 0x52, 0x49, 0x5a, 0x41, 0x54, 0x49, 0x4f, 0x4e)),
+            ascii((0x50, 0x52, 0x4f, 0x58, 0x59, 0x2d, 0x41, 0x55, 0x54, 0x48, 0x4f, 0x52, 0x49, 0x5a, 0x41, 0x54, 0x49,
+                0x4f, 0x4e)),
+            ascii((0x49, 0x66, 0x5f, 0x4e, 0x6f, 0x6e, 0x65, 0x2d, 0x4d, 0x61, 0x74, 0x63, 0x68)),
+        );
+        list<string> fields = ("if-match", "authorization", "proxy-authorization", "if-none-match");
+        assertEq("IF-MATCH", names[0]);
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_ctype_locale", "C");
+        # the trailers are refused before anything is sent, so no request is needed
+        for (int i = 0; i < names.size(); ++i) {
+            assertThrows("SOCKET-SEND-ERROR", sprintf("^HTTP trailer field '%s' \\(or a variant of its name\\) "
+                "cannot be sent in a trailer section", fields[i]), \client.sendHTTPChunkedBodyTrailer(),
+                ({names[i]: "zqv"},), names[i]);
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        assertFalse(server.isDataAvailable(0), "no refused trailer was sent");
+    }
+
+    http2Test() {
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Socket client();
+        client.connect("127.0.0.1:" + port, 5s);
+        Socket server = listener.accept(5s);
+        on_exit {
+            try { server.close(); } catch () {}
+            try { client.close(); } catch () {}
+            try { listener.close(); } catch () {}
+        }
+
+        AbstractPollOperation srv_op = server.startPollReadHttp2Request();
+        AbstractPollOperation cli_op = client.startPollHttp2ClientMultiplex();
+        cli_op.continuePoll();
+        srv_op.continuePoll();
+        int sid = client.submitHttp2Request({
+            ":method": "CONNECT",
+            ":path": "/",
+            ":scheme": "http",
+            ":authority": "127.0.0.1:" + port,
+            ":protocol": "websocket",
+        }, NOTHING, True);
+        assertTrue(sid > 0);
+        pump(cli_op, srv_op, \srv_op.goalReached());
+        assertTrue(srv_op.goalReached(), "the server received the CONNECT request");
+
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_ctype_locale", "C");
+        # "CONNECTION" and "X-MIXED-CASE" (I = 0x49): the first is a connection-specific field, which is not sent over
+        # HTTP/2, and the second is sent in lower case
+        string connection = ascii((0x43, 0x4f, 0x4e, 0x4e, 0x45, 0x43, 0x54, 0x49, 0x4f, 0x4e));
+        string mixed = ascii((0x58, 0x2d, 0x4d, 0x49, 0x58, 0x45, 0x44, 0x2d, 0x43, 0x41, 0x53, 0x45));
+        server.submitHttp2ConnectResponse(sid, 200, {connection: "close", mixed: "ok"});
+        AbstractPollOperation flush_op = server.startPollHttp2Flush();
+        *hash<auto> resp;
+        for (int step = 0; step < 64 && !resp; ++step) {
+            *hash<SocketPollInfo> finfo = flush_op.goalReached() ? NOTHING : flush_op.continuePoll();
+            *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
+            resp = cli_op.getOutput();
+            if (resp) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (finfo) {
+                push polls, finfo;
+            }
+            if (cinfo) {
+                push polls, cinfo;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        assertTrue(exists resp, "the client received the CONNECT response");
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.headers."x-mixed-case", "the name is lowered as ASCII");
+        assertEq(("x-mixed-case",), (map $1, keys resp.headers, $1 =~ /^x-m/), "no other spelling of the name");
+        assertNothing(resp.headers.connection, "the connection-specific field is not sent");
+        assertEq((), (map $1, keys resp.headers, $1 =~ /^connect/), "no other spelling of Connection is sent");
+    }
+
+    #! pumps both operations until the condition is true
+    private pump(AbstractPollOperation a, AbstractPollOperation b, code done) {
+        for (int step = 0; step < 64 && !done(); ++step) {
+            *hash<SocketPollInfo> ai = a.continuePoll();
+            *hash<SocketPollInfo> bi = b.continuePoll();
+            if (done()) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (ai) {
+                push polls, ai;
+            }
+            if (bi) {
+                push polls, bi;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+    }
+}
