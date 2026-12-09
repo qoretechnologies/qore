@@ -15,6 +15,8 @@
 %requires RestClient
 %requires RestClientIo
 %requires EmpathicBuildingDataProvider
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
 
 %modern
 %no-child-restrictions
@@ -69,12 +71,78 @@ class CountingEndpoint inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose token requests can be held at fixed points, so that the token requests of two threads are interleaved
+#! deterministically
+/** A thread is given a role ("A" or "B") with @ref setRole(); in its token request, the client records the redirect
+    limit that the request has, reports the event in @ref events and waits to be released by the test:
+    - "B waits": thread B is about to enter the token request section (where the section is serialized)
+    - "A in", "B in": the thread is in its token request, before the request is sent; the thread then waits for
+      its release queue
+*/
+class InterleavedTokenClient inherits RestClient::RestClient {
+    public {
+        #! the events of the threads, in order
+        Queue events();
+        #! releases thread A in its token request
+        Queue release_a();
+        #! releases thread B in its token request
+        Queue release_b();
+        #! the redirect limits seen by the token requests
+        list<int> limits = ();
+    }
+
+    private {
+        Mutex m();
+        #! the roles of the threads by TID
+        hash<string, string> roles = {};
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    #! gives the calling thread its role
+    setRole(string role) {
+        AutoLock al(m);
+        roles{gettid()} = role;
+    }
+
+    private *string getRole() {
+        AutoLock al(m);
+        return roles{gettid()};
+    }
+
+    private int enterTokenRequest() {
+        if (getRole() == "B") {
+            events.push("B waits");
+        }
+        return RestClient::enterTokenRequest();
+    }
+
+    private *hash<auto> getOAuth2AuthHeaders() {
+        *string role = getRole();
+        {
+            AutoLock al(m);
+            limits += getMaxRedirects();
+        }
+        if (role == "A") {
+            events.push("A in");
+            release_a.get();
+        } else if (role == "B") {
+            events.push("B in");
+            release_b.get();
+        }
+        return RestClient::getOAuth2AuthHeaders();
+    }
+}
+
 class TokenRequestRedirectTest inherits QUnit::Test {
     private {
         #! the redirect target, which must never get a token request
         *CountingEndpoint target;
         #! the token endpoint, which redirects every request to the target
         *CountingEndpoint redirect;
+        #! an endpoint that redirects every request to the token endpoint, which redirects it to the target
+        *CountingEndpoint redirect2;
     }
 
     constructor() : Test("TokenRequestRedirectTest", "1.0", \ARGV) {
@@ -83,15 +151,21 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("the token requests of RestClientIo", \restClientIoTest());
         addTestCase("the non-blocking token request of RestClientIo", \restClientIoPollTest());
         addTestCase("the login requests of the Empathic Building clients", \empathicBuildingTest());
+        addTestCase("overlapping token requests of one RestClient", \overlappingTokenRequestTest());
+        addTestCase("the per-request redirect limit of HttpClientIo", \requestRedirectLimitTest());
+        addTestCase("token requests through a shared connection manager", \sharedManagerTest());
+        addTestCase("token requests of clients that return redirect responses", \redirectPassthruTest());
         set_return_value(main());
     }
 
     globalSetUp() {
         target = new CountingEndpoint();
         redirect = new CountingEndpoint(target.url);
+        redirect2 = new CountingEndpoint(redirect.url);
     }
 
     globalTearDown() {
+        delete redirect2;
         delete redirect;
         delete target;
     }
@@ -208,5 +282,121 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         checkTokenRequest("EmpathicBuildingRestClientIo login", auto sub () {
             return new EmpathicBuildingRestClientIo(opts);
         });
+    }
+
+    #! Runs a token request of the client in a thread with the given role and counts the counter down when it ends
+    private startTokenThread(InterleavedTokenClient rc, string role, Counter done) {
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            rc.setRole(role);
+            try {
+                rc.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                # the token endpoint redirects, so the token request fails
+            }
+        }();
+    }
+
+    overlappingTokenRequestTest() {
+        InterleavedTokenClient rc(oauth2Options() + {"max_redirects": 3});
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        # A is held in its token request; B then starts one: B either waits to enter the token request section, or,
+        # where token requests are not serialized, is in its token request (the client's limit already changed by A)
+        Counter done_a();
+        startTokenThread(rc, "A", done_a);
+        assertEq("A in", rc.events.get());
+        Counter done_b();
+        startTokenThread(rc, "B", done_b);
+        string b_event = rc.events.get();
+        assertTrue(b_event == "B waits" || b_event == "B in", b_event);
+        # A ends, then B is released wherever it is: A's restore of the client's limit must not let B's request follow
+        # the redirect, and B's must not leave A's temporary limit on the client
+        rc.release_a.push(True);
+        done_a.waitForZero();
+        rc.release_b.push(True);
+        done_b.waitForZero();
+        assertEq((0, 0), rc.limits, "each token request has no redirects");
+        assertEq(before + 2, redirect.getHits(), "each token request reaches the token endpoint once");
+        assertEq(target_before, target.getHits(), "no token request follows the redirect");
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+        rc.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClient after overlapping token requests", sub () { rc.get("/api"); });
+    }
+
+    requestRedirectLimitTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 1});
+        on_exit mgr.closeAll();
+        # a request's own limit only lowers the manager's limit
+        assertEq(1, mgr.getRequestMaxRedirects());
+        assertEq(0, mgr.getRequestMaxRedirects(0));
+        assertEq(1, mgr.getRequestMaxRedirects(5));
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "max_redirects must be >= 0", \mgr.getRequestMaxRedirects(), -1);
+        # redirect2 -> redirect -> target: a request with the limit 5 on a manager with the limit 1 does not reach the
+        # target, also with a response limit (which makes the request with a poll operation)
+        foreach *int body_limit in ((NOTHING, 1000000)) {
+            string label = sprintf("response limit %y", body_limit);
+            int target_before = target.getHits();
+            hash<HttpClientRequestOptions> opts = <HttpClientRequestOptions>{"max_redirects": 5};
+            if (body_limit) {
+                opts.max_response_body_size = body_limit;
+            }
+            assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", \mgr.request(), (redirect2.url, "GET", "/x",
+                NOTHING, NOTHING, NOTHING, True, opts), label);
+            assertEq(target_before, target.getHits(), label + ": the limit of the manager applies");
+            # a negative limit is refused before the request is sent
+            int before = redirect2.getHits();
+            opts.max_redirects = -1;
+            assertThrows("HTTPCLIENT-OPTION-ERROR", \mgr.request(), (redirect2.url, "GET", "/x", NOTHING, NOTHING,
+                NOTHING, True, opts), label);
+            assertEq(before, redirect2.getHits(), label + ": no request with a negative limit");
+        }
+    }
+
+    sharedManagerTest() {
+        # a shared manager that follows redirects: the token requests of a client on it do not, its other requests do
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr.closeAll();
+        RestClientIo rcio(oauth2Options() + {"skip_login": True}, mgr);
+        checkTokenRequest("RestClientIo OAuth2 (shared manager)", sub () { rcio.restGet("/api"); });
+        RestClientIo custom(customTokenOptions() + {"skip_login": True}, mgr);
+        checkTokenRequest("RestClientIo custom token (shared manager)", sub () { custom.restGet("/api"); });
+        checkRequestFollowsRedirect("the shared manager", sub () { mgr.request(redirect.url, "GET", "/api"); });
+
+        # the non-blocking token request of a client whose manager has connection-owned TLS credentials is made on that
+        # shared manager; the credentials are bound to the token endpoint and the redirect target, so that only the
+        # redirect limit keeps the request from the target
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        checkTokenRequest("RestClientIo OAuth2 (non-blocking, shared manager)", auto sub () {
+            hash<auto> h = brcio.startOAuth2PollRefreshToken();
+            assertTrue(h.rcio.getConnectionManager() == bound, "the token request is made on the shared manager");
+            hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                new EventNotifier());
+            return r.future.get();
+        });
+        checkRequestFollowsRedirect("the shared manager with TLS credentials",
+            sub () { bound.request(redirect.url, "GET", "/api"); });
+    }
+
+    redirectPassthruTest() {
+        # a client that returns redirect responses: the token request gets the redirect response, which fails it,
+        # and its target never gets the request
+        RestClient rc(oauth2Options() + {"redirect_passthru": True}, True);
+        checkTokenRequest("RestClient OAuth2 (redirect_passthru)", \rc.getNewToken());
+        RestClient custom(customTokenOptions() + {"redirect_passthru": True}, True);
+        checkTokenRequest("RestClient custom token (redirect_passthru)", \custom.getNewToken());
+        RestClientIo rcio(oauth2Options() + {"skip_login": True, "redirect_passthru": True});
+        checkTokenRequest("RestClientIo OAuth2 (redirect_passthru)", sub () { rcio.restGet("/api"); });
     }
 }
