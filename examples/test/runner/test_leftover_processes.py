@@ -205,12 +205,15 @@ class LeftoverProcessesTest(unittest.TestCase):
 
 
 def write_fake_podman(tree, log):
-    """A podman that records its arguments in the log and runs nothing"""
+    """A podman that records its arguments in the log and runs nothing
+
+    Its "run" succeeds and prints a container ID, as "podman run -d" does, but starts no server.
+    """
     tree.write_script("podman", f"""\
         #!/bin/sh
         echo "$*" >> '{log}'
         case "$1" in
-            run) exit 0 ;;
+            run) echo 0123456789abcdef; exit 0 ;;
         esac
         exit 1
         """)
@@ -260,13 +263,17 @@ class PodmanTestWithoutImageTest(unittest.TestCase):
 
     def test_store_with_the_image_runs_podman(self):
         # the other side of the check: the image is there, so the test does start its container (here, a fake one that
-        # starts nothing), and removes it again at the end
+        # starts nothing), and removes it again at the end; as the container runtime and the image are there, a server
+        # that never answers the readiness probe fails the test instead of skipping it (qore#9103)
         def nginx(home):
             store = home / ".local/share/containers/storage/vfs-images"
             store.mkdir(parents=True)
             (store / "images.json").write_text('[{"id":"abc","names":["docker.io/library/nginx:alpine"]}]')
         result, output, calls = self.run_qtest(nginx)
-        self.assertEqual(0, result.returncode, output)
+        self.assertNotEqual(0, result.returncode, output)
+        self.assertIn("NGINX-SETUP-ERROR", output)
+        self.assertIn("did not answer GET /health", output)
+        self.assertNotIn("globalSetUp skipped the test", output)
         self.assertTrue(any(c.startswith("run -d") for c in calls), calls)
         self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
         self.assertFalse(any(c.startswith("image exists") for c in calls), calls)
