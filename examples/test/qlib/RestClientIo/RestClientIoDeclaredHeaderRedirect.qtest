@@ -26,7 +26,9 @@
     sent only to the origin of the original request when a redirect is followed, whichever path issues the request:
     the client's own request methods, and the connection manager that the client created used directly, also when the
     name is declared after the client was created; a same-origin redirect keeps it, and a redirect chain that returns
-    to the original origin sends it there again.  A shared connection manager is not changed by its clients
+    to the original origin sends it there again.  A shared connection manager is not changed by its clients, and a
+    client that is created from the options of another one (getConstructorOptions()), on a shared manager as the
+    Bedrock and Google Document AI data providers do, strips the names that the other client declared late
 */
 
 %modern
@@ -121,6 +123,10 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
             "RestClientIo manager requestAsync() after a late declaration",
             "RestClientIo manager openStream() after a late declaration",
             "RestClientIo restDoRequest() after a late declaration",
+            "RestClientIo created from getConstructorOptions() on a shared manager after a late declaration",
+            "RestClientIo created from getConstructorOptions() with more options on a shared manager after a late "
+                "declaration",
+            "RestClient created from getConstructorOptions() after a late declaration",
         );
     }
 
@@ -130,6 +136,7 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
             addTestCase(name, \pathTest(), name);
         }
         addTestCase("manager declarations", \managerDeclarationTest());
+        addTestCase("shared manager keeps a late declaration scoped to the client", \sharedScopeTest());
         set_return_value(main());
     }
 
@@ -164,6 +171,13 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
     #! Returns a client that declares the header after it was created
     private RestClientIo::RestClientIo lateClient() {
         RestClientIo::RestClientIo rest({"url": url_a, "data": "json", "headers": RequestHeaders});
+        rest.addSensitiveHeaders(Declared);
+        return rest;
+    }
+
+    #! Returns a client on the given manager that declares the header after it was created
+    private RestClientIo::RestClientIo lateSharedClient(HttpClientIo::HttpClientConnectionManager mgr) {
+        RestClientIo::RestClientIo rest({"url": url_a, "data": "json", "headers": RequestHeaders}, mgr);
         rest.addSensitiveHeaders(Declared);
         return rest;
     }
@@ -209,7 +223,66 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
                     rest.restDoRequest("POST", path, {"a": 1});
                 },
             },
+            # as the Bedrock data provider creates its client from a supplied one
+            <PathCase>{
+                "name": "RestClientIo created from getConstructorOptions() on a shared manager after a late "
+                    "declaration",
+                "request": sub (string path) {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    RestClientIo::RestClientIo src = lateSharedClient(mgr);
+                    RestClientIo::RestClientIo rest(src.getConstructorOptions(), src.getConnectionManager());
+                    rest.restDoRequest("POST", path, {"a": 1});
+                },
+            },
+            # as the Google Document AI data provider re-creates a supplied client with options of its own
+            <PathCase>{
+                "name": "RestClientIo created from getConstructorOptions() with more options on a shared manager "
+                    "after a late declaration",
+                "request": sub (string path) {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    RestClientIo::RestClientIo src = lateSharedClient(mgr);
+                    RestClientIo::RestClientIo rest(src.getConstructorOptions() + {
+                        "connect_timeout": 30000,
+                        "url_path_mask_source": src,
+                    }, src.getConnectionManager());
+                    rest.restDoRequest("POST", path, {"a": 1});
+                },
+            },
+            <PathCase>{
+                "name": "RestClient created from getConstructorOptions() after a late declaration",
+                "request": sub (string path) {
+                    RestClient::RestClient src({"url": url_a, "data": "json", "headers": RequestHeaders});
+                    src.addSensitiveHeaders(Declared);
+                    RestClient::RestClient rest(src.getConstructorOptions());
+                    rest.doRequest("POST", path, {"a": 1});
+                },
+            },
         );
+    }
+
+    #! A late declaration of a client applies only to the requests of that client on a shared manager
+    sharedScopeTest() {
+        HttpClientIo::HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo c1 = lateSharedClient(mgr);
+        # c2 sends a header with the same name without declaring it: it is not a credential for c2
+        RestClientIo::RestClientIo c2({"url": url_a, "data": "json", "headers": RequestHeaders}, mgr);
+
+        peer_a.clear();
+        peer_b.clear();
+        c1.restDoRequest("POST", "/xo307", {"a": 1});
+        list<hash<auto>> b = peer_b.getRequests();
+        assertEq(1, b.size());
+        assertNothing(b[0].headers{DeclaredLwr}, "c1: B");
+
+        peer_b.clear();
+        c2.restDoRequest("POST", "/xo307", {"a": 1});
+        b = peer_b.getRequests();
+        assertEq(1, b.size());
+        assertEq(RequestHeaders{Declared}, b[0].headers{DeclaredLwr}, "c2: B");
+        assertEq("keep", b[0].headers."x-other", "c2: B control header");
     }
 
     pathTest(string name) {

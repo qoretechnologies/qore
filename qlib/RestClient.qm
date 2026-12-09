@@ -3240,7 +3240,10 @@ hash<auto> h = rest.getDefaultHeaders();
         subclass, if any
 
         @note options changed after the object was created, for example with @ref addDefaultHeaders() or
-        @ref Qore::HTTPClient::setConnectionPath() "setConnectionPath()", are not reflected in the return value
+        @ref Qore::HTTPClient::setConnectionPath() "setConnectionPath()", are not reflected in the return value,
+        except for the \c sensitive_headers option, which has all the names declared sensitive for this client, also
+        those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
+        on a redirect to another origin
 
         @since %RestClient 2.7
     */
@@ -3251,6 +3254,11 @@ hash<auto> h = rest.getDefaultHeaders();
         hash<auto!> rv = saved_opts;
         if (sealed_creds) {
             rv.oauth2_sealed_credentials = sealed_creds;
+        }
+        # a client created from the options keeps the headers declared sensitive, also those declared after this
+        # client was created, as with copyWithUrl()
+        if (sensitive_headers) {
+            rv.sensitive_headers = keys sensitive_headers;
         }
         return rv;
     }

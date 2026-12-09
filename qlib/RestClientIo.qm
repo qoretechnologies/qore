@@ -1849,7 +1849,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             @return a copy of the options hash the caller passed to the constructor,
                 before any internal normalization (e.g., before \c http_version was
-                translated to \c protocol)
+                translated to \c protocol); its \c sensitive_headers option has all
+                the names declared sensitive for this client, also those declared later
+                with @ref addSensitiveHeaders(), so that a client created from the options
+                strips them on a redirect to another origin, also on a shared connection
+                manager
         */
         hash<auto> getConstructorOptions() {
             SandboxManager::checkSecretAccess(owner_pgm_id, "options");
@@ -1858,6 +1862,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             hash<auto!> rv = saved_opts;
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;
+            }
+            # a client created from the options keeps the headers declared sensitive, also those declared after
+            # this client was created, as with copyWithUrl()
+            {
+                AutoReadLock al(config_lock);
+                if (sensitive_headers) {
+                    rv.sensitive_headers = keys sensitive_headers;
+                }
             }
             return rv;
         }
