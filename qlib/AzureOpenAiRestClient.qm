@@ -195,7 +195,9 @@ public class AzureOpenAiRestClientBase {
         #! The TLS options of the Entra token exchange, if any
         /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
             the client's options: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
-            \c ssl_verify_cert @ref True "True" for a setting that turns verification on
+            \c ssl_verify_cert @ref True "True" for a setting that turns verification on, which a pinned client always
+            has; the asynchronous client takes them with the pin of its connection manager, also of a shared one
+            (@ref RestClientIo::RestClientIo::getCredentialTlsOptions() "getCredentialTlsOptions()")
         */
         *hash<auto> tls_trust;
 
@@ -344,6 +346,9 @@ public class AzureOpenAiRestClientIo inherits RestClientIo::RestClientIo, AzureO
     constructor(hash<auto> options, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(AzureOpenAiRestClientBase::getOptions(options), shared_mgr),
             AzureOpenAiRestClientBase(options) {
+        # the Entra token exchange is verified for a client whose connection manager pins a certificate, also a
+        # shared manager (qore#8723)
+        tls_trust = getCredentialTlsOptions();
         *string project = AzureOpenAiRestClientBase::getProjectPath(getUrl());
         if (project) {
             setConnectionPath(project);

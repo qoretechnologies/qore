@@ -278,10 +278,17 @@ auto v = t.getDefaultValue();
                     remove default_value;
                 }
             };
-            if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+            if (SandboxManager::isSharedObject(self)) {
                 SandboxManager::updateSharedObject(self, record);
             } else {
-                record();
+                # the result is not kept if the checks of a registered object refuse the write (qore#8934)
+                Priv::write_unshared_cache(self, record);
+            }
+            # a default value that the type refuses is never returned, also if the result could not be kept (a caller
+            # whose check fails and whose write is refused returns above today: this guards the default value if
+            # that changes)
+            if (!ok) {
+                return;
             }
         }
         return default_value;

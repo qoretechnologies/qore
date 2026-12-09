@@ -29,16 +29,19 @@
 */
 
 #include "qore_logger.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "QoreLoggerEvent.h"
 #include "QC_LoggerLayoutPattern.h"
 #include "QC_LoggerPattern.h"
 
-SimpleRefHolder<QoreStringNode> QoreLoggerLayoutPattern::HostName;
+static QoreNeverDestroyed<SimpleRefHolder<QoreStringNode>> logger_layout_HostName_storage;
+SimpleRefHolder<QoreStringNode>& QoreLoggerLayoutPattern::HostName = logger_layout_HostName_storage.value;
 #ifdef _Q_WINDOWS
-SimpleRefHolder<QoreStringNode> QoreLoggerLayoutPattern::LineDelimeter(new QoreStringNode("\r\n"));
+static QoreNeverDestroyed<SimpleRefHolder<QoreStringNode>> logger_layout_LineDelimeter_storage(new QoreStringNode("\r\n"));
 #else
-SimpleRefHolder<QoreStringNode> QoreLoggerLayoutPattern::LineDelimeter(new QoreStringNode("\n"));
+static QoreNeverDestroyed<SimpleRefHolder<QoreStringNode>> logger_layout_LineDelimeter_storage(new QoreStringNode("\n"));
 #endif
+SimpleRefHolder<QoreStringNode>& QoreLoggerLayoutPattern::LineDelimeter = logger_layout_LineDelimeter_storage.value;
 
 // the depth of the public format calls of code restricted from external information in this thread (qore#7586)
 static thread_local int logger_host_info_suppressed = 0;

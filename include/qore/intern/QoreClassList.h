@@ -188,8 +188,26 @@ public:
         class which outlives the namespace does not keep a dangling pointer to it.
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* ns);
+    //! Moves the classes that a parse declares in a namespace to the namespace's list
+    /** A public class that an imported namespace inherited from the parent Program and that the parse declares again
+        as public is kept; it is exported by the Program from then on, as its own declaration (qore#8948)
+
+        @param n the list of the classes declared
+        @param ns the namespace that the classes are added to
+        @param pending_names the names of the classes added, for the rollback of the parse
+        @param pending_exports the names of the inherited classes that are exported from then on, for the rollback
+        of the parse
+    */
     DLLLOCAL void assimilate(QoreClassList& n, qore_ns_private& ns,
-        std::vector<std::string>* pending_names = nullptr);
+        std::vector<std::string>* pending_names = nullptr, std::vector<std::string>* pending_exports = nullptr);
+
+    //! Sets whether a class of the list that the Program inherited or imported is exported by the Program
+    /** @param name the name of the class
+        @param exported true if the Program exports the class as its own declaration
+
+        @return true if the class is in the list and the setting was changed
+    */
+    DLLLOCAL bool setExported(const char* name, bool exported);
     //! Merges the classes of a namespace that is added at run time (qore_ns_private::runtimeAssimilate())
     /** No parse is running: a declaration that conflicts with one of the namespace is not added, but left in \a n,
         which is kept with the namespace (qore_ns_private::retained_ns), and no parse error is raised (qore#7530)

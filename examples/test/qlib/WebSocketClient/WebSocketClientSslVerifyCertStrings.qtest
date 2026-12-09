@@ -17,6 +17,7 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires ../../TestCertificates.qm
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class WebSocketClientSslVerifyCertStringsTest
 
@@ -43,7 +44,7 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "wss://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
     }
 
     private {
@@ -89,22 +90,21 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
     }
 
     badStrings() {
-        foreach string str in (BadStrings + (Sentinel, " " + Sentinel)) {
+        foreach string str in (BadStrings + (Sentinel, " " + Sentinel) + bool_option_invalid_strings()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 *hash<ExceptionInfo> ex = createError({opt: str});
-                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %y", opt, str));
+                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %s", opt, bool_option_label(str)));
                 assertEq(sprintf("option %y was passed with a string that is not a boolean value; expecting for "
                     "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt), ex.desc,
-                    sprintf("%s: %y", opt, str));
-                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %y", opt, str));
+                    sprintf("%s: %s", opt, bool_option_label(str)));
+                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %s", opt, bool_option_label(str)));
             }
         }
     }
 
     otherTypes() {
         # 0.0, an empty list and an empty hash turned verification off before
-        foreach auto val in ((0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel},
-                {"a": True}, binary(), binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex())) {
+        foreach auto val in (bool_option_other_type_values()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 *hash<ExceptionInfo> ex = createError({opt: val});
                 assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %y", opt, val));

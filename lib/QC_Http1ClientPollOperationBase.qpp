@@ -3980,6 +3980,11 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     // that uses this operation again
     ReferenceHolder<BinaryNode> bin_holder(bin, xsink);
     ReferenceHolder<AbstractAsyncAction> refused_action(action, xsink);
+#ifdef DEBUG
+    // the stream has a single dispatch owner, which delivers a cancellation that races a delivery after it (qore#8552),
+    // so nothing reaches the action after the end of its stream (qore#8527)
+    dbgAssertNothingAfterEnd(action);
+#endif
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
     ReferenceHolder<BinaryNode> old_pending_request_data(xsink);
     int64_t stream_id = -1;

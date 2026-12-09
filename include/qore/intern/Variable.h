@@ -1076,10 +1076,14 @@ private:
 };
 
 class QoreRegisteredMarkWalk;
+struct ClosureVarValue;
 
 //! Referenced objects to mark as registered, released when it is destroyed (qore#7882)
 struct QoreRegisteredObjectList {
     std::vector<QoreObject*> objects;
+    //! the variables that the closures of the value captured, referenced, to mark as registered with the objects
+    //! (qore#7937)
+    std::vector<ClosureVarValue*> cells;
 
     DLLLOCAL QoreRegisteredObjectList() = default;
     DLLLOCAL QoreRegisteredObjectList(const QoreRegisteredObjectList&) = delete;
@@ -1090,7 +1094,7 @@ struct QoreRegisteredObjectList {
     }
 
     //! Marks the objects that are not registered yet as registered with their contents still to be read
-    //! (WG_REGISTERED_PENDING); takes no lock
+    //! (WG_REGISTERED_PENDING), and the captured variables as registered; takes no lock
     DLLLOCAL void markPending();
 
     //! Marks the objects as registered and done (clears WG_REGISTERED_PENDING); takes no lock (for objects whose
@@ -1450,39 +1454,18 @@ private:
     // the small members, together, in four words (qore#8081): a helper is in the frame of each function that uses
     // one, such as QoreIRInterpreter::execute(), which every level of a recursion of interpreted code puts on the
     // stack
-    //! true if a container of ocvec was reached through a weak reference (qore#7321)
-    bool path_has_weak_step = false;
+    // recursive delta: change to recursive reference count; first, so that it and removal_scan_count take a word
+    // and the one byte members that follow take the next one, so that the helper, which the frames of the
+    // interpreters hold, is no larger
+    int rdt = 0;
+    //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt
+    unsigned removal_scan_count = 0;
     //! the bits above; 0 on the normal path, where the destructor tests the bits of its work with one instruction, as
     //! it tests the flag of develop's weak locks
     uint8_t cold_flags = 0;
-    // flag if the changed value was a container before the assignment
-    bool before = false;
-    // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
-    // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
-    int rdt = 0;
-    //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt, in the
-    //! padding before the flags that follow
-    unsigned removal_scan_count = 0;
-    // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
-    // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
-    // suppressObjectScan())
-    bool no_object_scan = false;
-    //! set when the lvalue was changed other than by the removal; see disableRemovalScanSkip()
-    bool removal_no_skip = false;
-    //! set when members were removed from an object; see objectRemoved()
-    bool removal_object_reported = false;
-    //! set when a value removed from an object needs a recursive-reference scan; see objectRemoved()
-    bool removal_object_scan = false;
     //! the number of the entries at the start of tvec that hold the helper's own locks of the lists and hashes of
     //! weak references (holdWeakLock()), which scanWeakContainerRemovals() does not walk; saturates (qore#7373)
     uint8_t weak_lock_count = 0;
-    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
-    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
-        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
-        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
-        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
-    */
-    bool assignment_only = false;
     //! set while the helper only reads the lvalue that a reference names (see ReadAccess)
     /** A read-only import, such as a sandboxed Program's import of a trusted module's public variable, can then be
         read through a reference.  Resolving an element or member of such a variable could change it (it can create
@@ -1490,10 +1473,6 @@ private:
         (see setReadOnlyResolution())
     */
     read_access_e read_access = RA_NONE;
-    //! set when the caller needs isWriteProtected(): only then is the variable that a reference names checked
-    bool track_write_protection = false;
-    //! set with read_access when the variable read could not have been written; see isWriteProtected()
-    bool write_protected = false;
     // the following flags are bits of one byte: they are initialized together, and ensureUniqueImpl() tests three of
     // them at once (see the #7297 follow-up)
     //! set while the containers of a write-protected variable are resolved to read an element; see
@@ -1516,10 +1495,38 @@ private:
     bool write_rejected : 1 = false;
     //! set when a member lvalue with a write-back was changed
     bool member_lvalue_modified : 1 = false;
+    // the flags that follow are the bits of the next bytes, after the three that ensureUniqueImpl() tests together; the
+    // helper is limited in size (see the static_assert after the class), and a bool of its own takes a byte
+    //! true if a container of ocvec was reached through a weak reference (qore#7321)
+    bool path_has_weak_step : 1 = false;
+    // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
+    // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
+    // suppressObjectScan())
+    bool no_object_scan : 1 = false;
+    //! set when the lvalue was changed other than by the removal; see disableRemovalScanSkip()
+    bool removal_no_skip : 1 = false;
+    //! set when members were removed from an object; see objectRemoved()
+    bool removal_object_reported : 1 = false;
+    //! set when a value removed from an object needs a recursive-reference scan; see objectRemoved()
+    bool removal_object_scan : 1 = false;
+    //! set when the caller needs isWriteProtected(): only then is the variable that a reference names checked
+    bool track_write_protection : 1 = false;
+    //! set with read_access when the variable read could not have been written; see isWriteProtected()
+    bool write_protected : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
-    bool removal_path = false;
+    bool removal_path : 1 = false;
 #endif
+    // these two are set by every assignment and are bytes of their own: a bit is a read, a change and a write
+    // flag if the changed value was a container before the assignment
+    bool before = false;
+    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
+    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
+        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
+        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
+        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
+    */
+    bool assignment_only = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
@@ -1528,6 +1535,16 @@ private:
         paths set this; every method that (re)binds the target resets it.
     */
     q_lvalue_vts_e value_type_source = QLVTS_None;
+public:
+    struct RegisteredCellWrite;
+private:
+    //! the write of a variable that a registered closure captured; valid only with ColdRegisteredCell, as
+    //! registered_write is with ColdRegisteredWrite
+    /** declared here, where the small members end at a word boundary: they are packed (the flags are bits, rdt and
+        removal_scan_count come first) so that this pointer takes no more than the helper is allowed to have
+        (see the static_assert after the class)
+    */
+    RegisteredCellWrite* registered_cell;
     //! the bits of cold_flags (qore#7391)
     enum : uint8_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
@@ -1542,10 +1559,13 @@ private:
         //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
         //! this bit; released after the locks (qore#8081)
         ColdPendingRelease = 64,
+        //! registered_cell is set: the write of a variable that a registered closure captured (qore#7937)
+        ColdRegisteredCell = 128,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
-        ColdLockedWork = ColdVivified | ColdRegisteredWrite,
+        ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease
+            | ColdRegisteredCell,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1682,6 +1702,45 @@ public:
     */
     RegisteredMemberWrite* registered_write;
 
+    //! The write of a variable that a registered closure captured (qore#7937)
+    /** Set up by ClosureVarValue::getLValue() for a variable with ClosureVarValue::registered, with the variable's lock
+        held: the lvalue works on \a temp, a copy of the variable's value, which ~LValueHelper() commits to the variable
+        with the lock still held, as for RegisteredMemberWrite
+        - for trusted (governed) code, only if the new value is plain data or registered objects and drops no object or
+          code that the variable held (qore_registered_changes_check())
+        - for code that no sandbox governs, once the whole graph of the new value is marked as registered; if another
+          thread holds a lock that the walk needs, the variable's lock is released while the thread waits, and the
+          change is then made only if the variable still holds the value that the copy was made from
+
+        Otherwise the variable keeps its value and SANDBOX-REGISTRATION-ERROR is raised (fails closed).  A path that
+        goes on to another object leaves the variable unchanged: the write is dropped and that object's own rule applies.
+    */
+    struct RegisteredCellWrite {
+        //! the variable, referenced
+        ClosureVarValue* cell;
+        //! the copy that the lvalue changes, committed to the variable if the change passes
+        QoreValue temp;
+        //! the variable's value when the lvalue was bound to it: the copy was made from it
+        QoreValue orig;
+        //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr
+        QoreRegisteredMarkWalk* walk = nullptr;
+        //! true for trusted (governed) code, false for code that no sandbox governs
+        bool governed;
+        //! true if the exception of the write was raised
+        bool raised = false;
+        //! the containers that the write changed in place through weak container references (code that no sandbox
+        //! governs), referenced; the walk marks them with the new value
+        std::vector<QoreValue> weak_targets;
+
+        DLLLOCAL RegisteredCellWrite(ClosureVarValue* cell, bool governed);
+        DLLLOCAL ~RegisteredCellWrite();
+    };
+
+    //! Sets up the write of the variable \a cell, which a registered closure captured, and binds the lvalue to a copy
+    //! of its value; its lock is held; see RegisteredCellWrite.  Raises an exception and returns -1 if the write is
+    //! refused.  \a val is the variable's value and \a ti its type.
+    DLLLOCAL int setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneric& val, const QoreTypeInfo* ti);
+
     //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
     //! cannot be marked in full; may throw std::bad_alloc
@@ -1726,6 +1785,13 @@ private:
     //! Checks the value that the write gate or the accessors of a member of a registered object get for trusted
     //! (governed) code; returns true if it is refused (an exception is raised) (qore#7882)
     DLLLOCAL QORE_INTERN_NOINLINE bool checkRegisteredGateWrite();
+    //! Commits or refuses the write of a registered closure's variable, with the lvalue's locks still held (qore#7937)
+    DLLLOCAL QORE_INTERN_NOINLINE void finishRegisteredCellWrite();
+    //! Marks the graph of the new value of code that no sandbox governs before it is committed; see
+    //! markRegisteredWrite() (qore#7937)
+    DLLLOCAL int markRegisteredCellWrite(RegisteredCellWrite& rw);
+    //! Releases the write of a registered closure's variable after the lvalue's locks (qore#7937)
+    DLLLOCAL QORE_INTERN_NOINLINE void releaseRegisteredCellWrite();
     //! called once, before the root of the lvalue (a variable, a member of self, a static class variable or a
     //! reference) is resolved and locked, when the keys and indices of the path to it have been evaluated (see the
     //! constructor with a root hook); a non-zero return value stops the resolution of the lvalue
@@ -2422,6 +2488,11 @@ public:
     //! Raises SANDBOX-REGISTRATION-ERROR and returns -1 if the lvalue is a governed write of a member of a registered
     //! object whose path would write through a weak container reference (qore#7882)
     DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakWrite();
+
+    //! Keeps a reference to the container that a write of code that no sandbox governs changes in place through a weak
+    //! container reference of a variable that a registered closure captured, so that its walk marks it (qore#7937);
+    //! returns -1 and raises an exception if the reference cannot be kept
+    DLLLOCAL __attribute__((cold)) int recordCellWeakTarget(AbstractQoreNode* container);
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198), or nullptr if the

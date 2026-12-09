@@ -647,6 +647,25 @@ bool qore_has_debug() {
 #endif
 }
 
+static constinit QoreEnvFlag trace_cow_copy_env("QORE_TRACE_COW_COPY");
+
+// documented in QoreLibIntern.h
+void qore_trace_cow_copy(const AbstractQoreNode* node) {
+    if (!trace_cow_copy_env.get() || !node) {
+        return;
+    }
+    size_t size = 0;
+    switch (node->getType()) {
+        // note: safe; the argument is a node, never an inline short string, which no AbstractQoreNode holds
+        case NT_STRING: size = static_cast<const QoreStringNode*>(node)->size(); break;
+        case NT_LIST: size = static_cast<const QoreListNode*>(node)->size(); break;
+        case NT_HASH: size = static_cast<const QoreHashNode*>(node)->size(); break;
+        case NT_BINARY: size = static_cast<const BinaryNode*>(node)->size(); break;
+        default: break;
+    }
+    fprintf(stderr, "QORE-COW-COPY: %s %zu\n", node->getTypeName(), size);
+}
+
 int parse_raise_stack_error(const QoreProgramLocation* loc) {
     // the library's initialization finalizes its builtin classes with no Program (qore_init()): there is no parse to
     // report the error to, and their hierarchies are fixed and shallow; with a small main thread stack (RLIMIT_STACK

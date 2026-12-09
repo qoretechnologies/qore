@@ -197,8 +197,9 @@ ImapClient imap("imaps://imap.example.com", {
         } else {
             *hash<auto> conf = Protocols.(hurl.protocol.lwr());
             if (!exists conf) {
-                throw "IMAP-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y", hurl.protocol,
-                    get_safe_url(url), keys Protocols);
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                throw "IMAP-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y",
+                    get_masked_url_scheme(hurl.protocol), get_masked_url(url), keys Protocols);
             }
             ssl = conf.tls;
             if (!hurl.port && hurl.host[0] != "/") {
@@ -207,7 +208,7 @@ ImapClient imap("imaps://imap.example.com", {
         }
 
         if (!hurl.host.val()) {
-            throw "IMAP-URL-ERROR", sprintf("no hostname was given in URL %y", get_safe_url(url));
+            throw "IMAP-URL-ERROR", sprintf("no hostname was given in URL %y", get_masked_url(url));
         }
 
         if (string(int(hurl.host)) == hurl.host) {
@@ -230,36 +231,36 @@ ImapClient imap("imaps://imap.example.com", {
         if (hurl.username.val()) {
             if (!exists hurl.password) {
                 throw "IMAP-URL-ERROR", sprintf("have a username but no password in IMAP URL %y",
-                    get_safe_url(url));
+                    get_masked_url(url));
             }
             if (username.val()) {
                 throw "IMAP-CONFIG-ERROR", sprintf("username is set in URL %y and also as an option: %y",
-                    get_safe_url(url), username);
+                    get_masked_url(url), username);
             }
             if (tok.val()) {
                 throw "IMAP-CONFIG-ERROR", sprintf("a token was given for URL %y that already carries a "
                     "username and password; to use a token, give the username as an option and leave the "
-                    "credentials out of the URL", get_safe_url(url));
+                    "credentials out of the URL", get_masked_url(url));
             }
             user = hurl.username;
             pass = hurl.password;
         } else {
             if (!username.val()) {
                 throw "IMAP-URL-ERROR", sprintf("missing username option for IMAP connection %y",
-                    get_safe_url(url));
+                    get_masked_url(url));
             }
             user = username;
             if (tok.val()) {
                 if (password.val()) {
                     throw "IMAP-CONFIG-ERROR", sprintf("cannot provide both a password and a token for "
-                        "connection %y", get_safe_url(url));
+                        "connection %y", get_masked_url(url));
                 }
                 token = tok;
             } else if (password.val()) {
                 pass = password;
             } else {
                 throw "IMAP-CONFIG-ERROR", sprintf("missing both password and token for connection %y",
-                    get_safe_url(url));
+                    get_masked_url(url));
             }
         }
 

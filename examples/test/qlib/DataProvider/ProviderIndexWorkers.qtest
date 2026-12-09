@@ -13,6 +13,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -100,6 +101,13 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         };
     }
 
+    #! Builds an index in @p dir while saving and restoring the configured index directory
+    private hash<auto> buildIndex(string dir, hash<ProviderIndexCreateOptions> opts) {
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
+        return ProviderIndex::createDataProviderIndex(NOTHING, dir, opts);
+    }
+
     #! Returns the contents of all index files in the given directory
     private hash<string, binary> readIndexFiles(string dir) {
         hash<string, binary> rv = {};
@@ -122,7 +130,7 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         setEnv("QORE_DATA_PROVIDERS", NOTHING);
         *hash<ExceptionInfo> error;
         try {
-            ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(1));
+            buildIndex(dir, getOptions(1));
         } catch (hash<ExceptionInfo> ex) {
             error = ex;
         }
@@ -140,7 +148,8 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         # the variable is read from the environment of the ProviderIndexUtil module
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "factorymap": {},
@@ -174,7 +183,9 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
 
-        hash<auto> worker_info = ProviderIndex::createDataProviderIndex(NOTHING, worker_dir, getOptions(2));
+        code<nothing()> restore_worker_dir = ProviderIndexTestHelper::use_provider_index_dir(worker_dir, True);
+        on_exit restore_worker_dir();
+        hash<auto> worker_info = buildIndex(worker_dir, getOptions(2));
         assertTrue(worker_info.summary.qualification.complete);
         assertEq(1, worker_info.summary.workers.size(), "one worker for the environment module");
         assertEq(0, worker_info.summary.workers[0].exit_code);
@@ -184,7 +195,7 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         # no staging files are left in the index directory
         assertEq((), (map $1, readIndexFiles(worker_dir).keyIterator(), $1 =~ /^\./) ?? ());
 
-        ProviderIndex::createDataProviderIndex(NOTHING, single_dir, getOptions(0));
+        buildIndex(single_dir, getOptions(0));
         assertEq(readIndexFiles(single_dir), readIndexFiles(worker_dir), "the index files are identical");
     }
 
@@ -196,12 +207,12 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         on_exit restoreEnv();
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
-        ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(1));
+        buildIndex(dir, getOptions(1));
         hash<string, binary> published = readIndexFiles(dir);
 
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", "QoreTestMissingProviderIndexWorkerModule");
         try {
-            ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(1));
+            buildIndex(dir, getOptions(1));
             fail("a build with a failed module must not be published");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
@@ -261,7 +272,7 @@ public hash<string, string> sub get_data_provider_map() {
         string index_dir = dir + "/index";
         setEnv("QORE_DATA_PROVIDERS", registration.join(PathSep));
         try {
-            ProviderIndex::createDataProviderIndex(NOTHING, index_dir, getOptions(2));
+            buildIndex(index_dir, getOptions(2));
             fail("conflicting workers must not be published");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
@@ -351,7 +362,9 @@ public hash<string, string> sub get_data_provider_map() {
         setEnv("QORE_DATA_PROVIDERS", writeSharedActionModules(dir, ("id", "id")).join(PathSep));
 
         string index_dir = dir + "/index";
-        hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, index_dir, getOptions(2));
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(index_dir, True);
+        on_exit restore_index_dir();
+        hash<auto> info = buildIndex(index_dir, getOptions(2));
         assertEq(2, info.summary.workers.size(), "each module is loaded by its own worker");
         assertTrue(info.summary.qualification.complete);
         hash<auto> actions = ProviderIndexUtil::readSerializedDataProviderIndex(index_dir).index.actioninfomap
@@ -380,7 +393,7 @@ public hash<string, string> sub get_data_provider_map() {
 
         string index_dir = dir + "/index";
         try {
-            ProviderIndex::createDataProviderIndex(NOTHING, index_dir, getOptions(2));
+            buildIndex(index_dir, getOptions(2));
             fail("conflicting workers must not be published");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
@@ -406,7 +419,7 @@ public hash<string, string> sub get_data_provider_map() {
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
 
-        hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(2));
+        hash<auto> info = buildIndex(dir, getOptions(2));
         assertTrue(info.summary.qualification.complete);
         assertEq(0, info.summary.workers.size(), "no workers are started");
         assertTrue(inlist("IndexIdentityFixture", info.summary.qualification.apps));
@@ -421,7 +434,7 @@ public hash<string, string> sub get_data_provider_map() {
         on_exit restoreEnv();
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
-        ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", getOptions(1));
+        buildIndex(dir + "/index", getOptions(1));
         hash<string, binary> published = readIndexFiles(dir + "/index");
 
         # a worker that reports its PID through a FIFO and then never finishes
@@ -456,7 +469,7 @@ q.get();
                 fifo_guard.peerExited(build_err ?? "provider index build ended before worker opened FIFO");
             }
             try {
-                ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", opts);
+                buildIndex(dir + "/index", opts);
                 result.push("published");
             } catch (hash<ExceptionInfo> ex) {
                 build_err = sprintf("%s: %s", ex.err, ex.desc);
@@ -479,7 +492,7 @@ q.get();
 
         # builds started after the cancellation are not affected
         assertEq(0, ProviderIndex::cancelWorkers(), "no worker is running");
-        ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", getOptions(1));
+        buildIndex(dir + "/index", getOptions(1));
         assertEq(published, readIndexFiles(dir + "/index"), "a later build publishes the same index");
 %endif
     }
@@ -515,7 +528,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
         }
         opts.worker_command = (qore, script);
         try {
-            ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", opts);
+            buildIndex(dir + "/index", opts);
             fail("a build whose worker setup fails must not be published");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);

@@ -25,7 +25,8 @@
 #     in https://bugs.kde.org/show_bug.cgi?id=485276)
 #   - emitPatchableFunctionEntries(): the uninitialised value is a local variable of the function itself
 # The JIT runs in tests that check other code under valgrind whenever a Program compiles code (ex: tiered execution),
-# so that such a test failed with these reports (EnumDeclCopyOutlivesOriginal-<n>.qtest).
+# so that such a test failed with these reports (first seen in the valgrind child of enum-decl-copy-outlives-original,
+# which ran RestConnectionTls.qtest until qore#8978).
 {
    llvm21-passbuilder-pgoopt-arm64-ccmp
    Memcheck:Cond

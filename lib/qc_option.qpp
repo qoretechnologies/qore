@@ -513,6 +513,18 @@ const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
 */
 const HAVE_SANDBOX_LIVE_RULE_UPDATE = bool(true);
 
+//! Indicates that a @ref Qore::SandboxManager "SandboxManager" can grant network fixture leases
+/** @ref Qore::SandboxManager::leaseNetworkFixture() "SandboxManager::leaseNetworkFixture()" grants a lease that lets
+    the code that the manager governs connect to one numeric address, port and protocol until the lease is revoked or
+    expires, while every other connection is judged by the rules of the manager as before (see
+    @ref sandbox_network_leases "Network Fixture Leases").
+
+    The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8854)
+*/
+const HAVE_SANDBOX_NETWORK_LEASE = bool(true);
+
 //! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 

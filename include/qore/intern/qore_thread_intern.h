@@ -927,17 +927,56 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
     that call is made on behalf of the helper's Program, so the options are those of that Program
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
-//! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
-/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+
+//! the code making a call, as decided when the options of the call are taken (qore#8634)
+/** The domains that the library module of the code's Program declares relieve the restrictions of the module's own
+    code only (qore_relieve_module_declared_domains()).  The relief uses the domains that the decision read (\a dom),
+    never another load of them: the domains can be applied to a Program after the decision (a Program container that
+    trusted code loads a library module into, Program::loadApplyToUserModule()), and the relief must not apply
+    domains that the decision did not see (it fails closed, qore#8778)
+*/
+struct QoreCallerCode {
+    //! the Program of the code making the call; nullptr for code that runs in the Program of a library module that
+    //! declares functional domains but is not that module's own code (runtime_runs_library_own_code())
+    const QoreProgram* pgm;
+    //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
+    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
+    int64 dom;
+
+    //! no code: no Program and no domains
+    DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {
+    }
+
+    //! the tag of the constructor that leaves \a dom unset
+    struct NoDomInit {};
+
+    //! no code, with \a dom unset: for the member of a call (CodeEvaluationHelper) that the capture of the code making
+    //! it sets, both fields together, before it is read; a store of \a dom on every call is saved, and \a dom is never
+    //! read without a Program; such a value must not be copied before the capture sets it
+    DLLLOCAL explicit QoreCallerCode(NoDomInit) : pgm(nullptr) {
+    }
+};
+
+//! as runtime_take_call_caller_parse_options(), and returns the code making the call in \a code
+/** \a code has no Program for code that runs in the Program of a library module that declares functional domains but
     is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
     relieve nothing for it (qore_relieve_module_declared_domains())
 */
-DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
-DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
-//! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
-//! without taking the Program that a callback is called for: for an operation that is decided as a call is but makes
-//! none, such as a member access served by builtin code (qore#8026)
-DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm);
+DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(QoreCallerCode& code);
+DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, QoreCallerCode& code);
+//! returns the options and the code (\a code) that runtime_take_call_caller_parse_options() would return, without
+//! taking the Program that a callback is called for: for an operation that is decided as a call is but makes none,
+//! such as a member access served by builtin code (qore#8026)
+DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(QoreCallerCode& code);
+
+#ifdef DEBUG
+//! a hook that the capture of the code making a call runs once it has read the domains for its decision, before it
+//! returns them (runtime_take_call_caller_parse_options(), runtime_get_call_caller_parse_options(),
+//! runtime_caller_code_program()), with the Program decided for: for the test of the relief that follows the decision
+//! with domains applied in between (qore#8778, ut_module_trust_relief_uses_decided_domains() in lib/ql_debug.cpp)
+typedef void (*qore_dbg_after_caller_code_decision_t)(const QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_after_caller_code_decision_t> qore_dbg_after_caller_code_decision;
+#endif
 
 //! returns the parse options of \a pgm with the active runtime parse options override applied
 /** for a call that has already switched to the Program it runs in; \a pgm is the calling Program
@@ -2904,15 +2943,16 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
-//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
-//! module that declares functional domains and the code running is not the module's own (qore#8634)
+//! returns the code making a call that runs in \a pgm: \a pgm with the domains that its module declares, or no Program
+//! if \a pgm is the Program of a library module that declares functional domains and the code running is not the
+//! module's own (qore#8634)
 /** For the checks of the functional domains of a call that take the Program of the calling code from the current
     Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
     (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
     functions decide it: the domains that the module declares relieve only its own code (see
-    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+    qore_relieve_module_declared_domains()); no Program gives no relief (fails closed)
 */
-DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+DLLLOCAL QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm);
 
 //! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
 /** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect

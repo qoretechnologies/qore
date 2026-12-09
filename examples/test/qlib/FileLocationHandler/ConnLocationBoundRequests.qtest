@@ -1,0 +1,268 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+# required for Program::loadApplyToUserModule(), used to inject QORE_CONNECTION_PROVIDERS into ConnectionProvider
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FileLocationTestConnectionProvider
+%requires FileLocationHandler
+%requires RestClient
+%requires HttpServer
+%requires QUnit
+
+%exec-class ConnLocationBoundRequestsTest
+
+#! Records the requests that reach it and answers each with a short text
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<auto>> requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        m.lock();
+        on_exit m.unlock();
+        push requests, {
+            "method": hdr.method,
+            "path": cx.raw_path,
+            "host": hdr.host,
+            "authorization": hdr.authorization,
+            "x-custom": hdr."x-custom",
+        };
+        return makeResponse(200, "data", {"Content-Type": "text/plain"});
+    }
+
+    list<hash<auto>> getRequests() {
+        m.lock();
+        on_exit m.unlock();
+        return requests ?? ();
+    }
+}
+
+#! The locations of a connection whose handler is bound to its own client cannot change where the client's
+#! credentials go, and a read cannot change data on a connection that may not be written to (qore#8931)
+class ConnLocationBoundRequestsTest inherits QUnit::Test {
+    private {
+        HttpServer server(<HttpServerOptionInfo>{});
+        RecordingHandler handler();
+        int port;
+
+        #! the headers that a location of a bound handler cannot give
+        const RefusedHeaders = ("Host", "host", "Authorization", "AUTHORIZATION", "Proxy-Authorization",
+            "Proxy-Connection", "Cookie", "Forwarded", "X-Forwarded-For", "x-forwarded-host", "X-Real-IP",
+            ":authority", "Bad Name", "X-A\r\nHost");
+    }
+
+    constructor() : Test("conn:// locations of bound handlers", "1.0") {
+        server.setDefaultHandler("rec", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        # the REST connection serves its locations with a handler bound to its own client
+        TestStore::conns."rest-rec" = new RestConnection("rest-rec", "", sprintf("rest://127.0.0.1:%d/base", port),
+            {}, {"username": "restuser", "password": "restpass"});
+
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        addTestCase("a location of a bound REST handler cannot give target or credential headers",
+            \restHeadersTest());
+        addTestCase("a location of a bound HTTP handler cannot give target or credential headers",
+            \httpHeadersTest());
+        addTestCase("a location of a bound handler cannot give framing or method override headers",
+            \framingHeadersTest());
+        addTestCase("a read with a method that can change data needs a writable REST connection",
+            \restMethodTest());
+        on_exit {
+            server.stop();
+            remove TestStore::conns."rest-rec";
+        }
+        set_return_value(main());
+    }
+
+    restHeadersTest() {
+        string basic = "Basic " + make_base64_string("restuser:restpass");
+        foreach string name in (RefusedHeaders) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "evil.test"}}));
+            assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
+            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+            assertEq(-1, ex.desc.find("evil.test"), name);
+        }
+        assertEq((), handler.getRequests());
+
+        # other headers are sent with the connection's credentials to the connection's host
+        auto d = FileLocationHandler::getResourceFromLocation("conn://rest-rec/f.txt",
+            {"headers": {"X-Custom": "1"}}).data;
+        assertEq("data", d.typeCode() == NT_BINARY ? d.toString() : d);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(1, reqs.size());
+        assertEq("GET", reqs[0].method);
+        assertEq("/base/f.txt", reqs[0].path);
+        assertEq(sprintf("127.0.0.1:%d", port), reqs[0].host);
+        assertEq(basic, reqs[0].authorization);
+        assertEq("1", reqs[0]."x-custom");
+    }
+
+    httpHeadersTest() {
+        HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
+        AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
+        int start = handler.getRequests().size();
+        foreach string name in (RefusedHeaders) {
+            hash<ExceptionInfo> ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "evil.test"}}));
+            assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
+            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+        }
+        assertEq(start, handler.getRequests().size());
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Custom": "2"}}));
+        hash<auto> req = handler.getRequests().last();
+        assertEq(sprintf("127.0.0.1:%d", port), req.host);
+        assertEq("Basic " + make_base64_string("httpuser:httppass"), req.authorization);
+        assertEq("2", req."x-custom");
+    }
+
+    #! Framing, hop-by-hop and method override headers are refused for bound REST and HTTP handlers, given in the
+    #! options or in the location string; nothing reaches the server (qore#8931)
+    framingHeadersTest() {
+        # each value is a marker that the error must not give
+        hash<string, string> refused = {
+            "Transfer-Encoding": "zqvchunked",
+            "transfer-encoding": "zqvchunked2",
+            "Transfer_Encoding": "zqvchunked3",
+            "Content-Length": "zqvlen",
+            "TE": "zqvtrailers",
+            "Connection": "zqvclose",
+            "Upgrade": "zqvh2c",
+            "Expect": "zqvcontinue",
+            "Keep-Alive": "zqvkeep",
+            "Trailer": "zqvtrailer",
+            "X-HTTP-Method-Override": "zqvdelete",
+            "X_HTTP_Method_Override": "zqvdelete2",
+            "x-http-method": "zqvdelete3",
+            "X-Method-Override": "zqvput",
+            "X-Forwarded": "zqvfwd",
+            "X_Forwarded_For": "zqvfwd2",
+            "Proxy_Authorization": "zqvproxyauth",
+            "X-Original-URL": "zqvorigurl",
+            "X-Rewrite-URL": "zqvrewrite",
+            "X-Host": "zqvxhost",
+            "X-Original-Host": "zqvorighost",
+            "Proxy": "zqvproxy",
+            "proxy": "zqvproxy2",
+            "PROXY": "zqvproxy3",
+            "X-Original-URI": "zqvoriguri",
+            "X-Original-Forwarded-For": "zqvorigfwd",
+            "X-HTTP-Host-Override": "zqvhostoverride",
+            "True-Client-IP": "zqvip1",
+            "X-Client-IP": "zqvip2",
+            "X-Cluster-Client-IP": "zqvip3",
+            "Client-IP": "zqvip4",
+            "X-Originating-IP": "zqvip5",
+            "X-Remote-Addr": "zqvip6",
+            "X-ProxyUser-Ip": "zqvip7",
+            "Via": "zqvvia",
+            "Max-Forwards": "zqvmaxfwd",
+            "CF-Connecting-IP": "zqvip8",
+            "Fastly-Client-IP": "zqvip9",
+            "X-Azure-ClientIP": "zqvip10",
+            "X-Envoy-External-Address": "zqvip11",
+            "X-Envoy-Original-Path": "zqvpath",
+            "Front-End-Https": "zqvscheme1",
+            "X-Url-Scheme": "zqvscheme2",
+            "X-Scheme": "zqvscheme3",
+            # a name that lwr() maps to an ASCII token (with a Kelvin sign) is not a token
+            "X-Key": "zqvkelvin",
+        };
+        HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
+        AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
+        string msg_re = "handler bound to a client: the .* header cannot be given";
+        int start = handler.getRequests().size();
+        foreach hash<auto> i in (refused.pairIterator()) {
+            # REST connection, options hash
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {i.key: i.value}}));
+            assertEq("LOCATION-ERROR", ex.err, i.key + " (rest, hash): " + ex.desc);
+            assertRegex(msg_re, ex.desc, i.key + " (rest, hash)");
+            assertEq(-1, ex.desc.find(i.value), i.key + " (rest, hash): the value is given");
+            # REST connection, location string
+            string loc = sprintf("conn://rest-rec/f.txt{headers={%s=%s}}", i.key, i.value);
+            ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertRegex(msg_re, ex.desc, loc);
+            assertEq(-1, ex.desc.find(i.value), loc + ": the value is given");
+            # bound HTTP handler
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {i.key: i.value}}));
+            assertEq("LOCATION-ERROR", ex.err, i.key + " (http): " + ex.desc);
+            assertRegex(msg_re, ex.desc, i.key + " (http)");
+            assertEq(-1, ex.desc.find(i.value), i.key + " (http): the value is given");
+        }
+        # a name that ends in a newline is not a token (qore#8931)
+        foreach string name in ("Host\n", "Authorization\n", "X-Custom\n") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "zqvnl"}}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (rest): %s", name, ex.desc));
+            assertRegex(msg_re, ex.desc, sprintf("%y (rest)", name));
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "zqvnl"}}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (http): %s", name, ex.desc));
+            assertRegex(msg_re, ex.desc, sprintf("%y (http)", name));
+        }
+        # a method override is refused also with a filter that allows writes
+        on_exit FileLocationHandler::setConnectionFilter();
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return True; });
+        foreach string name in ("X-HTTP-Method-Override", "X_HTTP_Method_Override", "X-HTTP-Method",
+                "X-Method-Override") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+                (sprintf("conn://rest-rec/f.txt{headers={%s=DELETE}}", name),));
+            assertEq("LOCATION-ERROR", ex.err, name + " (rest, string, writable): " + ex.desc);
+            ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "DELETE"}}));
+            assertEq("LOCATION-ERROR", ex.err, name + " (rest, hash, writable): " + ex.desc);
+            # the bound HTTP handler has no connection filter: it refuses the header in any case
+            ex = getError(\h.writeFile(), ("http", "/f.txt", "data", {"headers": {name: "DELETE"}}));
+            assertEq("LOCATION-ERROR", ex.err, name + " (http, write): " + ex.desc);
+        }
+        assertEq(start, handler.getRequests().size(), "a request reached the server");
+
+        # a "." is part of a header name: X.Forwarded.For is another header than X-Forwarded-For, and is sent
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X.Forwarded.For": "1"}}));
+        assertEq(start + 1, handler.getRequests().size());
+    }
+
+    restMethodTest() {
+        on_exit FileLocationHandler::setConnectionFilter();
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return !write; });
+        int start = handler.getRequests().size();
+        foreach string method in ("PUT", "delete", "POST", "PATCH") {
+            string loc = sprintf("conn://rest-rec/f.txt{method=%s}", method);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertEq("connection \"rest-rec\" may not be used in file locations with a request method other than "
+                "GET or HEAD, as it may not be written to", ex.desc, loc);
+        }
+        assertEq(start, handler.getRequests().size());
+        assertEq("data", FileLocationHandler::getTextFileFromLocation("conn://rest-rec/f.txt{method=get}"));
+        assertEq("GET", handler.getRequests().last().method);
+
+        # a connection that may be written to takes any method
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return True; });
+        assertEq("data", FileLocationHandler::getTextFileFromLocation("conn://rest-rec/f.txt{method=PUT}"));
+        assertEq("PUT", handler.getRequests().last().method);
+    }
+
+    #! Runs the given call and returns the exception it raises
+    private hash<ExceptionInfo> getError(code call, *softlist<auto> args) {
+        try {
+            call_function_args(call, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "expected an exception but none was raised";
+    }
+}

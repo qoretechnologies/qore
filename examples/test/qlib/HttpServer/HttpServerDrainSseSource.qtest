@@ -1,0 +1,340 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HttpServer drain/stop refusal of raw AbstractSseEventSource responses
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpServerUtil
+
+%exec-class HttpServerDrainSseSourceTest
+
+#! Captures server INFO/ERROR log messages to wait deterministically for stop/drain and verify error logs
+class DrainLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Queue messages();
+    }
+
+    private {
+        Mutex lm();
+        list<string> all_lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("drain-sse-source", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            {
+                AutoLock al(lm);
+                push all_lines, params;
+            }
+            messages.push(params);
+        }
+    }
+
+    waitFor(string substr, timeout to = 30s) {
+        while (True) {
+            string msg = messages.get(to);
+            if (msg.find(substr) >= 0) {
+                return;
+            }
+        }
+    }
+
+    bool hasMessage(string substr) {
+        AutoLock al(lm);
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+#! Tracks start()/stop() invocations on a raw AbstractSseEventSource returned by a handler (qore#8881)
+class TrackedSseSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        Counter stopped(1);
+    }
+
+    private {
+        Mutex m();
+        int starts = 0;
+        int stops = 0;
+        bool throw_on_stop;
+    }
+
+    constructor(bool throw_on_stop = False) {
+        self.throw_on_stop = throw_on_stop;
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        {
+            AutoLock al(m);
+            ++starts;
+        }
+        conn.queueRawString("data: started\n\n");
+        conn.close();
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            ++stops;
+            if (stopped.getCount()) {
+                stopped.dec();
+            }
+        }
+        if (throw_on_stop) {
+            throw "STOP-TEST-ERROR", "simulated stop failure";
+        }
+    }
+
+    int getStarts() {
+        AutoLock al(m);
+        return starts;
+    }
+
+    int getStops() {
+        AutoLock al(m);
+        return stops;
+    }
+}
+
+#! Holds a request until stop() enters drain, then returns a raw AbstractSseEventSource response
+class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+        Counter release(1);
+    }
+
+    private {
+        Mutex m();
+        *TrackedSseSource last_source;
+        bool hold;
+    }
+
+    constructor(bool hold = True) {
+        self.hold = hold;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        if (hold) {
+            entered.push(path);
+            release.waitForZero(30s);
+        }
+
+        if (path == "/sse-source-bad") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeSse},
+                "sse_source": new Mutex(),
+            };
+        }
+
+        TrackedSseSource src(path == "/sse-source-stop-throws");
+        {
+            AutoLock al(m);
+            last_source = src;
+        }
+        switch (path) {
+            case "/sse-source":
+            case "/sse-source-stop-throws":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "sse_source": src,
+                };
+            case "/sse-source-lwr":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"content-type": "text/event-stream; charset=utf-8"},
+                    "sse_source": src,
+                };
+            case "/sse-source-204":
+                return <HttpResponseInfo>{
+                    "code": 204,
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "sse_source": src,
+                };
+            case "/sse-source-404":
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "body": "not found",
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "sse_source": src,
+                };
+            case "/sse-source-non-sse":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "plain",
+                    "hdr": {"Content-Type": "text/plain"},
+                    "sse_source": src,
+                };
+        }
+        return <HttpResponseInfo>{"code": 404, "body": "unknown", "hdr": {"Content-Type": "text/plain"}};
+    }
+
+    *TrackedSseSource getLastSource() {
+        AutoLock al(m);
+        return last_source;
+    }
+
+    releaseAll() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
+#! Verifies HttpServer::refusesLongLived() handles raw AbstractSseEventSource during stop/drain (qore#8881)
+class HttpServerDrainSseSourceTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("HttpServerDrainSseSourceTest", "1.0", \ARGV) {
+        addTestCase("non-draining control: GET /sse-source starts and streams normally (qore#8881)",
+            \testNonDrainingControl());
+        addTestCase("refusesLongLived() handles raw sse_source during server stop without isUsed() crash (qore#8881)",
+            \testDrainCases());
+        set_return_value(main());
+    }
+
+    testNonDrainingControl() {
+        HttpServer hs(<HttpServerOptionInfo>{
+            "logger": new Logger("drain-control", LoggerLevel::getLevelError()),
+        });
+        DrainSseSourceHandler handler(False);
+        hs.setDefaultHandler("drain", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        on_exit c.close();
+        c.send("GET /sse-source HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        assertEq(200, h.status_code, "control: GET /sse-source returns 200 when not stopping");
+        binary data = binary();
+        while (c.isOpen()) {
+            try {
+                binary chunk = c.recvBinary(0, Timeout);
+                if (!chunk.size()) {
+                    break;
+                }
+                data += chunk;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                    break;
+                }
+                rethrow;
+            }
+        }
+        assertEq("data: started\n\n", data.toString("utf8"), "control: SSE event delivered");
+        TrackedSseSource src = handler.getLastSource();
+        assertEq(0, src.stopped.waitForZero(Timeout), "control: sse_source stopped on stream end");
+        assertEq(1, src.getStarts(), "control: sse_source started once");
+        assertEq(1, src.getStops(), "control: sse_source stopped once");
+    }
+
+    #! Runs one request that enters the handler, triggers server.stop(), then releases the handler and returns status
+    private hash<auto> runDuringStop(string method, string path) {
+        DrainLogAppender appender();
+        Logger logger("drain-test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s});
+        DrainSseSourceHandler handler();
+        hs.setDefaultHandler("drain", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        Counter stop_done(0);
+        on_exit {
+            handler.releaseAll();
+            hs.stopImmediate();
+            stop_done.waitForZero(Timeout);
+        }
+
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        on_exit c.close();
+        c.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", method, path));
+
+        # Wait deterministically until the handler has entered before starting stop()
+        assertEq(path, handler.entered.get(Timeout), sprintf("%s %s: handler entered", method, path));
+
+        stop_done.inc();
+        background sub () {
+            on_exit stop_done.dec();
+            hs.stop();
+        }();
+        appender.waitFor("drain started", Timeout);
+
+        handler.releaseAll();
+
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        binary body = binary();
+        if (method != "HEAD" && h.status_code >= 200 && h.status_code != 204 && h.status_code != 304) {
+            int len = (h."content-length" ?? 0).toInt();
+            if (len) {
+                body = c.recvBinary(len, Timeout);
+            }
+        }
+        c.close();
+        assertEq(0, stop_done.waitForZero(Timeout), sprintf("%s %s: server stop completed", method, path));
+        return {
+            "code": h.status_code,
+            "hdr": h,
+            "body": body,
+            "src": handler.getLastSource(),
+            "appender": appender,
+        };
+    }
+
+    testDrainCases() {
+        list<hash<auto>> cases = (
+            {"method": "GET",  "path": "/sse-source",             "code": 503, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-lwr",         "code": 503, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-stop-throws", "code": 503, "has_src": True,
+                "expect_log": "STOP-TEST-ERROR"},
+            {"method": "HEAD", "path": "/sse-source",             "code": 200, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-204",         "code": 204, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-404",         "code": 404, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-non-sse",     "code": 200, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-bad",         "code": 500, "has_src": False,
+                "expect_log": "expecting HttpServerAsyncIo::AbstractSseEventSource",
+                "forbid_log": "METHOD-DOES-NOT-EXIST"},
+        );
+        foreach hash<auto> tc in (cases) {
+            string label = sprintf("%s %s", tc.method, tc.path);
+            hash<auto> r = runDuringStop(tc.method, tc.path);
+            assertEq(tc.code, r.code, label + ": status code during stop");
+            if (tc.has_src) {
+                TrackedSseSource src = r.src;
+                assertEq(0, src.getStarts(), label + ": sse_source never started");
+                assertEq(0, src.stopped.waitForZero(Timeout), label + ": sse_source stopped");
+                assertEq(1, src.getStops(), label + ": sse_source.stop() called once");
+            }
+            if (tc.expect_log) {
+                assertTrue(r.appender.hasMessage(tc.expect_log),
+                    sprintf("%s: error log contains %y", label, tc.expect_log));
+            }
+            if (tc.forbid_log) {
+                assertFalse(r.appender.hasMessage(tc.forbid_log),
+                    sprintf("%s: error log does not contain %y", label, tc.forbid_log));
+            }
+        }
+    }
+}

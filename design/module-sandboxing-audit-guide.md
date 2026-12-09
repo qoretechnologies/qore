@@ -1082,8 +1082,8 @@ Further rules of the generic path:
   A binary module that calls the C++ member-write API of a registered object must not hold a lock that a thread
   holding an object's lock, a private-data visitor or a destructor can wait for, nor the lock of an object of the
   value.  A reference, or a weak reference to a list or a hash, that host code stores in a registered graph (a
-  registration, an attach, a member of an object of the value), also one that a closure captured, is not followed by
-  any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
+  registration, an attach, a member of an object of the value), also one that a closure captured (qore#9043), is not
+  followed by any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
   it.  Governed code cannot store one (the registration check and the change check refuse "a reference"); host code
   must not give a registered graph a reference to storage that governed code can reach.  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
@@ -1138,14 +1138,54 @@ Further rules of the generic path:
   `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
   change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
-  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
-  one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who
-  can be restricted) does so in an update scope when the object is shared or registered, as every host registration
-  marks its graph: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`, the caches of
-  `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`; a cache write outside a
-  scope is refused to restricted code once a registration has marked the object
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`).  Only a shared object opens a
+  scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only (a caller's data goes to
+  the per-Program cache only for a shared object), so a scope for a registered object that is not shared let
+  restricted readers store their own objects in it and change what every reader gets.  A registered object is not
+  shared when restricted code created it and host code registered it, and also when host code created it without
+  sharing it (a DataProvider type that is not frozen yet, which a registration reached through the graph of another
+  value).  Library code that fills a cache of its own object, or freezes it, for its caller uses a scope when the
+  object is shared and writes directly otherwise: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`,
+  the caches of `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`.  For a
+  registered object that is not shared, code that a sandbox governs makes the write with the checks of a registered
+  object (plain data passes, an object that no registration accepted is refused), and code under an isolation domain
+  cannot make it at all.  DataProvider skips a cache write that these checks refuse (`Priv::write_unshared_cache()`):
+  its caches only save work, so the caller uses what it computed, and a read does not fail.  `freeze()` is not a cache:
+  its flag guards the object against changes, so a type or field that does not have it yet and whose flag these
+  checks refuse is refused with `SANDBOX-REGISTRATION-ERROR` (one that has it is left as it is).  The schema modules
+  refuse it
+  (`update_shared_cache()`): a typed read of a schema document that restricted code built and host code registered
+  fails closed with `SANDBOX-REGISTRATION-ERROR`
 - a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
   the registered write for host code
+- the variables that a registered closure captured (`ClosureVarValue`, qore#7937): a registration marks each captured
+  variable (`ClosureVarValue::setRegistered()`, before the walk reads its value, so that no write slips between), and
+  every later write to it, by a sibling closure, by the frame that created it or through a reference taken before the
+  registration, is checked by the rule of a registered object's member (`LValueHelper::setRegisteredCellWrite()`,
+  which `ClosureVarValue::getLValue()` calls, so that the interpreters and the JIT/AOT code, which all write through
+  it, are covered): governed code can store plain data and registered objects but not an object or code that is not
+  registered, nor drop one that the variable held; host code's new value is marked first and the write fails closed.
+  A registered variable is never frame-exclusive (`frameExclusive()`), so the frame takes the lock as the closures do.
+  A removal (`remove v`, `delete v`) is a write of NOTHING and is checked in `ClosureVarValue::remove()`: governed code
+  removes plain data only, code under an isolation domain is refused, host code is not.  The two integer-add fast
+  paths of `QoreIRInterpreter` decline a registered variable (the general path applies the caller's rule, which an
+  isolation domain refuses even for an int), and
+  `examples/test/runner/test_closure_var_value_writes.py` fails on any other write of a cell's value outside the primitives
+  (`LocalVar.cpp`, `Variable.cpp`).  The lifecycle (`clearValue()`, `finalize()`, destruction) is not a write of
+  attacker data and is not checked.  A write of host code over a weak reference is written like any other value: the
+  new value is marked, and the containers that the write changed in place through weak list or hash references
+  (`LValueHelper::recordCellWeakTarget()`) are walked with it (such a change cannot be undone if the walk then
+  fails: the write fails closed with an exception, and the container keeps the change, unmarked); governed code is
+  refused a write over a weak reference, and a write through a weak list or hash reference in the value of the
+  variable, before anything is written (`LValueHelper::refuseRegisteredWeakWrite()`, as for the members of a
+  registered object).  The walk of the new value does not read the variable
+  that is being written (its thread holds the lock; `ClosureVarValue::writeWalkCell()`), so host code can store a
+  closure that captured the variable in it.  The refusal of a write is raised when the lvalue helper ends, so an
+  operation that holds several helpers (a list assignment) tests the exception sink after each helper has ended
+  (`QoreListAssignmentOperatorNode`).  Known limits: a captured variable that holds a reference is not followed by
+  the walk of host code (the target of the reference is not marked; qore#9043); a governed write to a captured list or hash that
+  already holds code is refused whatever it changes (the check compares what the value held with what it holds);
+  a governed registration that fails after the registration marked the closure's variables leaves them registered
 
 The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
 what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,
@@ -1154,9 +1194,6 @@ what they register.  A builtin class whose private data holds objects or code an
 
 What the mark cannot reach, and why:
 
-- the variables that a registered closure captured (qore#7937): a closure has no object to mark, and a sibling closure
-  that the registering code kept can rebind a captured variable after the registration; the captured objects are
-  marked, the variables are not
 - the public static members of qlib classes that act as process-wide registries (qore#7938), such as
   `AbstractConnection::post_processing`: a static member is no object, and what is stored there is not registered, so
   it is checked by no registration

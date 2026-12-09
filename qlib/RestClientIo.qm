@@ -384,17 +384,21 @@ public namespace RestClientIo {
                     hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg
                         : (exists ex.arg ? {"original_arg": ex.arg} : {});
                     arg.attempts = attempts;
+                    # Pass a copy with the widened arg to helper methods (including subclass overrides) so hashdecl
+                    # exception arguments cannot raise INVALID-MEMBER and mask the original error (qore#8916).
+                    hash<ExceptionInfo> widened_ex = ex;
+                    widened_ex.arg = arg;
                     # nothing is retried while a data provider requests example data in this thread (see
                     # DataProvider::DataProviderRetryUtil::runWithoutRetries())
                     bool retryable = !DataProvider::DataProviderRetryUtil::retriesSuppressed()
-                        && isRetryableError(ex);
+                        && isRetryableError(widened_ex);
                     remaining = (deadline_us - retryNow()) / 1000;
-                    *int advised = retryAfter(ex);
+                    *int advised = retryAfter(widened_ex);
                     int delay = advised ?? retryJitter(backoff);
                     if (!retryable || attempts > options.max_retries || remaining <= delay) {
                         rethrow ex.err, ex.desc, arg;
                     }
-                    notifyRetry(ex, attempts, delay);
+                    notifyRetry(widened_ex, attempts, delay);
                     # An observer can take time; never begin a wait that would consume the remaining budget.
                     remaining = (deadline_us - retryNow()) / 1000;
                     if (remaining <= delay) {
@@ -409,7 +413,8 @@ public namespace RestClientIo {
         #! Only explicitly transient HTTP/transport failures are retryable
         private bool isRetryableError(hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR") {
-                return inlist(ex.arg.status_code, (408, 425, 429, 500, 502, 503, 504));
+                return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                    && inlist(ex.arg.status_code, (408, 425, 429, 500, 502, 503, 504));
             }
             return inlist(ex.err, ("HTTPCLIENT-TIMEOUT", "HTTP-CLIENT-TIMEOUT", "SOCKET-TIMEOUT",
                 "SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR",
@@ -418,7 +423,8 @@ public namespace RestClientIo {
 
         #! Reads Retry-After without letting malformed or overflowing guidance replace the original error
         private *int retryAfter(hash<ExceptionInfo> ex) {
-            if (ex.arg.typeCode() != NT_HASH || ex.arg.headers.typeCode() != NT_HASH) {
+            if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("headers")
+                    || ex.arg.headers.typeCode() != NT_HASH) {
                 return NOTHING;
             }
             foreach string key in (keys ex.arg.headers) {
@@ -475,7 +481,8 @@ public namespace RestClientIo {
             try {
                 options.retry_callback(<RestRetryEvent>{
                     "attempt": attempt,
-                    "status_code": ex.arg.typeCode() == NT_HASH ? ex.arg.status_code : NOTHING,
+                    "status_code": ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                        ? ex.arg.status_code : NOTHING,
                     "err": ex.err,
                     "delay_ms": delay,
                 });
@@ -739,6 +746,18 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c negotiate_preemptive: if \c True, send the initial Negotiate token before receiving a 401 challenge
         - \c negotiate_service_principal: optional Kerberos service principal; if omitted, a host-based
           \c HTTP service name is derived from the connection URL
+        - \c url_path_mask_source: the client that the new client is derived from, for a client created from another
+          client (from its options, with its URL or with its connection manager): the new client gets the URL path mask
+          of this client while it is constructed, before it sends a request; the exceptions of this constructor
+          (including its token request) and of a login that the constructor of a subclass makes (constructorLogin())
+          are masked with it, while an exception raised before this constructor runs, by the options that the
+          constructor of a subclass computes for it, is not; a connection manager that the new client creates gets the
+          mask when it is created, with no caller check, as it logs only for the new client and its copies until its
+          creator gives it to other clients; with a @ref RestClient::RestClient "RestClient" source, the new client
+          masks with the masking method of the source, and so keeps a reference to the source while it or a copy of
+          it exists (see @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()";
+          qoretechnologies/qore#8810); the option is not kept in the options that @ref getConstructorOptions()
+          returns
         - \c username: username for HTTP authentication (Basic, and Digest after a Digest challenge; see
           @ref setUserPassword()) when no OAuth2 grant type is configured, and for the \c password grant type
         - \c password: password for HTTP authentication and for the \c password grant type
@@ -1340,7 +1359,20 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # validation and normalization below mutate the local 'opts' but saved_opts
             # preserves the caller's original intent for sibling construction
             # the sealed credentials are kept in their transient member only (qoretechnologies/qore#7248)
-            saved_opts = opts0 - "oauth2_sealed_credentials";
+            # the client that the client is derived from, if any, is not kept either (see inheritUrlPathMaskFrom())
+            saved_opts = opts0 - ("oauth2_sealed_credentials", "url_path_mask_source");
+            # a client derived from another client masks as it does from the start (qore#8810): the exceptions of the
+            # construction with the mask of the source, which the client gets before it sends a request
+            *object mask_source = opts0.url_path_mask_source;
+            # the mask of the source and its registration with a manager that the client creates
+            *code<string(string)> own_mgr_mask;
+            *string own_mgr_mask_id;
+            on_error {
+                *hash<ExceptionInfo> mex = mask_source ? RestClientIo::maskWithSourceIntern(mask_source, $1) : NOTHING;
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
             # a caller's literal may be narrowed (e.g. hash<string, string>), and normalizing the options below
             # adds values of other types, such as the integer ssl_verify_mode
             hash<auto!> opts = opts0;
@@ -1662,6 +1694,19 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # created directly by the client, which owns the manager: the owner of the client owns it too
                 hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = getConnectionManagerOptions(opts,
                     credentials);
+                # the mask of the client that the client is derived from is registered by the creator of the manager
+                # when it is created (qore#8810): the new manager logs only for this client and its copies, so no
+                # caller check applies, also for code that was lent the client that the client is derived from, for
+                # which the manager is the creator's of that client (see HttpClientCreatorProof)
+                if (mask_source) {
+                    own_mgr_mask = RestClientIo::getSourceMaskIntern(mask_source);
+                    if (own_mgr_mask) {
+                        own_mgr_mask_id = get_random_bytes(16).toHex();
+                        mgr_opts.log_masks = {
+                            own_mgr_mask_id: RestDiagnostics::getUrlPathTextMask(own_mgr_mask),
+                        };
+                    }
+                }
                 mgr = creator_proof
                     ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
                     : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
@@ -1673,10 +1718,18 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # created for code that was lent it (qore#7861)
             owner_pgm_id = creator_proof ? creator_proof.getOwnerProgramId() : SandboxManager::getCallerProgramId();
 
+            # the mask of the client that the client is derived from, before the first request (qore#8810): with the
+            # manager that the client created, it is registered when the manager is created (see below)
+            if (own_mgr_mask) {
+                setUrlPathMaskIntern(own_mgr_mask, own_mgr_mask_id);
+            } else if (mask_source) {
+                inheritUrlPathMaskIntern(mask_source);
+            }
+
             # Acquire initial OAuth2 token if configured; skip_login defers to the first
             # request (for non-blocking ping operations that use the existing token as-is)
             if (!opts.skip_login) {
-                checkLogin();
+                constructorLogin();
             }
         }
 
@@ -1818,6 +1871,26 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), self.url, url);
         }
 
+        #! Returns the TLS options of a credential exchange of this client with another server
+        /** The options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" for the TLS
+            options of this client with the certificate that its requests are checked with: its own
+            \c ssl_pinned_cert or, with a shared connection manager, the certificate that the manager pins (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()"), so that the credential exchange of a pinned
+            client is always verified, also when the pin is that of a shared manager; a client that makes a credential
+            exchange (ex: the AWS STS \c AssumeRole request, or the token request of a GCP or Microsoft Entra
+            credential) takes its TLS options with this method
+
+            @return the TLS options of the credential exchange, if any: the trust options of this client and
+            \c ssl_verify_cert @ref True "True" if it has a pin or a setting that turns verification on
+
+            @since %RestClientIo 1.0 (qore#8723)
+        */
+        *hash<auto> getCredentialTlsOptions() {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
+            return RestClient::rest_credential_tls_options(getEffectiveTlsOptions());
+        }
+
         #! Returns the TLS options of this client with the certificate that its requests are checked with
         /** The pin of the connection manager, which checks the servers of the requests: the client's own pin, or, with
             a shared manager, the manager's, which a client without a pin of its own may share (qore#8723)
@@ -1881,6 +1954,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             is not valid for the new URL, the copy will refresh on the first
             request via the normal 401 retry path.
 
+            @note The copy of a @ref RestClientIo::RestClientIoPool "RestClientIoPool" is a pool of the same class with
+            the same pool options, which shares this pool's connection manager (qore#8876)
+
             @note When this client owns an internally created connection manager, the copy shares
                 its lifetime owner and can safely outlive this client.  Calling @ref close()
                 explicitly on this owning client still shuts down the manager immediately and
@@ -1940,18 +2016,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the options of the copy are the original's: it has the same owner, whoever made the copy (qore#7861)
             copy.setOwnerProgramId(owner_pgm_id);
             # the copy masks as this client does (qore#8630)
-            {
-                AutoReadLock al(config_lock);
-                if (url_path_mask) {
-                    # on a shared manager, the mask of this client is registered again for the copy, so that a change
-                    # of the mask of either client leaves the other's; the registration of this client stays valid
-                    # while the lock is held (see setUrlPathMaskIntern())
-                    *string id = (log_mask_id && copy.getConnectionManager() == mgr)
-                        ? mgr.copyLogMask(log_mask_id)
-                        : copy.getConnectionManager().addLogMask(RestDiagnostics::getUrlPathTextMask(url_path_mask));
-                    copy.setUrlPathMaskIntern(url_path_mask, id);
-                }
-            }
+            copyUrlPathMaskIntern(copy);
             return copy;
         }
 
@@ -4530,7 +4595,11 @@ rest.addSensitiveHeaders("Qorus-Token");
             leave it.
 
             Copies made with @ref copyWithUrl() have the callback of the client; changing the callback of a copy or of
-            the client later does not change the other's.
+            the client later does not change the other's.  A client created from this client (from its options, with
+            its URL or with its connection manager) gets its mask with the \c url_path_mask_source constructor option
+            or @ref inheritUrlPathMaskFrom(), as the clients of @ref RestClientSyncSseStream and the clients that the
+            data providers of the Qore distribution derive from their clients do (qoretechnologies/qore#8810).  The
+            callback is never given to code outside of the client classes: no method returns it.
 
             @param mask callback receiving a URL path or a diagnostic text and returning it with its secret segments
             masked, or @ref nothing "NOTHING" to clear it; the callback must be idempotent, as a text can be masked
@@ -4550,6 +4619,153 @@ rest.addSensitiveHeaders("Qorus-Token");
             # registered first: a manager that refuses the caller leaves the client as it was
             *string id = mask ? mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask)) : NOTHING;
             setUrlPathMaskIntern(mask, id);
+        }
+
+        #! Returns @ref True if the client has a URL path mask (see @ref setUrlPathMask())
+        /** Public, as code that creates a client from this one (such as @ref RestClientSyncSseStream) checks whether
+            the client masks; it tells only whether the client has a mask, not the mask, which no method gives out
+
+            @since RestClientIo 1.0
+        */
+        bool hasUrlPathMask() {
+            AutoReadLock al(config_lock);
+            return exists url_path_mask;
+        }
+
+        #! Gives this client the URL path mask of the client that it is derived from (see @ref setUrlPathMask())
+        /** A client created from another client (from its options, @ref getConstructorOptions(), from its URL, or
+            with its connection manager, @ref getConnectionManager()) masks its exceptions and logs as @a source does
+            (qoretechnologies/qore#8810).  Code that creates such a client gives @a source with the
+            \c url_path_mask_source constructor option, with which the constructor calls this method before the
+            client can send a request, as the data providers of the Qore distribution that derive clients do; this
+            method gives the mask to a client that was created without it, as @ref RestClientSyncSseStream does for
+            the client that it is given.  Nothing is done if @a source has no URL path mask.
+
+            The mask is never given to code outside of the client classes:
+            - from a @ref RestClientIo source, the mask is copied as @ref copyWithUrl() copies it: this client gets
+              the mask that @a source has when this method is called, and a later change of the mask of either
+              client does not change the other's; on the connection manager of @a source, its registration with the
+              manager is copied (@ref HttpClientIo::HttpClientConnectionManager::copyLogMask()
+              "HttpClientConnectionManager::copyLogMask()"), with no caller check, as the registration proves that
+              the mask was registered by code allowed to; on another manager, the mask is registered as
+              @ref setUrlPathMask() registers it;
+            - from a @ref RestClient::RestClient "RestClient" source, this client masks with the public masking
+              method of @a source (@ref RestClient::RestClient::maskDiagnosticPath()
+              "RestClient::maskDiagnosticPath()"), so with the mask that @a source has when a text is masked, and
+              this client, its copies and the registration of the mask keep a reference to @a source while they
+              exist; the mask is registered with the connection manager of this client as @ref setUrlPathMask()
+              registers it;
+            - any other object has no URL path mask, and nothing is done.
+
+            With the \c url_path_mask_source constructor option, a connection manager that the client creates gets
+            the mask when it is created, with no caller check
+            (@ref HttpClientIo::HttpClientConnectionManagerOptions::log_masks
+            "HttpClientConnectionManagerOptions::log_masks"),
+            as it logs only for the client and its copies until the code that created the client gives the manager
+            to other clients; so code that was lent the client that the client is derived from creates it with the
+            mask, also when the manager is that client's creator's.
+
+            @param source the client that this client was derived from
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+            mask of a client that its sandbox did not create
+            @throw PERMISSION-DENIED code that a sandbox restricts tried to register the mask with a connection manager
+            that it does not own and that is not the manager of a @ref RestClientIo source; the mask is not changed
+            then
+
+            @since RestClientIo 1.0
+        */
+        final inheritUrlPathMaskFrom(object source) {
+            # the mask sees every diagnostic text of the client: only the owner sets it
+            SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+            inheritUrlPathMaskIntern(source);
+        }
+
+        #! Gives this client the URL path mask of another client, without the caller check of the client
+        /** For inheritUrlPathMaskFrom(), and for the constructor with the \c url_path_mask_source option: no other
+            code has the client while it is constructed
+        */
+        private:internal inheritUrlPathMaskIntern(object source) {
+            if (source == self) {
+                return;
+            }
+            if (source instanceof RestClientIo) {
+                cast<RestClientIo>(source).copyUrlPathMaskIntern(self);
+                return;
+            }
+            *code<string(string)> mask = RestClientIo::getSourceMaskIntern(source);
+            if (!mask) {
+                return;
+            }
+            # registered first: a manager that refuses the caller leaves the client as it was
+            string id = mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask));
+            on_error mgr.removeLogMask(id);
+            setUrlPathMaskIntern(mask, id);
+        }
+
+        #! Returns the mask that a client derived from another client masks with, if the other client has a mask
+        /** @param source the client that the client is derived from: for a RestClientIo client, its mask; for a
+            RestClient client, a mask that masks with its public masking method (RestClient::maskDiagnosticPath()), so
+            that its mask is not given out; another object has no mask
+        */
+        private:internal static *code<string(string)> getSourceMaskIntern(object source) {
+            if (source instanceof RestClientIo) {
+                return cast<RestClientIo>(source).getUrlPathMask();
+            }
+            if (source instanceof RestClient::RestClient) {
+                RestClient::RestClient sync_source = cast<RestClient::RestClient>(source);
+                if (sync_source.hasUrlPathMask()) {
+                    return string sub (string text) {
+                        return sync_source.maskDiagnosticPath(text);
+                    };
+                }
+            }
+        }
+
+        #! Gives another client the URL path mask of this client, if any (copyWithUrl(), inheritUrlPathMaskFrom())
+        /** On the connection manager of this client, the registration of the mask is copied while the lock is held,
+            with no caller check: it proves that the mask was registered by code allowed to (see
+            setUrlPathMaskIntern()); on another manager, the mask is registered with the caller checks of the manager,
+            as a mask registered with a manager receives everything that the manager logs for all of its clients
+
+            @param target the client that gets the mask; a later change of the mask of either client does not change
+            the other's
+        */
+        private:internal copyUrlPathMaskIntern(RestClientIo target) {
+            code<string(string)> mask;
+            *string id;
+            {
+                AutoReadLock al(config_lock);
+                if (!url_path_mask) {
+                    return;
+                }
+                mask = url_path_mask;
+                if (log_mask_id && target.mgr == mgr) {
+                    id = mgr.copyLogMask(log_mask_id);
+                }
+            }
+            # the private member, not getConnectionManager(), which a subclass can override
+            HttpClientIo::HttpClientConnectionManager target_mgr = target.mgr;
+            if (!id) {
+                id = target_mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask));
+            }
+            on_error target_mgr.removeLogMask(id);
+            target.setUrlPathMaskIntern(mask, id);
+        }
+
+        #! Returns the form of an exception masked by the URL path mask of a client that another client is derived from
+        /** @param source the client (see inheritUrlPathMaskFrom())
+            @param ex the exception
+
+            @return the masked exception, or @ref nothing "NOTHING" if @a source has no URL path mask
+        */
+        private:internal static *hash<ExceptionInfo> maskWithSourceIntern(object source, hash<ExceptionInfo> ex) {
+            if (source instanceof RestClientIo) {
+                return cast<RestClientIo>(source).maskDiagnosticException(ex);
+            }
+            if (source instanceof RestClient::RestClient) {
+                return cast<RestClient::RestClient>(source).maskDiagnosticException(ex);
+            }
         }
 
         #! Sets the URL path mask, its registration with the connection manager and the masking logger
@@ -4632,8 +4848,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             return RestDiagnostics::maskUrl(getUrlPathMask(), url_str);
         }
 
-        #! Returns the URL path mask callback, if any
-        private *code<string(string)> getUrlPathMask() {
+        #! Returns the URL path mask callback, if any; it is never given to code outside of this class
+        private:internal *code<string(string)> getUrlPathMask() {
             AutoReadLock al(config_lock);
             return url_path_mask;
         }
@@ -5522,6 +5738,24 @@ rest.addSensitiveHeaders("Qorus-Token");
             } else if (has_custom_token) {
                 customGetTokenIntern();
             }
+        }
+
+        #! Acquires the initial token while the client is constructed, with its exceptions masked (qore#8810)
+        /** The constructor of this class and the constructors of subclasses that log in in their own body (after
+            this class's constructor, when their login state is set) call this method rather than checkLogin(): a
+            login made from a constructor is outside the request methods, which mask the exceptions that leave them,
+            and its requests can be made with the connection manager directly; the exceptions are masked with the URL
+            path mask of the client, which a client created with the \c url_path_mask_source option has from the
+            constructor of this class (see setUrlPathMask())
+        */
+        private final constructorLogin() {
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
+            checkLogin();
         }
 
         #! Ensures a valid OAuth2 token is available before making a request
@@ -6580,6 +6814,9 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
         private {
             #! Saved client options for potential future pool expansion
             hash<auto> saved_client_opts;
+
+            #! The pool options given to the constructor, for the copies made with copyWithUrl() (qore#8876)
+            *hash<Qore::Thread::ConnectionPoolOptions> saved_pool_opts;
         }
 
         #! Creates a new pool/client with the given options
@@ -6601,6 +6838,34 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
                 : RestClientIo(client_opts, shared_mgr),
                   AbstractConnectionPool(options: pool_opts) {
             saved_client_opts = client_opts;
+            saved_pool_opts = pool_opts;
+        }
+
+        #! Returns the pool options given to the constructor, if any
+        /** @return the pool options given to the constructor, or @ref nothing if none were given
+
+            @since %RestClientIo 1.0
+        */
+        *hash<Qore::Thread::ConnectionPoolOptions> getPoolOptions() {
+            return saved_pool_opts;
+        }
+
+        #! Constructs a pool of this object's class for another URL with the same pool options
+        /** Used by @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()": the copy is a pool of this object's
+            class, created through the <tt>(client_opts, pool_opts, shared_mgr)</tt> constructor with the pool options
+            of this pool, and shares this pool's connection manager, whose TLS settings, including a pinned
+            certificate, apply to its requests (qore#8876).  A subclass whose constructor does not take those arguments
+            must override this method.
+
+            @param opts the resolved constructor options, including the new URL and any inherited OAuth2 token state
+
+            @return a new pool of this object's class
+
+            @throw RUNTIME-OVERLOAD-ERROR this object's class has no <tt>(client_opts, pool_opts, shared_mgr)</tt>
+            constructor; such a subclass must override this method
+        */
+        private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+            return cast<RestClient::AbstractRestClient>(Class::getClass(self).newObject(opts, saved_pool_opts, mgr));
         }
 
         #! Returns the statistics of the connection pool
@@ -9025,7 +9290,10 @@ public class RestPersistentSession {
 /** A synchronous stream, like the \c OpenAiResponseSseStream stream of the \c OpenAiRestClient module, is opened
     with a synchronous @ref RestClient::RestClient "RestClient" and is read with its API, but its I/O is done with
     an asynchronous @ref RestClientIo created with the options of the synchronous client.  The asynchronous client
-    has its own connection and is closed with the stream.
+    has its own connection and is closed with the stream.  It masks with the URL path mask of the synchronous client
+    (see @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()"), through the masking method of
+    the synchronous client, so it keeps a reference to the synchronous client while it exists
+    (qoretechnologies/qore#8810).
 
     The stream keeps the API of the synchronous streams:
     - the default headers and the connection path of the synchronous client are used, including any changed after
@@ -9080,6 +9348,11 @@ public class RestClientSyncSseStream {
         }
         # the stream is closed if it cannot be opened
         on_error rest.close();
+        # the client of the stream masks as the synchronous client does, before it sends a request, also if it was
+        # not created with the url_path_mask_source option (qore#8810)
+        if (!rest.hasUrlPathMask()) {
+            rest.inheritUrlPathMaskFrom(sync_rest);
+        }
         string resolved_path = sync_rest.getLegacyRequestPath(path);
         hash<auto> headers = sync_rest.getDefaultHeaders() + (hdr ?? {});
         # only an event stream is accepted

@@ -14,6 +14,7 @@
 */
 
 #include "utils/byte_level_mapping.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cstring>
 
@@ -72,13 +73,13 @@ static std::unordered_map<std::string, uint8_t> buildUnicodeToByte() {
 }
 
 const std::unordered_map<uint8_t, std::string>& getByteToUnicode() {
-    static auto mapping = buildByteToUnicode();
-    return mapping;
+    static QoreNeverDestroyed<std::unordered_map<uint8_t, std::string>> mapping(buildByteToUnicode());
+    return mapping.value;
 }
 
 const std::unordered_map<std::string, uint8_t>& getUnicodeToByte() {
-    static auto mapping = buildUnicodeToByte();
-    return mapping;
+    static QoreNeverDestroyed<std::unordered_map<std::string, uint8_t>> mapping(buildUnicodeToByte());
+    return mapping.value;
 }
 
 std::string bytesToUnicode(const std::string& input) {

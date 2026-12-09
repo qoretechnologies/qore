@@ -140,7 +140,7 @@ FtpClient ftp("ftp://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" or \c "ftps" are allowed as the protocol in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages)
 */
 FtpClient::constructor(string url) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreFtpClientClass> f(new QoreFtpClientClass(url, xsink), xsink);
@@ -889,7 +889,7 @@ ftp.setURL("ftps://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" and "ftps" are allowed as the protocol (scheme) in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages)
 */
 nothing FtpClient::setURL(string url) [flags=NAMED_ARGS] {
     f->setURL(url, xsink);

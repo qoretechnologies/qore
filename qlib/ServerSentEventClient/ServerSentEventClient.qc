@@ -1117,7 +1117,9 @@ sse.setEventQueue();
             hash<auto> sh = getSchemes();
             *hash<auto> ph = sh{uh.protocol};
             if (!ph) {
-                raiseError("schema %y is unknown in %y; known schemes: %y", uh.protocol, http_opts.url, keys sh);
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
+                    get_masked_url(http_opts.url), keys sh);
             }
             # replace sse scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -1310,7 +1312,9 @@ sse.setEventQueue();
     }
 
     #! Runs one iteration of the event loop body.
-    /** @return @c 0 to continue, non-zero to break out of the loop
+    /** @param state the run state of the event thread's run (qore#8815)
+
+        @return @c 0 to continue, non-zero to break out of the loop
 
         Extracted so that @ref runEventLoop can drive the loop while
         holding only a WEAK reference to this client — each call to
@@ -1319,8 +1323,8 @@ sse.setEventQueue();
         @c isDataAvailable poll), then returns, allowing the destructor
         to fire between iterations.
     */
-    private int eventLoopOnce(*SseClientRunState state) {
-        if (stop || (state ?? run_state).stop) {
+    private int eventLoopOnce(SseClientRunState state) {
+        if (stop || state.stop) {
             logInfo("SSE I/O thread stopping on user request");
             return 1;
         }
@@ -1488,8 +1492,11 @@ sse.setEventQueue();
         Called from
         @ref runEventLoop via the weak ref, so it briefly re-strengthens
         @c self for the method-invocation duration only.
+
+        @param run the run of the producer close contract that the event thread belongs to (qore#8815)
+        @param state the run state of that run (qore#8815)
     */
-    private eventLoopShutdown(*ProducerClose::ProducerCloseRun run, *SseClientRunState state) {
+    private eventLoopShutdown(ProducerClose::ProducerCloseRun run, SseClientRunState state) {
         closingConnection();
 
         if (hc.isOpen()) {
@@ -1502,8 +1509,7 @@ sse.setEventQueue();
         {
             m.lock();
             on_exit m.unlock();
-            SseClientRunState eff_state = state ?? run_state;
-            stopped = stop || eff_state.stop || (run && run != close_run);
+            stopped = stop || state.stop || run != close_run;
             do_reconn = reconnect && !stopped;
             clearTid();
         }
@@ -1531,30 +1537,29 @@ sse.setEventQueue();
         the captured @c w parameter, which the closure body consumes via
         @c remove on first execution.  The reconnect thread therefore
         does not keep this client alive on its own.
+
+        @param run the run of the producer close contract that the reconnect thread belongs to (qore#8815)
+        @param state the run state of that run (qore#8815)
     */
-    private startReconnect(*ProducerClose::ProducerCloseRun run, *SseClientRunState state) {
+    private startReconnect(ProducerClose::ProducerCloseRun run, SseClientRunState state) {
         # the reconnect thread is a thread of its own run, counted before it is started, so that the run does not
         # complete between the end of the event thread and the reconnect, and an ending event thread of a replaced run
         # never spawns a reconnect thread in a newer run (qore#8815)
-        *ProducerClose::ProducerCloseRun eff_run;
-        SseClientRunState eff_state;
         bool stopped;
         {
             AutoLock al(m);
-            eff_run = run ?? close_run;
-            eff_state = state ?? run_state;
-            stopped = eff_state.stop || (run && run != close_run);
+            stopped = state.stop || run != close_run;
         }
-        if (stopped || !eff_run || !eff_run.threadStarted()) {
+        if (stopped || !run.threadStarted()) {
             logInfo("Disconnected sse connection; the client was closed: no reconnect");
             return;
         }
-        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, eff_run, eff_state);
+        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run, state);
         int tid;
         try {
             tid = start_thread ? start_thread(fn) : background fn();
         } catch (hash<ExceptionInfo> ex) {
-            eff_run.threadNotStarted();
+            run.threadNotStarted();
             rethrow;
         }
         logInfo("Disconnected sse connection; starting reconnect in TID %d", tid);
@@ -1702,7 +1707,7 @@ sse.setEventQueue();
             disconnectInternUnlocked();
         }
         # log connect with URL
-        string sseurl = hc.getURL();
+        string sseurl = hc.getSafeURL();
         sseurl =~ s/^http/sse/;
         logInfo("Reconnect to %y", sseurl);
     }
@@ -1771,8 +1776,9 @@ sse.setEventQueue();
         hash<auto> rh;
         {
             on_error {
+                # the request headers can hold credentials, such as an Authorization header made from the URL
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (url, info));
+                    (get_masked_url(url), RestClient::RestDiagnostics::redact(info, info.headers)));
                 rethrow $1.err, sprintf("%s: info: %y", $1.desc, info{"request-uri", "response-uri"});
             }
             # Use sendAndStream so the response body stays on the connection
@@ -1784,15 +1790,15 @@ sse.setEventQueue();
 
         if (rh.status_code != 200) {
             raiseError("HTTP server at URL %y returned status code '%d %s' to our request; expecting '200 OK'",
-                hc.getURL(), rh.status_code, rh.status_message);
+                hc.getSafeURL(), rh.status_code, rh.status_message);
         }
 
         if (rh."content-type" != MimeTypeSse) {
-            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getURL(),
+            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getSafeURL(),
                 MimeTypeSse, rh."content-type");
         }
         if (rh.hasKey("content-length")) {
-            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getURL(),
+            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getSafeURL(),
                 rh."content-length");
         }
         # the encoding of each connection is set from its response
@@ -1820,7 +1826,7 @@ sse.setEventQueue();
             if (rh."transfer-encoding" == "chunked") {
                 chunked = True;
             } else {
-                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", hc.getURL(),
+                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", hc.getSafeURL(),
                     rh."transfer-encoding");
             }
         }

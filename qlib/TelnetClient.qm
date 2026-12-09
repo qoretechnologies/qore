@@ -69,6 +69,9 @@ module TelnetClient {
     @section telnetclient_relnotes TelnetClient Module Release Notes
 
     @subsection telnetclient_v1_8 TelnetClient v1.8
+    - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
+      @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the user information of a URL without one
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
       from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
       system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -401,8 +404,10 @@ public class TelnetClient {
 
         if (connect =~ /^[^:]+:\/\//) {
             hash h = parse_url(connect);
-            if (h.protocol != "telnet")
-                throw "INVALID-TARGET", sprintf("URL %y contains invalid scheme %y; expecting \"telnet\"", get_masked_url(connect), h.protocol);
+            if (h.protocol != "telnet") {
+                throw "INVALID-TARGET", sprintf("URL %y contains invalid scheme %y; expecting \"telnet\"",
+                    get_masked_url(connect), get_masked_url_scheme(h.protocol));
+            }
             foreach string key in ("username", "password", "path") {
                 if (h{key})
                     # the URL is given without its password

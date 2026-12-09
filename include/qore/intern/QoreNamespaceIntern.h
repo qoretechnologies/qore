@@ -65,6 +65,43 @@
 
 class qore_root_ns_private;
 class qore_ns_private;
+
+//! How a public declaration that a parse makes again relates to the one that an imported namespace inherited
+/** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
+    constants and enums from its parent (qore#5331).  When a parse in it declares one of them again as public:
+    - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
+      and the parsed one dropped, and the redeclaration adds no export (#5331).  An inherited class is then not
+      exported; inherited constants and enums are exported anyway by a module loaded into the Program that declares
+      the namespace public, as the copies of the parent's own constants and enums are not marked as imported
+      (pre-existing, independent of the redeclaration: qore#8994);
+    - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
+      into the Program, also a module of the same name loaded again from another source): the inherited one is kept
+      and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
+      (qore#8948);
+    - otherwise (another module, or code outside a module redeclaring a module's declaration): it is a duplicate
+      declaration, and the parse fails (qore#8948).
+*/
+enum class QoreInheritedRedeclaration {
+    KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
+    KEEP_EXPORT,    //!< keep the inherited declaration; exported as the Program's own
+    DUPLICATE,      //!< a duplicate declaration
+};
+
+//! Returns how a public redeclaration of an inherited public declaration is handled
+/** @param existing_module the module of the inherited declaration, if any
+    @param new_module the module of the declaration that the parse makes, if any
+*/
+DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char* existing_module,
+        const char* new_module) {
+    if (!existing_module) {
+        return QoreInheritedRedeclaration::KEEP;
+    }
+    if (new_module && !strcmp(existing_module, new_module)) {
+        return QoreInheritedRedeclaration::KEEP_EXPORT;
+    }
+    return QoreInheritedRedeclaration::DUPLICATE;
+}
+
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
@@ -228,6 +265,11 @@ public:
     std::vector<std::string> pending_enum_names;     // Enums added in pending parse
     std::vector<std::string> pending_typedef_names;  // Typedefs added in pending parse
     std::vector<std::string> pending_ns_names;       // Child namespaces added in pending parse
+    // the names of the inherited classes, constants and enums that the pending parse declares too and that are
+    // exported as the Program's own declarations from then on (qore#8948)
+    std::vector<std::string> pending_class_exports;
+    std::vector<std::string> pending_const_exports;
+    std::vector<std::string> pending_enum_exports;
 
     // 0 = root namespace, ...
     unsigned depth = 0;

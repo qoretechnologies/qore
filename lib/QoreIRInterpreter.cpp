@@ -758,10 +758,13 @@ static inline qore_type_t qore_ir_value_node_type(const QoreValue& value) {
 }
 
 //! Returns true if the load of an "auto" local paired with a generic += (auto_local_string_append) borrows a value
-//! of the node type \a type: the operation changes a string, a list or a hash that the local holds alone in place
-//! (qore_rt_add_assign_local_any(); qore#6279, qore#7421)
+//! of the node type \a type: the operation changes a string, a list, a hash or a binary that the local holds alone in
+//! place (qore_rt_add_assign_local_any(); qore#6279, qore#7421, qore#5578)
 static inline bool qore_ir_auto_local_add_borrows(qore_type_t type) {
-    return type == NT_STRING || type == NT_LIST || type == NT_HASH;
+    // one bit test on the load paths of execute(): the four types are below 16
+    static_assert(NT_STRING < 16 && NT_LIST < 16 && NT_HASH < 16 && NT_BINARY < 16);
+    constexpr unsigned mask = (1u << NT_STRING) | (1u << NT_LIST) | (1u << NT_HASH) | (1u << NT_BINARY);
+    return static_cast<unsigned>(type) < 16 && ((1u << type) & mask);
 }
 
 // The mode in which a store assigns the given value: a store in AssignmentMode::Element (the variable of a foreach
@@ -3449,6 +3452,36 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_list_join(const QoreIRInstruction*
     return true;
 }
 
+//! Adds \a right to the local of the root step \a root of an LValuePathCompound += if it is an untyped local that
+//! holds an int on the current thread's local variable stack (qore#5578)
+/** lowerPlusEquals() changes a top-level local that a function changes through its lvalue, so that a string or a
+    container that it holds is changed in place; an int counter, the common case, is added here as the lvalue path
+    adds it (doPlusEqualsOnLValue(): LValueHelper::plusEqualsBigInt(), which wraps, qore_int_add()), without the
+    lvalue helper and its navigation, in the variable on the thread's local variable stack, which the lvalue path
+    changes.  Only a top-level local that is not closure-bound is changed here, which is the thread's own (each thread
+    that runs the function has its own instance); a local that a closure captures or that a reference (\\x)
+    designates is closure-bound (VarRefNode::setClosureIntern(), setThreadSafeIntern()), and is shared, so it takes
+    the lvalue path, as do a read-only local, one with a declared type, one that holds a reference or a value of
+    another type and one that the compiled tiers cleared at the end of its block.
+    Out of line, so that the frame of QoreIRInterpreter::execute() does not grow.
+
+    @return true if the local was changed; \a result is then its new value
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_add_assign_auto_local_int(const LVPathStep& root, int64 right,
+        int64& result) {
+    const LocalVar* lv = static_cast<const LocalVar*>(root.ref_ptr);
+    if (!lv || !lv->isTopLevel() || lv->closureUse() || lv->isReadOnly()
+            || QoreTypeInfo::hasType(lv->getTypeInfo())) {
+        return false;
+    }
+    LocalVarValue* lvv = thread_try_find_lvar(lv);
+    if (!lvv || lvv->block_cleared || !lvv->val.assigned || lvv->val.type != QV_Int) {
+        return false;
+    }
+    result = lvv->val.plusEqualsBigInt(right);
+    return true;
+}
+
 //! Pushes the marks of the two nested temp scopes of a QoreIROpcode::PushTempMarkPair (qore#6444)
 /** Out of line, as only the return statements whose expression has a temp scope run it, and without
     std::vector::push_back() of the marks: GCC inlines the push of a mark into the interpreter loop only while the
@@ -4227,7 +4260,9 @@ static bool incrementClosureVarIntFast(LocalVar* var, int64_t delta, int64_t& re
     QoreSafeVarRWWriteLocker sl(cv->rml, !cv->frameExclusive());
     // only a variable holding a plain int is changed here: a member of an int enum (QV_Enum) has the base type int,
     // but the enum type refuses the plain int computed, which the lvalue helper of the caller raises (qore#6197)
-    if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int) {
+    // a variable that a registered closure captured is changed by the general path, which applies the rule of the
+    // caller (qore#7937)
+    if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int || cv->isRegistered()) {
         return false;
     }
     result = qore_int_add(cv->val.getAsBigInt(), delta);
@@ -7103,7 +7138,8 @@ static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
         return false;
     }
     QoreSafeVarRWWriteLocker locker(cv->rml);
-    if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT) {
+    // see incrementClosureVarIntFast() (qore#7937)
+    if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT || cv->isRegistered()) {
         return false;
     }
     int64_t result_val = qore_int_add(cv->val.getAsBigInt(), delta);
@@ -22981,6 +23017,28 @@ load_local_done:
                 }
                 ensureLValuePathRootLocal(path_inst);
                 QoreValue rhs = getIRValue(values, path_inst->operands[0]);
+                // an int added to an untyped local that holds an int, such as a counter of top-level code that a
+                // function changes (qore#5578): added in place of the local without the lvalue helper
+                if (path_inst->compound_op == LVCompoundOp::AddAssign && path_inst->path.size() == 1
+                        && path_inst->path[0].kind == LVPathStepKind::LocalVar && rhs.getType() == NT_INT) {
+                    int64 sum;
+                    if (qore_ir_add_assign_auto_local_int(path_inst->path[0], rhs.getAsBigInt(), sum)) {
+                        if (path_inst->hasLocalTarget()) {
+                            markParentLValuePathDirty(path_inst);
+                            invalidateLValuePathLocalCaches(path_inst);
+                        }
+                        if (path_inst->result.isValid()) {
+                            // an int outside the inline range is held in a node, released with the temps
+                            QoreValue sum_value(sum);
+                            setValueSlot(values, path_inst->result.id, sum_value, xsink);
+                            if (sum_value.needsRef()) {
+                                cleanup.push_back(path_inst->result.id);
+                            }
+                        }
+                        ++ip;
+                        break;
+                    }
+                }
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
                 // list is not dereferenced once it is linked into the graph, as with the AST interpreter
                 bool consume = consumeLValueOperand(path_inst->operands[0], rhs);

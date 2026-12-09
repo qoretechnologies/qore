@@ -1581,8 +1581,10 @@ public class AbstractEmbedder {
     */
     private throwEmbedderModelConfigError(hash<ExceptionInfo> orig,
             string backend, *string model) {
-        *int status_code = orig.arg.status_code;
-        auto body = orig.arg.body;
+        bool is_hash = orig.arg.typeCode() == NT_HASH;
+        *int status_code = is_hash && orig.arg.hasKey("status_code") ? orig.arg.status_code : NOTHING;
+        auto body = is_hash && orig.arg.hasKey("body") ? orig.arg.body : NOTHING;
+        auto attempts = is_hash && orig.arg.hasKey("attempts") ? (orig.arg.attempts ?? 1) : 1;
         throw "EMBEDDER-MODEL-CONFIG-ERROR",
             sprintf("%s: model %y rejected by backend (HTTP %s): %s",
                 backend, model ?? "<unset>",
@@ -1595,7 +1597,7 @@ public class AbstractEmbedder {
                 "body": body,
                 "original_err": orig.err,
                 "original_desc": orig.desc,
-                "attempts": orig.arg.attempts ?? 1,
+                "attempts": attempts,
             };
     }
 }

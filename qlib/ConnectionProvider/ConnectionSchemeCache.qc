@@ -407,6 +407,7 @@ public class ConnectionSchemeCache {
             "unleashed": "UnleashedRestClient",
 
             "unstructured": "UnstructuredRestClient",
+            "unstructuredhttp": "UnstructuredRestClient",
 
             "voyage": "VoyageRestClient",
 
@@ -1057,12 +1058,15 @@ public class ConnectionSchemeCache {
                         # example, turn off the TLS verification of an ssl_verify_cert option (qore#8857)
                         *bool b = parse_boolean_strict(i.value);
                         if (!exists b) {
-                            # the value of a sensitive option is never given
+                            # the value of a sensitive option is never given, nor that of a string that is not valid
+                            # in its encoding, which cannot be written as text (qore#8875)
                             throw "CONNECTION-OPTION-ERROR",
                                 sprintf("Connection %y (type %y) option %y was passed with %s, which is not a "
                                     "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" "
                                     "or \"0\"", conn_name, scheme_info.display_name, i.key,
-                                    info.sensitive ? "a string" : sprintf("string %y", i.value));
+                                    info.sensitive || !i.value.isEncodingValid()
+                                        ? "a string"
+                                        : sprintf("string %y", i.value));
                         }
                         options{i.key} = b;
                         continue;

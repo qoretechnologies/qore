@@ -445,7 +445,10 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         # the run has a state of its own; publish close_state before close_ctl.open() so any disconnect() landing
-        # during or right after registration signals this run's state and is never lost (qore#8815 s6)
+        # during or right after registration signals this run's state and is never lost (qore#8815 s6).
+        # If a non-in-run disconnect() is already waiting for op_lock, it has already signaled close_state under m
+        # before waiting: refuse the connect here so it does not publish a new unsignaled close_state, register a run,
+        # and block disconnect() on op_lock for up to timeout_ms while openStream() waits on the server (qore#8815 s7)
         SseIoRunState state();
         {
             AutoLock al1(m);

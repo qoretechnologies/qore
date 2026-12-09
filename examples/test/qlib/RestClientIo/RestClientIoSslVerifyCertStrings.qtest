@@ -19,6 +19,7 @@
 %requires RestClientIo
 %requires ServerSentEventClient
 %requires ../../TestCertificates.qm
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class RestClientIoSslVerifyCertStringsTest
 
@@ -78,7 +79,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "https://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
 
         #! the expected forms in the errors
         const Expecting = "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"";
@@ -111,8 +112,8 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
 
     #! Returns values that are not boolean values: strings and values of other types than bool, int and string
     static list<auto> badValues() {
-        return BadStrings + (Sentinel, " " + Sentinel, 0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,),
-            {Sentinel: Sentinel}, {"a": True}, binary(), binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
+        return BadStrings + bool_option_invalid_strings() + (Sentinel, " " + Sentinel)
+            + bool_option_other_type_values();
     }
 
     #! Returns the error of a value that is not a boolean value from the clients of the modules
@@ -154,7 +155,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
                 string opt = opts.firstKey();
                 checkRefused("RESTCLIENTIO-OPTION-ERROR", moduleError(opt, val), sub () {
                     RestClientIo::RestClientIo rest({"url": NoServerUrl} + opts);
-                }, sprintf("%y", opts));
+                }, sprintf("%s: %s", opt, bool_option_label(val)));
             }
         }
     }
@@ -202,7 +203,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("HTTP-CLIENT-OPTION-ERROR", httpClientError(val), sub () {
                 RestClient rest({"url": NoServerUrl, "ssl_verify_cert": val});
-            }, sprintf("%y", val));
+            }, bool_option_label(val));
         }
     }
 
@@ -246,7 +247,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("SSE-ERROR", moduleError("ssl_verify_cert", val), sub () {
                 ServerSentEventClientIo sse({"url": NoServerUrl, "ssl_verify_cert": val});
-            }, sprintf("%y", val));
+            }, bool_option_label(val));
         }
         # the server's certificate is self-signed: a client that verifies the server refuses it; the server is no SSE
         # server, so a client that does not verify the server either connects or fails after the TLS handshake
@@ -278,11 +279,11 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 checkRefused("RESTCLIENT-ERROR", moduleError(opt, val),
-                    sub () { rest_service_tls_options({opt: val}); }, sprintf("%s: %y", opt, val));
+                    sub () { rest_service_tls_options({opt: val}); }, sprintf("%s: %s", opt, bool_option_label(val)));
                 # also with force, which overrides both
                 checkRefused("RESTCLIENT-ERROR", moduleError(opt, val),
                     sub () { rest_service_tls_options({opt: val}, NOTHING, True); },
-                    sprintf("force: %s: %y", opt, val));
+                    sprintf("force: %s: %s", opt, bool_option_label(val)));
             }
         }
         # ints are taken as for a bool location option (qore#8897) and returned as bool values
@@ -303,28 +304,38 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         string pem = TestCertificates::CertPem;
         string client_url = "https://api.example.com";
         string other_url = "https://auth.example.com/token";
-        # a pinned client: for another origin, only a setting that turns verification on is returned
+        # a pinned client: for another origin, the pin and the opt-outs are not returned, and the other server is
+        # always verified (qore#8723); the values must still be boolean values
         foreach string str in (TrueStrings) {
             assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
                 "ssl_verify_cert": str}, client_url, other_url), sprintf("%y", str));
         }
         foreach string str in (FalseStrings) {
-            assertEq({}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": str}, client_url,
-                other_url), sprintf("%y", str));
+            assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
+                "ssl_verify_cert": str}, client_url, other_url), sprintf("%y", str));
         }
         foreach auto val in (badValues()) {
             checkRefused("RESTCLIENT-ERROR", moduleError("ssl_verify_cert", val), sub () {
                 rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": val}, client_url, other_url);
-            }, sprintf("%y", val));
+            }, bool_option_label(val));
         }
         assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": 1},
             client_url, other_url));
-        assertEq({}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": 0}, client_url, other_url));
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": 0},
+            client_url, other_url));
         # bool values as before
         assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
             "ssl_verify_cert": True}, client_url, other_url));
-        assertEq({}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": False}, client_url,
-            other_url));
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
+            "ssl_verify_cert": False}, client_url, other_url));
+        # a bad accept_all_certs of a pinned client is refused, although it is not returned
+        foreach auto val in (badValues()) {
+            checkRefused("RESTCLIENT-ERROR", moduleError("accept_all_certs", val), sub () {
+                rest_tls_options_for_url({"ssl_pinned_cert": pem, "accept_all_certs": val}, client_url, other_url);
+            }, sprintf("accept_all_certs: %s", bool_option_label(val)));
+        }
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
+            "accept_all_certs": "yes"}, client_url, other_url));
         # the same origin, or no pin: the options are returned as they are, and the client that takes them reads them
         assertEq({"ssl_verify_cert": "no"}, rest_tls_options_for_url({"ssl_verify_cert": "no"}, client_url,
             other_url));

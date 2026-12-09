@@ -576,6 +576,27 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     results."embedder-marked" = sprintf("mark=%d after=%d attested=%y", h.mark_rc, h.mark_after_rc, h.result);
     h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, False);
     results."embedder-unmarked" = sprintf("attested=%y", h.result);
+    h = call_function("dbg_attest_embedder_thread", auto sub () { throw "EMBEDDER-ERR", "boom"; }, True);
+    results."embedder-exception" = sprintf("mark=%d after=%d result=%y error=%s dereg_failed=%y", h.mark_rc,
+        h.mark_after_rc, h.result, h.error, h.dereg_failed);
+    # direct fault-injection checks exercising every C++ catch and fallback branch in dbg_embedder_thread()
+    # with a pending Qore exception in xsink (ClearXsink) and verifying clean foreign-thread deregistration (qore#8973)
+    foreach hash<auto> tc in ((
+        {"key": "embedder-cxx-exception",        "mode": 1},
+        {"key": "embedder-cxx-unknown",          "mode": 2},
+        {"key": "embedder-cxx-fallback-std",     "mode": 3},
+        {"key": "embedder-cxx-fallback-unknown", "mode": 4},
+    )) {
+        int foreign_tid = -1;
+        hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+            auto sub () {
+                foreign_tid = gettid();
+                throw "EMBEDDER-ERR", "boom";
+            }, True, tc.mode);
+        bool deregistered = foreign_tid > 0 && !inlist(foreign_tid, thread_list());
+        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%s dereg_failed=%y deregistered=%y",
+            h2.mark_rc, h2.mark_after_rc, h2.result, h2.error, h2.dereg_failed, deregistered);
+    }
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
     # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so
     # never marked, whatever the origin of the code that started it

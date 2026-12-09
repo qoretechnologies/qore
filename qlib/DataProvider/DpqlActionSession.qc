@@ -92,6 +92,11 @@ public const DpqlPreservesSandboxDenials = True;
 /** This class provides an action-first interface for DPQL parsing, validation,
     completions, and context management. It is transport-agnostic and intended
     for use in Creator WS handlers and existing DPQL WebSocket modules.
+
+    @note When resolving \c \@app/action specs via \c dpql-set-context under a sandbox, only already-registered
+    applications and applications listed in a host-configured provider index (\c QORE_PROVIDER_INDEX_DIR) are
+    resolved; when no provider index is configured, sandboxed code does not load data provider modules on demand,
+    and an unloaded application raises \c CONTEXT-ERROR explaining that its module is not loaded.
 */
 public class DpqlActionSession {
     public {
@@ -222,6 +227,10 @@ public class DpqlActionSession {
     }
 
     #! Handles a DPQL action
+    /** For \c dpql-set-context with an \c \@app/action provider spec, sandboxed callers resolve only
+        already-registered applications or applications listed in a host-configured provider index; without a
+        configured index, sandboxed code does not load data provider modules on demand and raises \c CONTEXT-ERROR.
+    */
     hash<auto> handleAction(string action, *hash<auto> args) {
         switch (action) {
             case "dpql-set-context":
@@ -954,16 +963,28 @@ public class DpqlActionSession {
 
     #! Returns a data provider for an app action spec
     private AbstractDataProvider getProviderForAppAction(string app_name, string action_name, *string opts) {
-        if (!ENV.QORE_PROVIDER_INDEX_DIR) {
-            # the resolution loads the known factory modules for the session's code, also if it is restricted from
-            # loading modules itself (qore#6337)
-            DataProviderModuleLoader::loadKnownFactories();
-        }
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app_name);
+        *hash<DataProviderActionInfo> action = actions{action_name};
+        bool sandbox_discovery_skipped = False;
+        if (!action) {
+            # when no provider index is configured and no sandbox governs the caller, load the known factory modules
+            # for the session's code (also if it is restricted by parse options without a sandbox; qore#6337,
+            # qore#8930); sandboxed callers never trigger bulk factory discovery on a miss (qore#9002)
+            if (DataProviderModuleLoader::loadKnownFactoriesIfNoIndex()) {
+                actions = DataProviderActionCatalog::getActionHash(app_name);
+                action = actions{action_name};
+            } else if (!DataProviderModuleLoader::hasProviderIndexDir()) {
+                sandbox_discovery_skipped = True;
+            }
+        }
         if (!actions) {
+            if (sandbox_discovery_skipped) {
+                throw "CONTEXT-ERROR", sprintf("Application %y is unknown: its module is not loaded and "
+                    "sandboxed code does not load data provider modules on demand without a configured provider "
+                    "index", app_name);
+            }
             throw "CONTEXT-ERROR", sprintf("Application %y is unknown", app_name);
         }
-        *hash<DataProviderActionInfo> action = actions{action_name};
         if (!action) {
             throw "CONTEXT-ERROR", sprintf("Application %y does not provide action %y", app_name, action_name);
         }

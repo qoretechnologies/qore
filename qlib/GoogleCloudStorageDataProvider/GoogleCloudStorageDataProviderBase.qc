@@ -209,9 +209,11 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             hash<GcsAuthContext> auth) {
         self.rest = rest;
         self.auth = auth;
-        # the token and IAM exchanges are verified as the client is, and with the context's own settings
+        # the token and IAM exchanges are verified as the client is, and with the context's own settings; the
+        # client's options are taken with the pin of its connection manager, also of a shared one, which turns
+        # verification on (qore#8723)
         self.auth.tls_trust = GoogleCloudStorageDataProviderBase::combineCredentialTls(
-            RestClient::rest_credential_tls_options(rest.getConstructorOptions()), auth.tls_trust);
+            rest.getCredentialTlsOptions(), auth.tls_trust);
     }
 
     #! Returns the TLS options of the credential exchanges of a client and of a credential context
@@ -260,8 +262,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 copts.restclient_options);
         }
         # the token and IAM exchanges carry credentials to other servers: they take the options of a credential
-        # exchange of the client's TLS options, also of a client object given by the caller (qore#8724)
-        auth.tls_trust = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
+        # exchange of the client's TLS options, also of a client object given by the caller (qore#8724), with the pin
+        # of its connection manager, also of a shared one, which turns verification on (qore#8723)
+        auth.tls_trust = rest.getCredentialTlsOptions();
     }
 
     #! Returns the REST client object
@@ -372,6 +375,8 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({
             "url": rest.getUrl(),
             "headers": getGcsHeaders(),
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 

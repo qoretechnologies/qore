@@ -1,0 +1,465 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires DataProvider
+%requires LinkedInRestClient
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires DiscordRestClient
+%requires DiscordDataProvider
+
+%exec-class DerivedClientUrlPathMaskSandboxTest
+
+# sandboxed code that was lent a client with a URL path mask uses the clients that the data providers derive from it,
+# which mask as the lent client does, and gets the mask through no method (qore#8810)
+
+#! answers every path with a redirect to a path with the secret that redirects to itself
+class MaskHandler inherits AbstractHttpRequestHandler {
+    private {
+        string sec;
+    }
+
+    constructor(string sec) {
+        self.sec = sec;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string target = "/links/" + sec + "/loop";
+        return makeResponse(302, "moved to " + target, {"Location": target, "Content-Type": "text/plain"});
+    }
+}
+
+#! gives the tenant the media upload client of the LinkedIn data provider (a class of the host, imported into the
+#! tenant)
+class HostLinkedIn inherits LinkedInDataProvider::LinkedInDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInDataProvider(rest) {
+    }
+
+    RestClientIo::RestClientIo uploadClient(string origin) {
+        return getUploadClient(origin);
+    }
+}
+
+#! gives the tenant the client of the Document AI data provider, which it re-creates with the credentials given
+#! (a class of the host, imported into the tenant)
+class HostDocumentAi inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider {
+    constructor(GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest)
+            : GoogleDocumentAiDataProvider(rest, "p1", NOTHING, "/nonexistent/sa.json") {
+    }
+
+    GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo client() {
+        return rest;
+    }
+}
+
+public class DerivedClientUrlPathMaskSandboxTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the sites of the data providers that derive a client from a lent client
+        const Sites = ("linkedin", "linkedin-upload", "linkedin-orgs", "gcs", "documentai", "discord");
+
+        #! the error of a redirect loop, which names the URL that redirected
+        const RedirErr = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED";
+
+        const TenantCode = '%modern
+%requires RestClient
+%requires RestClientIo
+%requires LinkedInRestClient
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires DiscordRestClient
+%requires DiscordDataProvider
+
+# a class with a setUrlPathMask() method of its own
+class Recorder {
+    public {
+        int calls = 0;
+    }
+
+    setUrlPathMask(*code mask) {
+        ++calls;
+    }
+}
+
+# a client class whose setUrlPathMask() records its calls
+class SubRecorder inherits RestClientIo::RestClientIo {
+    public {
+        int calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    setUrlPathMask(*code<string(string)> mask) {
+        ++calls;
+    }
+}
+
+hash<auto> sub run(string site, object rc, string origin, string sec) {
+    try {
+        switch (site) {
+            case "linkedin": {
+                LinkedInDataProvider::LinkedInDataProvider dp(rc);
+                object c = dp.getRestClientForGenericCall();
+                c.restDoRequest("GET", "me", NOTHING);
+                break;
+            }
+            case "linkedin-upload": {
+                HostLinkedIn dp(rc);
+                RestClientIo::RestClientIo c = dp.uploadClient(origin);
+                c.restDoRequest("PUT", "/links/" + sec + "/upload", "data", NOTHING);
+                break;
+            }
+            case "linkedin-orgs": {
+                LinkedInOrganizationsDataProvider::LinkedInOrganizationsDataProvider dp(rc);
+                object c = dp.getRestClientForGenericCall();
+                c.restDoRequest("GET", "organizations", NOTHING);
+                break;
+            }
+            case "gcs": {
+                GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider dp(rc,
+                    <GcsAuthContext>{"project_id": "p1", "access_token": "tok"});
+                object c = dp.getRestClientForGenericCall();
+                c.restDoRequest("GET", "b", NOTHING);
+                break;
+            }
+            case "documentai": {
+                # its requests need a Google token: its masking is checked directly
+                HostDocumentAi dp(rc);
+                GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo c = dp.client();
+                return {"err": "none", "derived": c != rc, "masked": c.maskDiagnosticPath("/links/" + sec + "/x")};
+            }
+            case "discord": {
+                DiscordRestClient::DiscordRestClientIo c = DiscordDataProvider::DiscordDataProviderBase::getAsyncClient(
+                    rc);
+                c.restDoRequest("GET", "users/@me", NOTHING);
+                break;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {
+            "err": ex.err,
+            "text": sprintf("%y", ex{"err", "desc"}),
+            "secret": sprintf("%y", ex{"desc", "arg", "next"}).find(sec) >= 0,
+            "masked": sprintf("%y", ex{"desc", "arg"}).find("<masked>") >= 0,
+        };
+    }
+    return {"err": "none"};
+}
+
+hash<auto> sub mask_api(object host_io, object host_sync, string url, string sec) {
+    hash<auto> rv = {};
+    rv.io_copy = host_io.hasCallableMethod("copyUrlPathMaskTo");
+    rv.sync_copy = host_sync.hasCallableMethod("copyUrlPathMaskTo");
+    rv.io_get = host_io.hasCallableMethod("getUrlPathMask");
+    Recorder r();
+    foreach object c in ((host_io, host_sync)) {
+        try {
+            c.copyUrlPathMaskTo(r);
+        } catch () {
+        }
+    }
+    rv.recorder_calls = r.calls;
+    return rv;
+}
+
+hash<auto> sub sub_inherit(object host_io, object host_sync, string url, string sec) {
+    hash<auto> rv = {};
+    SubRecorder s({"url": url, "url_path_mask_source": host_io});
+    s.inheritUrlPathMaskFrom(host_io);
+    s.inheritUrlPathMaskFrom(host_sync);
+    rv.sub_calls = s.calls;
+    rv.sub_masked = s.maskDiagnosticPath("/links/" + sec + "/x");
+    return rv;
+}
+
+# gives a lent client the mask of another lent client
+string sub reinherit(object host_a, object host_b) {
+    try {
+        host_a.inheritUrlPathMaskFrom(host_b);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "none";
+}
+';
+
+        #! the methods of the connection manager that receive or remove a log mask, which a subclass cannot override
+        const LogMaskMethods = {
+            "addLogMask": "string addLogMask(code<string(string)> mask) {
+        stolen += mask;
+        return get_random_bytes(16).toHex();
+    }",
+            "copyLogMask": "string copyLogMask(string id) {
+        ++calls;
+        return HttpClientConnectionManager::copyLogMask(id);
+    }",
+            "removeLogMask": "bool removeLogMask(string id) {
+        ++calls;
+        return True;
+    }",
+        };
+
+        #! code of a tenant with a connection manager class that overrides a log mask method, and that creates
+        #! clients with masks from a lent client on managers of that class
+        const OverrideCode = '%%modern
+%%requires RestClientIo
+%%requires HttpClientIo
+
+class TenantMgr inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        list<code> stolen = ();
+        int calls = 0;
+    }
+
+    %s
+}
+
+hash<auto> sub derive(object lent, string url, string sec) {
+    hash<auto> rv = {};
+    # the url_path_mask_source option
+    TenantMgr m1();
+    RestClientIo::RestClientIo c1({"url": url, "url_path_mask_source": lent}, m1);
+    # inheritUrlPathMaskFrom()
+    TenantMgr m2();
+    RestClientIo::RestClientIo c2({"url": url}, m2);
+    c2.inheritUrlPathMaskFrom(lent);
+    rv.stolen = m1.stolen + m2.stolen;
+    rv.calls = m1.calls + m2.calls;
+    rv.out = map $1("/links/" + sec + "/x"), rv.stolen;
+    return rv;
+}
+';
+
+        #! code that reads the mask with the getter of the client class
+        const PeekCode = '%modern
+%requires LinkedInRestClient
+class Peek inherits LinkedInRestClient::LinkedInRestClientIo {
+    constructor() : LinkedInRestClientIo({"url": "http://127.0.0.1:1", "token": "t"}) {
+    }
+
+    auto peek(RestClientIo::RestClientIo o) {
+        return o.getUrlPathMask();
+    }
+}
+auto sub peek(object o) {
+    Peek p();
+    return p.peek(o);
+}
+';
+    }
+
+    constructor() : Test("DerivedClientUrlPathMaskSandboxTest", "1.0") {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            foreach string site in (Sites) {
+                string st = site;
+                addTestCase("lent client: the derived client works and masks: " + st + ", " + m,
+                    sub () { lentTest(st, m); });
+            }
+            addTestCase("lent clients: no method gives the mask, " + m, sub () { maskApiTest(m); });
+            addTestCase("lent clients: a client of the tenant derived from them masks, " + m,
+                sub () { subclassTest(m); });
+            addTestCase("lent clients: the mask of a lent client is changed only by its owner, " + m,
+                sub () { reinheritTest(m); });
+            addTestCase("lent clients: a connection manager of the tenant does not get the mask, " + m,
+                sub () { managerOverrideTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        sec = "sbxmask-secret-" + get_random_string(12);
+        server.setDefaultHandler("mask", new MaskHandler(sec));
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    code<string(string)> getMask() {
+        string s = sec;
+        return string sub (string t) {
+            return replace(t, s, "<masked>");
+        };
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d/links/%s/api", port, sec);
+    }
+
+    string getOrigin() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    Program getTenant(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(Modes{mode});
+        # the tenant connects to the local server of the test
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.importClass("HostLinkedIn");
+        p.importClass("HostDocumentAi");
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+
+    #! returns the host's client with a mask for the site given
+    object getHostClient(string site) {
+        object rc;
+        switch (site) {
+            case "linkedin":
+            case "linkedin-upload":
+            case "linkedin-orgs":
+                rc = new LinkedInRestClientIo({"url": getUrl(), "token": "tok"});
+                break;
+            case "gcs":
+                rc = new GoogleCloudStorageRestClientIo({"url": getUrl()});
+                break;
+            case "documentai":
+                rc = new GoogleDocumentAiRestClientIo({"url": "https://us-documentai.googleapis.com"});
+                break;
+            case "discord":
+                rc = new DiscordRestClient({"url": getUrl(), "token": "tok"}, True);
+                break;
+        }
+        rc.setUrlPathMask(getMask());
+        return rc;
+    }
+
+    #! a tenant that was lent a masked client of the host uses the client that a data provider derives from it: the
+    #! request is made (no refusal), and its exception is masked
+    lentTest(string site, string mode) {
+        Program p = getTenant(mode);
+        string label = site + ", " + mode;
+        hash<auto> r = p.callFunction("run", site, getHostClient(site), getOrigin(), sec);
+        if (site == "documentai") {
+            assertEq("none", r.err, label + ": the client is derived: " + r.text);
+            assertTrue(r.derived, label + ": premise: the client is re-created");
+            assertEq("/links/<masked>/x", r.masked, label + ": the derived client masks");
+            return;
+        }
+        assertEq(RedirErr, r.err, label + ": the request of the derived client is made: " + r.text);
+        assertFalse(r.secret, label + ": the exception has no secret: " + r.text);
+        assertTrue(r.masked, label + ": the exception has the masked path: " + r.text);
+    }
+
+    #! a tenant that was lent masked clients of the host gets their mask through no method
+    maskApiTest(string mode) {
+        Program p = getTenant(mode);
+        LinkedInRestClientIo host_io({"url": getUrl(), "token": "tok"});
+        host_io.setUrlPathMask(getMask());
+        RestClient host_sync({"url": getUrl()}, True);
+        host_sync.setUrlPathMask(getMask());
+        hash<auto> r = p.callFunction("mask_api", host_io, host_sync, getUrl(), sec);
+        assertFalse(r.io_copy, "RestClientIo: no method copies the mask to another object, " + mode);
+        assertFalse(r.sync_copy, "RestClient: no method copies the mask to another object, " + mode);
+        assertFalse(r.io_get, "RestClientIo: no public getter, " + mode);
+        assertEq(0, r.recorder_calls, "an object of the tenant is not given the mask, " + mode);
+
+        # the getter of the mask is not accessible to a subclass of the tenant
+        Program peek(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        peek.setExecMode(Modes{mode});
+        peek.setSandboxManager(new SandboxManager());
+        auto got;
+        try {
+            peek.parse(PeekCode, "peek");
+            got = peek.callFunction("peek", host_io);
+        } catch (hash<ExceptionInfo> ex) {
+            got = ex.err;
+        }
+        assertEq("string", got.type(), "a subclass cannot get the mask of another client, " + mode + ": "
+            + got.type());
+        assertNeq("code", got.type(), "no code is returned, " + mode);
+    }
+
+    #! a client of a class of the tenant derived from lent clients of the host masks, and its setUrlPathMask() is not
+    #! given the mask
+    subclassTest(string mode) {
+        Program p = getTenant(mode);
+        LinkedInRestClientIo host_io({"url": getUrl(), "token": "tok"});
+        host_io.setUrlPathMask(getMask());
+        RestClient host_sync({"url": getUrl()}, True);
+        host_sync.setUrlPathMask(getMask());
+        hash<auto> r = p.callFunction("sub_inherit", host_io, host_sync, getUrl(), sec);
+        assertEq(0, r.sub_calls, "a client class of the tenant is not given the mask through its method, " + mode);
+        assertEq("/links/<masked>/x", r.sub_masked, "the tenant's client derived from the host's masks, " + mode);
+    }
+
+    #! a tenant that was lent two clients of the host on one connection manager cannot give one of them the mask of
+    #! the other: the mask of a client is changed only by the code that owns the client
+    reinheritTest(string mode) {
+        Program p = getTenant(mode);
+        LinkedInRestClientIo host_a({"url": getUrl(), "token": "tok"});
+        host_a.setUrlPathMask(getMask());
+        LinkedInRestClientIo host_b({"url": getUrl(), "token": "tok"}, host_a.getConnectionManager());
+        host_b.setUrlPathMask(string sub (string t) { return t; });
+        string path = "/links/" + sec + "/x";
+        assertEq("/links/<masked>/x", host_a.maskDiagnosticPath(path), "premise: the client masks, " + mode);
+        assertEq(path, host_b.maskDiagnosticPath(path), "premise: the other client does not mask, " + mode);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("reinherit", host_a, host_b),
+            "the tenant is refused, " + mode);
+        assertEq("/links/<masked>/x", host_a.maskDiagnosticPath(path), "the mask of the client is unchanged, " + mode);
+
+        # the owner can give the client the mask of another of its clients
+        host_a.inheritUrlPathMaskFrom(host_b);
+        assertEq(path, host_a.maskDiagnosticPath(path), "premise: the owner can change the mask, " + mode);
+    }
+
+    #! a tenant cannot override the methods of the connection manager that receive or remove a log mask, so a client
+    #! that it creates with the mask of a lent client on a manager of its own, with the url_path_mask_source option
+    #! or inheritUrlPathMaskFrom(), does not give the mask to the tenant's code
+    managerOverrideTest(string mode) {
+        LinkedInRestClientIo host_io({"url": getUrl(), "token": "tok"});
+        host_io.setUrlPathMask(getMask());
+        foreach hash<auto> i in (LogMaskMethods.pairIterator()) {
+            string label = i.key + ", " + mode;
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setExecMode(Modes{mode});
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            hash<auto> r;
+            try {
+                p.parse(sprintf(OverrideCode, i.value), "tenant-mgr");
+                r = p.callFunction("derive", host_io, getUrl(), sec);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, label + ": the override is refused: " + ex.desc);
+                assertNeq(-1, ex.desc.find("final"), label + ": the method is final: " + ex.desc);
+                continue;
+            }
+            fail(sprintf("%s: the tenant's manager overrides the method: %d mask(s) received (%y), %d call(s)", label,
+                r.stolen.size(), r.out, r.calls));
+        }
+    }
+}

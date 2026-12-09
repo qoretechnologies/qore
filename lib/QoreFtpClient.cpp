@@ -42,6 +42,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/FileInputStream.h"
 #include "qore/intern/FileOutputStream.h"
 #include "qore/intern/SocketSyncPoll.h"
@@ -810,6 +811,19 @@ struct qore_ftp_private {
             return;
         }
         QoreURL url(url_str);
+        // a URL whose text before "://" is not a scheme is refused without its text, which can hold the user
+        // information before the "://"; it is not read as a URL without a scheme, which would connect with plain FTP
+        // to the host after the "://" (qore#8959)
+        if (q_url_has_invalid_scheme(std::string(url_str->c_str(), url_str->size()))) {
+            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
+            return;
+        }
+        // a URL that the parser refuses is not given in any form, also not with its password masked, as the
+        // credentials in it cannot be found reliably (qore#8959)
+        if (!url.isValid()) {
+            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed");
+            return;
+        }
         if (!url.getHost()) {
             xsink->raiseException("FTP-URL-ERROR", "no hostname given in URL '%s'",
                 q_mask_url_password(url_str->c_str()).c_str());
@@ -821,8 +835,12 @@ struct qore_ftp_private {
             if (!url.getProtocol()->compare("ftps"))
                 secure = secure_data = true;
             else if (url.getProtocol()->compare("ftp")) {
+                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
+                // cannot hold the user information (qore#8912, qore#8959)
+                const QoreString* protocol = url.getProtocol();
+                assert(QoreUriReference::isValidScheme(protocol->c_str(), protocol->size()));
                 xsink->raiseException("UNSUPPORTED-PROTOCOL", "'%s' not supported (expected 'ftp' or 'ftps')",
-                    url.getProtocol()->c_str());
+                    protocol->c_str());
                 return;
             }
         }

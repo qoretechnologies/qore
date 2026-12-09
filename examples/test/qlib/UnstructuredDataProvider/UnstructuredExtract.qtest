@@ -144,6 +144,9 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                     {"Location": origin + JobPath});
                 case "foreign": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": "http://203.0.113.1:9" + JobPath});
+                # a location on another origin with a placeholder password that the origin check does not see
+                case "foreign-password": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
+                    {"Location": "http://user:SECRET#x@203.0.113.1:9" + JobPath});
                 case "poll_url": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING,
                     "poll_url": JobPath});
                 # relative to the extract endpoint
@@ -376,6 +379,10 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         # a URL of another deployment serves the extract API itself
         assertEq("https://unstructured.example.com",
             UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("https://unstructured.example.com/"));
+        assertEq("http://unstructured.local:8000",
+            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("http://unstructured.local:8000/"));
+        assertEq("http://unstructured.local:8000",
+            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("unstructuredhttp://unstructured.local:8000/"));
 
         UnstructuredRestClient::UnstructuredRestClientIo client({"url": "https://api.transform.unstructured.io", "apikey": "k"});
         assertEq("https://transform.unstructured.io", client.getTransformUrl());
@@ -484,15 +491,34 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
     }
 
     connectionTest() {
-        handler.configure("sync");
-        UnstructuredRestClient::UnstructuredRestConnection conn("unstructured-8146", "test", url, {},
-            {"apikey": MockTransformHandler::ApiKey});
-        AbstractDataProvider dp = conn.getDataProvider().getChildProviderEx("extract");
-        hash<auto> rv = dp.doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 60});
-        assertEq("DEMO-001", rv.data.invoice_number);
-        list<hash<auto>> reqs = handler.getRequests();
-        assertEq(1, reqs.size());
-        assertEq("wait=55", reqs[0].headers.prefer);
+        foreach string conn_url in ((url, regex_subst(url, "^http://", "unstructuredhttp://"))) {
+            handler.configure("sync");
+            UnstructuredRestClient::UnstructuredRestConnection conn("unstructured-8146", "test", conn_url, {},
+                {"apikey": MockTransformHandler::ApiKey});
+            AbstractDataProvider dp = conn.getDataProvider().getChildProviderEx("extract");
+            hash<auto> rv = dp.doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 60});
+            assertEq("DEMO-001", rv.data.invoice_number, conn_url);
+            list<hash<auto>> reqs = handler.getRequests();
+            assertEq(1, reqs.size(), conn_url);
+            assertEq("wait=55", reqs[0].headers.prefer, conn_url);
+        }
+
+        # plain-HTTP unstructuredhttp:// connection polling an absolute http:// job location
+        {
+            handler.configure("absolute", 1);
+            TestClock clock();
+            string conn_url = regex_subst(url, "^http://", "unstructuredhttp://");
+            UnstructuredRestClient::UnstructuredRestConnection conn("unstructured-8868", "test", conn_url, {},
+                {"apikey": MockTransformHandler::ApiKey});
+            UnstructuredRestClient::UnstructuredRestClientIo client =
+                cast<UnstructuredRestClient::UnstructuredRestClientIo>(conn.getAsync());
+            client.setClock(\clock.get());
+            client.setSleeper(\clock.sleep());
+            hash<auto> rv = getProvider(client).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 120,
+                "poll_interval": 2});
+            assertEq("DEMO-001", rv.data.invoice_number, "unstructuredhttp:// async absolute poll");
+            assertEq(3, handler.getRequests().size(), "unstructuredhttp:// async absolute poll request count");
+        }
     }
 
     asyncTest() {
@@ -532,6 +558,18 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         handler.configure("foreign");
         assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "another origin", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
+        assertEq(1, handler.getRequests().size());
+
+        # the location is given with its password masked
+        handler.configure("foreign-password");
+        try {
+            getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSTRUCTURED-EXTRACT-ERROR", ex.err, ex.desc);
+            assertRegex("another origin.*<masked>", ex.desc);
+            assertEq(-1, ex.desc.find("SECRET"), ex.desc);
+        }
         assertEq(1, handler.getRequests().size());
 
         handler.configure("nolocation");

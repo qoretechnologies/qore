@@ -14,7 +14,9 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 from pathlib import Path
 import re
+import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -72,12 +74,25 @@ def offenders(text):
     return rv
 
 
+def test_files(root=ROOT):
+    """returns every .qtest file under examples/test and modules/*/test, sorted.
+
+    Only *.qtest files are scanned (matching the original examples/test scope): helper .q/.qm files do not inherit
+    QUnit::Test or register cases with addTestCase().
+    """
+    paths = list((root / "examples/test").rglob("*.qtest"))
+    modules = root / "modules"
+    if modules.is_dir():
+        paths.extend(modules.glob("*/test/**/*.qtest"))
+    return sorted(paths)
+
+
 class AddTestCaseLoopClosuresTest(unittest.TestCase):
     maxDiff = None
 
     def test_no_loop_variable_in_closures(self):
         bad = []
-        for path in sorted((ROOT / "examples/test").rglob("*.qtest")):
+        for path in test_files(ROOT):
             found = offenders(path.read_text(errors="replace"))
             if found:
                 bad.append("%s (loop variable %s)" % (path.relative_to(ROOT), ", ".join(found)))
@@ -115,6 +130,26 @@ foreach string mode in (modes) {
 foreach string mode in (modes) {
     addTestCase(mode, sub () { log("quoted \"#)\"", '}'); check($#, mode); });
 }'''))
+
+    def test_scans_module_test_roots(self):
+        # qore#8822: test_no_loop_variable_in_closures() reaches modules/*/test as well as examples/test
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod_test = root / "modules/sample/test/bad.qtest"
+            mod_test.parent.mkdir(parents=True)
+            mod_test.write_text('foreach string fmt in (("csv", "parquet")) {\n'
+                                '    addTestCase(fmt, sub () { run(fmt); });\n'
+                                '}\n')
+            ex_test = root / "examples/test/ok.qtest"
+            ex_test.parent.mkdir(parents=True)
+            ex_test.write_text('addTestCase("ok", sub () {});\n')
+            found = test_files(root)
+            self.assertEqual([ex_test, mod_test], found)
+            with mock.patch.object(sys.modules[__name__], "ROOT", root):
+                with self.assertRaises(AssertionError) as cm:
+                    self.test_no_loop_variable_in_closures()
+            self.assertIn("modules/sample/test/bad.qtest (loop variable fmt)", str(cm.exception))
 
 
 if __name__ == "__main__":

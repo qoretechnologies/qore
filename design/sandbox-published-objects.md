@@ -165,6 +165,22 @@ object itself, never from data that a caller gives; every scope of the library a
 with the class of what it writes and checked by `examples/test/runner/test_shared_update_scopes.py` (see
 `design/shared-update-scopes.md`).
 
+Only a shared object gets an update scope (qore#8934).  A registered object is not shared when restricted code
+created it and host code registered it, or when host code created it without sharing it (a DataProvider type that is
+not frozen yet, which a registration reached through the graph of another value).  Its class code writes its caches
+without a scope, so code that a sandbox governs, including the object's own methods when its Program is the
+restricted one, writes them with the checks of a registered object: a cache that would hold an object that no
+registration accepted is refused, and code under an isolation domain cannot write any cache of the object.
+DataProvider (`Priv::write_unshared_cache()`) skips a write that is refused, as its caches only save work: the caller
+uses what it computed.  `freeze()` of a type or field is not a cache, as its flag guards the object against changes:
+when code under an isolation domain cannot set it, a type or field that already has it (one that host code created)
+is left as it is, and one that does not is refused with `SANDBOX-REGISTRATION-ERROR`.  The schema modules
+(`update_shared_cache()` in OpenApi3, Swagger and RestSchemaValidator) refuse it with `SANDBOX-REGISTRATION-ERROR`
+(fails closed), naming the only remedies that work: create the document with code that is not restricted (and that
+does not act for restricted code), which the module shares, or do not register it.  Sharing such a document
+afterwards does not help (its schema objects stay unshared and its methods run as the restricted Program), and
+`freezePublishedObjects()` refuses an object with the provenance of a sandbox.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
