@@ -4,6 +4,19 @@
 # RestClientPoolPerf.qtest - Integration and scalability tests for RestClientPool and
 # RestClientIoPool against a real nginx server running in podman.
 #
+# The test needs podman, the docker.io/library/nginx:alpine image in a local image store and openssl; without one of
+# them it skips.  The container is started with --rm and --timeout, so that podman ends and removes it after
+# ContainerTimeout also when the test is interrupted or killed before its global teardown removes it.  Its host ports
+# are chosen and bound by podman: the test does not choose a port that another process could take before it is used,
+# but podman itself chooses a free port before its port forwarder binds it, a race inside podman that the test cannot
+# close.
+#
+# Environment:
+# - QORE_RESTCLIENT_POOL_PERF_STRESS: when set, the scalability cases run the stress profile (more threads and
+#   requests)
+# - QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT: test-only override of ContainerTimeout in seconds, for the check
+#   that an interrupted run leaves no container; a value below the time of the test ends the container during it
+#
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 #
 # Permission is hereby granted, free of charge, to any person obtaining a
@@ -75,6 +88,20 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         const ProbeTimeout = 20s;
         #! The pause between two readiness probes
         const ProbeInterval = 200ms;
+        #! The number of readiness probes in a row whose container state podman cannot give before the setup fails
+        const MaxStateErrors = 3;
+
+        #! The time after which podman ends and removes the nginx container, in seconds
+        /** Above the time limit of a test in run_tests.sh (300 seconds plus 60 before it is killed), so that the
+            container outlives any run of the test and is still removed when the test is interrupted or killed;
+            QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT overrides it for a test of that removal only
+        */
+        const ContainerTimeout = 600;
+
+        #! The time limit of each request of the pools, so that a request that stalls is a recorded failure
+        const RequestTimeout = 15s;
+        #! The time limit of the connection of each client of the pools
+        const ConnectTimeout = 10s;
     }
 
     private {
@@ -200,17 +227,19 @@ http {
         }
 
         # Start nginx in podman with its TCP port (HTTPS) and its UDP port (QUIC/HTTP3) published on host ports that
-        # podman chooses and binds itself, so that no other process can take them between the choice and the bind;
-        # the ports are read back below
+        # podman chooses and binds itself, so that no other process can take them between the test's choice and the
+        # bind (podman's own choice of a free port before its forwarder binds it is outside the test's control); the
+        # ports are read back below.  --timeout and --rm make podman end and remove the container after
+        # containerTimeout() seconds also if this process is interrupted or killed before globalTearDown() runs.
         string cmd = sprintf(
-            "podman run -d --name %s"
+            "podman run -d --rm --timeout %d --name %s"
             + " -v %s:/etc/nginx/nginx.conf:ro"
             + " -v %s:/etc/nginx/ssl/server.crt:ro"
             + " -v %s:/etc/nginx/ssl/server.key:ro"
             + " -p 127.0.0.1::8443/tcp"
             + " -p 127.0.0.1::8443/udp"
             + " docker.io/library/nginx:alpine 2>&1",
-            container_name, nginx_conf, cert_path, key_path);
+            containerTimeout(), container_name, nginx_conf, cert_path, key_path);
         # podman and the image are there (checked above), so a container that does not start is a failure, not a
         # skip; the container is removed by name in globalTearDown(), also when the global setup fails
         podman_used = True;
@@ -234,6 +263,8 @@ http {
         *hash<ExceptionInfo> last_ex;
         *int last_status;
         date deadline = now_us() + ProbeTimeout;
+        # the number of probes in a row for which podman could not give the state of the container
+        int state_errors = 0;
         while (True) {
             try {
                 RestClient rc({"url": base_url, "ssl_verify_cert": False, "timeout": 2s});
@@ -247,12 +278,25 @@ http {
                 # the server is not ready yet; the last error is given if it never is
                 last_ex = ex;
             }
-            # a container that is no longer running will never answer: the setup fails at once
-            *string state = getContainerState();
-            if (state != "running") {
+            # a container that is no longer running will never answer: the setup fails at once; a state that podman
+            # cannot give is read again at the next probe, and fails the setup only after MaxStateErrors probes in a
+            # row (with --rm, a container that ended is also removed, and then has no state)
+            string state_error;
+            *string state = getContainerState(\state_error);
+            if (!exists state) {
+                if (++state_errors >= MaxStateErrors) {
+                    throw "NGINX-SETUP-ERROR", sprintf("podman could not give the state of the nginx container %y "
+                        "%d times in a row (the container may have ended and been removed): %s; it did not answer "
+                        "GET /health on port %d; last status: %y; last error: %s", container_name, state_errors,
+                        state_error, nginx_port, last_status,
+                        last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                }
+            } else if (state != "running") {
                 throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y is not running (state: %s) and did not "
-                    "answer GET /health on port %d; last status: %y; last error: %s", container_name, state ?? "unknown",
+                    "answer GET /health on port %d; last status: %y; last error: %s", container_name, state,
                     nginx_port, last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+            } else {
+                state_errors = 0;
             }
             if (now_us() >= deadline) {
                 break;
@@ -292,11 +336,73 @@ http {
     }
 
     #! Returns the state of the container (ex: \c "running" or \c "exited"), or nothing if podman cannot give it
-    private *string getContainerState() {
+    /** @param error set to the exit code and the output of podman when it cannot give the state
+    */
+    private *string getContainerState(reference<string> error) {
         int rc;
-        string output = trim(backquote(sprintf("podman inspect --format '{{.State.Status}}' %s 2>/dev/null",
+        string output = trim(backquote(sprintf("podman inspect --format '{{.State.Status}}' %s 2>&1",
             container_name), \rc));
-        return (rc || !output.val()) ? NOTHING : output;
+        if (rc || !output.val()) {
+            error = sprintf("exit code %d: %s", rc, output);
+            return;
+        }
+        return output;
+    }
+
+    #! Returns the time after which podman ends and removes the container, in seconds
+    /** @throw NGINX-SETUP-ERROR the override in the environment is not a positive number of seconds
+    */
+    private int containerTimeout() {
+        *string val = ENV.QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT;
+        if (!val.val()) {
+            return ContainerTimeout;
+        }
+        if (val !~ /^[0-9]+$/ || val.toInt() <= 0) {
+            throw "NGINX-SETUP-ERROR", sprintf("QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT must be a positive number "
+                "of seconds; got %y", val);
+        }
+        return val.toInt();
+    }
+
+    #! Returns the options of a RestClient of the pools
+    /** The server certificate is self-signed: RestClient passes its options to HTTPClient, whose option that turns
+        verification off is \c ssl_verify_cert (it does not take \c accept_all_certs).  The time limits make a
+        request that stalls a recorded failure of its thread instead of a hang of the test.
+    */
+    private hash<auto> restClientOptions(string url, *hash<auto> opts) {
+        return {
+            "url": url,
+            "data": "json",
+            "ssl_verify_cert": False,
+            "timeout": RequestTimeout,
+            "connect_timeout": ConnectTimeout,
+        } + opts;
+    }
+
+    #! Returns the options of a RestClientIo of the pools
+    /** RestClientIo takes \c accept_all_certs for the self-signed server certificate; the time limits make a request
+        that stalls a recorded failure of its thread instead of a hang of the test.
+    */
+    private hash<auto> restClientIoOptions(string url, string protocol) {
+        return {
+            "url": url,
+            "data": "json",
+            "error_passthru": True,
+            "accept_all_certs": True,
+            "protocol": protocol,
+            "timeout": RequestTimeout,
+            "connect_timeout": ConnectTimeout,
+        };
+    }
+
+    #! Returns the options of a connection manager that RestClientIo pools share
+    private hash<HttpClientIo::HttpClientConnectionManagerOptions> sharedManagerOptions(string protocol) {
+        return <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "accept_all_certs": True,
+            "protocol": protocol,
+            "connect_timeout": ConnectTimeout,
+            "request_timeout": RequestTimeout,
+        };
     }
 
     #! Returns True if the image is in a local image store, read from its files (no podman command is run)
@@ -333,9 +439,10 @@ http {
             # podman was never run: nothing to remove, and a podman command would start its pause process
             return;
         }
-        # Stop and remove the container; a removal that fails is reported, as the container would be left running
+        # Stop and remove the container; a removal that fails is reported, as the container would be left running;
+        # --ignore: a container that has already ended was removed by podman (it runs with --rm), and is not an error
         int rc;
-        string output = backquote(sprintf("podman rm -f %s 2>&1", container_name), \rc);
+        string output = backquote(sprintf("podman rm -f --ignore %s 2>&1", container_name), \rc);
         if (rc) {
             throw "NGINX-TEARDOWN-ERROR", sprintf("podman could not remove the nginx container %y (exit code %d): %s",
                 container_name, rc, trim(output));
@@ -476,7 +583,7 @@ http {
 
     testRestClientPoolSequential() {
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "ssl_verify_cert": False},
+            restClientOptions(base_url),
             <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": 5});
         on_exit pool.shutdown();
 
@@ -503,8 +610,7 @@ http {
 
     testRestClientIoPoolSequential() {
         RestClientIo::RestClientIoPool pool(
-            {"url": base_url, "data": "json", "error_passthru": True,
-             "accept_all_certs": True, "protocol": "h2"},
+            restClientIoOptions(base_url, "h2"),
             <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": 5});
         on_exit pool.shutdown();
 
@@ -532,7 +638,7 @@ http {
 
     testRestClientPoolConcurrent() {
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "ssl_verify_cert": False},
+            restClientOptions(base_url),
             <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 20});
         on_exit pool.shutdown();
 
@@ -544,8 +650,7 @@ http {
 
     testRestClientIoPoolConcurrent() {
         RestClientIo::RestClientIoPool pool(
-            {"url": base_url, "data": "json", "error_passthru": True,
-             "accept_all_certs": True, "protocol": "h2"},
+            restClientIoOptions(base_url, "h2"),
             <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 20});
         on_exit pool.shutdown();
 
@@ -560,7 +665,7 @@ http {
     testRestClientPoolScalability() {
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False},
+                restClientOptions(base_url),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -572,8 +677,7 @@ http {
     testRestClientIoPoolScalability() {
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -585,16 +689,12 @@ http {
     testRestClientIoPoolSharedMgrScalability() {
         # Single shared connection manager for all pooled instances
         HttpClientIo::HttpClientConnectionManager shared_mgr(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
-                "accept_all_certs": True,
-                "protocol": "h2",
-            }
+            sharedManagerOptions("h2")
         );
 
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5},
                 shared_mgr);
             on_exit pool.shutdown();
@@ -609,16 +709,12 @@ http {
         # iterations — exercises dead-connection detection and eviction
         # between bursts when QUIC sessions are recycled by the server.
         HttpClientIo::HttpClientConnectionManager shared_mgr(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
-                "accept_all_certs": True,
-                "protocol": "h3",
-            }
+            sharedManagerOptions("h3")
         );
 
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": h3_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5},
                 shared_mgr);
             on_exit pool.shutdown();
@@ -633,8 +729,7 @@ http {
     testRestClientPoolH3Scalability() {
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": h3_url, "data": "json", "ssl_verify_cert": False,
-                 "http_version": "3.0"},
+                restClientOptions(h3_url, {"http_version": "3.0"}),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -646,8 +741,7 @@ http {
     testRestClientIoPoolH3Scalability() {
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": h3_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -664,7 +758,7 @@ http {
 
         {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False},
+                restClientOptions(base_url),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
             checkLoad("RestClientPool (H2 blocking)", threads, per_thread,
@@ -672,8 +766,7 @@ http {
         }
         {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
             checkLoad("RestClientIoPool (H2 async)", threads, per_thread,
@@ -681,8 +774,7 @@ http {
         }
         {
             RestClient::RestClientPool pool(
-                {"url": h3_url, "data": "json", "ssl_verify_cert": False,
-                 "http_version": "3.0"},
+                restClientOptions(h3_url, {"http_version": "3.0"}),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
             checkLoad("RestClientPool (H3 blocking)", threads, per_thread,
@@ -690,8 +782,7 @@ http {
         }
         {
             RestClientIo::RestClientIoPool pool(
-                {"url": h3_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
             checkLoad("RestClientIoPool (H3 async)", threads, per_thread,
