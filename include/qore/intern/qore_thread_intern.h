@@ -2612,8 +2612,11 @@ DLLLOCAL std::string qore_caller_msg_path(const char* path, const QoreProgram* p
 */
 DLLLOCAL std::string qore_msg_path(const char* path);
 
-//! Returns \a path for a message, converted from its encoding to QCS_DEFAULT when possible, then as
-//! qore_msg_path(const char*) gives it: valid in QCS_DEFAULT
+//! Returns \a path for a message as qore_msg_path(const char*) gives its bytes: valid in QCS_DEFAULT
+/** The bytes of the string are used unconverted, whatever its encoding, as they are the bytes that the operating
+    system gets for the path: a non-ASCII character of a path in another encoding is given as the escaped bytes that
+    name the file, as the name of a file of the host in another encoding is
+*/
 DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
 //! Returns \a text for a message, valid in QCS_DEFAULT: unchanged if valid, else escaped as qore_msg_path() escapes a

@@ -18560,14 +18560,9 @@ std::string qore_msg_path(const char* path) {
 }
 
 std::string qore_msg_path(const QoreString& path) {
-    if (path.getEncoding() != QCS_DEFAULT) {
-        ExceptionSink xsink;
-        TempEncodingHelper tmp(&path, QCS_DEFAULT, &xsink);
-        if (!xsink && tmp) {
-            return qore_msg_path(tmp->c_str());
-        }
-        xsink.clear();
-    }
+    // the bytes that the operating system gets: the callers pass the bytes of the string to it unconverted, whatever
+    // its encoding, so a non-ASCII character of a path in another encoding is given as the escaped byte that names the
+    // file (qore#9064)
     return qore_msg_path(path.c_str());
 }
 

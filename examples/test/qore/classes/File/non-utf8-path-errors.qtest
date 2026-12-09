@@ -90,8 +90,8 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
             sub () { ReadOnlyFile::readBinaryFile(missing_l1); }, "ReadOnlyFile::readBinaryFile");
         assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
             sub () { File f(); f.open2(missing_l1); }, "File::open2");
-        # QoreString& sites convert ISO-8859-1 to UTF-8 ("missing-café.txt") — kills M5 (skip conversion)
-        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-café.txt",
+        # a path is given as the bytes that the system gets: the ISO-8859-1 byte is escaped at every site
+        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-caf\\xe9.txt",
             sub () { ReadOnlyFile rf(missing_l1); }, "ReadOnlyFile::constructor");
         {
             string real_file = base_dir + "/real.txt";
@@ -100,9 +100,11 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
             wf.write("ok");
             wf.close();
             ReadOnlyFile rf(real_file);
-            assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-café.txt",
+            assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-caf\\xe9.txt",
                 sub () { rf.open(missing_l1); }, "ReadOnlyFile::open");
         }
+        # startPollRead() converts the path to the default encoding before it opens the file, so the converted path is
+        # the one that the system got
         assertValidUtf8Error("FILE-OPEN-ERROR", "missing-café.txt",
             sub () { File f(); f.startPollRead(missing_l1); }, "File::startPollRead(ISO-8859-1)");
         assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
@@ -168,8 +170,8 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
         assertValidUtf8Error("DIR-MKDIR-FAILURE", sub_esc,
             sub () { d.mkdir(sub_l1); }, "Dir::mkdir(existing)");
 
-        # removeFile on a directory -> DIR-REMOVEFILE-FAILURE (QoreString& converts to UTF-8)
-        assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_utf8,
+        # removeFile on a directory -> DIR-REMOVEFILE-FAILURE (the bytes of the name, as at the other sites)
+        assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_esc,
             sub () { d.removeFile(sub_l1); }, "Dir::removeFile(dir)");
 
         # openFile on missing file -> FILE-OPEN2-ERROR
@@ -193,17 +195,17 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
         mkdir_ex(existing_l1);
         on_exit rmdir(existing_l1);
 
-        # QoreString& sites convert ISO-8859-1 to UTF-8 ("existing-café", etc.) — kills M5
-        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-café",
+        # the same at the sites that get the path as a string (with its encoding)
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-caf\\xe9",
             sub () { mkdir_ex(existing_l1); }, "mkdir_ex(existing)");
-        assertValidUtf8Error("READLINK-ERROR", "missing-link-café",
+        assertValidUtf8Error("READLINK-ERROR", "missing-link-caf\\xe9",
             sub () { readlink(toLatin1(base_dir + "/missing-link-café")); }, "readlink(missing)");
-        assertValidUtf8Error("SYMLINK-ERROR", "existing-café",
+        assertValidUtf8Error("SYMLINK-ERROR", "existing-caf\\xe9",
             sub () { symlink(toLatin1(base_dir + "/target-café"), existing_l1); }, "symlink(existing)");
-        assertValidUtf8Error("RENAME-ERROR", "missing-src-café",
+        assertValidUtf8Error("RENAME-ERROR", "missing-src-caf\\xe9",
             sub () { rename(toLatin1(base_dir + "/missing-src-café"), toLatin1(base_dir + "/dst-café")); },
             "rename(missing)");
-        assertValidUtf8Error("PATH-EXISTS-ERROR", "existing-café",
+        assertValidUtf8Error("PATH-EXISTS-ERROR", "existing-caf\\xe9",
             sub () { rename_no_replace(existing_l1, existing_l1); }, "rename_no_replace(self)");
     }
 
@@ -361,15 +363,15 @@ string sub try_stat(string path) {
     #! Program::setTempDir() with a relative and with a missing ISO-8859-1 directory
     setTempDirTest() {
         Program p(PO_NEW_STYLE);
-        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-café",
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-caf\\xe9",
             sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
-        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-café",
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-caf\\xe9",
             sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); }, "Program::setTempDir(missing)");
     }
 
     #! SandboxManager::callWithFilesystemRoot() with a relative ISO-8859-1 root
     callWithFilesystemRootTest() {
-        assertValidUtf8Error("SANDBOX-PATH-ERROR", "rel-root-café",
+        assertValidUtf8Error("SANDBOX-PATH-ERROR", "rel-root-caf\\xe9",
             sub () { SandboxManager::callWithFilesystemRoot(toLatin1("rel-root-café"), QSEC_READ, sub () {}); },
             "SandboxManager::callWithFilesystemRoot(relative)");
     }
