@@ -80,6 +80,140 @@ class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Closes its manager for the first message of an async race that a callback worker logs, and records the messages
+#! for which it is called with a lock of the manager held
+/** It calls closeAll() with no lock of its own held: the messages that closeAll() logs come back to it in the same
+    thread
+*/
+class ClosingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        RaceManager mgr;
+        #! the thread of the test, whose messages do not close the manager
+        int test_tid;
+        #! gets the outcome of closeAll()
+        Queue done;
+        bool closing;
+        #! the messages for which the appender was called with a lock of the manager held, with the locks
+        list<string> locked = ();
+        #! every message
+        list<string> messages = ();
+    }
+
+    constructor(RaceManager mgr, int test_tid, Queue done)
+            : LoggerAppenderWithLayout("closing", new LoggerLayoutPattern("%m")) {
+        self.mgr = mgr;
+        self.test_tid = test_tid;
+        self.done = done;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        list<string> held = mgr.getHeldLocks();
+        bool close;
+        {
+            AutoLock al(m);
+            push messages, params;
+            if (held) {
+                push locked, sprintf("%s (%s)", params, held.join(", "));
+            }
+            if (!closing && gettid() != test_tid && params =~ /happy eyeballs \(async\)/) {
+                closing = True;
+                close = True;
+            }
+        }
+        if (close) {
+            *hash<ExceptionInfo> err;
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            done.push({
+                "err": err,
+                "tid": gettid(),
+                "message": params,
+            });
+        }
+    }
+
+    #! Returns the messages for which the appender was called with a lock of the manager held
+    list<string> getLocked() {
+        AutoLock al(m);
+        return locked;
+    }
+
+    #! Returns the number of the messages that contain the text
+    int countMessagesContaining(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0).size();
+    }
+}
+
+#! Raises an exception for every message of an async race that a callback worker logs
+class ThrowingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        RaceManager mgr;
+        int test_tid;
+        #! the messages that the appender throws for
+        string pattern;
+        #! if the appender throws for the messages of the test thread too
+        bool all_threads;
+        int thrown = 0;
+        #! the messages for which the appender was called
+        list<string> messages = ();
+        #! the messages for which the appender was called with a lock of the manager held
+        list<string> locked = ();
+    }
+
+    constructor(RaceManager mgr, int test_tid, string pattern = "happy eyeballs \\(async\\)", bool all_threads = False)
+            : LoggerAppenderWithLayout("throwing", new LoggerLayoutPattern("%m")) {
+        self.mgr = mgr;
+        self.test_tid = test_tid;
+        self.pattern = pattern;
+        self.all_threads = all_threads;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        list<string> held = mgr.getHeldLocks();
+        AutoLock al(m);
+        push messages, params;
+        if (held) {
+            push locked, sprintf("%s (%s)", params, held.join(", "));
+        }
+        if ((all_threads || gettid() != test_tid) && regex(params, pattern)) {
+            ++thrown;
+            throw "TEST-APPENDER-ERROR", sprintf("appender error for: %s", params);
+        }
+    }
+
+    #! Returns the number of the messages for which the appender was called that contain the given text
+    int countMessagesContaining(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0).size();
+    }
+
+    #! Returns the number of the exceptions that the appender raised
+    int getThrown() {
+        AutoLock al(m);
+        return thrown;
+    }
+
+    #! Returns the messages for which the appender was called with a lock of the manager held
+    list<string> getLocked() {
+        AutoLock al(m);
+        return locked;
+    }
+}
+
 #! Gives the test the race state of the manager and the connections that it made
 class RaceManager inherits HttpClientConnectionManager {
     private:internal {
@@ -130,6 +264,27 @@ class RaceManager inherits HttpClientConnectionManager {
             abandon_hook(key);
         }
         HttpClientConnectionManager::abandonAsyncHEByKeyIntern(key);
+    }
+
+    #! Returns the locks of the manager that the current thread holds
+    list<string> getHeldLocks() {
+        list<string> rv = ();
+        if (async_race_lock.lockOwner()) {
+            push rv, "races";
+        }
+        if (pool_lock.lockOwner()) {
+            push rv, "pool";
+        }
+        if (create_mutex.lockOwner()) {
+            push rv, "creation";
+        }
+        if (auth_lock.lockOwner()) {
+            push rv, "auth";
+        }
+        if (pin_lock.lockOwner()) {
+            push rv, "pin";
+        }
+        return rv;
     }
 
     #! Returns the lock of the async happy-eyeballs races
@@ -272,6 +427,12 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         addTestCase("a call in which the manager is deleted ends its count", \testDeleteInOwnCall());
         addTestCase("the drain of closeAll() has a positive ceiling whatever the connect timeout is",
             \testDrainCeilingPositive());
+        addTestCase("an appender of the manager's logger closes the manager for a message of the step of a race",
+            \testCloseAllFromLoggerInRaceStep());
+        addTestCase("an exception of the logger for a message of the step of a race does not stop the race",
+            \testLoggerErrorInRaceStep());
+        addTestCase("an exception of the logger for a message logged under a lock of the manager is discarded",
+            \testLoggerErrorUnderLock());
         set_return_value(main());
     }
 
@@ -1193,6 +1354,140 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns after the drain's ceiling");
         assertEq(NOTHING, close_err, "closeAll() succeeds");
         assertEq(1, capture.countMessagesContaining(DrainTimeoutText), "the drain timed out");
+    }
+
+    #! An appender of the manager's logger closes the manager for a message of the step of a race
+    /** The race fails on a callback worker of the I/O controller (the manager accepts no certificate), and an appender
+        of the manager's logger calls closeAll() for the first message of the race that a worker logs.  The appender is
+        never called with a lock of the manager held, closeAll() succeeds in the worker without waiting for the step
+        that it runs in (its drain does not time out), and the manager is closed completely: the race has ended, its
+        claim is released, its candidates are closed, nothing is in flight and nothing is pooled.  Before the fix, the
+        step logged under the lock of the races, and closeAll() failed in the worker with \c LOCK-ERROR, leaving the
+        teardown partial (qore#8913)
+    */
+    testCloseAllFromLoggerInRaceStep() {
+        GatedHttp1Server server(GuardMs, True);
+        on_exit server.stop();
+        server.open();
+        RaceManager mgr = newManager(LongConnectTimeout, False);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue done();
+        ClosingLoggerAppender appender(mgr, gettid(), done);
+        Logger logger("closing", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        mgr.setLogger(logger);
+        # the appender refers to the manager
+        on_exit mgr.setLogger();
+
+        *HttpClientConnection conn;
+        *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+        assertTrue(exists n, "the caller waits for the race");
+
+        hash<auto> closed = done.get(GuardMs);
+        assertNeq(gettid(), closed.tid, "closeAll() is called in a callback worker");
+        assertEq(NOTHING, closed.err, sprintf("closeAll() for %y succeeds", closed.message));
+        assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
+        assertEq(0, appender.countMessagesContaining(DrainTimeoutText),
+            "closeAll() did not wait for the step that it ran in");
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        assertEq(0, mgr.getStats().total_connections, "nothing is pooled");
+        foreach HttpClientConnection c in (mgr.getMade()) {
+            assertEq(HttpClientConnectionState::Closed, c.getConnectionState(),
+                sprintf("the %s candidate is closed", c.getProtocol()));
+        }
+        # the caller sees the end of the race
+        assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+        assertThrows("HTTPCLIENT-SHUTDOWN", sub () { mgr.acquireConnectionAsync(url, \conn); });
+    }
+
+    #! An exception of the logger for a message of the step of a race does not stop the race
+    /** An appender of the manager's logger raises an exception for every message of the race that a callback worker
+        logs.  The appender is never called with a lock of the manager held, its exceptions for the messages of the
+        step are discarded, the messages that the step logged after the one of an exception still reach it, and the
+        race goes on to its end: it fails with the error of its candidates, which the caller gets, its claim is
+        released and nothing is left in flight.
+        Before the fix, the exception was raised in the step under the lock of the races, and the step ended the race
+        with it (qore#8913)
+    */
+    testLoggerErrorInRaceStep() {
+        GatedHttp1Server server(GuardMs, True);
+        on_exit server.stop();
+        server.open();
+        RaceManager mgr = newManager(LongConnectTimeout, False);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        ThrowingLoggerAppender appender(mgr, gettid());
+        Logger logger("throwing", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        mgr.setLogger(logger);
+        # the appender refers to the manager
+        on_exit mgr.setLogger();
+
+        *HttpClientConnection conn;
+        *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+        assertTrue(exists n, "the caller waits for the race");
+        assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+        n.acknowledge();
+        # the caller gets the race's own error
+        assertThrows("SOCKET-SSL-ERROR", sub () { mgr.acquireConnectionAsync(url, \conn); });
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
+        assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertGt(0, appender.getThrown(), "the appender raised exceptions in the steps of the race");
+        # the step that starts the H2 candidate logs its submission after the start message that the appender throws on
+        assertEq(1, appender.countMessagesContaining("submitting h2 connection"),
+            "the messages logged after the one of the exception reach the appender");
+        assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
+    }
+
+    #! An exception of the logger for a message logged under a lock of the manager is discarded
+    /** An appender of the manager's logger raises an exception for the message with which the manager submits a new
+        HTTP/1.1 connection to its controller, which it logs with the lock of its pool held, after the connection was
+        pooled with a stream reserved for the request.  The exception is discarded, as the message is passed to the
+        logger after the lock is released, when the work is done: the request succeeds, its stream is released, and
+        the next request is made on the same connection.  Before the fix, the exception was raised in the acquisition
+        of the connection, which failed the request after the connection had been pooled (qore#8913)
+    */
+    testLoggerErrorUnderLock() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RaceManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "accept_all_certs": True,
+            "connect_timeout": LongConnectTimeout,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+
+        ThrowingLoggerAppender appender(mgr, gettid(), "submitting h1 connection", True);
+        Logger logger("throwing", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        mgr.setLogger(logger);
+        # the appender refers to the manager
+        on_exit mgr.setLogger();
+
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "the request succeeds");
+        assertEq(1, appender.getThrown(), "the appender raised an exception for the submission of the connection");
+        assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
+        hash<auto> stats = mgr.getStats();
+        assertEq(1, stats.total_connections, "the connection is pooled");
+        assertEq(0, stats.total_active_streams, "the stream of the request is released");
+        resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "the next request succeeds");
+        assertEq(1, mgr.getMade("h1").size(), "the next request is made on the same connection");
     }
 
     #! A call in which the manager is deleted ends its count
