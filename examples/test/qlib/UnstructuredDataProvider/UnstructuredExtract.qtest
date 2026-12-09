@@ -18,6 +18,7 @@
 %requires UnstructuredRestClient
 %requires UnstructuredDataProvider
 %requires json
+%requires ../../TestCertificates.qm
 %requires ../../TestInterpreter.qm
 
 %exec-class UnstructuredExtractTest
@@ -148,6 +149,18 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                     {"Location": origin + JobPath});
                 case "foreign": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": "http://203.0.113.1:9" + JobPath});
+                case "unstructuredhttp": {
+                    string loc = origin;
+                    loc =~ s/^https?:/unstructuredhttp:/i;
+                    return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
+                        {"Location": loc + JobPath});
+                }
+                case "unstructured": {
+                    string loc = origin;
+                    loc =~ s/^https?:/unstructured:/i;
+                    return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
+                        {"Location": loc + JobPath});
+                }
                 # a location on another origin with a placeholder password that the origin check does not see
                 case "foreign-password": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": "http://user:SECRET#x@203.0.113.1:9" + JobPath});
@@ -411,9 +424,11 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertEq("https://unstructured.example.com",
             UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("https://unstructured.example.com/"));
         assertEq("http://unstructured.local:8000",
-            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("http://unstructured.local:8000/"));
+            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor(
+                "http://unstructured.local:8000/"));
         assertEq("http://unstructured.local:8000",
-            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor("unstructuredhttp://unstructured.local:8000/"));
+            UnstructuredRestClient::UnstructuredRestClientBase::getTransformUrlFor(
+                "unstructuredhttp://unstructured.local:8000/"));
 
         UnstructuredRestClient::UnstructuredRestClientIo client({"url": "https://api.transform.unstructured.io", "apikey": "k"});
         assertEq("https://transform.unstructured.io", client.getTransformUrl());
@@ -619,6 +634,66 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "no location", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
         assertEq(1, handler.getRequests().size());
+
+        # Same-origin unstructuredhttp:// Location on an HTTP Transform API is refused (only http/https are valid
+        # HTTP Location schemes; Qore connection schemes are never accepted from a server response)
+        handler.configure("unstructuredhttp");
+        {
+            *string err;
+            *string desc;
+            try {
+                getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+            assertEq("UNSTRUCTURED-EXTRACT-ERROR", err);
+            assertRegex("another origin", desc);
+        }
+        assertEq(1, handler.getRequests().size());
+
+        # Symmetrically, same-origin unstructured:// Location on an HTTPS Transform API is also refused
+        {
+            MockTransformHandler tls_handler();
+            HttpServer tls_server(<HttpServerOptionInfo>{
+                "logger": new Logger("transform-tls-mock", LoggerLevel::getLevelInfo()),
+            });
+            tls_server.setDefaultHandler("transform", tls_handler);
+            int tls_port = tls_server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+            on_exit tls_server.stop();
+            string tls_origin = sprintf("https://127.0.0.1:%d", tls_port);
+            tls_handler.setOrigin(tls_origin);
+            UnstructuredRestClientIo tls_client({
+                "url": sprintf("unstructured://127.0.0.1:%d", tls_port),
+                "apikey": "mock-key",
+                "ssl_verify_cert": False,
+                "http_version": "1.1",
+            });
+            on_exit tls_client.close();
+            # Positive control: standard https:// same-origin Location succeeds
+            tls_handler.configure("absolute", 1);
+            hash<auto> ok_rv = getProvider(tls_client).doRequest({"schema": Schema, "file_data": Pdf});
+            assertEq("DEMO-001", ok_rv.data.invoice_number);
+            assertEq(3, tls_handler.getRequests().size());
+            # Negative test: Qore-internal unstructured:// Location is refused symmetrically with unstructuredhttp://
+            tls_handler.configure("unstructured");
+            *string err;
+            *string desc;
+            try {
+                getProvider(tls_client).doRequest({"schema": Schema, "file_data": Pdf});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+            assertEq("UNSTRUCTURED-EXTRACT-ERROR", err);
+            assertRegex("another origin", desc);
+            assertEq(1, tls_handler.getRequests().size());
+        }
     }
 
     #! The password and the query values of a job location or of the Transform API URL in an exception are masked
@@ -679,6 +754,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         # the origin of a URL with user information
         assertEq("http://127.0.0.1:8000", OriginClient::origin("http://fake-user:fake-pass-9001@127.0.0.1:8000/x"));
         assertEq("https://h.test:443", OriginClient::origin("unstructured://fake-user:fake-pass-9001@H.test/x"));
+        assertEq("http://h.test:80", OriginClient::origin("unstructuredhttp://fake-user:fake-pass-9001@H.test/x"));
         assertEq("https://h.test:443", OriginClient::origin("https://h.test"));
         handler.configure("absolute", 1);
         UnstructuredRestClient::UnstructuredRestClientIo client({

@@ -188,9 +188,17 @@ string sub get_diagnostic_url(string url) {
     return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
 }
 
+#! Module-private: maps Unstructured connection schemes to their HTTP transport schemes
+string sub normalize_transport_url(string url) {
+    string rv = url;
+    rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
+    rv =~ s/^unstructured:\/\//https:\/\//i;
+    return rv;
+}
+
 #! Module-private URL normalizer shared by Platform URL derivation and known-deployment matching
 string sub normalize_endpoint_url(string url) {
-    string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+    string norm = UnstructuredRestClient::normalize_transport_url(url);
     hash<UrlInfo> info = parse_url(norm);
     string scheme = (info.protocol ?? "").lwr();
     string host = (info.host ?? "").lwr();
@@ -252,11 +260,8 @@ public class UnstructuredRestClientBase {
 
         @since %UnstructuredRestClient 1.0
     */
-    static string normalizeTransportUrl(string url) {
-        string rv = url;
-        rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
-        rv =~ s/^unstructured:\/\//https:\/\//i;
-        return rv;
+    private:hierarchy static string normalizeTransportUrl(string url) {
+        return UnstructuredRestClient::normalize_transport_url(url);
     }
 
     #! Returns the Transform API URL paired with the given partition API URL
@@ -855,7 +860,8 @@ printf("%y\n", result.extracted_data[0].data);
         origin
     */
     private static string getUrlOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
+        string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        *list<*string> parts = (norm =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
                 UnstructuredRestClient::get_diagnostic_url(url));
@@ -864,17 +870,15 @@ printf("%y\n", result.extracted_data[0].data);
     }
 
     #! Returns an origin from a scheme and the authority of a job location, lower case and with the default port
+    /** Only standard HTTP/HTTPS transport schemes match a normalized Transform API URL; Qore connection schemes
+        (\c unstructured://, \c unstructuredhttp://) are never mapped here so a server-sent \c Location header using
+        either scheme is rejected symmetrically as another origin.
+    */
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
         }
         string s = scheme.lwr();
-        # map this module's connection schemes to their HTTP transport schemes
-        if (s == "unstructured") {
-            s = "https";
-        } else if (s == "unstructuredhttp") {
-            s = "http";
-        }
         string a = authority.lwr();
         if (a !~ /:[0-9]+$/) {
             a += s == "http" ? ":80" : ":443";

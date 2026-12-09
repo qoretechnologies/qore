@@ -278,9 +278,6 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
-    - added the \c unstructuredhttp plain-HTTP scheme mapping in @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap
-      "ConnectionSchemeCache::SchemeMap" for \c UnstructuredRestClient::UnstructuredRestConnection
-      (<a href="https://github.com/qoretechnologies/qore/issues/8868">issue 8868</a>)
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
       if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
