@@ -3915,7 +3915,8 @@
 
     - the OAuth2 and custom token requests of @ref restclientintro "RestClient" and the clients based on it, and the
       login requests of @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider", do not follow HTTP
-      redirects, which repeated the request with its credentials to the target (see @ref restclient_token_redirects)
+      redirects, which repeated the request with its credentials to the target (see @ref restclient_token_redirects);
+      so does the login request of @ref zeyosrestclientintro "ZeyosRestClient"
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
