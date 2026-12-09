@@ -116,6 +116,8 @@ module RestSchemaValidator {
       9182</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
+    - the \c dataType and \c orNothingDataType members of schema objects are private: the cached types are read with
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
     - the types that the type builds of a schema that the tenant of an isolation domain owns (one that its own code
       constructs) create for that tenant belong to it (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()",
@@ -1887,9 +1889,10 @@ public namespace RestSchemaValidator {
         private {
             #! The data type of the schema (required), a cache read with getCachedDataType()
             /** The type caches of a shared schema can hold a type of a type build in progress, such as one of the
-                tenant of an isolation domain that its build undoes when it ends: they are therefore private (public
-                before RestSchemaValidator 2.5), and read only through getCachedDataType() and getDataType(), which hold
-                the schema's type build lock outside of a type build of the calling thread (qore#8966)
+                tenant of an isolation domain that its build undoes when it ends: they are therefore private (they were
+                public members of Swagger::SchemaObject before this class was added), and read only through
+                getCachedDataType() and getDataType(), which hold the schema's type build lock outside of a type build
+                of the calling thread (qore#8966)
             */
             *AbstractDataProviderType dataType;
 
@@ -2309,6 +2312,15 @@ public namespace RestSchemaValidator {
             # build, so that it belongs to the tenant, and keeps it under keys of the tenant (qore#8966)
             bool tenant = buildsTenantTypesOfSchema();
             if (tenant) {
+                # with no defaults to apply, or no hash type to apply them to, the variant is the tenant's type of
+                # the schema, which getDataType() keeps in the tenant's per-Program cache
+                if (!defaults) {
+                    return getDataType(required);
+                }
+                AbstractDataProviderType base = getDataType(required);
+                if (!(base instanceof HashDataType)) {
+                    return base;
+                }
                 # a variant that the tenant's client already has is returned without a type build
                 if (*AbstractDataProviderType t = getCachedRestDefaultsType(required, rest, defaults, True)) {
                     return t;
@@ -3903,8 +3915,9 @@ public namespace RestSchemaValidator {
             every caller of the schema (also of one that the tenant owns, which is shared if the tenant creates shared
             objects), so they never keep a type of a tenant: the outermost build of a tenant undoes its cache writes
             when it ends, also when it succeeds, as any build does when it fails, and the schema methods that read the
-            caches outside of a build read them with the type build lock held, so they never see a build in progress (the
-            type caches of the schema objects are private, so no other code reads them).
+            caches outside of a build read them with the type build lock held, so they never see a build in progress
+            (the type caches of the schema objects are private, so no code outside of their class hierarchy reads
+            them).
             The types that a tenant asks for are kept in the per-%Program cache under a key of the tenant instead
             (see getTenantCacheKey() and
             @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()").  The types that a build of any other schema creates are classified as before.  A build that

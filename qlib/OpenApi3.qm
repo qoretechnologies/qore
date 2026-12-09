@@ -6975,6 +6975,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Returns @ref False for a nullable schema, whose variants are the same type
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "AbstractRestSchemaObject::getTypeRequired()"
+
+        @since OpenApi3 1.0
     */
     private bool getTypeRequired(bool required) {
         return required && !nullable;

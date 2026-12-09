@@ -384,6 +384,21 @@ auto sub so_rest_type(object so) {
     }
 }
 
+# a REST client of the tenant that gives no request body defaults
+class TenantNoRestDefaults {
+    auto preprocessRequestBody() {
+    }
+}
+
+# the mandatory type of a schema object for a new REST client of the tenant that gives no defaults, or the error
+auto sub so_rest_type_no_defaults(object so) {
+    try {
+        return so.getDataType(True, new TenantNoRestDefaults());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # reads a type cache member of a schema object directly: 'read', or the error
 string sub read_cache_member(object so, string name) {
     try {
@@ -747,6 +762,16 @@ string sub read_cache_member(object so, string name) {
         checkNoTenantCache(so, "the OpenAPI 3 schema object after the type with the tenant's defaults");
         assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("so_rest_type", so),
             "another tenant gets no type of the tenant with defaults");
+        # a REST client of the tenant with no defaults gets the tenant's type of the schema object, which is kept,
+        # with no type build
+        auto nt = pgms.d.callFunction("so_rest_type_no_defaults", so);
+        assertTrue(nt instanceof AbstractDataProviderType && tenant_owned(nt),
+            "the tenant's REST client with no defaults gets the tenant's type: " + nt);
+        assertTrue(pgms.d.callFunction("so_type", so) === nt,
+            "the type for a REST client with no defaults is the tenant's type of the schema object");
+        assertTrue(pgms.d.callFunction("so_rest_type_no_defaults", so) === nt,
+            "the tenant's next REST client with no defaults gets the same type");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the type for a REST client with no defaults");
         checkNoTenantSchemaCache(s, "the OpenAPI 3 schema after the schema object paths");
 
         # Swagger: a property that describes a use of a definition ({allOf: [{$ref}]} with a description)
@@ -861,10 +886,6 @@ string sub read_cache_member(object so, string name) {
         checkNoTenantCache(sso, "Swagger after the trusted build");
     }
 
-    #! a build of a schema that the tenant does not own that is nested in its own build within the tenant's build
-    #! scope (the tenant's build in its own schema, run by a closure of the first schema's build, reaches a schema
-    #! object of the first schema) runs outside of the scope: nothing of it is handed to the tenant, and the first
-    #! schema's caches never hold a type of the tenant
     #! the type caches of a schema object are private: neither trusted code nor the tenant's code reads them; they
     #! are read with getCachedDataType() (qore#8966)
     privateCacheMembersTest() {
@@ -959,33 +980,24 @@ string sub read_cache_member(object so, string name) {
             "RestSchemaValidator::AbstractRestSchemaObject", "orNothingDataType");
         assertTrue(exists type_in_build && tenant_owned(type_in_build),
             "the tenant's build in progress has its type of the property in the cache");
-        # another caller reads the cache: it waits for the build to end
-        Queue reads();
-        Counter read_start(1);
-        done.inc();
-        int read_tid = background sub () {
-            on_exit done.dec();
-            read_start.waitForZero();
-            try {
-                reads.push(name_so.getCachedDataType(False));
-                reads.push(name_so.getCachedField(False, "first", rkey));
-            } catch (hash<ExceptionInfo> ex) {
-                reads.push(ex.err);
-            }
-        }();
-        call_function("dbg_lock_wait_arm", own_lock, read_tid);
-        read_start.dec();
-        call_function("dbg_lock_wait_wait", 60000);
+        # other callers read the caches, the type and the field each in a thread of its own: each waits for the
+        # build to end
+        Queue type_reads();
+        Queue field_reads();
+        startReader(own_lock, done, type_reads, auto sub () { return name_so.getCachedDataType(False); });
+        startReader(own_lock, done, field_reads, auto sub () {
+            return name_so.getCachedField(False, "first", rkey);
+        });
         # the reader waits for the tenant's build: the build continues and ends
         shared_lock.unlock();
-        auto r = results.get();
+        auto r = results.get(60000);
         # the shared schema has no field of its schema object for this use, which the tenant's build cannot build in
         # it: the build fails closed there, after it has written the field of "first"
         assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's build fails closed at the shared property");
-        auto read = reads.get();
+        auto read = type_reads.get(60000);
         assertFalse(read.typeCode() == NT_STRING, "the type read succeeds: " + read);
         assertFalse(exists read && tenant_owned(read), "the other caller reads no type of the tenant's build");
-        read = reads.get();
+        read = field_reads.get(60000);
         assertFalse(read.typeCode() == NT_STRING, "the field read succeeds: " + read);
         assertFalse(exists read && field_tenant_owned(read), "the other caller reads no field of the tenant's build");
         assertFalse(exists getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject",
@@ -994,6 +1006,29 @@ string sub read_cache_member(object so, string name) {
             "orNothingDataType"), "the tenant's build undid its type write");
     }
 
+    #! starts a thread that reads a cache of a schema object, once a wait of it on the schema's type build lock is
+    #! armed, and returns when the thread waits for the lock; the result (or the error code) is pushed to the queue
+    private startReader(Mutex lock, Counter done, Queue q, code read) {
+        Counter start(1);
+        done.inc();
+        int tid = background sub () {
+            on_exit done.dec();
+            start.waitForZero();
+            try {
+                q.push(read());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        call_function("dbg_lock_wait_arm", lock, tid);
+        start.dec();
+        call_function("dbg_lock_wait_wait", 60000);
+    }
+
+    #! a build of a schema that the tenant does not own that is nested in its own build within the tenant's build
+    #! scope (the tenant's build in its own schema, run by a closure of the first schema's build, reaches a schema
+    #! object of the first schema) runs outside of the scope: nothing of it is handed to the tenant, and the first
+    #! schema's caches never hold a type of the tenant
     nestedGraftTest() {
         object loaded = pgms.d.callFunction("load_schema", doc());
         assertFalse(pgms.d.callFunction("owned", loaded), "the tenant does not own the loaded schema");

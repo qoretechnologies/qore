@@ -1518,7 +1518,8 @@ authenticate();
     of a schema are read by every caller of the schema, also of one that the tenant owns, so they never keep a type of
     a tenant: the tenant's build undoes its cache writes when it ends, also when it succeeds, the schema methods that
     read the caches outside of a build hold the schema's type build lock (the type caches of the schema objects are
-    private), and the types that the tenant asks for are kept in the per-%Program cache under a key that holds its isolation domain (see
+    private to their class hierarchy), and the types that the tenant asks for are kept in the per-%Program cache
+    under a key that holds its isolation domain (see
     @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"), so that trusted code
     and another tenant that use the schema get types that are not the tenant's.  The tenant's types and fields belong to it: it changes them and the code of
     another tenant or domain cannot; they are not shared objects, and they cannot be frozen for every Program of the process or registered in
