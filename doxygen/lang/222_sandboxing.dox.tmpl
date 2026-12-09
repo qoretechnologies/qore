@@ -1343,7 +1343,11 @@ authenticate();
     method or destructor of an object that the sandbox owns while that code served the sandbox (the new object is
     owned as that object is, and the sandboxes that governed the creating code, such as one at the enforcement level
     of code safety, keep governing it; not in a static method or a function, nor in a method of another object, nor
-    while the code serves another sandbox or no sandbox).  The host code of a
+    while the code serves another sandbox or no sandbox).  Reflection construction (\c Class::newObject(),
+    \c Class::newObjectArgs(), \c Class::callConstructor(), \c ConstructorMethod::call(), and
+    \c ConstructorMethod::callArgs()) attributes ownership to the calling code and receiver object just as a direct
+    \c new expression does; in particular, host code instantiating a sandboxed class through reflection creates a
+    host-owned object, not a sandbox-owned one.  The host code of a
     @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call (and the module code that it
     calls) creates its objects for the governed %Program's sandbox, which owns them as it owns those of its own code,
     except in a method of an object that another sandbox owns; so does a

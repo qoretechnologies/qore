@@ -823,6 +823,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
             transient *MaskingLoggerWrapper log_masker;
+
+            #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
+            transient int instance_seq = copy_seq.next();
+
+            #! True once copyWithUrl() has applied owner state to this freshly constructed copy (qore#8630)
+            transient bool copy_owner_sealed = False;
+
+            #! Global monotonic sequence for fresh-copy verification (qore#8630)
+            static Sequence copy_seq(1);
         }
 
         private {
@@ -2004,7 +2013,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     }
                 }
             }
+            *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+            int min_copy_seq = copy_seq.next();
             RestClientIo copy = cast<RestClientIo>(copySelf(opts));
+            # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
+            # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
+            copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
             # An override may intentionally construct the copy with a different manager; only
             # propagate this lifetime owner when the manager itself was actually shared.
             if (copy.getConnectionManager() == mgr) {
@@ -2019,6 +2033,18 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
             return copy;
+        }
+
+        #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
+        private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClientIo original) {
+            # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the
+            # owner of the original (see RestClient::AbstractRestClient::copyOwnerAllowed())
+            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
+                    || !RestClient::AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id,
+                        original.owner_pgm_id, expected_owner_pgm_id)) {
+                throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClientIo instance";
+            }
+            copy_owner_sealed = True;
         }
 
         #! Returns the cookie jar of the client, or @ref nothing if cookies are disabled
@@ -2164,6 +2190,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             <tt>(opts, shared_mgr)</tt> constructor, sharing this instance's connection manager so
             pooled connections to hosts common to both URLs are reused.  A subclass whose
             constructor does not take those arguments must override this method.
+
+            An override must return a client that it constructs in this call.  If a restricted %Program declares the
+            subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
+            has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
 
             @param opts the resolved constructor options, including the new URL and any inherited
             OAuth2 token state

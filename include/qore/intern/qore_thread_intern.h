@@ -5613,6 +5613,20 @@ DLLLOCAL const qore_class_private* runtime_get_class();
     context of the code that called the method
 */
 DLLLOCAL const qore_class_private* runtime_get_caller_class();
+//! returns the object context of the code that made the call running now, or nullptr if it ran outside an object
+/** Set for every call that a code context helper (CodeContextHelperBase) runs: in a builtin method, it is the
+    receiver object of the method that called the builtin (qore#8630)
+*/
+DLLLOCAL QoreObject* runtime_get_caller_object();
+//! Records the caller's object and Program for reflection construction ownership (qore#8630)
+DLLLOCAL void qore_set_reflection_creator_context(const QoreObject* reflection_self, const QoreObject* creator_obj,
+        const QoreProgram* creator_pgm, const QoreObject*& old_reflection_self, const QoreObject*& old_creator_obj,
+        const QoreProgram*& old_creator_pgm);
+//! Restores the previous reflection construction ownership context (qore#8630)
+DLLLOCAL void qore_restore_reflection_creator_context(const QoreObject* old_reflection_self,
+        const QoreObject* old_creator_obj, const QoreProgram* old_creator_pgm);
+//! Resolves the creator Program and receiver object if constructing through reflection (qore#8630)
+DLLLOCAL void qore_resolve_reflection_creator(const QoreProgram*& pgm, const QoreObject*& self);
 DLLLOCAL void runtime_get_object_and_class(QoreObject*& obj, const qore_class_private*& qc);
 //! returns the current Program and class context with one thread-local lookup
 DLLLOCAL void runtime_get_program_and_class(QoreProgram*& pgm, const qore_class_private*& qc);
@@ -5649,6 +5663,7 @@ private:
     QoreObject* old_obj;
     const qore_class_private* old_class;
     const qore_class_private* old_caller_class;
+    QoreObject* old_caller_obj;
     QoreProgram* old_call_program_context;
     QoreObject* old_rc_obj;
     const qore_class_private* old_rc_class;

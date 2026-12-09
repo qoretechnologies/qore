@@ -1719,6 +1719,14 @@ public:
     // the class context of the code that made the call running now (CodeContextHelperBase)
     const qore_class_private* caller_class = nullptr;
 
+    // the object context of the code that made the call running now (CodeContextHelperBase, qore#8630)
+    QoreObject* caller_obj = nullptr;
+
+    // reflection construction creator context (QoreReflectionCallCheckHelper, qore#8630)
+    const QoreObject* reflection_construct_self = nullptr;
+    const QoreObject* reflection_creator_obj = nullptr;
+    const QoreProgram* reflection_creator_pgm = nullptr;
+
     // the number of update scopes of shared objects open on the thread: while there is one, the class context
     // helpers record the classes that they enter in scope_class_frames (qore#7795)
     unsigned shared_update_scopes = 0;
@@ -8130,9 +8138,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
     old_class = td->current_class;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
-    // the class context of the caller, for builtin code that applies the caller's member access (reflection)
+    // the class and object context of the caller, for builtin code that applies the caller's access or ownership
     old_caller_class = td->caller_class;
     td->caller_class = old_class;
+    old_caller_obj = td->caller_obj;
+    td->caller_obj = old_obj;
     RuntimeConfig& rc = rc_get_tls_ref();
     old_rc_obj = rc.getObject();
     old_rc_class = rc.getClass();
@@ -8225,6 +8235,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
     td->current_obj = old_obj;
     td->current_class = old_class;
     td->caller_class = old_caller_class;
+    td->caller_obj = old_caller_obj;
     if (do_rc_update) {
         RuntimeConfig& rc = rc_get_tls_ref();
         rc.setObject(old_rc_obj);
@@ -8575,6 +8586,38 @@ const qore_class_private* runtime_get_class() {
 
 const qore_class_private* runtime_get_caller_class() {
     return (thread_data.get())->caller_class;
+}
+
+QoreObject* runtime_get_caller_object() {
+    return (thread_data.get())->caller_obj;
+}
+
+void qore_set_reflection_creator_context(const QoreObject* reflection_self, const QoreObject* creator_obj,
+        const QoreProgram* creator_pgm, const QoreObject*& old_reflection_self, const QoreObject*& old_creator_obj,
+        const QoreProgram*& old_creator_pgm) {
+    ThreadData* td = thread_data.get();
+    old_reflection_self = td->reflection_construct_self;
+    old_creator_obj = td->reflection_creator_obj;
+    old_creator_pgm = td->reflection_creator_pgm;
+    td->reflection_construct_self = reflection_self;
+    td->reflection_creator_obj = creator_obj;
+    td->reflection_creator_pgm = creator_pgm;
+}
+
+void qore_restore_reflection_creator_context(const QoreObject* old_reflection_self,
+        const QoreObject* old_creator_obj, const QoreProgram* old_creator_pgm) {
+    ThreadData* td = thread_data.get();
+    td->reflection_construct_self = old_reflection_self;
+    td->reflection_creator_obj = old_creator_obj;
+    td->reflection_creator_pgm = old_creator_pgm;
+}
+
+void qore_resolve_reflection_creator(const QoreProgram*& pgm, const QoreObject*& self) {
+    ThreadData* td = thread_data.get();
+    if (self && self == td->reflection_construct_self) {
+        pgm = td->reflection_creator_pgm;
+        self = td->reflection_creator_obj;
+    }
 }
 
 void runtime_get_object_and_class(QoreObject*& obj, const qore_class_private*& qc) {

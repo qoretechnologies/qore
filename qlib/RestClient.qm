@@ -1678,6 +1678,32 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     auto preprocessRequestBody(auto request_body) {
         return request_body;
     }
+
+    #! Returns @ref True if copyWithUrl() may give the owner of \a original to the copy that its class made (qore#8630)
+    /** The copy is made by the class of \a original (its copySelf(), copySelfWithTlsCredentials() and constructor),
+        whoever calls copyWithUrl().  copyWithUrl() may give it the owner of \a original if:
+        - it has that owner already, so its owner does not change; or
+        - no restricted %Program declared the class of \a original, so trusted code made the copy, and the code that
+          checks is not restricted (Qore::SandboxManager::isRestricted(); the check runs in a method of the copy, so
+          it is restricted also if a restricted sandbox governs the copy) or the caller of copyWithUrl() owns the copy
+
+        Code of a class that a restricted %Program declared can keep a reference to what it returns, so copyWithUrl()
+        never changes the owner of a copy that such code made, also when trusted code calls it: such code cannot get
+        a client of another owner, such as one that a host factory lent to it creates, relabelled to its own owner.
+
+        @param original the client that copyWithUrl() copies
+        @param copy_owner_pgm_id the owner of the copy (see Qore::SandboxManager::getCallerProgramId())
+        @param original_owner_pgm_id the owner of \a original
+        @param caller_pgm_id the %Program of the code that called copyWithUrl()
+
+        @return @ref True if the copy may be given the owner of \a original
+    */
+    private static bool copyOwnerAllowed(AbstractRestClient original, *int copy_owner_pgm_id,
+            *int original_owner_pgm_id, *int caller_pgm_id) {
+        return copy_owner_pgm_id == original_owner_pgm_id
+            || (!SandboxManager::isFromRestrictedProgram(original)
+                && (!SandboxManager::isRestricted() || copy_owner_pgm_id == caller_pgm_id));
+    }
 }
 
 #! Strips RestClient-level options before invoking the HTTPClient base constructor
@@ -2476,6 +2502,15 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
+
+        #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
+        transient int instance_seq = copy_seq.next();
+
+        #! True once copyWithUrl() has applied owner state to this freshly constructed copy (qore#8630)
+        transient bool copy_owner_sealed = False;
+
+        #! Global monotonic sequence for fresh-copy verification (qore#8630)
+        static Sequence copy_seq(1);
     }
 
     private {
@@ -4064,28 +4099,49 @@ hash<auto> ans = rest.del("/orders/1");
                 }
             }
             if (credentials) {
-                return keepOwner(cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials)));
+                *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+                int min_copy_seq = copy_seq.next();
+                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq, copy_caller_pgm_id);
             }
             # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
             opts -= connection_tls_paths;
         }
-        return keepOwner(copySelf(opts));
+        *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+        int min_copy_seq = copy_seq.next();
+        return keepOwner(copySelf(opts), min_copy_seq, copy_caller_pgm_id);
     }
 
     #! Gives a copy of this client the owner of this client (qore#7864)
     /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
         client otherwise; the copy also gets the URL path mask of this client (see setUrlPathMask())
     */
-    private AbstractRestClient keepOwner(AbstractRestClient copy) {
+    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq,
+            *int expected_owner_pgm_id) {
         if (copy instanceof RestClient) {
-            cast<RestClient>(copy).owner_pgm_id = owner_pgm_id;
+            RestClient rc = cast<RestClient>(copy);
+            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy owned by this caller
+            # before mutating owner_pgm_id or the URL path mask (qore#8630)
+            rc.claimFreshCopy(min_copy_seq, expected_owner_pgm_id, self);
+            rc.owner_pgm_id = owner_pgm_id;
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
             if (mask) {
-                cast<RestClient>(copy).setUrlPathMaskIntern(mask);
+                rc.setUrlPathMaskIntern(mask);
             }
         }
         return copy;
+    }
+
+    #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
+    private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClient original) {
+        # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the owner
+        # of the original (see AbstractRestClient::copyOwnerAllowed())
+        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
+                || !AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id, original.owner_pgm_id,
+                    expected_owner_pgm_id)) {
+            throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClient instance";
+        }
+        copy_owner_sealed = True;
     }
 
     #! Constructs a sibling instance of this client's own class from resolved options
@@ -4100,6 +4156,10 @@ hash<auto> ans = rest.del("/orders/1");
         distribution uses.  A subclass whose constructor does not take those arguments must
         override this method.
 
+        An override must return a client that it constructs in this call.  If a restricted %Program declares the
+        subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
+        has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
+
         @param opts the resolved constructor options, including the new URL and any inherited
         OAuth2 token state
 
@@ -4109,6 +4169,24 @@ hash<auto> ans = rest.del("/orders/1");
     */
     private AbstractRestClient copySelf(hash<auto> opts) {
         return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True));
+    }
+
+    #! Constructs a sibling instance of this client's own class with bound TLS credentials
+    /** Subclasses whose constructor does not accept \c (hash<auto> opts, bool do_not_connect,
+        hash<RestConnectionTlsCredentials> credentials) should override this method to forward \a credentials to their
+        own constructor, preserving mTLS client certificates and origin binding.  An override must return a client
+        as copySelf() does.
+
+        @param opts resolved constructor options for the copy
+        @param credentials bound TLS credentials to preserve on the copy
+
+        @return a newly constructed @ref AbstractRestClient instance
+
+        @since RestClient 2.7
+    */
+    private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
+            hash<RestConnectionTlsCredentials> credentials) {
+        return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials));
     }
 
     #! Closes the client by disconnecting the underlying HTTP connection
