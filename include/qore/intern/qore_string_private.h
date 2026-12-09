@@ -1020,8 +1020,9 @@ public:
     /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
         - if the string starts with a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte
           0, returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding;
-        - otherwise, if the non-empty slice starts after byte 0 (\a byte_offset > 0), returns \c getFragmentEncoding()
-          so a leading \c U+FEFF or \c U+FFFE in the slice is not mistaken for a BOM.
+        - otherwise, if the non-empty slice starts after byte 0 (\a byte_offset > 0) and its leading bytes match a BOM
+          (\c U+FEFF or \c U+FFFE), returns \c getFragmentEncoding() so that character is not mistaken for a BOM;
+          ordinary slices keep the generic encoding tag.
     */
     DLLLOCAL const QoreEncoding* getSliceEncoding(size_t byte_offset, size_t byte_len) const {
         const QoreEncoding* enc = getEncoding();
@@ -1032,10 +1033,12 @@ public:
         if (!ep->isGenericUnicode()) {
             return enc;
         }
-        if (ep->hasSwappedBom(effective_buf(), len)) {
+        const char* buf = effective_buf();
+        if (ep->hasSwappedBom(buf, len)) {
             return (byte_offset > 0 || byte_len < ep->swapped_bom.size()) ? ep->swapped_enc : enc;
         }
-        return byte_offset > 0 ? ep->getFragmentEncoding(enc) : enc;
+        return (byte_offset > 0 && ep->startsWithBom(buf + byte_offset, byte_len))
+            ? ep->getFragmentEncoding(enc) : enc;
     }
 
     //! after mutating a string that had a swapped BOM (eff_enc == swapped_enc), promotes encoding to eff_enc if the

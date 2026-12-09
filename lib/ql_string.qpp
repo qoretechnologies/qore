@@ -433,11 +433,18 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     }
     QoreListNode* l = new QoreListNode(enc ? stringTypeInfo : binaryTypeInfo);
     const char* ostr = str;
-    const QoreEncoding* frag_enc = (enc && enc != QCS_UTF8)
-        ? qore_encoding_private::get(*enc)->getFragmentEncoding(enc) : enc;
+    const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
+    const QoreEncoding* frag_enc = (ep && ep->isGenericUnicode()) ? ep->getFragmentEncoding(enc) : enc;
+    auto piece_enc = [&](const char* s, size_t plen) -> const QoreEncoding* {
+        if (s != ostr && frag_enc != enc && ep->startsWithBom(s, plen)) {
+            return frag_enc;
+        }
+        return enc;
+    };
     const qore_char_boundary align = qore_string_private::get_char_alignment(enc);
     while (const char* p = memstr(str, pattern, pl, sl - (str - ostr), align, str - ostr)) {
-        split_add_element(l, str, p - str + (with_separator ? pl : 0), str == ostr ? enc : frag_enc);
+        size_t plen = p - str + (with_separator ? pl : 0);
+        split_add_element(l, str, plen, piece_enc(str, plen));
         str = p + pl;
     }
     // add the last field if there is data remaining; when keep_trailing_empty is set it is added even when empty,
@@ -445,7 +452,7 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     // and only a trailing separator (or an empty subject) whose empty field would otherwise be dropped
     size_t remaining = sl - (str - ostr);
     if (remaining || keep_trailing_empty) {
-        split_add_element(l, str, remaining, str == ostr ? enc : frag_enc);
+        split_add_element(l, str, remaining, piece_enc(str, remaining));
     }
 
     return l;

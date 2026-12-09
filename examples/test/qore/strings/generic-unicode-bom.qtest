@@ -810,7 +810,13 @@ class GenericUnicodeBomTest inherits QUnit::Test {
             assertEq("😀", convert_encoding(le[4], "UTF-8"), f.enc + " le[4]");
             assertEq("AB€😀", convert_encoding(le[1..4], "UTF-8"), f.enc + " le[1..4]");
 
-            # BE/no-BOM generic slice taken after byte 0 uses explicit BE so leading U+FEFF is not dropped (S5a)
+            # Ordinary BE/no-BOM generic slice keeps the generic tag; only BOM-look-alike slices promote to explicit BE
+            string canon_enc = tag(binary(), f.enc).encoding();
+            string be_plain = tag(binary(convert_encoding("ABCD", f.be)), f.enc);
+            assertEq(canon_enc, be_plain.substr(1, 2).encoding(), f.enc + " ordinary BE substr(1, 2) keeps generic tag");
+            assertEq("BC", convert_encoding(be_plain.substr(1, 2), "UTF-8"), f.enc + " ordinary BE substr(1, 2) text");
+
+            # BE/no-BOM generic slice taken after byte 0 uses explicit BE when starting with U+FEFF (S5a)
             string be_mid_bom = tag(binary(convert_encoding("A\uFEFFB", f.be)), f.enc);
             string be_sub = be_mid_bom.substr(1);
             assertEq(f.be, be_sub.encoding(), f.enc + " BE substr(1) encoding");
