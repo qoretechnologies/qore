@@ -118,21 +118,21 @@ static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 
 // gives a string value of an HTTP/2 or HTTP/3 field as UTF-8 text, as the fields are checked when they are submitted
 // (q_check_http_fields(); qore#9022): in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC,
-// UTF-7), a CR, LF or NEL character is another byte; a string that cannot be converted is given as it is, and is
-// refused as text that is not UTF-8 when the fields are submitted
+// UTF-7), a CR, LF or NEL character is another byte.  The conversion is made without an exception sink, so that it
+// raises nothing (no cancellation either, which a later call raises).  A string that cannot be converted is given as
+// its bytes, which the submission refuses unless they are valid UTF-8 text (as the HTTP/1.1 check refuses a string
+// that cannot be converted)
 static void qore_get_http_utf8_value(const QoreValue& v, std::string& out) {
     assert(v.getType() == NT_STRING);
     // a string can be held in inline short string storage, which has no QoreStringNode
     QoreStringValueHelper str(v);
     if (str->getEncoding() != QCS_UTF8) {
-        ExceptionSink conv_xsink;
-        TempEncodingHelper utf8(**str, QCS_UTF8, &conv_xsink);
-        if (!conv_xsink) {
-            out.assign(utf8->c_str(), utf8->size());
+        QoreString utf8(QCS_UTF8);
+        if (!qore_string_private::convert_encoding_intern(str->c_str(), str->size(), str->getEncoding(), utf8,
+                QCS_UTF8, nullptr, false)) {
+            out.assign(utf8.c_str(), utf8.size());
             return;
         }
-        // the string is refused when the fields are submitted, with an error that does not give it
-        conv_xsink.clear();
     }
     out.assign(str->c_str(), str->size());
 }

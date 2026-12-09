@@ -2919,17 +2919,35 @@ static void q_http_value_label(QoreString& what, const char* name, size_t name_l
         "allowed at offset %zu)", name_len, end);
 }
 
+// true if the bytes of an HTTP/2 or HTTP/3 field are valid UTF-8 text that q_check_http_utf8() accepts as it is
+static bool q_http_utf8_ok(const char* str, size_t len) {
+    assert(str || !len);
+    bool incomplete = false;
+    return q_http_text_clean(str, len, QCS_UTF8) && IconvHelper::validUtf8Prefix(str, len, incomplete) == len;
+}
+
 // checks a string of an HTTP/2 or HTTP/3 header block or trailer section, which is sent as UTF-8 text (see
 // qore_get_http_header_pairs()), by the text rule of q_check_http_string(), which the single pass applies to most
 // strings without a copy
 static int q_check_http_utf8(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
         bool secret, ExceptionSink* xsink) {
     assert(str || !len);
-    if (q_http_text_clean(str, len, QCS_UTF8)) {
+    if (!q_http_text_clean(str, len, QCS_UTF8)) {
+        QoreString text(str, len, QCS_UTF8);
+        if (q_check_http_string(text, what, what_plural, err, secret, xsink)) {
+            return -1;
+        }
+    }
+    // the bytes are sent as UTF-8 text: bytes that are not valid UTF-8 (ex: those of a string that could not be
+    // converted from its encoding) are refused, as the HTTP/1.1 check refuses a string that cannot be converted; the
+    // single pass accepts any byte above 0x7f
+    bool incomplete = false;
+    if (IconvHelper::validUtf8Prefix(str, len, incomplete) == len) {
         return 0;
     }
-    QoreString text(str, len, QCS_UTF8);
-    return q_check_http_string(text, what, what_plural, err, secret, xsink);
+    xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("%s is not valid UTF-8; %s must be text", what,
+        what_plural));
+    return -1;
 }
 
 int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
@@ -2975,8 +2993,8 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     if (q_check_http_field_name(name, name_len, request, err, xsink)) {
         return -1;
     }
-    // the label of the value is made only for a value that the single pass does not accept
-    if (q_http_text_clean(value, value_len, QCS_UTF8)) {
+    // the label of the value is made only for a value that is not accepted as it is
+    if (q_http_utf8_ok(value, value_len)) {
         return 0;
     }
     QoreString what;

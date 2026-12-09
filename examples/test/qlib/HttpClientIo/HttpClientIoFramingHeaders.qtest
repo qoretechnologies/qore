@@ -126,6 +126,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("control characters through the Socket API of HTTP/2 and HTTP/3", \testSocketControlCharacters());
         addTestCase("a name with a secret is not given by the C++ checks", \testSecretNames());
         addTestCase("a name that is not a token is refused below the client", \testNotTokenBelowClient());
+        addTestCase("text that is not valid in its encoding is refused below the client", \testInvalidText());
         set_return_value(main());
     }
 
@@ -515,6 +516,22 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         foreach hash<auto> hdr in ({":SECRET": "1"}, {":status": "200"}) {
             foreach list<auto> call in (getBelowClientCalls(hdr, True)) {
                 assertRefusedCall(call[1], call[0] + " pseudo-header field", "pseudo-header field");
+            }
+        }
+    }
+
+    testInvalidText() {
+        # a string that is not valid in its encoding is refused over HTTP/1.1, and over HTTP/2 and HTTP/3, where it
+        # is sent as UTF-8 text, bytes that are not valid UTF-8 are refused too (ex: those of a string that cannot be
+        # converted); the value is not given
+        foreach hash<auto> hdr in ({"X-I": binary_to_string(<81ff41>, "SHIFT_JIS")},
+                {"X-I": binary_to_string(<5a51ff41>, "UTF-8")}) {
+            foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
+                # HTTP/1.1 refuses only the string that cannot be converted
+                if (call[0] =~ /^h1/ && hdr."X-I".encoding() == "UTF-8") {
+                    continue;
+                }
+                assertRefusedCall(call[1], sprintf("%s %s", call[0], hdr."X-I".encoding()), "not valid");
             }
         }
     }
