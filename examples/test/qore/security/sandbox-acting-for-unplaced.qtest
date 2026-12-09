@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class SandboxActingForUnplacedTest
+
+#! Trusted code that acts for restricted code acts for none of it when it cannot tell which code called it
+/** Trusted-governed code that a restricted caller calls owns what the caller created (see
+    sandbox-trusted-governed-acts-for-restricted.qtest).  The code that it called and that called it back does not
+    make it act for its callers.  Two shapes of code whose place among the frames is not known are covered here:
+    - a restricting manager that the owner check finds and that has no frame (a hook of the debug build): dropping it
+      from the managers that the trusted code acts for would widen what the code owns, so the code acts for no
+      restricted code
+    - the code of another Program that runs in the trusted code's Program (an imported function), whose place is not
+      known: if its manager is not a caller's, the trusted code acts for none of its callers
+*/
+class SandboxActingForUnplacedTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that a trusted manager governs
+        const TrustedSource = "
+# the owner check that a service makes before it acts on an object that it is given
+bool sub owns(object o) {
+    return SandboxManager::isObjectOwnedByCaller(o);
+}
+# the same, where an imported function (the code of another Program) calls the check back
+bool sub owns_through_import(object o) {
+    return call_function(\"foreign_call\", bool sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+class Probe {
+}
+object sub make_object() {
+    return new Probe();
+}
+";
+
+        #! the code of a caller: it calls what it is given, and creates an object
+        const CallerSource = "auto sub call_code_arg(code c, auto arg) {
+    return c(arg);
+}
+class Mine {
+}
+object sub make_mine() {
+    return new Mine();
+}
+";
+    }
+
+    constructor() : Test("trusted code that cannot place its callers", "1.0") {
+        addTestCase("a manager of no frame is not dropped", \unplacedManagerTest());
+        set_return_value(main());
+    }
+
+    #! a manager as a host attaches to trusted code only to interrupt it: it restricts nothing
+    private static SandboxManager trustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static Program program(string source, string label, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(source, label);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    unplacedManagerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_sandbox_acting_extra())");
+        }
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        Program extra = program(CallerSource, "extra", new SandboxManager());
+        code owns = trusted.getCallReference("owns");
+        object own = restricted.callFunction("make_mine");
+        object trusted_obj = trusted.callFunction("make_object");
+        assertTrue(restricted.callFunction("call_code_arg", owns, own), "the caller's object, without the hook");
+        assertTrue(restricted.callFunction("call_code_arg", owns, trusted_obj), "the service's object, without the hook");
+
+        # the hook adds a restricting manager that no frame is of; it is not a creator of the caller's object, so
+        # the code that acts for it as well owns nothing of the caller's, and the code does not drop it from what it acts for
+        call_function("dbg_sandbox_acting_extra", extra);
+        on_exit call_function("dbg_sandbox_acting_extra", NOTHING);
+        assertFalse(restricted.callFunction("call_code_arg", owns, own), "the caller's object, with a manager of no frame");
+        # nothing of the host's is made owned either
+        assertFalse(restricted.callFunction("call_code_arg", owns, new Mutex()), "the host's object");
+        # the code of the Program that is not restricted still owns its own objects when the host calls it
+        assertTrue(owns(trusted_obj), "the host calls it: its own object");
+
+        call_function("dbg_sandbox_acting_extra", NOTHING);
+        assertTrue(restricted.callFunction("call_code_arg", owns, own), "the caller's object, with the hook disarmed");
+    }
+}

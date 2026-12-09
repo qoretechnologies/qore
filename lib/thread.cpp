@@ -2023,6 +2023,9 @@ public:
     // the number of the next barriers of library code that fail to be recorded as if no memory could be allocated
     // (see qore_dbg_fail_next_module_init_barrier_records())
     int dbg_module_init_barrier_record_failures = 0;
+    // a manager (referenced) that qore_sandbox_owner_acts_for_restricted() adds to the managers that the walks found,
+    // although no frame of it is on the thread: the filter cannot place it (see qore_dbg_set_acting_extra())
+    QoreSandboxManager* dbg_acting_extra = nullptr;
 #endif
 
     // cancellation-deferral depth; while non-zero, qore_check_cancel() reports "not cancelled"
@@ -2621,6 +2624,11 @@ public:
         // the thread has no limit without its data; deleted by the thread itself
         if (stack_limit_tls) {
             stack_limit_tls->store(0, std::memory_order_relaxed);
+        }
+#endif
+#ifdef DEBUG
+        if (dbg_acting_extra) {
+            dbg_acting_extra->deref(nullptr);
         }
 #endif
         // the registry keeps no pointer into the map of a thread whose data is deleted
@@ -15271,6 +15279,21 @@ void qore_dbg_fail_next_module_init_barrier_records(int count) {
     }
 }
 
+void qore_dbg_set_acting_extra(QoreSandboxManager* sm) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    if (sm) {
+        sm->ref();
+    }
+    QoreSandboxManager* old = td->dbg_acting_extra;
+    td->dbg_acting_extra = sm;
+    if (old) {
+        old->deref(nullptr);
+    }
+}
+
 unsigned qore_dbg_module_init_barrier_unrecorded() {
     ThreadData* td = thread_data.get();
     return td ? td->module_init_barrier_unrecorded : 0;
@@ -16323,14 +16346,18 @@ bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm) {
     \a acting is kept only if it governs a frame below that one, which is known as a caller (not hidden by a module
     initialization barrier or the scope of work of the thread).  Only the managers that the walks found are kept, so a
     sandbox that they do not reach (a caller's further out than a Program whose own manager governs alone) does not
-    become a caller here either.
+    become a caller here either.  The managers that are dropped are those of the code that the trusted code applied
+    itself: a manager that the walks found is one of those only if a frame of it was placed; if one has no place at all,
+    nothing is known about the code that it governs, and \a acting is cleared.
 
     The code between the trusted code's innermost frame and its entry is code that the trusted code called and that
     called it back: a method of an object of another tenant that runs a closure or a call reference of the trusted
     code, with arguments of its choice.  If a restricting manager that does not also govern a caller governs such code,
     that code would make the trusted code act for the callers with the arguments and at the time that it chooses (it
     would get a caller's objects through the trusted code): \a acting is then cleared, and the trusted code acts for
-    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not.
+    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not; where
+    a manager governs both such code and a caller, the trusted code acts for all of the callers and the owner check
+    refuses the objects of those that did not create the object.
 
     Fails closed: if the order of the frames is not known (a broken nesting) \a acting is cleared, and the code of
     another Program that runs in the current one (ThreadData::runtime_po_state::code_pgm,
@@ -16501,9 +16528,19 @@ static void qore_sandbox_owner_keep_trusted_callers(ThreadData* td, std::vector<
             return;
         }
     }
-    // the restricting managers of the frames below the entry, which are known as callers; a policy manager that the
-    // walks found is not noted with the frames (getSandboxManagerRefs() without the policy managers), so it is never
-    // kept (fails closed)
+    // a manager that the walks found and that no frame was noted for (a frame below \a visible that a scope of work or a
+    // lifted module initialization barrier hides from the frames above, or the code that call_program_context runs):
+    // its place is not known, and dropping it would widen what the trusted code owns (the managers of \a acting must
+    // all have created an object), so the trusted code acts for no restricted code (fails closed)
+    for (const QoreSandboxManager* sm : acting) {
+        if (std::none_of(seen.v.begin(), seen.v.end(), [sm](const Seen& e) { return e.sm == sm; })) {
+            acting.clear();
+            return;
+        }
+    }
+    // the restricting managers of the frames below the entry, which are known as callers; the others are the managers
+    // of code that the trusted code applied itself (frames between its innermost frame and its entry, or inner to
+    // it): dropping them is the intent, as the trusted code acts for its callers only
     acting.erase(std::remove_if(acting.begin(), acting.end(), [&is_caller](const QoreSandboxManager* sm) {
         return !is_caller(sm);
     }), acting.end());
@@ -16563,6 +16600,12 @@ static bool qore_sandbox_owner_acts_for_restricted(const std::vector<const QoreS
     // as the walk of qore_thread_sandbox_allows_uncontrolled_apis() visits them
     visit_thread_sandbox_stack(td, nullptr, false, false, collect, true);
     visit_thread_provenance(td, false, false, collect);
+#ifdef DEBUG
+    // a manager that the walks found but that has no frame (see qore_dbg_set_acting_extra())
+    if (td->dbg_acting_extra) {
+        collect(td->dbg_acting_extra);
+    }
+#endif
     // only the restricted code that called the trusted code: not the frames that the trusted code applied itself
     if (!acting.empty()) {
         qore_sandbox_owner_keep_trusted_callers(td, acting);

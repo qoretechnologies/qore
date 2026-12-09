@@ -887,6 +887,10 @@ DLLLOCAL QoreSandboxManager* qore_dbg_find_thread_sandbox_manager_ref(qore_progr
 DLLLOCAL void qore_dbg_fail_next_module_init_barrier_records(int count);
 //! Debug-only: returns the number of active barriers of library code on the current thread that could not be recorded
 DLLLOCAL unsigned qore_dbg_module_init_barrier_unrecorded();
+//! Debug-only: makes the walks of the owner check of trusted code that acts for restricted code (see
+//! qore_sandbox_owner_acts_for_restricted()) find \a sm on the current thread as well, though no frame of it is on the
+//! thread, so that the filter that keeps the callers cannot place it; nullptr disarms it
+DLLLOCAL void qore_dbg_set_acting_extra(QoreSandboxManager* sm);
 #endif
 
 //! Returns whether target is an enclosing caller reached only through user-module contexts.
