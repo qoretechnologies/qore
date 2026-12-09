@@ -139,6 +139,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "superquery": Type::Hash,
             "forupdate": Type::Boolean,
             "forupdate_no_key": Type::Boolean,
+            "forshare": Type::Boolean,
             # the lock wait of a locking select (since SqlUtil 3.11.0)
             "lock_wait": Type::NothingType,
             "partition": Type::String,
@@ -168,13 +169,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryRefusedOptions = ("superquery", "forupdate", "forupdate_no_key",
-            "lock_wait", "partition");
+            "forshare", "lock_wait", "partition");
 
         #! the select options that the anchor and the step of a recursive query cannot have
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryMemberRefusedOptions = ("recursive", "superquery", "forupdate",
-            "forupdate_no_key", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all", "intersect", "except");
+            "forupdate_no_key", "forshare", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all",
+            "intersect", "except");
 
         #! the default name of the common table expression of a recursive query
         /** @since %SqlUtil 3.11.0
@@ -876,6 +878,23 @@ table.create();
     }
 
     private bool supportsNonKeyUpdateLocksImpl() {
+        return False;
+    }
+
+    #! Returns whether the driver supports shared row locks through the @ref select_option_forshare "forshare" select option
+    /** @return @ref True if the driver supports the @c forshare select option (emitting @c FOR @c SHARE or
+        @c LOCK @c IN @c SHARE @c MODE); @ref False if @c forshare raises @c FORSHARE-NOT-SUPPORTED
+
+        @note Shared row locks allow concurrent transactions to hold shared locks on the same rows while
+        excluding conflicting exclusive row locks and updates until the holding transaction ends.
+
+        @since %SqlUtil 3.11.0
+    */
+    bool supportsSharedRowLocks() {
+        return supportsSharedRowLocksImpl();
+    }
+
+    private bool supportsSharedRowLocksImpl() {
         return False;
     }
 
@@ -6278,6 +6297,17 @@ AbstractSQLStatement i = table.getStatement();
 
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
+        bool rollback_on_error = False;
+        if (!no_exec && (sh.forupdate || sh.forshare)) {
+            rollback_on_error = !ds.currentThreadInTransaction();
+            if (rollback_on_error) {
+                ds.beginTransaction();
+            }
+        }
+        on_error if (rollback_on_error) {
+            ds.rollback();
+        }
+
         AbstractSQLStatement stmt = ds.getSQLStatement();
         stmt.prepare(sql);
         if (no_exec) {
@@ -6311,7 +6341,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectRowIntern(sh, \sql, opt);
@@ -6330,7 +6360,7 @@ AbstractSQLStatement i = table.getStatement();
         }
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6362,7 +6392,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since SqlUTil 1.7
@@ -6391,7 +6421,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
@@ -6410,7 +6440,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6442,7 +6472,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6471,7 +6501,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectIntern(sh, \sql, opt);
@@ -6483,7 +6513,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6515,7 +6545,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6543,7 +6573,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *hash<auto> opt) {
         return selectRowIntern(sh, NOTHING, opt);
@@ -6565,7 +6595,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *hash<auto> opt) {
         return selectRowsIntern(sh, NOTHING, opt);
@@ -6587,7 +6617,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \sh);
@@ -6601,7 +6631,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6768,6 +6798,17 @@ string sql = table.getSelectSql(sh, \args);
         *list<string> setop_keys = map $1, keys info.query_hash, SetOperatorSql{$1};
         if (setop_keys) {
             prepareSetOperationsIntern(\info);
+        }
+
+        if (info.query_hash.forshare) {
+            if (info.query_hash.forupdate || info.query_hash.forupdate_no_key || info.query_hash.superquery) {
+                throw "OPTION-ERROR", "forshare cannot be combined with forupdate, forupdate_no_key, or superquery";
+            }
+            if (!supportsSharedRowLocks()) {
+                throw "FORSHARE-NOT-SUPPORTED",
+                    sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                        getDesc(), ds.getDriverName());
+            }
         }
 
         if (info.query_hash.forupdate_no_key) {
@@ -7150,8 +7191,10 @@ string sql = table.getSelectSql(sh, \args);
 
         #printf("SQL: %s\nargs: %y\n", sql, args);
 
-        if (info.query_hash.forupdate && !info.query_hash.superquery) {
-            if (info.query_hash.forupdate_no_key) {
+        if ((info.query_hash.forupdate || info.query_hash.forshare) && !info.query_hash.superquery) {
+            if (info.query_hash.forshare) {
+                doForShare(\sql);
+            } else if (info.query_hash.forupdate_no_key) {
                 doForNonKeyUpdate(\sql);
             } else {
                 doForUpdateQueryIntern(info, \sql);
@@ -7186,6 +7229,9 @@ string sql = table.getSelectSql(sh, \args);
 
         if (info.query_hash.superquery) {
             validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \info.query_hash.superquery);
+            if (info.query_hash.superquery.forshare) {
+                throw "OPTION-ERROR", "forshare cannot be used in a superquery";
+            }
             if (exists info.query_hash.superquery.partition) {
                 throw "PARTITION-ERROR", sprintf("%s: the named partition select qualifier cannot be applied to "
                     "a derived superquery table reference", getDesc());
@@ -7203,13 +7249,13 @@ string sql = table.getSelectSql(sh, \args);
     /** The ordering and paging options of a select with set operators apply to the combined result, which is selected
         from as a superquery
 
-        @throw SELECT-ERROR the select has the \c "superquery" or \c "forupdate" option, which cannot be combined with
-        set operators
+        @throw SELECT-ERROR the select has the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare",
+        or \c "lock_wait" option, which cannot be combined with set operators
 
         @since %SqlUtil 3.11.0
     */
     private prepareSetOperationsIntern(reference<hash<QueryInfo>> info) {
-        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "lock_wait") {
+        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "forshare", "lock_wait") {
             if (info.query_hash{opt}) {
                 throw "SELECT-ERROR", sprintf("%s: the %y select option cannot be combined with the set operators "
                     "(%y)", getDesc(), opt, keys info.query_hash{keys SetOperatorSql});
@@ -7277,6 +7323,10 @@ string sql = table.getSelectSql(sh, \args);
                 }
                 if (sh) {
                     t.validateOptionsIntern("OPTION-ERROR", t.getSelectOptions(), \sh);
+                }
+                if (sh.forshare) {
+                    throw "SELECT-ERROR", sprintf("%s: a select of the %y select option cannot have the \"forshare\" "
+                        "select option", getDesc(), key);
                 }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
                 if (exists sh.recursive) {
@@ -8228,13 +8278,19 @@ string sql = table.getSelectSql(sh, \args);
         throw "NONKEY-UPDATE-LOCK-NOT-SUPPORTED", "non-key update locks are not implemented by this driver";
     }
 
+    private doForShare(reference<string> sql) {
+        throw "FORSHARE-NOT-SUPPORTED",
+            sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                getDesc(), ds.getDriverName());
+    }
+
     #! Checks the @ref select_option_lock_wait "lock_wait" select option of a select
     /** @param qh the select option hash, which has the \c "lock_wait" option
 
         @return a hash with \c mode (\c "nowait", \c "skip_locked" or \c "wait") and, for \c "wait", \c seconds
 
-        @throw SELECT-ERROR the select is not a locking select (it has no \c "forupdate" option, or it has a
-        \c "superquery"), the value of the option is not valid, or the database does not support the mode
+        @throw SELECT-ERROR the select is not a locking select (it has neither \c "forupdate" nor \c "forshare", or
+        it has a \c "superquery"), the value of the option is not valid, or the database does not support the mode
 
         @since %SqlUtil 3.11.0
     */
@@ -8258,9 +8314,9 @@ string sql = table.getSelectSql(sh, \args);
                 "\"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or equal to 0)",
                 getDesc(), v);
         }
-        if (!qh.forupdate || qh.superquery) {
+        if ((!qh.forupdate && !qh.forshare) || qh.superquery) {
             throw "SELECT-ERROR", sprintf("%s: the \"lock_wait\" select option (%y) needs a locking select: the "
-                "\"forupdate\" option without a \"superquery\"", getDesc(), v);
+                "\"forupdate\" or \"forshare\" option without a \"superquery\"", getDesc(), v);
         }
         if (!supportsLockWait(rv.mode)) {
             throw "SELECT-ERROR", sprintf("%s: the database (driver %y) does not support the %y mode of the "
