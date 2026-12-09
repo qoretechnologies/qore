@@ -13944,7 +13944,7 @@ QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMeth
     assert(self);
     // as in evalMethodImpl()
     if (qore_object_private::get(*self)->status == OS_DELETED) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has "
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has "
             "already been deleted", self->getClassName(), nme);
         return QoreValue();
     }
@@ -13992,7 +13992,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     // Dynamic dispatch can fall back to a pseudo-method without constructing a CodeEvaluationHelper
     // with self.  Check the receiver here so that those calls reject destroyed weak-reference targets too.
     if (self_priv->status == OS_DELETED) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has "
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has "
             "already been deleted", self->getClassName(), nme);
         return QoreValue();
     }
@@ -14681,7 +14681,7 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // Compiled calls can enter here directly, bypassing normal method dispatch.  Reject a deleted source
     // before allocating the copy; otherwise a failed copy can run a destructor on an uninitialized object.
     if (!old->isValid()) {
-        qore_raise_deleted_object(xsink, "cannot call %s::copy() on an object that has "
+        qore_raise_deleted_object_for(xsink, old, "cannot call %s::copy() on an object that has "
             "already been deleted", old->getClassName());
         return nullptr;
     }
@@ -19568,11 +19568,11 @@ void qore_raise_deleted_missing_method_call_after_args(QoreObject* self, const c
     if (gate) {
         // the error of the call of methodGate(), which its arguments, evaluated before it, deleted: raised when the
         // call starts, before its variant is resolved (CodeEvaluationHelper), naming the class of methodGate()
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been deleted",
             qcp->methodGate->getClass()->getName(), qcp->methodGate->getName());
         return;
     }
-    qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+    qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been deleted",
         self->getClassName(), name);
 }
 

@@ -122,7 +122,7 @@ static QoreProgram* program_take_over_self(QoreObject* self, QoreProgram* p, Exc
     if (!pgm) {
         // getAndRemovePrivateData() raises the exception for a deleted object only
         if (!*xsink) {
-            makeAccessDeletedObjectException(xsink, self->getClassName());
+            qore_make_access_deleted_object_exception(xsink, self, self->getClassName());
         }
         return nullptr;
     }
