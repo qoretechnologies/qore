@@ -1393,9 +1393,9 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     character cut off by \a max_bytes is not an error
 
     @note with \a as_string in an encoding with a byte order mark (\c UTF-16, \c UTF-32 and their forms with a byte
-    order), a byte order mark at the start of the text is removed and in \c "UTF-16" or \c "UTF-32" gives the explicit
-    byte-order encoding of the string returned and of later reads; a read starting after the start of the text is
-    tagged with that explicit byte-order encoding (or big-endian if no mark was seen), as with ReadOnlyFile::read()
+    order), a leading byte order mark is removed; in generic \c "UTF-16" or \c "UTF-32" the returned string is tagged
+    with the explicit byte-order encoding (or big-endian if no mark was seen), and later reads of the file (such as
+    read(), readLine(), or getchar() after a \a max_bytes poll read) continue in that byte order
 
     @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to read a file from the filesystem; the
     @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns the file's

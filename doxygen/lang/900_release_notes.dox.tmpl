@@ -1742,11 +1742,11 @@
     server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
-    @par File::read() Removes a Byte Order Mark Only at the Start of the Text
-    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" of a number of characters in UTF-16 (also \c "UTF-16LE"
-    and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
-    from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
-    @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+    @par File::read() and startPollRead() Handle Byte Order Marks at the Start of Text
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" removes a byte order mark only at the start of UTF-16 and
+    UTF-32 text, and @ref Qore::ReadOnlyFile::startPollRead() "startPollRead()" with \a as_string now also strips a
+    leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
+    (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
