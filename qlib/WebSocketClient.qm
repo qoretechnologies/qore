@@ -7197,6 +7197,11 @@ ws.setEventQueue();
         # fails, the flags must remain False so fallback to H1 works correctly
         int status_code = rh.status_code ?? rh.headers.":status".toInt();
         if (!status_code) {
+            if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+                raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                    "WebSocket CONNECT request (%s: %s)", is_h3 ? "HTTP/3" : "HTTP/2",
+                    get_masked_url(http_opts.url), rh.error.err, rh.error.desc);
+            }
             raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
                 "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
         }
