@@ -6811,3 +6811,27 @@ int qore_object_ops::parseInitImpl(QoreObject* b, QoreValue& val, QoreParseConte
     parse_context.typeInfo = b->priv->theclass->getTypeInfo();
     return 0;
 }
+
+#ifdef DEBUG
+void qore_dbg_object_with_write_lock(QoreObject* obj, const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+    assert(obj);
+    assert(code);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    // the lock that a write of one member holds, held while the code runs, so that a test orders a publication walk
+    // against a member write of another thread without waiting for a time (qore#6947)
+    if (priv->rml.hasWriteLock(q_gettid()) || priv->rml.hasRSectionLock(q_gettid())) {
+        xsink->raiseException("DEBUG-ERROR", "the calling thread already holds the lock of the object");
+        return;
+    }
+    QoreVarRWLock& lock = priv->rml;
+    qore_var_rwlock_ops(lock).wrlock();
+    // released on every exit: an exception or a cancellation in the code is raised in xsink and returns here
+    struct WriteLockHolder {
+        QoreVarRWLock& l;
+        ~WriteLockHolder() {
+            l.unlock();
+        }
+    } holder{lock};
+    code->execValue(nullptr, xsink).discard(xsink);
+}
+#endif

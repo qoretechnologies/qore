@@ -2094,7 +2094,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       types that a getter resolves are published per application (see
       @ref dataprovider_deferred_output_type_publication), each in one publication walk; a shared object adds the
       values that an output-type callback builds to that walk with
-      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()"
+      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()", and the catalog publishes
+      them with the lock of their owner held, such as the type build lock of a REST schema (see
+      @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
       (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
       denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and

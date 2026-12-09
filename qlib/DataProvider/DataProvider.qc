@@ -26,6 +26,8 @@
 public namespace DataProvider {
 #! Thread-local deferred publication batch collector used by DataProviderActionCatalog::resolveOutputTypes()
 thread_local *list<hash<auto>> _dp_pub_batch;
+#! Thread-local count of the schema locks that the thread holds; see DataProvider::enterSchemaLock()
+thread_local *int _dp_schema_locks;
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -115,6 +117,28 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     Private instances and per-Program caches are not published by construction.
 */
 public class PublishedSchemaObject inherits Qore::Serializable {
+    #! Runs a publication of values that reach this object with the writers of the object excluded
+    /** The catalog publishes the values that a callback deferred with
+        @ref DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()" for this object as their owner
+        with this method: \a publish walks the values (which read the members of every object they reach with a lock
+        that it does not wait for, and refuse with \c SANDBOX-REGISTRATION-BUSY if another thread changes them then),
+        stores them and commits them.  A subclass whose members other threads change after the object was published
+        (such as a REST schema, whose type builds write its caches) runs \a publish with the lock that those writers
+        take held, so that they wait for the publication instead of failing it.  This class runs \a publish as it is.
+
+        The lock is taken without the catalog lock held, and \a publish takes the catalog lock: a writer holding the
+        lock may take the catalog lock, and code holding the catalog lock never takes the lock (see
+        @ref dataprovider_deferred_output_type_publication).
+
+        @param publish the publication to run; called with no arguments
+
+        @return the value that \a publish returns
+
+        @since DataProvider 3.14
+    */
+    auto runPublication(code publish) {
+        return publish();
+    }
 }
 
 #! Data provider class
@@ -1225,8 +1249,16 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         resolved, removed or replaced while the callback ran (its values are then left out of the batch): the caller
         must keep its state so that it builds and publishes the value again when it is next asked for it.
 
+        When \a owner is given, the value is published with the other values of the batch that name the same owner,
+        in one publication walk of their own run with
+        @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()" of the
+        owner, which also stores the output types of the application if it is the last walk of its batch, and the
+        commits run under it; see @ref dataprovider_deferred_output_type_publication.
+
         @param value the value to publish with the batch
         @param commit the code that stores \a value; called with no arguments after the batch was published
+        @param owner the shared object whose state \a commit changes and whose writers the walk of \a value is to
+        exclude (such as the schema that built the value); @ref nothing for none
 
         @return @ref True if the callback that runs in the current thread has a publication batch, and the value was
         added to it: the caller must neither publish nor store \a value itself; @ref False otherwise (no catalog
@@ -1235,15 +1267,48 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @since DataProvider 3.14
     */
-    static bool deferPublishedObject(auto value, code commit) {
+    static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
             push _dp_pub_batch, {
                 "value": value,
                 "commit": commit,
+                "owner": owner,
             };
             return True;
         }
         return False;
+    }
+
+    #! Records that the calling thread holds a lock that excludes the writers of a published schema object
+    /** A schema module calls it when its thread takes such a lock (such as the type build lock of a REST schema, see
+        @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()"), and
+        exitSchemaLock() when it releases it.  A catalog resolution of output types in a thread that holds such a lock
+        does not collect a publication batch (see deferPublishedObject()): the batch would take the lock of another
+        schema object with this one held, and two threads that take two such locks in opposite orders would wait for
+        each other.  The count is the calling thread's own.
+
+        @since DataProvider 3.14
+    */
+    static enterSchemaLock() {
+        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
+    }
+
+    #! Records that the calling thread released a lock recorded with enterSchemaLock()
+    /** @since DataProvider 3.14
+    */
+    static exitSchemaLock() {
+        if (_dp_schema_locks > 1) {
+            --_dp_schema_locks;
+        } else {
+            remove _dp_schema_locks;
+        }
+    }
+
+    #! Returns @ref True if the calling thread holds a lock recorded with enterSchemaLock()
+    /** @since DataProvider 3.14
+    */
+    static bool holdsSchemaLock() {
+        return _dp_schema_locks > 0;
     }
 
     private:internal static publishObjects(auto value, bool check_only) {

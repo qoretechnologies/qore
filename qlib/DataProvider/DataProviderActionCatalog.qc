@@ -1227,6 +1227,25 @@ hashdecl DataProviderDiscoveryStateInfo {
     *hash<string, bool> app_scope;
 }
 
+#! The state of the publication of an app batch of resolved output types (see
+#! DataProviderActionCatalog::publishAppBatch())
+class DataProviderBatchState {
+    public {
+        #! the results of the resolution, changed by the walks
+        list<hash<auto>> results;
+        #! @ref True if a walk of the batch was refused
+        bool refused = False;
+        #! @ref True once the output types of the app are stored
+        bool stored = False;
+        #! the failures recorded
+        list<hash<DataProviderInitializationFailureInfo>> failures = ();
+    }
+
+    constructor(list<hash<auto>> results) {
+        self.results = results;
+    }
+}
+
 #! DataProvider action and application catalog class
 /** @anchor dataprovider_deferred_output_types
     @par Deferred Output Types
@@ -1272,7 +1291,19 @@ hashdecl DataProviderDiscoveryStateInfo {
     commits of only those run, after the publication succeeded and without the catalog lock held.  If the publication
     of the batch is refused, the output types are published one at a time, so that only the actions whose output
     types are refused record a failure, and no deferred value is committed; if it is stopped (a cancellation, an
-    interrupt, a limit) or a lock that it needs is busy, the exception is raised and the actions stay unresolved.
+    interrupt, a limit) or a lock that it needs is busy, the exception is raised and the actions of the application
+    stay unresolved.  The applications are published one after the other, each completely: the output types of an
+    application published before the one whose publication is stopped or busy are stored, and its commits have run.
+
+    A value deferred with an owner (the schema that built it, for the response types of RestSchemaActions) is
+    published in a walk of its own with the lock that the owner's writers take held, the type build lock of a REST
+    schema (see DataProvider::PublishedSchemaObject::runPublication()): a type build of another thread, whether it
+    reads the catalog or not (a request that converts its response, or the action's data provider asked for its
+    response type), waits for the publication instead of changing the schema while the walk reads it, which would make
+    the walk fail as busy.  The walks of an application run one owner lock at a time (no thread holds two type build
+    locks for a publication), each taken without the catalog lock, which is taken after it; the output types of the
+    application are stored only once all its walks have succeeded, by the last one, whose commits run with its lock
+    still held.  A resolution in a thread that holds an owner lock (one called in a type build) collects no batch.
 
     @par Example
     @code{.py}
@@ -1745,6 +1776,10 @@ public class DataProviderActionCatalog {
         #! Test hook run by a publishing thread after its walk, before it takes the catalog lock again (DEBUG builds
         #! only; qore#6947); see dbgSetPublicationHooks()
         static *code dbg_publication_end_hook;
+
+        #! Test hook run by a thread that publishes a batch of output types, before it takes the lock of the owner of
+        #! a group, with the app and the owner (DEBUG builds only; qore#6947); see dbgSetPublicationOwnerHook()
+        static *code dbg_publication_owner_hook;
 %endif
 
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
@@ -6807,7 +6842,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # DataProvider::deferPublishedObject() are collected and published with the output types of their app.  A
             # resolution without a batch of its own, also one nested in a callback of an outer resolution, collects
             # nothing: a deferral in it is refused, and its caller publishes the value itself
-            bool use_pub_batch = pending.size() > 1 && !SandboxManager::isSandboxed();
+            # nor does one in a thread that holds the lock of a schema object (in a type build of a REST schema): the
+            # batch takes the locks of the objects that own its deferred values (see publishAppBatch())
+            bool use_pub_batch = pending.size() > 1 && !SandboxManager::isSandboxed()
+                && !DataProvider::holdsSchemaLock();
             *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
             on_exit _dp_pub_batch = prev_pub_batch;
             remove _dp_pub_batch;
@@ -6828,89 +6866,30 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             _dp_pub_batch = prev_pub_batch;
 
-            list<code> deferred_commits = ();
-            {
-                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-                # Group successful output-type results by app so shared schema graphs are published once per app
-                # rather than re-walked once per action (qore#6947).
-                hash<string, list<int>> app_indices;
-                for (int i = 0; i < results.size(); ++i) {
-                    if (!results[i].ex) {
-                        app_indices{results[i].app} += (i,);
-                    }
-                }
-                foreach string app in (keys app_indices) {
-                    list<int> idxs = app_indices{app};
-                    # one output type with no deferred values is published by publishOutputType() below
-                    if (idxs.size() == 1 && !results[idxs[0]].deferred_pub) {
-                        continue;
-                    }
-                    DataProviderActionCatalog::waitForPublication(app);
-                    list<auto> batch_types = ();
-                    list<int> included = ();
-                    foreach int idx in (idxs) {
-                        hash<auto> item = results[idx];
-                        string key = item.app + "/" + item.action;
-                        *hash<DataProviderActionInfo> top_action = top_actionmap{key};
-                        *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
-                        # an action resolved, removed or replaced while its callback ran gets nothing: its values
-                        # are left out of the batch, and so are its commits below (qore#6947)
-                        if (top_action && app_action && top_action.get_output_type == item.get_output_type) {
-                            if (item.output_type) {
-                                push batch_types, item.output_type;
-                            }
-                            # the values deferred by the callback are published with the batch: a commit stores
-                            # its value in a shared object, and the output type need not reach it
-                            if (item.deferred_pub) {
-                                foreach hash<auto> d in (item.deferred_pub) {
-                                    push batch_types, d.value;
-                                }
-                            }
-                            push included, idx;
-                        }
-                    }
-                    if (batch_types) {
-                        try {
-                            DataProviderActionCatalog::publishForCatalog(app, batch_types);
-                            map results[$1].published = True, included;
-                        } catch (hash<ExceptionInfo> ex) {
-                            # a stop of the walk (a cancellation, an interrupt, a limit) or a busy lock is not a
-                            # refusal of a value: it ends the resolution, and the actions stay pending
-                            if (DataProviderActionCatalog::isTransientFailure(ex)) {
-                                rethrow;
-                            }
-                            # a refused batch publishes each output type alone below, so that only the actions
-                            # whose output types are refused record failures; no deferred value is committed
-                        }
-                    }
-                }
-                foreach hash<auto> item in (results) {
-                    if (!item.ex) {
-                        try {
-                            # only the values of an action that the batch included are published
-                            DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                                item.output_type, item.published ?? False);
-                            if (item.published && item.deferred_pub) {
-                                foreach hash<auto> d in (item.deferred_pub) {
-                                    push deferred_commits, d.commit;
-                                }
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            item.ex = ex;
-                        }
-                    }
-                    if (item.ex) {
-                        if (*hash<DataProviderInitializationFailureInfo> failure
-                                = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
-                                    item.get_output_type, item.ex)) {
-                            failures += failure;
-                        }
-                    }
+            # Group successful output-type results by app so shared schema graphs are published once per app rather than
+            # re-walked once per action (qore#6947); see publishAppBatch()
+            hash<string, list<int>> app_indices;
+            for (int i = 0; i < results.size(); ++i) {
+                if (!results[i].ex) {
+                    app_indices{results[i].app} += (i,);
                 }
             }
-            # Commit deferred shared-schema state outside the catalog lock to avoid lock-order inversion.
-            foreach code commit in (deferred_commits) {
-                commit();
+            foreach hash<auto> ai in (app_indices.pairIterator()) {
+                list<int> idxs = ai.value;
+                # one output type with no deferred values is published by publishOutputType() below
+                if (idxs.size() == 1 && !results[idxs[0]].deferred_pub) {
+                    continue;
+                }
+                failures += DataProviderActionCatalog::publishAppBatch(ai.key, \results, idxs);
+            }
+            {
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                for (int i = 0; i < results.size(); ++i) {
+                    if (results[i].stored) {
+                        continue;
+                    }
+                    failures += DataProviderActionCatalog::storeOutputType(\results[i], False);
+                }
             }
         }
 
@@ -6925,6 +6904,222 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Publishes the output types and deferred values of the actions of an app resolved together; lck is not held
+    /** The values are published in groups, each in one publication walk: first the values of the actions whose
+        callbacks deferred no value with an owner, then, for each owner (see DataProvider::deferPublishedObject()), the
+        values of the actions whose first deferred value names it, with
+        DataProvider::PublishedSchemaObject::runPublication() of the owner, which holds the lock that the owner's
+        writers take (the type build lock of a REST schema), so that no other thread changes the owner's members
+        while the walk reads them.  Only one such lock is held at a time: a nested build can take two schemas' locks
+        in either order, so holding two here could close a cycle with it.  The lock is taken without lck held, and
+        lck after it.
+
+        The output types of the app are stored only once every group has been published, so a refusal of any walk
+        has the result of a refused batch: the output types are published one at a time, and no deferred value is
+        committed.  The last group's walk stores the output types with its lock still held, and its commits run under
+        it, without lck held; the commits of the groups before it run after it, each with the lock of its own owner.
+        A stopped walk or a busy lock raises the exception, with nothing of the app stored.
+
+        @return the failures recorded for the actions of the app
+    */
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> publishAppBatch(string app,
+            reference<list<hash<auto>>> results, list<int> idxs) {
+        # the actions whose deferred values name no owner first, then one group per owner; an owner is tested with
+        # exists, as the boolean value of an object is read with its member lock, which a writer of the owner can hold
+        list<hash<auto>> groups = ({"idxs": ()},);
+        foreach int idx in (idxs) {
+            *PublishedSchemaObject owner;
+            foreach hash<auto> d in (results[idx].deferred_pub) {
+                if (exists d.owner) {
+                    owner = d.owner;
+                    break;
+                }
+            }
+            if (!exists owner) {
+                groups[0].idxs += idx;
+                continue;
+            }
+            bool found = False;
+            for (int g = 1; g < groups.size(); ++g) {
+                if (groups[g].owner == owner) {
+                    groups[g].idxs += idx;
+                    found = True;
+                    break;
+                }
+            }
+            if (!found) {
+                groups += {"owner": owner, "idxs": (idx,)};
+            }
+        }
+        if (!groups[0].idxs) {
+            shift groups;
+        }
+
+        # the state that the walks change, given to them in an object, as they run in closures
+        DataProviderBatchState state(results);
+        on_exit results = state.results;
+        for (int g = 0; g < groups.size(); ++g) {
+            bool last = g == (groups.size() - 1);
+            list<int> group_idxs = groups[g].idxs;
+            code walk = sub () {
+                DataProviderActionCatalog::publishBatchGroup(app, state, idxs, group_idxs, last);
+            };
+            if (exists groups[g].owner) {
+%ifdef QoreDebug
+                *code owner_hook;
+                {
+                    # read with lck held, as it is set
+                    DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                    owner_hook = dbg_publication_owner_hook;
+                }
+                if (owner_hook) {
+                    # a test hook's exception cannot stop the publication
+                    try {
+                        call_function(owner_hook, app, groups[g].owner);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+%endif
+                groups[g].owner.runPublication(walk);
+            } else {
+                walk();
+            }
+            if (state.refused) {
+                break;
+            }
+        }
+        @assert(state.stored);
+        if (state.refused) {
+            return state.failures;
+        }
+        # the commits of the groups before the last, each with the lock of its own owner, which is not held now
+        for (int g = 0; g < (groups.size() - 1); ++g) {
+            list<code> commits = DataProviderActionCatalog::getBatchCommits(state.results, groups[g].idxs);
+            if (!commits) {
+                continue;
+            }
+            code run_commits = sub () {
+                foreach code commit in (commits) {
+                    commit();
+                }
+            };
+            if (exists groups[g].owner) {
+                groups[g].owner.runPublication(run_commits);
+            } else {
+                run_commits();
+            }
+        }
+        return state.failures;
+    }
+
+    #! Publishes one group of an app batch (see publishAppBatch()); lck is not held, the group's owner lock is
+    /** The output types of the app are stored by the walk of the last group, or by the walk that is refused, and the
+        commits of the group run after lck is released, with the owner lock still held
+    */
+    private:internal static publishBatchGroup(string app, DataProviderBatchState state, list<int> idxs,
+            list<int> group_idxs, bool last) {
+        list<code> commits = ();
+        {
+            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            DataProviderActionCatalog::waitForPublication(app);
+            list<auto> values = ();
+            foreach int idx in (group_idxs) {
+                # an action resolved, removed or replaced while its callback ran gets nothing: its values are left
+                # out of the batch, and so are its commits (qore#6947)
+                if (!DataProviderActionCatalog::outputTypeCurrent(state.results[idx])) {
+                    continue;
+                }
+                state.results[idx].included = True;
+                if (exists state.results[idx].output_type) {
+                    push values, state.results[idx].output_type;
+                }
+                # the values deferred by the callback are published with the batch: a commit stores its value in a
+                # shared object, and the output type need not reach it
+                foreach hash<auto> d in (state.results[idx].deferred_pub) {
+                    push values, d.value;
+                }
+            }
+            if (values) {
+                try {
+                    DataProviderActionCatalog::publishForCatalog(app, values);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a stop of the walk (a cancellation, an interrupt, a limit) or a busy lock is not a refusal of a
+                    # value: it ends the resolution, and the actions stay pending
+                    if (DataProviderActionCatalog::isTransientFailure(ex)) {
+                        rethrow;
+                    }
+                    # a refused batch publishes each output type alone, so that only the actions whose output types
+                    # are refused record failures; no deferred value is committed
+                    state.refused = True;
+                }
+            }
+            if (last || state.refused) {
+                foreach int idx in (idxs) {
+                    # only the values of an action that the batch included are published
+                    state.failures += DataProviderActionCatalog::storeOutputType(\state.results[idx], !state.refused);
+                }
+                state.stored = True;
+                if (!state.refused) {
+                    commits = DataProviderActionCatalog::getBatchCommits(state.results, group_idxs);
+                }
+            }
+        }
+        # the commits of the last group run with its owner's lock still held, without lck
+        foreach code commit in (commits) {
+            commit();
+        }
+    }
+
+    #! Returns @ref True if the action of a resolved output type is the one whose callback ran; lck is held
+    private:internal static bool outputTypeCurrent(hash<auto> item) {
+        string key = item.app + "/" + item.action;
+        *hash<DataProviderActionInfo> top_action = top_actionmap{key};
+        *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
+        return top_action && app_action && top_action.get_output_type == item.get_output_type;
+    }
+
+    #! Returns the commits of the deferred values of the given results that were published and stored
+    private:internal static list<code> getBatchCommits(list<hash<auto>> results, list<int> idxs) {
+        list<code> commits = ();
+        foreach int idx in (idxs) {
+            hash<auto> item = results[idx];
+            if (item.included && !item.ex) {
+                foreach hash<auto> d in (item.deferred_pub) {
+                    push commits, d.commit;
+                }
+            }
+        }
+        return commits;
+    }
+
+    #! Stores a resolved output type, or records the failure of its callback or of its publication; lck is held
+    /** @param item the result, which is marked as stored
+        @param batch_published @ref True if the batch of the app published the values of the result, if the batch
+        included it
+
+        @return the failure recorded, if any
+    */
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> storeOutputType(
+            reference<hash<auto>> item, bool batch_published) {
+        item.stored = True;
+        if (!item.ex) {
+            try {
+                DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
+                    item.output_type, batch_published && (item.included ?? False));
+            } catch (hash<ExceptionInfo> ex) {
+                item.ex = ex;
+            }
+        }
+        if (item.ex) {
+            if (*hash<DataProviderInitializationFailureInfo> failure
+                    = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
+                        item.get_output_type, item.ex)) {
+                return (failure,);
+            }
+        }
+        return ();
+    }
+
     #! Publishes a resolved output type; the catalog lock must be held
     /** Nothing is published into an action that was resolved, removed or replaced while its callback ran.
     */
@@ -6937,7 +7132,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!top_action || !app_action || top_action.get_output_type != get_output_type) {
             return;
         }
-        if (output_type && !already_published) {
+        if (exists output_type && !already_published) {
             DataProviderActionCatalog::publishForCatalog(app, output_type);
         }
         top_action.output_type = output_type;
@@ -7802,6 +7997,25 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         dbg_publication_wait_hook = wait_hook;
         dbg_publication_end_hook = end_hook;
+    }
+
+    #! Test hook of the batch publication of output types; pass @ref nothing to remove it (DEBUG builds only;
+    #! qore#6947)
+    /** @param owner_hook called with the app and the owner of a group of an app batch (see
+        DataProvider::DataProvider::deferPublishedObject()) by the thread that publishes the batch, before it takes the
+        owner's lock with DataProvider::PublishedSchemaObject::runPublication(), without the catalog lock or any
+        owner lock held; it runs in that thread, and an exception that it raises is ignored
+
+        A thread reads the hook with the catalog lock held.  For tests that order a writer that holds the owner's lock
+        in another thread against the publication without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgSetPublicationOwnerHook(*code owner_hook) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        # set with lck held, as it is read
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        dbg_publication_owner_hook = owner_hook;
     }
 %endif
 

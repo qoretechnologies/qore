@@ -308,6 +308,10 @@ DLLLOCAL void qore_dbg_set_skip_in_any_walk(bool skip);
 //! Makes the host marking walks of the thread ignore the registration test of a callback's bound object itself, so
 //! that a test shows that the condition decides on its own (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_ignore_object_test(bool ignore);
+//! Runs the code with the member lock of the object held for writing, as one member write of another thread holds it,
+//! and releases it on every exit (DEBUG builds, tests only; qore#6947)
+DLLLOCAL void qore_dbg_object_with_write_lock(QoreObject* obj, const ResolvedCallReferenceNode* code,
+        ExceptionSink* xsink);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them

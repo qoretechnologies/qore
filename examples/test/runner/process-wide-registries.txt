@@ -325,6 +325,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetTrustedDeferredHostStart trusted-deferred-host-start
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
@@ -358,7 +359,9 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::prepareAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppBatch
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppsForCatalog
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishBatchGroup
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDynamicOptions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishForCatalog
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType

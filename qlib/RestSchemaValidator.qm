@@ -4169,6 +4169,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             Mutex build_lock = type_build_lock;
             build_lock.lock();
             on_exit build_lock.unlock();
+            # a catalog resolution in the build collects no publication batch, which would take the lock of another
+            # schema with this one held (see runPublication())
+            DataProvider::enterSchemaLock();
+            on_exit DataProvider::exitSchemaLock();
             # A caller that cannot publish may use a published schema to build a private type. Its nested
             # cache writes are temporary, including placeholders needed to resolve recursive types during the build.
             bool private_build = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self)
@@ -4240,6 +4244,50 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     }
                 }
             });
+        }
+
+        #! Runs a publication of values that reach this schema with its type build lock held
+        /** The type builds of the schema write its caches and those of its schema objects after the schema was
+            published, each with the type build lock held (see runTypeBuild()).  A publication walk reads the members
+            of every object it reaches with a lock that it does not wait for, and refuses with
+            \c SANDBOX-REGISTRATION-BUSY if another thread changes them then; the catalog therefore publishes the
+            values that this schema's objects deferred with this method (see
+            @ref DataProvider::DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()"), so that
+            a type build of another thread waits for the publication instead of failing it.
+
+            The lock is taken only by a thread that holds no other schema's type build lock: the catalog collects no
+            publication batch in a type build (see
+            @ref DataProvider::DataProvider::holdsSchemaLock() "DataProvider::holdsSchemaLock()"), so that two
+            threads never wait for each other's type build locks through it.  The lock is held while \a publish runs,
+            which takes the catalog lock; code holding the catalog lock never takes a type build lock.
+
+            @param publish the publication; for a sandboxed caller, only code of trusted library classes (see
+            @ref Qore::SandboxManager::checkSharedObjectCallback() "SandboxManager::checkSharedObjectCallback()"), so
+            that sandboxed code cannot hold the lock of a shared schema
+
+            @return the value that \a publish returns
+
+            @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
+
+            @since RestSchemaValidator 2.5
+        */
+        auto runPublication(code publish) {
+            SandboxManager::checkSharedObjectCallback(self, publish, "run a publication");
+            if (type_build_lock.lockOwner()) {
+                return publish();
+            }
+            # two type build locks are never taken here: a thread that held one would wait for this one in an order
+            # that another thread can reverse
+            if (DataProvider::holdsSchemaLock()) {
+                throw "SCHEMA-LOCK-ERROR", "cannot run a publication of a schema in a type build of another schema";
+            }
+            # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
+            Mutex build_lock = type_build_lock;
+            build_lock.lock();
+            on_exit build_lock.unlock();
+            DataProvider::enterSchemaLock();
+            on_exit DataProvider::exitSchemaLock();
+            return publish();
         }
 
         #! Returns the number of the type build that the calling thread is running, or 0 if it runs none

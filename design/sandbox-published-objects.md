@@ -281,21 +281,53 @@ removes it).
 results of each app in one walk:
 
 - with more than one callback to call, each callback runs with a thread-local publication batch of its own
-  (`_dp_pub_batch`, module-private); `DataProvider::deferPublishedObject(value, commit)` adds a value and the commit
-  that stores it there (`RestSchemaActionOperation::getResponseValues()` defers its built response type when the
-  operation is shared and registered) and returns `False` with no batch, in a nested resolution without a batch of
-  its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then publishes the
-  value itself.
+  (`_dp_pub_batch`, module-private); `DataProvider::deferPublishedObject(value, commit, owner)` adds a value, the
+  commit that stores it and the owner whose writers the walk must exclude there
+  (`RestSchemaActionOperation::getResponseValues()` defers its built response type, with its schema as the owner,
+  when the operation is shared and registered) and returns `False` with no batch, in a nested resolution without a
+  batch of its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then
+  publishes the value itself. A resolution in a thread that holds an owner lock (`DataProvider::holdsSchemaLock()`:
+  a thread-local count that `runTypeBuild()` and `runPublication()` keep) collects no batch.
+- the build lock across the publication (`publishAppBatch()`): the values of an app are published in groups, one walk
+  each: first those of the actions whose deferred values name no owner, then one group per owner (an action goes with
+  the owner of its first deferred value). A group with an owner is walked in
+  `PublishedSchemaObject::runPublication()` of the owner, which `AbstractRestSchemaValidator` overrides to hold the
+  schema's `type_build_lock` (`OpenApi3Schema` and `SwaggerSchema` inherit `PublishedSchemaObject` also through
+  their object base class, which comes first in the method lookup, so each overrides `runPublication()` to call
+  `AbstractRestSchemaValidator::runPublication()`): every type build of the schema writes its caches, and those of its
+  schema objects, with
+  that lock held (`runTypeBuild()`), so a type build of another thread, also one that does not go through the
+  catalog (`RestSchemaActionOperation::processResponse()`, `RestSchemaActionDataProvider::getResponseTypeImpl()`),
+  waits for the walk instead of holding a member lock that the walk's try-lock finds (`SANDBOX-REGISTRATION-BUSY`).
+  Lock order: build lock -> catalog `lck` -> app reservation (`publishing{app}`) and `Priv::_catalog_released`; the
+  build lock is taken without `lck` held, and no code that holds `lck` takes a build lock (the catalog runs no type
+  or schema code under `lck`; the sites are listed in the handoff of #6947). A thread never holds two build locks for
+  a publication: `runPublication()` raises `SCHEMA-LOCK-ERROR` in a thread that holds another schema's lock, which
+  cannot happen through the catalog (no batch in a type build), as nested type builds can take two schemas' locks in
+  either order. A value whose graph reaches a second schema is walked with the owner's lock only. The batch tests
+  owners and output types with `exists`: the boolean value of an object is read with its member lock, which a writer
+  holds.
+- the output types of an app are stored only once all its walks have succeeded, by the last walk, whose commits run
+  with its lock still held and without `lck`; the commits of the groups before it run after it, each with the lock of
+  its own owner. The apps are published one after the other, each completely: an app published before one whose walk
+  is stopped or busy keeps its stored output types and commits.
 - only the values of an action that still has the callback (not resolved, removed or replaced while it ran) go into
   the app's batch: its output type and its deferred values, which the output type need not reach. An app with one
   output type and no deferred value is published by `publishOutputType()` alone.
 - the commits of the included actions run after the batch was published, outside the catalog lock (the commit takes
-  the schema's build lock). An action that the batch did not include commits nothing, and its output type is
-  published by `publishOutputType()`.
+  the schema's build lock, which its group already holds). An action that the batch did not include commits nothing,
+  and its output type is published by `publishOutputType()`.
 - a refused batch (`DATA-PROVIDER-REGISTRATION-DENIED`) falls back to one publication per output type, so that only
   the refused actions record failures; nothing deferred is committed, and the shared objects stay pending. A stopped
   walk (`TransientFailures`: interrupt, cancellation, limit) and `SANDBOX-REGISTRATION-BUSY` are raised: the actions
   stay pending for the next reader.
+
+Tests of the build lock across the publication: `examples/test/qlib/RestSchemaActions/PublicationBuildLock.qtest`
+(a type build that holds the schema's member lock while the batch walks it, held with the debug builtin
+`dbg_object_with_write_lock()`, which DEBUG builds only have; a type build of the action's data provider started
+during the walk waits for it and gets the committed type; the lock released after a busy walk, a refused value and
+a cancellation; an app published before a busy one stays stored; the order of the owners' walks and commits, ordered
+with `DataProviderActionCatalog::dbgSetPublicationOwnerHook()`; no owner walk in a type build of another schema).
 
 Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
 action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list

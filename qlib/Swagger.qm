@@ -1096,6 +1096,25 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         constructorIntern(schema_source, oh, opts);
     }
 
+    #! Runs a publication of values that reach this schema with its type build lock held
+    /** This class inherits @ref DataProvider::PublishedSchemaObject "PublishedSchemaObject" also through
+        ParameterGroup, whose @ref DataProvider::PublishedSchemaObject::runPublication() "runPublication()" takes no
+        lock and would be found first; this method runs
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runPublication(), which holds the type build lock of
+        the schema while \a publish runs (qore#6947)
+
+        @param publish the publication
+
+        @return the value that \a publish returns
+
+        @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
+
+        @since Swagger 2.6
+    */
+    auto runPublication(code publish) {
+        return AbstractRestSchemaValidator::runPublication(publish);
+    }
+
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
         hash_str = schema_source.toSHA256();

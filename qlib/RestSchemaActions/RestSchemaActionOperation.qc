@@ -333,8 +333,10 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                                             response_pending = False;
                                         }
                                     });
-                                })) {
-                            # will be published once with the catalog batch and committed after
+                                }, schema)) {
+                            # published with the catalog batch with the schema's type build lock held, so that a
+                            # type build of another thread does not change the schema while the walk reads it, and
+                            # committed after
                         } else {
                             publishResponseValues(built);
                         }
