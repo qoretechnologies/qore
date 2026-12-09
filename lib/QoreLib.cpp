@@ -3112,14 +3112,27 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
     if (!trailers) {
         return 0;
     }
+    // a value is checked as text in its encoding, as it is written (the text rule of q_check_http_string()); a list
+    // gives one field for each element
+    auto check = [&](const QoreValue& v) -> int {
+        QoreStringValueHelper sv(v);
+        return q_check_http_string(**sv, "HTTP trailer field value", "HTTP trailer field values", err, true, xsink);
+    };
     ConstHashIterator hi(trailers);
     while (hi.next()) {
-        // the value is checked as text in its encoding, as it is written (the text rule of q_check_http_string())
-        QoreStringValueHelper sv(hi.get());
         const char* key = hi.getKey();
-        if (q_check_http_trailer_name(key, strlen(key), err, xsink)
-            || q_check_http_string(**sv, "HTTP trailer field value", "HTTP trailer field values", err, true,
-                xsink)) {
+        if (q_check_http_trailer_name(key, strlen(key), err, xsink)) {
+            return -1;
+        }
+        const QoreValue v = hi.get();
+        if (v.getType() == NT_LIST) {
+            ConstListIterator li(v.get<const QoreListNode>());
+            while (li.next()) {
+                if (check(li.getValue())) {
+                    return -1;
+                }
+            }
+        } else if (check(v)) {
             return -1;
         }
     }

@@ -4508,8 +4508,10 @@ static int qore_socket_object_exec_send_http_response(QoreSocketObject* s, QoreH
 
 static int qore_socket_object_exec_send_http_chunked_body_trailer(QoreSocketObject* s,
         const QoreHashNode* trailer, int source, int timeout_ms, ExceptionSink* xsink) {
-    // the values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(trailer, "SOCKET-SEND-ERROR", xsink)) {
+    // a trailer section is checked as over HTTP/2 and HTTP/3 (q_check_http_trailers()): a name that is not a token
+    // or a value with a CR or LF would end it and start another message, and a field that frames or routes the
+    // message, is specific to the connection, or is processed before the content cannot be in it
+    if (q_check_http_trailers(trailer, "SOCKET-SEND-ERROR", xsink)) {
         return -1;
     }
     my_socket_priv* priv = my_socket_priv::getPriv(*s);

@@ -166,6 +166,7 @@ class RecordingFtpServer {
 class CrLfInjectionTest inherits QUnit::Test {
     constructor() : Test("CrLfInjectionTest", "1.0") {
         addTestCase("HTTP messages sent with a Socket", \socketHttp());
+        addTestCase("HTTP/1.1 trailers sent with a Socket", \socketTrailers());
         addTestCase("HTTPClient requests", \httpClient());
         addTestCase("FTP commands", \ftp());
         addTestCase("other protocol strings", \other());
@@ -244,10 +245,59 @@ class CrLfInjectionTest inherits QUnit::Test {
 
         # trailers of a chunked message
         client.sendHTTPMessageWithCallback(sub () {}, "POST", "/chunked", "1.1", {});
-        assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-T' value contains a control character",
+        assertThrows("SOCKET-SEND-ERROR", "HTTP trailer field value contains a control character",
             \client.sendHTTPChunkedBodyTrailer(), {"X-T": "a\r\nInjected: 1"});
         string sent = readAvailable(server);
         assertFalse(sent =~ /Injected/, "no trailer was sent");
+    }
+
+    socketTrailers() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # a chunked request whose body is sent, and whose trailer section follows
+        client.send("POST /t HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+        # the trailer section is checked as over HTTP/2 and HTTP/3: a name that is not a token, or a field that
+        # frames or routes the message, is specific to the connection, or is processed before the content, is refused
+        # with no value and no character of a name that is not a token
+        foreach list<auto> row in ((
+                ({"X-T: SECRET": "1"}, "not an HTTP token"),
+                ({"X T": "SECRET"}, "not an HTTP token"),
+                ({"Content-Length": "SECRET"}, "'content-length'"),
+                ({"Content_Length": "SECRET"}, "'content-length'"),
+                ({"Transfer-Encoding": "SECRET"}, "'transfer-encoding'"),
+                ({"Host": "SECRET"}, "'host'"),
+                ({"Authorization": "SECRET"}, "'authorization'"),
+                ({"Content-Type": "SECRET"}, "'content-type'"),
+                ({"X-L": ("ok", "SECRET\r\nX: 1")}, "control character"),
+            )) {
+            string label = sprintf("%y", (keys row[0])[0].size());
+            try {
+                client.sendHTTPChunkedBodyTrailer(row[0]);
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-SEND-ERROR", ex.err, label);
+                assertRegex(row[1], ex.desc, label);
+                assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no value or name is given");
+            }
+        }
+        # end-to-end trailer fields, also with several values, are sent
+        client.sendHTTPChunkedBodyTrailer({"X-Checksum": "abc", "grpc-status": "0", "X-L": ("1", "2")});
+        hash<auto> req = server.readHTTPHeader(30s);
+        assertEq("/t", req.path);
+        hash<auto> body = server.readHTTPChunkedBody(30s);
+        assertEq("abc", body.body);
+        assertEq("abc", body.trailers."x-checksum");
+        assertEq("0", body.trailers."grpc-status");
+        assertNothing(body.trailers."content-length");
     }
 
     httpClient() {

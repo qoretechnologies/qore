@@ -1194,6 +1194,12 @@
     character other than horizontal tab, and FTP commands, remote paths, user names and passwords cannot contain CR
     or LF; such a string raises the API's error before anything is sent; see @ref string_line_characters.
 
+    @par HTTP/1.1 Trailer Sections Sent With a Socket Are Checked as Over HTTP/2 and HTTP/3
+    A trailer field sent with @ref Qore::Socket::sendHTTPChunkedBodyTrailer() "Socket::sendHTTPChunkedBodyTrailer()"
+    or a trailer callback whose name is not an HTTP token, or that frames or routes the message, is specific to the
+    connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
+    \c SOCKET-SEND-ERROR.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
