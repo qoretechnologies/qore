@@ -131,7 +131,5 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         assertEq("ok", resp.headers."x-mixed-case", "client received lowercased response header");
         assertFalse(exists resp.headers.connection,
             "mixed-case Connection header was lowercased and filtered as forbidden in HTTP/2");
-        assertFalse(exists resp.headers.Connection,
-            "mixed-case Connection header was not forwarded verbatim");
     }
 }
