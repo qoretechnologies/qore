@@ -1833,9 +1833,11 @@ getHandlerNames
         for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
         as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
         \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
-        that cannot be parsed; the \c PERMISSION-DENIED error for an option string with an expression with
-        \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain gives its
-        message, which names the domain and gives no text of the option string
+        that cannot be parsed; a \c PERMISSION-DENIED error raised while an option string is parsed (as for an
+        expression with \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain,
+        or for a location given in a placeholder that it may not use) is given without its message, which can give
+        text of the option string, but with the names of the functional domains that the calling code is restricted
+        from
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -2100,15 +2102,15 @@ getHandlerNames
         try {
             v = parse_to_qore_value(opt_str);
         } catch (hash<ExceptionInfo> ex) {
-            # a parse error gives the text of the option string, and so does an evaluation error, so their messages
-            # are not given; a PERMISSION-DENIED error, raised for an expression with %EVAL= when the calling code is
-            # restricted from the EMBEDDED_LOGIC functional domain, has a fixed message that names the domain and
-            # gives no text of the option string, so it is given, as the caller needs to know which domain is refused
-            # (qore#6954, qore#8827)
+            # no message of the error is given: a parse error and an evaluation error give the text of the option
+            # string, and so can a PERMISSION-DENIED error, which can be the error of a location given in a placeholder
+            # in the option string (ex: $string<location>), whose error gives that location (qore#8827); a
+            # PERMISSION-DENIED error is given with the functional domains that the calling code is restricted from,
+            # which this method names itself, as the caller needs to know which domain is refused (qore#6954)
             string desc = sprintf("the option string of file location %y cannot be parsed",
                 get_masked_url(location.substr(0, location.length() - opt_str.length())));
             if (ex.err == "PERMISSION-DENIED") {
-                desc += ": " + ex.desc;
+                desc += FileLocationHandler::getRestrictedDomainText();
             }
             throw ex.err, desc;
         }
@@ -2122,6 +2124,20 @@ getHandlerNames
         }
         # strip types before returning
         return {} + v;
+    }
+
+    #! Returns the text that names the functional domains of the module that the calling code is restricted from
+    /** @return \c ": the calling code is restricted from the <names> functional domain(s)", or an empty string if
+        the calling code is restricted from none of them; the text is built from the names of the domains only
+    */
+    private static string getRestrictedDomainText() {
+        list<string> denied = map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
+            SandboxManager::isLentToRestricted($1.value);
+        if (!denied) {
+            return "";
+        }
+        return sprintf(": the calling code is restricted from the %s functional domain%s", denied.join(" and "),
+            denied.size() > 1 ? "s" : "");
     }
 
     #! Checks for dynamic initialization
