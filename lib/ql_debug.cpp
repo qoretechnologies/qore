@@ -43499,8 +43499,9 @@ void dbg_root_ns_point(const QoreProgram* pgm, int point) {
     if (point == 9) {
         // a reader held at the walk of a namespace of the Program that holds the read lock of its runtime namespace
         // (qore_program_find_decl_namespace()) is waited for by the root namespace, as one at point 4 is; one that
-        // holds nothing is released after the teardown by the test (qore#8591)
-        if (h.phase == 12) {
+        // holds nothing is released after the teardown by the test (qore#8591); likewise a reader that has entered the
+        // namespace of a generic hashdecl for a new instance (point 14)
+        if (h.phase == 12 || h.phase == 14) {
             decl_ns_loaded_release(h, "thread-wait");
         }
         return;
@@ -43539,8 +43540,9 @@ void decl_ns_teardown_point(QoreProgram* pgm, qore_program_private::DbgTeardownP
     if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
         DeclNsLoadedHold& h = decl_ns_loaded_hold();
         std::lock_guard<std::mutex> l(h.m);
-        // a reader at point 12 is in another Program, which the teardown does not wait for (see dbg_root_ns_point())
-        if (h.pgm && pgm == h.pgm && h.phase != 12) {
+        // a reader at point 12 or 14 is in another Program, which the teardown does not wait for (see
+        // dbg_root_ns_point())
+        if (h.pgm && pgm == h.pgm && h.phase != 12 && h.phase != 14) {
             decl_ns_loaded_release(h, "thread-wait");
         }
     } else if (point == qore_program_private::DbgTeardownPoint::BeforeCleanupCallback) {
@@ -44583,10 +44585,11 @@ static void dbg_uninstall_unused_hooks() {
     it, 5: a method call by name after the deleted owner is tested), or 9 (TypedHashDecl::getNamespacePath()), 10
     (QoreEnumDecl::getNamespacePath()), 12 (qore_program_find_namespace() before it walks the namespace of a
     declaration of the Program reached in another one: released when the root namespace of the Program finds that a
-    reader holds the read lock of its runtime namespace) or 13 (TypedHashDecl::getProgram() or getProgramDepRef()
-    after the Program has been read) of qore_dbg_set_decl_path_hook(), with \a name
+    reader holds the read lock of its runtime namespace), 13 (TypedHashDecl::getProgram() or getProgramDepRef()
+    after the Program has been read) or 14 (a new instance of a generic hashdecl has entered the generic's namespace
+    and reads its root next: released as at 12) of qore_dbg_set_decl_path_hook(), with \a name
     @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes
-    @param name the name of the hashdecl or enum for points 9, 10 and 13, or of the namespace for point 12
+    @param name the name of the hashdecl or enum for points 9, 10, 13 and 14, or of the namespace for point 12
     @param skip the number of readers that are let pass before one is held (dbg_decl_ns_loaded_info() counts the
     readers that reached the point in \c reached)
 

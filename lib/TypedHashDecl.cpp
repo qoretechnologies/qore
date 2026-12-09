@@ -488,6 +488,12 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
             // (qore#8591)
             QoreNamespaceEntry ns_entry;
             const qore_ns_private* gns = enterNamespace(ns_entry);
+#ifdef DEBUG
+            // the namespace has been entered and its root is read next (qore#8591)
+            if (gns) {
+                qore_decl_path_test_hook(name.c_str(), 14);
+            }
+#endif
             if (!qore_type_owner_take_runtime_refs(owners, gns ? gns->getRoot() : nullptr)) {
                 throw std::bad_alloc();
             }

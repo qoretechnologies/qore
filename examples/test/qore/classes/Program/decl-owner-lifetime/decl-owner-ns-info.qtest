@@ -62,6 +62,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             \sharedReflectionTest());
         addTestCase("a reflection namespace lookup in another Program held while the Program is deleted",
             \heldCrossProgramLookupTest());
+        addTestCase("a new instance of a generic hashdecl held in the generic's namespace while its Program is "
+            "deleted", \heldGenericInstanceTest());
         addTestCase("the namespace info of declarations added at run time", \runtimeAttachTest());
         addTestCase("the visibility of the namespaces of declarations", \visibilityTest());
         addTestCase("a reflection namespace lookup in its own Program holds the runtime namespace lock",
@@ -107,7 +109,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             *string name) {
         # point 3 (QoreClass::getNamespacePath()), 9 (TypedHashDecl::getNamespacePath()) or 10
         # (QoreEnumDecl::getNamespacePath()): the reader has found a namespace and has not read it yet; 12
-        # (qore_program_find_namespace()): the reader has read the namespace and has not walked it yet
+        # (qore_program_find_namespace()): the reader has read the namespace and has not walked it yet; 14 (a new
+        # instance of a generic hashdecl): the reader has entered the generic's namespace and has not read its root yet
         call_function("dbg_hold_decl_ns_loaded", o, point, mode, name);
         # releases the reader if a check below fails
         on_exit call_function("dbg_release_decl_ns_loaded");
@@ -339,6 +342,31 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             # the declaration of the deleted Program has no namespace any more
             assertThrows("UNKNOWN-NAMESPACE", "the symbol has no namespace", reader, NOTHING, label);
         }
+    }
+
+    #! a new instance of a generic hashdecl that a binary module added to a Program at run time, made in another
+    #! Program, held after it has entered the namespace of the generic (QoreNamespaceEntry::enterDeclNamespace()) and
+    #! before it reads its root while the Program is deleted: it holds the read lock of the runtime namespace of the
+    #! Program, which the root namespace waits for before it is destroyed, and takes the references of the instance from
+    #! the intact root (qore#8591)
+    /** A reader that holds nothing is released by the test after the teardown, and reads the root of a namespace that
+        has been destroyed
+    */
+    heldGenericInstanceTest() {
+        skipIfNoDebugging();
+        string name = "DbgNsInfoG";
+        Program p = getProgram(name);
+        call_function("dbg_add_runtime_namespace", name + "G", 1, p);
+        object o = p.callFunction("make", name + "::DbgRtM");
+        string path = name + "G::DbgRtGen";
+        assertTrue(call_function("dbg_generic_hashdecl_instance_of", p, path, "string"));
+        # point 14: the namespace of the generic has been entered and its root is read next
+        hash<auto> rv = runHeld(\p, o, 0,
+            auto sub () { return call_function("dbg_generic_hashdecl_instance_of", p, path, "float"); }, 14,
+            "DbgRtGen");
+        assertNothing(rv.ex);
+        assertEq(True, rv.value);
+        assertEq("thread-wait", rv.released_by);
     }
 
     #! the namespace info of declarations added to the namespace tree of a Program at run time: a namespace attached
