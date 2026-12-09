@@ -1803,6 +1803,12 @@
     from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
     @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
+    @par FileLocationHandler Refuses a File Location With a NUL Byte
+    The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
+    location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 used the
+    location cut at its first NUL byte (and so could open another file) (see
+    @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>).
+
     @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
     @ref Qore::parse_url() "parse_url()", the clients and the user modules refuse a URL whose text before the first
     \c "://" is not a valid scheme, and their errors for a URL that cannot be parsed no longer give any text of it,
@@ -3925,6 +3931,11 @@
     - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
+
+    - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
+      @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
+      other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now
+      read as text (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
@@ -6173,6 +6184,17 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
+    - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
+      \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
+      information; such a location is now refused, and those errors do not give it (see
+      @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
+    - the errors of the @ref filelocationhandlerintro "FileLocationHandler" module for an option string that cannot be
+      parsed or is not a hash gave it, and it can hold credentials; they no longer do (see
+      @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" gave the certificate and
+      private key locations with any user information; any password in them is now masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)

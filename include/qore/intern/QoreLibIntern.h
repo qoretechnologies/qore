@@ -2841,7 +2841,7 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab (see q_check_http_text()); a value is not shown in the exception, as a header can carry credentials
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the exception, as a header can carry credentials
     (ex: \c Authorization or \c Cookie)
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
@@ -2892,6 +2892,23 @@ DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* pa
 */
 DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink);
+
+//! checks a string written to a line or field of an HTTP message as text, in any encoding
+/** The text of the string in UTF-8 is checked as by q_check_http_text(), and it cannot contain a NEL character
+    (U+0085), which some parsers read as a line end either: in an encoding whose bytes are not those of its characters
+    in UTF-8 (EBCDIC, UTF-7), a CR, LF or NEL character is another byte, and the string is converted before it is
+    sent (qore#9022).  A string that cannot be converted to UTF-8 is refused without its text.
+
+    @param secret if true, the string is not shown in the exception, and neither is the position of the character
+    @param check_bytes if true, the bytes of a string in another encoding than UTF-8 are checked as by
+    q_check_http_text() too, for a string that can be written as it is (so that a string in UTF-16, which has NUL
+    bytes, is refused); false for a string that is always converted to UTF-8 or the default encoding before it is
+    used, such as a URL
+
+    @return 0 if the string can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
+        const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
 
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the
@@ -3585,6 +3602,55 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 //! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959); an empty string is returned
 //! as is; this is also what get_masked_url() returns
 DLLLOCAL std::string q_url_message_text(const std::string& url);
+
+//! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
+/** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
+    byte as in UTF-8 and in which no byte of another character is an ASCII byte; otherwise (ex: UTF-16, UTF-32,
+    EBCDIC, UTF-7, ISO-2022-JP), and for any string other than UTF-8 with a character other than ASCII (ex: the trail
+    bytes of Shift_JIS can be ASCII delimiters), the string is converted to UTF-8.
+
+    @param url the URL string
+    @param utf8 set to the text of the URL in UTF-8
+    @param converted set to true if the string was converted
+
+    @return false if the string cannot be converted to UTF-8 (it is not valid in its encoding); \a utf8 is then not
+    set
+*/
+DLLLOCAL bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted);
+
+//! Returns the text of a URL that a client parses and sends: its bytes, or its text in UTF-8 for an encoding whose
+//! ASCII characters are other bytes
+/** A string in an encoding in which every ASCII character is the same byte as in ASCII and no other character
+    has an ASCII byte except as a trail byte (UTF-8, the ISO-8859 encodings, Shift_JIS, GB18030 and the like; see
+    qore_encoding_private::isAsciiIdentical()) is given as is, so that the user name, password and path are sent
+    with the bytes of the URL, as before (the delimiters of the URL are the same bytes in it); a string in any other
+    encoding (EBCDIC, UTF-16, UTF-32, UTF-7, a stateful encoding) is converted to UTF-8, as its bytes would be read
+    as a host name holding the user information (qore#9022).  Unlike q_url_utf8_text(), which converts a string
+    with characters other than ASCII in any encoding but UTF-8 to find a password reliably for masking, the bytes
+    sent are kept for the encodings that clients parsed as bytes in release 2.2.1.
+
+    @param url the URL string
+    @param text set to the text of the URL to parse, if it is converted
+    @param converted set to true if the string was converted; \a text is then set, otherwise the string is used as
+    given
+    @param xsink an exception other than a conversion error (ex: the cancellation of the thread during the
+    conversion) is raised here as it is
+
+    @return false if the string cannot be converted to UTF-8: if \a xsink has no exception, the string is not valid
+    in its encoding, and the caller raises its own error, which does not give the string
+*/
+DLLLOCAL bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink);
+
+//! Returns a URL string with any password masked, in the encoding of the argument: what get_masked_url() returns
+/** The text of the URL in UTF-8 (see q_url_utf8_text()) is masked as q_url_message_text() masks it; a string that
+    was converted to UTF-8 is returned as given if nothing is masked, otherwise the result is converted back to its
+    encoding; \c "<masked>" is returned for a string that cannot be converted to UTF-8 (qore#9022); never fails
+*/
+DLLLOCAL QoreStringNode* q_get_masked_url(const QoreStringNode* url);
+
+//! Returns the text of a URL in UTF-8, as q_mask_url_password() or q_url_message_text() gives it, in the given
+//! encoding, or \c "<masked>" in UTF-8 if it cannot be converted to it (qore#9022); never fails
+DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc);
 
 //! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
 /** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
