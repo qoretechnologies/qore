@@ -8080,24 +8080,87 @@ public:
         return ctrl.getThreadIndex(AsyncIoControllerPriv::getRouteKey(sock));
     }
 
-    //! Takes the snapshot of waitForProcessing() for the first I/O thread, with a submission counted that the thread
-    //! has not processed yet: one that it records as processed only at its next iteration (qore#8962)
-    static AsyncIoControllerPriv::ProcessingSnapshot pendingSnapshot(AsyncIoControllerPriv& ctrl) {
-        AutoLocker al(ctrl.m);
-        AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[0];
-        ++t.submit_seq;
-        AsyncIoControllerPriv::ProcessingSnapshot snap;
-        snap.abandoned_work = ctrl.abandoned_work;
-        snap.io_threads_gen = ctrl.io_threads_gen;
-        snap.targets.push_back(AsyncIoControllerPriv::processingTarget(t, t.submit_seq.load()));
-        return snap;
-    }
+    //! A snapshot of waitForProcessing() for one I/O thread, registered as the call registers it while it waits, with a
+    //! submission counted that the thread has not processed yet: one that it records as processed only at its next
+    //! iteration (qore#8962)
+    class HeldSnapshot {
+    public:
+        /** @param notify wakes a running thread, as for a submission, so that it records the submission as processed
+            in its next iteration; otherwise the thread records it when it next runs an iteration of its own, which a
+            test holds the thread before (see HoldIoCommands) or ends with a Quit command queued with the submission
+        */
+        HeldSnapshot(AsyncIoControllerPriv& ctrl, int idx = 0, bool notify = false) : ctrl(ctrl) {
+            AutoLocker al(ctrl.m);
+            AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[idx];
+            ++t.submit_seq;
+            snap.targets.push_back(AsyncIoControllerPriv::ProcessingTarget{&t, t.submit_seq.load()});
+            reg.reset(new AsyncIoControllerPriv::ProcessingWaitRegistration(ctrl, snap));
+            if (notify && t.tid) {
+                t.notifier->notify();
+            }
+        }
 
-    //! Returns the result of processingDone() for the snapshot, and whether it can change
-    static bool processingDone(AsyncIoControllerPriv& ctrl, const AsyncIoControllerPriv::ProcessingSnapshot& snap,
-            bool& stopped) {
+        ~HeldSnapshot() {
+            AutoLocker al(ctrl.m);
+            reg.reset();
+        }
+
+        //! Returns the result of processingDone() for the snapshot, and whether it can change
+        bool done(bool& stopped) {
+            AutoLocker al(ctrl.m);
+            return ctrl.processingDone(snap, stopped);
+        }
+
+    private:
+        AsyncIoControllerPriv& ctrl;
+        AsyncIoControllerPriv::ProcessingSnapshot snap;
+        std::unique_ptr<AsyncIoControllerPriv::ProcessingWaitRegistration> reg;
+    };
+
+    //! Holds the I/O threads before their command queues while it exists (or only releases them, if already held,
+    //! with \a hold false); released however the scope is left
+    class HoldIoCommands {
+    public:
+        HoldIoCommands(AsyncIoControllerPriv& ctrl, bool hold = true) : ctrl(ctrl) {
+            if (hold) {
+                ctrl.dbgHoldIoCommands(true);
+            }
+        }
+
+        ~HoldIoCommands() {
+            ctrl.dbgHoldIoCommands(false);
+        }
+
+    private:
+        AsyncIoControllerPriv& ctrl;
+    };
+
+    //! Queues a Quit command for an I/O thread held before its command queue, releases the held threads and waits until
+    //! the thread stopped: it drains the Quit command in its first iteration after the hold
+    /** @return 0 if the thread stopped, -1 if it was not running
+    */
+    static int quitHeldIoThread(AsyncIoControllerPriv& ctrl, int index) {
+        {
+            AutoLocker al(ctrl.m);
+            if (index < 0 || index >= static_cast<int>(ctrl.io_threads.size()) || !ctrl.io_threads[index]->tid) {
+                return -1;
+            }
+            AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[index];
+            AsyncIoControllerPriv::Command cmd;
+            cmd.cmd = AsyncIoControllerPriv::IoCommand::Quit;
+            t.cmdq.push(std::move(cmd));
+            t.notifier->notify();
+        }
+        ctrl.dbgHoldIoCommands(false);
         AutoLocker al(ctrl.m);
-        return ctrl.processingDone(snap, stopped);
+        AsyncIoControllerPriv::IoThreadContext& t = *ctrl.io_threads[index];
+        // a stopping I/O thread signals io_cond when io_waiting is set
+        while (t.tid) {
+            ctrl.io_waiting = true;
+            ctrl.io_cond.wait(ctrl.m);
+            ctrl.io_waiting = false;
+        }
+        return 0;
     }
 
     //! Starts the controller and waits until it is ready
@@ -8108,9 +8171,45 @@ public:
         return ready && !xsink;
     }
 
-    //! waitForProcessing() decides by whether the work was processed, not by whether an I/O thread runs: a run of an
-    //! I/O thread that ends without abandoning work processed it, also when its counters are reset as it stops, and
-    //! one that ends with work abandoned did not (qore#8962)
+public:
+    //! Waits until a waitForProcessing() call waits, then queues a Quit command for every I/O thread that reads its
+    //! commands and releases the I/O threads held before their commands (qore#8962)
+    /** The held threads drain the Quit command with the operations that the waiting call waits for, which they admit
+        and then cancel with it, as when stop() queues its Quit command; the controller is not shutting down, so a
+        thread that ends its run this way can be started again, unlike after stop().  The held threads are released
+        however the call returns.
+
+        @return true if a call waited within the timeout
+    */
+    static bool quitHeldAfterProcessingWait(AsyncIoControllerPriv& ctrl, int timeout_ms) {
+        HoldIoCommands release(ctrl, false);
+        AutoLocker al(ctrl.m);
+        int64 deadline_us = get_epoch_us() + static_cast<int64>(timeout_ms) * 1000;
+        // a registration signals processed_cond in a debug build
+        while (!ctrl.processing_waiters) {
+            int64 remaining_us = deadline_us - get_epoch_us();
+            if (remaining_us <= 0) {
+                return false;
+            }
+            ctrl.processed_cond.wait2(ctrl.m, static_cast<int>((remaining_us + 999) / 1000));
+        }
+        for (auto& tp : ctrl.io_threads) {
+            if (!ctrl.readsCommands(*tp)) {
+                continue;
+            }
+            AsyncIoControllerPriv::Command cmd;
+            cmd.cmd = AsyncIoControllerPriv::IoCommand::Quit;
+            tp->cmdq.push(std::move(cmd));
+            tp->notifier->notify();
+        }
+        return true;
+    }
+
+    //! waitForProcessing() decides by whether the work was processed, not by whether an I/O thread runs (qore#8962)
+    /** A run of an I/O thread that ends without abandoning work processed it, also when its counters are reset as it
+        stops, and one that ends with work abandoned did not, unless the work was processed; work of a thread that is
+        not running is processed when the thread is started, unless its start failed
+    */
     static void waitProcessing(UnitTestCounters& c) {
         ExceptionSink xsink;
         ReferenceHolder<AsyncIoControllerPriv> ctrl(new AsyncIoControllerPriv(false, &xsink), &xsink);
@@ -8126,16 +8225,18 @@ public:
             return;
         }
 
-        // a run that ends with nothing to do (as an idle thread stops) after the snapshot: its work was processed
-        AsyncIoControllerPriv::ProcessingSnapshot snap = pendingSnapshot(**ctrl);
         bool stopped;
-        UT_ASSERT(c, !processingDone(**ctrl, snap, stopped) && !stopped,
-            "the work of a running I/O thread that it has not processed is pending");
-        UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 0), "the idle I/O thread stops");
-        UT_ASSERT(c, ctrl->io_threads[0]->counter_gen != snap.targets[0].gen,
-            "the run of the I/O thread ended with its counters reset");
-        UT_ASSERT(c, processingDone(**ctrl, snap, stopped),
-            "the work of the run that ended without abandoning work was processed");
+        // a run that ends with nothing to do (as an idle thread stops) after the snapshot: its work was processed; the
+        // thread is held before its commands, so that it records nothing as processed before the Quit command
+        {
+            HoldIoCommands hold(**ctrl);
+            UT_ASSERT(c, ctrl->dbgWaitIoCommandsHeld(5000), "the idle I/O thread is held before its commands");
+            HeldSnapshot snap(**ctrl);
+            UT_ASSERT(c, !snap.done(stopped) && !stopped,
+                "the work of a running I/O thread that it has not processed is pending");
+            UT_ASSERT_EQ(c, 0, quitHeldIoThread(**ctrl, 0), "the idle I/O thread stops");
+            UT_ASSERT(c, snap.done(stopped), "the work of the run that ended without abandoning work was processed");
+        }
         UT_ASSERT(c, !ctrl->running(), "no I/O thread runs");
         UT_ASSERT(c, ctrl->waitForProcessing(1000, &xsink) && !xsink,
             "a wait after the idle I/O thread stopped reports its work processed");
@@ -8154,29 +8255,124 @@ public:
         UT_ASSERT(c, timer > 0 && !xsink, "a timer is added");
         UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the timer is processed");
         xsink.clear();
-        snap = pendingSnapshot(**ctrl);
-        UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 0), "the I/O thread with a timer stops");
-        UT_ASSERT(c, !processingDone(**ctrl, snap, stopped) && stopped,
-            "the work of a run that ended with a timer canceled is not reported processed");
+        {
+            HoldIoCommands hold(**ctrl);
+            UT_ASSERT(c, ctrl->dbgWaitIoCommandsHeld(5000), "the I/O thread with a timer is held before its commands");
+            HeldSnapshot snap(**ctrl);
+            UT_ASSERT_EQ(c, 0, quitHeldIoThread(**ctrl, 0), "the I/O thread with a timer stops");
+            UT_ASSERT(c, !snap.done(stopped) && stopped,
+                "the work of a run that ended with a timer canceled is not reported processed");
+        }
         UT_ASSERT(c, ctrl->waitForProcessing(1000, &xsink) && !xsink,
             "a later wait covers only the work submitted since, which is processed");
         xsink.clear();
 
-        // the I/O thread contexts are replaced after the snapshot, which the snapshot does not read
+        // work processed before the run ends with other work abandoned stays processed, also when no call checked
+        // it before the end of the run
+        if (!startReady(c, **ctrl, xsink, "the controller starts for the processed work")) {
+            return;
+        }
+        {
+            HeldSnapshot snap(**ctrl, 0, true);
+            UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the work of the snapshot is processed");
+            int64_t later_timer = ctrl->addTimerDelay(3600LL * 1000000, QoreValue(), &xsink);
+            UT_ASSERT(c, later_timer > 0 && !xsink, "a timer is added after the snapshot");
+            UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the later timer is processed");
+            xsink.clear();
+            UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 0), "the I/O thread stops with the later timer canceled");
+            UT_ASSERT(c, snap.done(stopped),
+                "work processed before the run ended with later work abandoned is reported processed");
+            UT_ASSERT(c, snap.done(stopped), "the result does not change");
+        }
+
+        // the I/O thread contexts are replaced after the snapshot, which then no longer reads them
         if (!startReady(c, **ctrl, xsink, "the controller starts once more")) {
             return;
         }
-        snap = pendingSnapshot(**ctrl);
-        ctrl->stop(&xsink);
-        UT_ASSERT(c, !xsink && !ctrl->running(), "the controller stops");
-        xsink.clear();
-        ctrl->setMaxIoThreads(2, &xsink);
-        UT_ASSERT(c, !xsink, "the stopped controller takes two I/O threads");
-        xsink.clear();
-        UT_ASSERT(c, processingDone(**ctrl, snap, stopped),
-            "the work of the replaced I/O thread, which stopped without abandoning work, was processed");
+        {
+            HeldSnapshot snap(**ctrl);
+            ctrl->stop(&xsink);
+            UT_ASSERT(c, !xsink && !ctrl->running(), "the controller stops");
+            xsink.clear();
+            ctrl->setMaxIoThreads(2, &xsink);
+            UT_ASSERT(c, !xsink, "the stopped controller takes two I/O threads");
+            xsink.clear();
+            UT_ASSERT(c, snap.done(stopped),
+                "the work of the replaced I/O thread, which stopped without abandoning work, was processed");
+        }
+
+        // two I/O threads, the second stopped: work kept for it is processed when it is started, which a submission
+        // does with the lock released after it keeps the work (B1 of the review of qore#8962)
+        if (!startReady(c, **ctrl, xsink, "the controller starts two I/O threads")) {
+            return;
+        }
+        UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 1), "the second I/O thread stops");
+        {
+            HeldSnapshot snap(**ctrl, 1);
+            UT_ASSERT(c, !snap.done(stopped) && !stopped,
+                "the work of a stopped I/O thread that is to be started is pending, not abandoned");
+            std::set<int> second{1};
+            UT_ASSERT(c, !ctrl->waitForProcessing(second, 1, &xsink) && !xsink,
+                "a wait for it times out while the thread is not started");
+            UT_ASSERT(c, ctrl->running(), "the first I/O thread runs");
+            ctrl->start(&xsink);
+            UT_ASSERT(c, !xsink, "the second I/O thread starts");
+            UT_ASSERT(c, ctrl->waitForProcessing(second, 5000, &xsink) && !xsink,
+                "the started I/O thread processes the work");
+            UT_ASSERT(c, snap.done(stopped), "the work of the snapshot is processed");
+            xsink.clear();
+        }
+
+        // the start of the thread fails: its work is not processed
+        UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 1), "the second I/O thread stops again");
+        {
+            HeldSnapshot snap(**ctrl, 1);
+            ctrl->dbg_fail_io_thread_start = true;
+            ctrl->start(&xsink);
+            ctrl->dbg_fail_io_thread_start = false;
+            xsink.clear();
+            {
+                AutoLocker al(ctrl->m);
+                UT_ASSERT(c, !ctrl->io_threads[1]->tid && ctrl->io_threads[1]->start_failed,
+                    "the start of the second I/O thread fails");
+            }
+            bool final = !snap.done(stopped) && stopped;
+            UT_ASSERT(c, final,
+                "the work of an I/O thread whose start failed is not processed, and the result is final");
+            std::set<int> second{1};
+            // a wait without a timeout would not return if the result were not final
+            if (final) {
+                UT_ASSERT(c, !ctrl->waitForProcessing(second, 0, &xsink) && !xsink,
+                    "a wait without a timeout for its work returns at once");
+                xsink.clear();
+            }
+            ctrl->start(&xsink);
+            UT_ASSERT(c, !xsink, "the second I/O thread starts after all");
+            UT_ASSERT(c, ctrl->waitForProcessing(second, 5000, &xsink) && !xsink,
+                "a later start processes the work");
+            UT_ASSERT(c, snap.done(stopped), "the snapshot sees the work processed after the later start");
+            xsink.clear();
+        }
+
+        // the contexts are replaced while work is pending on a thread that is not running: setMaxIoThreads() resolves
+        // it as abandoned, and the snapshot no longer reads the replaced context (the snapshot's submission, unlike a
+        // real one, is not kept for the thread, so stop() leaves it pending)
+        UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 1), "the second I/O thread stops for the replacement");
+        {
+            HeldSnapshot snap(**ctrl, 1);
+            ctrl->stop(&xsink);
+            UT_ASSERT(c, !xsink && !ctrl->running(), "the controller stops before the replacement");
+            xsink.clear();
+            UT_ASSERT(c, !snap.done(stopped) && !stopped, "the work of the stopped second I/O thread is pending");
+            ctrl->setMaxIoThreads(1, &xsink);
+            UT_ASSERT(c, !xsink, "the stopped controller takes one I/O thread");
+            xsink.clear();
+            UT_ASSERT(c, !snap.done(stopped) && stopped,
+                "the work that the replaced I/O thread did not process is abandoned");
+        }
     }
 
+public:
     static void resize(UnitTestCounters& c) {
         ExceptionSink xsink;
         ReferenceHolder<AsyncIoControllerPriv> ctrl(new AsyncIoControllerPriv(false, &xsink), &xsink);
@@ -30900,6 +31096,27 @@ static QoreValue f_dbg_async_io_quit_io_thread(const QoreListNode* params, Runti
             index);
     }
     return QoreValue();
+}
+
+//! Debug-only: waits until a waitForProcessing() call of the global async I/O controller waits, then queues a Quit
+//! command for its running I/O threads and releases them from dbg_async_io_hold_io_commands() (qore#8962)
+/** The held threads drain the Quit command with the operations that the call waits for, which they admit and then
+    cancel with it, as when a stop() is queued with them.  Returns True if a call waited within the timeout in ms.
+    DEBUG builds only.
+*/
+static QoreValue f_dbg_async_io_quit_held_after_processing_wait(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int timeout_ms = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(
+        static_cast<AsyncIoControllerPriv*>(ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (*xsink || !ctrl) {
+        return QoreValue();
+    }
+    return AsyncIoCloseTest::quitHeldAfterProcessingWait(**ctrl, timeout_ms);
 }
 
 //! Debug-only: returns the index of the I/O thread of the global async I/O controller that the operations on a pollable object are routed to (qore#7624)
@@ -54576,6 +54793,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_async_io_quit_io_thread", f_dbg_async_io_quit_io_thread,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
+    qns.addBuiltinVariant("dbg_async_io_quit_held_after_processing_wait",
+        f_dbg_async_io_quit_held_after_processing_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_socket_generation_wake", f_dbg_socket_generation_wake, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QoreValue(0), "stage");
     qns.addBuiltinVariant("dbg_close_socket_directly", f_dbg_close_socket_directly, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

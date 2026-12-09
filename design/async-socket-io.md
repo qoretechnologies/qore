@@ -389,9 +389,10 @@ I/O thread). Used for bulk cleanup during shutdown (e.g., connection manager `cl
 bool waitForProcessing(*timeout to)
 ```
 
-Blocks until the I/O thread's Phase 1 cache snapshot has captured all operations that were
-submitted before the call. Returns `True` if all pending operations have been processed,
-`False` if the timeout expired or the I/O thread is not running.
+Blocks until the I/O threads have processed (taken into their Phase 1 cache snapshot) every operation submitted to
+them before the call. Returns `True` if all of it has been processed, and `False` if the timeout expired or if the
+result cannot change any more: work of the call was abandoned, or belongs to an I/O thread whose start failed. Whether
+an I/O thread runs does not decide the result: a thread that stopped when it was idle processed its work.
 
 This provides a stronger guarantee than `waitReady()`: not only is the I/O thread running,
 but it has actually polled all pending operations at least once. This is critical for test
@@ -400,13 +401,36 @@ and setup code where clients connect immediately after submitting accept operati
 its poll loop with the new operations, causing clients to connect before the server is
 listening.
 
-**Mechanism**: `submit()` increments `submit_seq` under the controller lock. At the end of
-Phase 1, the I/O thread sets `processed_seq = submit_seq` and broadcasts `processed_cond`.
-`waitForProcessing()` captures the current `submit_seq` as the target and waits until
-`processed_seq >= target`.
+**Mechanism**: `submit()` increments the target thread's `submit_seq` under the controller lock. At the end of
+Phase 1, the I/O thread sets its `processed_seq` to its `submit_seq` and broadcasts `processed_cond`.
+`waitForProcessing()` takes a `ProcessingSnapshot` under the lock: for each thread, its `submit_seq` as the target
+(or, for sandboxed code, the sequence number of its application's last submission to the thread). Each target is
+pending until it is decided:
 
-**Edge case**: If called before any `submit()`, both counters are 0 and it returns `True`
-immediately (provided `tid != 0`). This is correct — there is nothing to wait for.
+- **Processed** when the thread's `processed_seq` reaches it (`processingDone()` marks it, so that a later end of the
+  thread's run does not undo it).
+- **Decided at the end of a run**: a run of an I/O thread ends with its counters reset (or with work abandoned), so the
+  counters can no longer decide the targets that the run had. While a call waits, its snapshot is registered with the
+  controller (`processing_waiters`, `ProcessingWaitRegistration`), and `resolveProcessingTargets()` decides its pending
+  targets on the thread at the end of the run, under the lock: a target that `processed_seq` reached is processed;
+  the rest was abandoned if the run abandoned work, and processed otherwise (a run that abandons nothing ends with its
+  work processed: an idle thread stops only when it has none). A run abandons work when, as it stops, it cancels
+  timers or operations that it had admitted (also the operations that a `Quit` command cancels, and the submissions
+  that follow `Quit` in its batch), or drops submissions at shutdown. `stop()` decides the targets of the
+  submissions kept for a thread that it releases (abandoned), and `setMaxIoThreads()` those of the contexts that it
+  replaces, so no snapshot refers to a replaced context. A run whose kept submissions the next run processes with the
+  same counters does not end for its targets, unless it abandoned other work.
+- **Pending on a thread that is not running**: work kept for a stopped thread is processed when the thread is started
+  (a submission and the end of a run start it with the lock released in between), so the call waits; the result is
+  final only if the start failed (`IoThreadContext::start_failed`, set for every thread that is not running when a
+  start fails, and cleared when the thread starts).
+
+An abandoned target is decided per thread: work of the call that was processed stays processed, but a target that was
+not reached when the run ended with work abandoned is abandoned even if the work abandoned was submitted by another
+caller, as the counters do not say which operations a target covers.
+
+**Edge case**: If called before any `submit()`, both counters are 0 and it returns `True` immediately. This is correct
+— there is nothing to wait for.
 
 ### flushCallbacks() and waitOutsideCallback()
 

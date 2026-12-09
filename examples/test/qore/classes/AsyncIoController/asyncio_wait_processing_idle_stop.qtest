@@ -30,6 +30,10 @@
     had all been processed got False if the idle thread had stopped before it called.  The test processes a timer,
     stops the idle I/O thread with the debug-only dbg_async_io_quit_io_thread() (in place of autostop, so that the
     test does not depend on timing), and then waits: the work was processed, so the wait returns True.
+
+    The work that a stopping I/O thread cancels was not processed: Socket::poll() raises SOCKET-POLL-ERROR when the
+    operations that it submitted are canceled by a Quit command that the I/O thread drains with them, as when a stop()
+    is queued with them.
 */
 
 %modern
@@ -40,9 +44,18 @@
 %exec-class AsyncIoWaitProcessingIdleStopTest
 
 class AsyncIoWaitProcessingIdleStopTest inherits QUnit::Test {
+    public {
+        const HangGuard = 30s;
+    }
+
     constructor() : Test("AsyncIoWaitProcessingIdleStopTest", "1.0") {
+        # one I/O thread, so that no I/O thread runs once it has stopped, and the held thread is the thread of every
+        # operation; the controller has not started yet
+        AsyncIoController::setMaxIoThreads(1);
         addTestCase("waitForProcessing() returns True when the idle I/O thread stopped before the call",
             \idleStopTest());
+        addTestCase("Socket::poll() fails when its operations are canceled by a Quit drained with them",
+            \pollQuitTest());
         set_return_value(main());
     }
 
@@ -58,8 +71,7 @@ class AsyncIoWaitProcessingIdleStopTest inherits QUnit::Test {
         }
         # the I/O thread must not stop on its own while the test checks it
         AsyncIoController::setAutostop(False);
-        # one I/O thread, so that no I/O thread runs once it has stopped; the controller has not started yet
-        AsyncIoController::setMaxIoThreads(1);
+        assertEq(1, AsyncIoController::getInfo().io_threads, "the test runs one I/O thread");
 
         Queue q();
         AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> info) {
@@ -79,5 +91,55 @@ class AsyncIoWaitProcessingIdleStopTest inherits QUnit::Test {
         assertTrue(AsyncIoController::waitForProcessing(), "an unbounded wait after the stop");
         assertTrue(AsyncIoController::waitForProcessing(1000), "a bounded wait after the stop");
         assertFalse(AsyncIoController::running(), "the wait does not start the I/O thread");
+    }
+
+    private pollQuitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_quit_held_after_processing_wait() is only registered in a library-debug build");
+        }
+        bool autostop = AsyncIoController::getAutostop();
+        on_exit {
+            AsyncIoController::setTimerCallback();
+            AsyncIoController::setAutostop(autostop);
+        }
+        AsyncIoController::setAutostop(False);
+        assertEq(1, AsyncIoController::getInfo().io_threads, "the test runs one I/O thread");
+
+        # bound before the I/O thread is held, as the bind uses it; nothing connects to the listener: the poll waits
+        # until its operations are processed, then for a connection
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+
+        # the I/O thread runs, and is then held before its next commands
+        Queue tq();
+        AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> info) {
+            tq.push(info.udata);
+        });
+        AsyncIoController::addTimerDelay(1ms, "start");
+        assertEq("start", tq.get(HangGuard), "the timer started the I/O thread");
+        call_function("dbg_async_io_hold_io_commands", True);
+        on_exit call_function("dbg_async_io_hold_io_commands", False);
+        if (!call_function("dbg_async_io_wait_io_commands_held", HangGuard.durationMilliseconds())) {
+            throw "TEST-ERROR", "the I/O thread was not held";
+        }
+
+        Queue rq();
+        background sub () {
+            try {
+                list<hash<SocketPollInfo>> ready = Socket::poll((
+                    <SocketPollInfo>{"events": SOCK_POLLIN, "socket": listener},
+                ), 5s);
+                rq.push(sprintf("no error; %d ready", ready.size()));
+            } catch (hash<ExceptionInfo> ex) {
+                rq.push(ex.err);
+            }
+        }();
+
+        # the poll's operations and a Quit command are drained together: the operations are admitted, then canceled
+        assertTrue(call_function("dbg_async_io_quit_held_after_processing_wait", HangGuard.durationMilliseconds()),
+            "Socket::poll() waits for its operations");
+        assertEq("SOCKET-POLL-ERROR", rq.get(HangGuard),
+            "Socket::poll() fails when the I/O thread cancels its operations as it stops");
     }
 }

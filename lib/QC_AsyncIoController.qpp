@@ -914,7 +914,9 @@ static bool AsyncIoController::waitReady(*timeout timeout_ms) [flags=NAMED_ARGS]
     @return @ref True "True" if all operations submitted before the call have been processed, also when the I/O thread
     that processed them has stopped since, as an idle I/O thread does with autostop (see @ref setAutostop()) and
     whether or not an I/O thread is running when the method is called; @ref False "False" if the timeout expires first,
-    or if operations submitted before the call were dropped without being processed, as when the controller is stopped
+    or if an I/O thread stops without processing operations submitted to it before the call: when it cancels
+    operations or timers as it stops (as when the controller is stopped), which can be operations of other code that
+    were submitted to the same I/O thread, or when it cannot be started for its operations
 
     @throw ASYNC-IO-ERROR if called from an async I/O controller I/O thread
 

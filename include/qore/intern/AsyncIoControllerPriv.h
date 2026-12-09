@@ -2793,9 +2793,13 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
-        //! The generation of submit_seq and processed_seq: incremented when a run of the thread ends with the counters
-        //! reset or with work that the thread did not finish (see processingDone(), qore#8962); guarded by m
-        int64 counter_gen = 0;
+        //! True if the last start of the thread failed and no start is due: the work kept for it is then not
+        //! processed unless it is started again (see processingDone(), qore#8962); cleared when it starts, by a
+        //! submission for it (which starts it) and when stop() releases the submissions kept for it; guarded by m
+        bool start_failed = false;
+        //! True if the Quit command of the current run of the thread canceled work given to it: operations that it had
+        //! admitted, or submissions that followed the command (see ioThread(), qore#8962); I/O thread only
+        bool quit_abandoned = false;
         //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
         //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
         std::unordered_map<qore_program_id_t, int> app_submit_seq;
@@ -3256,59 +3260,119 @@ private:
     bool ready_flag;
     std::atomic<int> submit_seq;          //!< Incremented on each submit() call (global; per-thread tracking lives on IoThreadContext)
     QoreCondition processed_cond;         //!< Signaled when any thread's processed_seq advances
-    //! The number of times that work given to the I/O threads was abandoned: submissions that a stopping thread did
-    //! not process, or operations and timers that it canceled when it stopped (qore#8962); guarded by m
-    int64 abandoned_work = 0;
-    //! Incremented when setMaxIoThreads() replaces the I/O thread contexts (qore#8962); guarded by m
-    int64 io_threads_gen = 0;
+    //! The state of the work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    enum class ProcessingState : unsigned char {
+        //! the thread has not processed it yet
+        Pending,
+        //! processed
+        Processed,
+        //! the run of the thread that had it ended without processing all of it
+        Abandoned,
+    };
 
     //! The work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
     struct ProcessingTarget {
-        //! the thread; valid while io_threads_gen is that of the snapshot
+        //! the thread; dereferenced only while the target is pending (see resolveProcessingTargets())
         IoThreadContext* t;
         //! the value of the thread's submit_seq (or of its application's entry) that its processed_seq must reach
         int target;
-        //! the thread's counter_gen when the target was taken
-        int64 gen;
+        //! the state of the work; guarded by m
+        ProcessingState state = ProcessingState::Pending;
     };
 
-    //! The state that a waitForProcessing() call waits for, taken when it is called (qore#8962)
+    //! The work that a waitForProcessing() call waits for, taken when it is called (qore#8962)
+    /** A snapshot is registered with the controller while its call waits (see ProcessingWaitRegistration), so that the
+        end of a run of an I/O thread, which resets the thread's counters, decides the targets that the run had first
+        (see resolveProcessingTargets())
+    */
     struct ProcessingSnapshot {
         std::vector<ProcessingTarget> targets;
-        //! abandoned_work when the snapshot was taken
-        int64 abandoned_work = 0;
-        //! io_threads_gen when the snapshot was taken
-        int64 io_threads_gen = 0;
+        //! the snapshots registered before and after this one; guarded by m
+        ProcessingSnapshot* prev = nullptr;
+        ProcessingSnapshot* next = nullptr;
     };
 
-    //! Takes the target of an I/O thread for a waitForProcessing() call; the caller holds m (qore#8962)
-    DLLLOCAL static ProcessingTarget processingTarget(IoThreadContext& t, int target) {
-        return ProcessingTarget{&t, target, t.counter_gen};
-    }
+    //! The snapshots of the waitForProcessing() calls that wait (qore#8962); guarded by m
+    ProcessingSnapshot* processing_waiters = nullptr;
+
+    //! Registers a snapshot for the time that its waitForProcessing() call waits; the lock m is held throughout
+    class ProcessingWaitRegistration {
+    public:
+        DLLLOCAL ProcessingWaitRegistration(AsyncIoControllerPriv& ctrl, ProcessingSnapshot& snap)
+                : ctrl(ctrl), snap(snap) {
+            snap.prev = nullptr;
+            snap.next = ctrl.processing_waiters;
+            if (snap.next) {
+                snap.next->prev = &snap;
+            }
+            ctrl.processing_waiters = &snap;
+#ifdef DEBUG
+            // a test waits until a call waits (dbg_async_io_quit_held_after_processing_wait())
+            ctrl.processed_cond.broadcast();
+#endif
+        }
+
+        DLLLOCAL ~ProcessingWaitRegistration() {
+            if (snap.prev) {
+                snap.prev->next = snap.next;
+            } else {
+                assert(ctrl.processing_waiters == &snap);
+                ctrl.processing_waiters = snap.next;
+            }
+            if (snap.next) {
+                snap.next->prev = snap.prev;
+            }
+            snap.prev = snap.next = nullptr;
+        }
+
+        ProcessingWaitRegistration(const ProcessingWaitRegistration&) = delete;
+        ProcessingWaitRegistration& operator=(const ProcessingWaitRegistration&) = delete;
+
+    private:
+        AsyncIoControllerPriv& ctrl;
+        ProcessingSnapshot& snap;
+    };
+
+    //! Decides the pending targets of the waiting waitForProcessing() calls on \a t as a run of the thread ends; the
+    //! caller holds m (qore#8962)
+    /** Called before the counters of the thread are reset, when its run ends with work abandoned, and before its
+        context is replaced: the work of a target that the thread's processed_seq has reached was processed; the rest
+        was abandoned if \a abandoned, and was processed otherwise, as a run of a thread that abandons nothing ends with
+        its work processed (an idle thread stops only when it has none; the submissions that a stopping thread did not
+        process are kept for its next run, which processes them with the same counters and does not call this).
+        Wakes the waiting calls.
+
+        @param t the thread whose run ends
+        @param abandoned true if the run ends with work that it did not process: operations or timers that it canceled,
+        or submissions that are released without being processed
+    */
+    DLLLOCAL void resolveProcessingTargets(IoThreadContext& t, bool abandoned);
+
+    //! Notes that a start of the I/O threads failed: every thread that is not running is marked (see
+    //! IoThreadContext::start_failed); the caller holds m (qore#8962)
+    DLLLOCAL void noteIoThreadStartFailed();
 
     //! Returns true if the work of the snapshot has been processed; the caller holds m (qore#8962)
-    /** A thread whose generation of the counters is that of its target has processed its work once its processed_seq
-        reaches the target; one whose run ended since (its counters were reset, or it did not finish its work) processed
-        it unless work was abandoned since the snapshot was taken, as a run of a thread ends with its work processed
-        unless it abandons some (an idle thread stops only when it has none, and the submissions that a stopping thread
-        did not process are kept for its next run, which processes them with the same counters).  The I/O thread
-        contexts replaced by setMaxIoThreads() all stopped first, and are decided the same way.
+    /** A pending target of a running thread is processed once the thread's processed_seq reaches it; a thread that is
+        not running processes its pending work when it is started (a submission and the end of a run start it with m
+        released in between), so the work is not processed only if its start failed.  Targets that are found processed
+        are marked so.
 
         @param snap the state that the call waits for
-        @param stopped set to true if the result cannot change: work that has not been processed belongs to a thread
-        that is not running, or was abandoned
+        @param stopped set to true if the result cannot change: work of the snapshot was abandoned, or belongs to a
+        thread whose start failed
 
         @return true if all the work of the snapshot has been processed
     */
-    DLLLOCAL bool processingDone(const ProcessingSnapshot& snap, bool& stopped) const;
+    DLLLOCAL bool processingDone(ProcessingSnapshot& snap, bool& stopped) const;
 
     //! Waits until the work of the snapshot has been processed, with m held by the caller (qore#8962)
-    /** @param snap the state to wait for
+    /** @param snap the state to wait for, taken with m held since
         @param timeout_ms the maximum time to wait in ms; 0 or less waits until the result cannot change
 
         @return true if the work of the snapshot has been processed
     */
-    DLLLOCAL bool waitForProcessingLocked(const ProcessingSnapshot& snap, int timeout_ms);
+    DLLLOCAL bool waitForProcessingLocked(ProcessingSnapshot& snap, int timeout_ms);
 #ifdef DEBUG
     //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
     QoreThreadLock dbg_park_m;
