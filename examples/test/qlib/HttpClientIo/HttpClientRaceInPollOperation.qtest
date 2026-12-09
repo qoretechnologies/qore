@@ -701,7 +701,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             return;
         }
         assertGt(Bodies::gz_raw.size() + 1, Bodies::gz.size(), "the gzip body is larger than the octets it encodes");
-        assertGt(1000, Bodies::gz_big.size(), "the compressed text is smaller than the limit it is tested with");
+        assertLt(1000, Bodies::gz_big.size(), "the compressed text is smaller than the limit it is tested with");
         # a limit between the size of the gzip body as decoded and as received
         int gz_limit = Bodies::gz_raw.size() + (Bodies::gz.size() - Bodies::gz_raw.size()) / 2;
         binary chunked;
@@ -727,10 +727,32 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             {"path": "/gzbig", "mgr": 0, "own": 5000, "body": Bodies::gz_big_raw},
             # the body of a redirect that is followed is discarded, not limited
             {"path": "/redir", "mgr": 0, "own": 10, "body": "ok"},
+            # on the HTTP/2 and HTTP/3 connections of an https origin
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big, "protocol": "h2"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "protocol": "h2"},
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big, "protocol": "h3"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "protocol": "h3"},
         );
+        bool have_h3;
+        {
+            RaceManager rm();
+            on_exit rm.closeAll();
+            have_h3 = rm.http3Available();
+        }
+        # the outcome of each case: "200 with the body" or the error
+        hash<string, string> expected();
+        hash<string, string> actual();
         foreach hash<auto> tc in (cases) {
-            string what = sprintf("%s with the limit %d and the manager's %d", tc.path, tc.own, tc.mgr);
+            if (tc.protocol == "h3" && !have_h3) {
+                # HTTP/3 is not available in this build
+                continue;
+            }
+            string target = tc.protocol ? url : plain_url;
+            string what = sprintf("%s%s with the limit %d and the manager's %d", tc.protocol ? tc.protocol + " " : "",
+                tc.path, tc.own, tc.mgr);
             RaceManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": tc.protocol ?? "auto",
+                "ssl_ca_file": pki.ca_file,
                 "logger": new RaceLog(),
                 "connect_timeout": 10s,
                 "request_timeout": BodyLimitRequestTimeout,
@@ -738,24 +760,34 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             });
             on_exit mgr.closeAll();
             # a ready pooled connection, so that the request in the poll operation needs no connection wait
-            assertEq(200, mgr.request(plain_url, "GET", "/").status_code, what);
+            assertEq(200, mgr.request(target, "GET", "/").status_code, what);
+            if (tc.protocol) {
+                assertEq((tc.protocol,), (map $1.protocol, mgr.getConnectionInfo(target)), what);
+            }
             auto rv = callInPollOperation(mgr, hash<auto> sub () {
-                return mgr.request(plain_url, "GET", tc.path, NOTHING, NOTHING, NOTHING, True,
+                return mgr.request(target, "GET", tc.path, NOTHING, NOTHING, NOTHING, True,
                     <HttpClientRequestOptions>{"max_response_body_size": tc.own});
             }, what);
-            if (rv.typeCode() == NT_HASH && rv.err == "HTTPCLIENT-TIMEOUT") {
+            assertEq(NT_HASH, rv.typeCode(), what);
+            # the error of the request, if any
+            *string err = rv.err;
+            if (err == "HTTPCLIENT-TIMEOUT") {
                 # the request waited in the poll operation until its timeout; the cases after it would wait as well
                 fail(sprintf("%s: the request in the poll operation timed out: %s", what, rv.desc));
                 break;
             }
-            if (tc.body) {
-                assertEq(NT_HASH, rv.typeCode(), what);
-                assertEq(200, rv.status_code, what + ": " + (rv.err ? sprintf("%s: %s", rv.err, rv.desc) : ""));
-                assertEq(tc.body, rv.body, what);
+            # the outcomes are compared together, so that a failure shows every case that differs
+            expected{what} = tc.body ? "200 with the body" : tc.err;
+            if (err) {
+                actual{what} = err;
+            } else if (rv.status_code == 200 && rv.body == tc.body) {
+                actual{what} = "200 with the body";
             } else {
-                assertEq(tc.err, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
+                actual{what} = sprintf("%d with a body of %d bytes", rv.status_code,
+                    exists rv.body ? binary(rv.body).size() : 0);
             }
         }
+        assertEq(expected, actual);
     }
 
     #! Calls code in the continuePoll() of a poll operation of a manager and returns its result or its error
