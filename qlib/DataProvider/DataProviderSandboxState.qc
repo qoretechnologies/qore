@@ -454,7 +454,6 @@ class DataProviderSandboxState {
         return build();
     }
 
-
     #! Returns @ref True if the types and fields that library code creates for the calling code belong to its tenant
     /** The calling code has a tenant if the sandbox of one isolation domain governs it at the enforcement level of
         tenant isolation and it may create shared objects (it is not restricted); see takeForCallerTenant().  Decided
