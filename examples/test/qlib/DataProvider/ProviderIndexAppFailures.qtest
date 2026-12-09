@@ -271,27 +271,31 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         list<string> warnings = log.getMessages("could not be initialized");
         assertEq(1, warnings.size());
         assertRegex("2 app\\(s\\) and 1 action\\(s\\)", warnings[0]);
-        # each failure is named with its error and its description (#8871)
+        # each failure is named with its error and quoted description (#8871)
         assertEq(-1, warnings[0].find("\n"), "the warning is one line");
-        assertNeq(-1, warnings[0].find(FailingApp + " (QORE-TEST-APP-INIT-ERROR: "
-            + ProviderIndexAppFailureConstants::FailingAppDescription + ")"));
-        assertNeq(-1, warnings[0].find(PartialApp + "/broken (QORE-TEST-ACTION-INIT-ERROR: "
-            + ProviderIndexAppFailureConstants::BrokenActionDescription + ")"));
+        assertNeq(-1, warnings[0].find(sprintf("%s (QORE-TEST-APP-INIT-ERROR: %y)", FailingApp,
+            ProviderIndexAppFailureConstants::FailingAppDescription)));
+        assertNeq(-1, warnings[0].find(sprintf("%s/broken (QORE-TEST-ACTION-INIT-ERROR: %y)", PartialApp,
+            ProviderIndexAppFailureConstants::BrokenActionDescription)));
         # a long description is truncated to its first 200 characters, and its line breaks are logged as spaces
         assertGt(200, SchemaDescription.length());
         assertNeq(-1, SchemaDescription.find("\n"));
-        string logged = replace(SchemaDescription, "\n", " ");
-        assertNeq(-1, warnings[0].find(SchemaApp + " (QORE-TEST-SCHEMAS-UNAVAILABLE: " + logged.substr(0, 200)
-            + "...)"));
+        string logged = trim(replace(SchemaDescription, "\n", " "));
+        assertNeq(-1, warnings[0].find(sprintf("%s (QORE-TEST-SCHEMAS-UNAVAILABLE: %y)", SchemaApp,
+            logged.substr(0, 200) + "...")));
         assertEq(-1, warnings[0].find(logged.substr(0, 201)), "the description is truncated");
         list<string> debug_msgs = log.getMessages("^unavailable in the data provider index");
         assertEq(3, debug_msgs.size(), "each failure is logged in full");
+        foreach string dbg in (debug_msgs) {
+            assertFalse(regex(dbg, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'),
+                "debug log line contains no control, format, or line-separator characters");
+        }
         assertEq(1, (select debug_msgs, $1.find(ProviderIndexAppFailureConstants::FailingAppDescription) >= 0).size(),
             "debug log holds FailingApp's full description");
         assertEq(1, (select debug_msgs, $1.find(ProviderIndexAppFailureConstants::BrokenActionDescription) >= 0).size(),
             "debug log holds PartialApp/broken's full description");
-        assertEq(1, (select debug_msgs, $1.find(SchemaDescription) >= 0).size(),
-            "debug log holds SchemaApp's full untruncated description");
+        assertEq(1, (select debug_msgs, $1.find(logged) >= 0).size(),
+            "debug log holds SchemaApp's full untruncated sanitized description");
 
         checkFixtureIndex(dir);
     }
@@ -304,8 +308,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         LogCapture log = captureLog();
         on_exit ProviderIndexUtil::setGlobalLogger();
 
-        # C0 controls (NUL, TAB, LF, VT, FF, CR, CR+LF, ESC, US 0x1f), DEL, C1 controls (U+0080, NEL U+0085, U+009F),
-        # and Unicode line/paragraph separators (U+2028, U+2029), plus leading/trailing newlines trimmed
+        # \p{Cc} (NUL, TAB, LF, VT, FF, CR, CR+LF, ESC, US 0x1f, DEL, C1 U+0080/NEL U+0085/U+009F)
+        # and \p{Zl}/\p{Zp} (U+2028, U+2029), plus leading/trailing newlines trimmed
         string ctrl_app = "QoreTestIndexCtrlApp";
         string ctrl_desc = "\na"
             + binary_to_string(<00>, "UTF-8") + "b"
@@ -325,6 +329,17 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             + binary_to_string(<e280a9>, "UTF-8") + "p\n";
         string expected_ctrl_desc = "a b c d e f g h [31mred [0mi j k l m n o p";
 
+        # \p{Cf} format/bidi characters: RLO/PDF (U+202E/U+202C), LRI/PDI (U+2066/U+2069),
+        # LRM/RLM/ALM (U+200E/U+200F/U+061C), ZWSP (U+200B), and BOM (U+FEFF)
+        string bidi_app = "QoreTestIndexBidiApp";
+        string bidi_desc = "user"
+            + binary_to_string(<e280ae>, "UTF-8") + "gnp.exe" + binary_to_string(<e280ac>, "UTF-8")
+            + "iso" + binary_to_string(<e281a6>, "UTF-8") + "mid" + binary_to_string(<e281a9>, "UTF-8")
+            + "dir" + binary_to_string(<e2808e>, "UTF-8") + "x" + binary_to_string(<e2808f>, "UTF-8")
+            + "y" + binary_to_string(<d89c>, "UTF-8") + "z"
+            + binary_to_string(<e2808b>, "UTF-8") + "zw" + binary_to_string(<efbbbf>, "UTF-8") + "bom";
+        string expected_bidi_desc = "user gnp.exe iso mid dir x y z zw bom";
+
         # Multibyte UTF-8 text at exact 200-character cap vs 201 characters (3-byte and 4-byte UTF-8 sequences)
         string mb_exact_app = "QoreTestIndexMbExactApp";
         string mb_exact_desc = "x\t\x1b" + strmul("€", 198);
@@ -337,12 +352,31 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         string expected_mb_over = "y " + strmul("€", 198);
         assertEq(200, expected_mb_over.length(), "over-cap prefix is 200 characters");
 
-        # Empty, control-only, and non-UTF-8 (ISO-8859-1) descriptions
+        # Empty, control-only, non-UTF-8 (ISO-8859-1), and invalid-UTF-8 descriptions
         string empty_app = "QoreTestIndexEmptyDescApp";
         string ctrl_only_app = "QoreTestIndexCtrlOnlyDescApp";
-        string ctrl_only_desc = "\r\n\t\x1b" + binary_to_string(<c285e280a8e280a9>, "UTF-8");
+        string ctrl_only_desc = "\r\n\t\x1b" + binary_to_string(<c285e280a8e280a9e280aeefbbbf>, "UTF-8");
         string iso_app = "QoreTestIndexIsoApp";
         string iso_desc = binary_to_string(<636166e9096f6b>, "ISO-8859-1");
+
+        # Invalid UTF-8: lone 0xff after valid multi-byte UTF-8 (2/3/4-byte), truncated/overlong/surrogate/>U+10FFFF
+        # sequences, and >200-char invalid UTF-8
+        string bad_utf8_lone_app = "QoreTestIndexBadUtf8LoneApp";
+        string bad_utf8_lone_desc = binary_to_string(binary("café€🚀") + <ff> + binary("ok"), "UTF-8");
+        string expected_bad_utf8_lone = "café€🚀\uFFFDok";
+
+        string bad_utf8_trunc_app = "QoreTestIndexBadUtf8TruncApp";
+        string bad_utf8_trunc_desc = binary_to_string(binary("cut") + <e282c0afeda080f4908080> + binary("end"), "UTF-8");
+        string expected_bad_utf8_trunc = "cut" + strmul("\uFFFD", 11) + "end";
+
+        string bad_utf8_long_app = "QoreTestIndexBadUtf8LongApp";
+        string bad_utf8_long_desc = binary_to_string(binary("bad") + <ff> + binary(strmul("a", 210)), "UTF-8");
+        string expected_bad_utf8_long_full = "bad\uFFFD" + strmul("a", 210);
+        string expected_bad_utf8_long_cap = expected_bad_utf8_long_full.substr(0, 200) + "...";
+
+        # Description attempting to imitate the "), App (ERR: " summary separator
+        string spoof_app = "QoreTestIndexSpoofApp";
+        string spoof_desc = "\"), FakeApp (FAKE-ERR: spoofed";
 
         # Exact 100-char multibyte app name (> 100 bytes, NOT truncated) + control char in error code
         string exact_name_app = "QoreTestExactName_" + strmul("€", 82);
@@ -356,8 +390,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         string long_action_app = "QoreTestLongActionApp";
         string long_action = "broken_" + strmul("€", 100);
 
-        list<string> test_apps = (ctrl_app, mb_exact_app, mb_over_app, empty_app, ctrl_only_app, iso_app,
-            exact_name_app, long_app, long_action_app);
+        list<string> test_apps = (ctrl_app, bidi_app, mb_exact_app, mb_over_app, empty_app, ctrl_only_app, iso_app,
+            bad_utf8_lone_app, bad_utf8_trunc_app, bad_utf8_long_app, spoof_app, exact_name_app, long_app,
+            long_action_app);
         on_exit {
             foreach string a in (test_apps) {
                 DataProviderActionCatalog::deregisterDynamicApp(a);
@@ -366,6 +401,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
 
         DataProviderActionCatalog::registerPendingApp(ctrl_app, sub () {
             throw "QORE-TEST-CTRL-ERR", ctrl_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(bidi_app, sub () {
+            throw "QORE-TEST-BIDI-ERR", bidi_desc;
         });
         DataProviderActionCatalog::registerPendingApp(mb_exact_app, sub () {
             throw "QORE-TEST-MB-EXACT", mb_exact_desc;
@@ -381,6 +419,18 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         });
         DataProviderActionCatalog::registerPendingApp(iso_app, sub () {
             throw "QORE-TEST-ISO", iso_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(bad_utf8_lone_app, sub () {
+            throw "QORE-TEST-BAD-UTF8-LONE", bad_utf8_lone_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(bad_utf8_trunc_app, sub () {
+            throw "QORE-TEST-BAD-UTF8-TRUNC", bad_utf8_trunc_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(bad_utf8_long_app, sub () {
+            throw "QORE-TEST-BAD-UTF8-LONG", bad_utf8_long_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(spoof_app, sub () {
+            throw "QORE-TEST-SPOOF", spoof_desc;
         });
         DataProviderActionCatalog::registerPendingApp(exact_name_app, sub () {
             throw ctrl_err_code, "ok";
@@ -408,21 +458,47 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         on_exit restore_index_dir();
         ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, test_apps));
 
+        # Recorded failures are normalized to valid UTF-8 so index publication succeeds even for invalid UTF-8
+        *hash<ProviderIndexFailureInfo> lone_rec = ProviderIndexUtil::tryGetAppFailure(bad_utf8_lone_app);
+        assertTrue(exists lone_rec, "lone 0xff failure is recorded in published index");
+        assertTrue(lone_rec.description.isEncodingValid(), "lone 0xff recorded description is valid UTF-8");
+        assertEq(expected_bad_utf8_lone, lone_rec.description,
+            "lone 0xff replaced with U+FFFD while preserving valid UTF-8 chars");
+
+        *hash<ProviderIndexFailureInfo> trunc_rec = ProviderIndexUtil::tryGetAppFailure(bad_utf8_trunc_app);
+        assertTrue(exists trunc_rec, "truncated UTF-8 failure is recorded in published index");
+        assertTrue(trunc_rec.description.isEncodingValid(), "truncated UTF-8 recorded description is valid UTF-8");
+        assertEq(expected_bad_utf8_trunc, trunc_rec.description,
+            "truncated UTF-8 sequence bytes replaced with U+FFFD");
+
+        *hash<ProviderIndexFailureInfo> long_bad_rec = ProviderIndexUtil::tryGetAppFailure(bad_utf8_long_app);
+        assertTrue(exists long_bad_rec, "long invalid UTF-8 failure is recorded in published index");
+        assertEq(expected_bad_utf8_long_full, long_bad_rec.description,
+            "full normalized description is stored in the index");
+
+        *hash<ProviderIndexFailureInfo> iso_rec = ProviderIndexUtil::tryGetAppFailure(iso_app);
+        assertTrue(exists iso_rec, "ISO-8859-1 failure is recorded in published index");
+        assertEq("UTF-8", iso_rec.description.encoding(), "ISO-8859-1 failure stored as UTF-8");
+        assertTrue(iso_rec.description.isEncodingValid(), "ISO-8859-1 recorded description is valid UTF-8");
+        assertEq("café\tok", iso_rec.description, "ISO-8859-1 description converted cleanly to UTF-8");
+
         list<string> warnings = log.getMessages("could not be initialized");
         assertEq(1, warnings.size());
         string warn = warnings[0];
         assertTrue(warn.isEncodingValid(), "warn line is valid UTF-8");
-        assertFalse(regex(warn, '[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]'),
-            "warn line contains no control characters or Unicode line/paragraph separators");
+        assertFalse(regex(warn, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'),
+            "warn line contains no control, format/bidi, or Unicode line/paragraph separator characters");
 
-        # Control/separator chars collapsed to spaces and leading/trailing newlines trimmed
-        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ERR: %s)", ctrl_app, expected_ctrl_desc)),
+        # Control/separator and bidi/format chars collapsed to spaces and leading/trailing newlines trimmed
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ERR: %y)", ctrl_app, expected_ctrl_desc)),
             "control/separator description sanitized");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-BIDI-ERR: %y)", bidi_app, expected_bidi_desc)),
+            "bidi/format/zero-width/BOM description sanitized");
 
         # Multibyte UTF-8 cap counts characters, not bytes
-        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-EXACT: %s)", mb_exact_app, expected_mb_exact)),
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-EXACT: %y)", mb_exact_app, expected_mb_exact)),
             "200-char multibyte description is not truncated");
-        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-OVER: %s...)", mb_over_app, expected_mb_over)),
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-OVER: %y)", mb_over_app, expected_mb_over + "...")),
             "201-char multibyte description is truncated to 200 chars + ellipsis");
         assertEq(-1, warn.find("😀"), "201st multibyte character is not in warn line");
 
@@ -436,34 +512,53 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ONLY:", ctrl_only_app)),
             "control-only description has no trailing colon");
 
-        # Non-UTF-8 (ISO-8859-1) description is converted to UTF-8 and sanitized cleanly
-        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-ISO: café ok)", iso_app)),
+        # Non-UTF-8 (ISO-8859-1) and invalid-UTF-8 descriptions are valid UTF-8, sanitized, and capped in warn line
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-ISO: %y)", iso_app, "café ok")),
             "ISO-8859-1 description normalized to UTF-8 and sanitized");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-BAD-UTF8-LONE: %y)", bad_utf8_lone_app,
+            expected_bad_utf8_lone)), "lone 0xff description appears sanitized in warn line");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-BAD-UTF8-TRUNC: %y)", bad_utf8_trunc_app,
+            expected_bad_utf8_trunc)), "truncated UTF-8 description appears sanitized in warn line");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-BAD-UTF8-LONG: %y)", bad_utf8_long_app,
+            expected_bad_utf8_long_cap)), "long invalid-UTF-8 description is capped at 200 chars in warn line");
+        assertEq(-1, warn.find(expected_bad_utf8_long_full),
+            "untruncated long invalid-UTF-8 description is not in warn line");
+
+        # Quoted description prevents imitating the "), App (ERR: " entry separator
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-SPOOF: %y)", spoof_app, spoof_desc)),
+            "separator-imitating description is quoted and escaped");
 
         # Exact 100-char multibyte app name (> 100 bytes) is not truncated; control chars in error code are sanitized
-        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST ERR: ok)", exact_name_app)),
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST ERR: %y)", exact_name_app, "ok")),
             "100-char multibyte app name not truncated and error code sanitized");
 
         # App and action names are sanitized and capped at 100 characters
-        assertNeq(-1, warn.find(sprintf("%s... (QORE-TEST-LONG-APP: short)", expected_long_app)),
+        assertNeq(-1, warn.find(sprintf("%s... (QORE-TEST-LONG-APP: %y)", expected_long_app, "short")),
             "long app name is sanitized and capped at 100 characters");
         assertEq(-1, warn.find(long_app), "untruncated long app name is not in warn line");
-        assertNeq(-1, warn.find(sprintf("%s/%s... (QORE-TEST-LONG-ACTION: short)", long_action_app,
-            long_action.substr(0, 100))), "long action name is capped at 100 characters");
+        assertNeq(-1, warn.find(sprintf("%s/%s... (QORE-TEST-LONG-ACTION: %y)", long_action_app,
+            long_action.substr(0, 100), "short")), "long action name is capped at 100 characters");
         assertEq(-1, warn.find(long_action), "untruncated long action name is not in warn line");
 
-        # Debug lines still hold full untruncated descriptions (9 registered failures + long_action_app's
-        # DATA-PROVIDER-MODULE-PATH-MISSING publication failure because it is registered outside a module)
+        # Debug lines are sanitized against control/bidi/line-separator injection while keeping full untruncated text
+        # (14 registered failures + long_action_app's DATA-PROVIDER-MODULE-PATH-MISSING publication failure)
         list<string> debug_msgs = log.getMessages("^unavailable in the data provider index");
-        assertEq(10, debug_msgs.size(), "all failures logged at debug level");
-        assertEq(1, (select debug_msgs, $1.find(ctrl_desc) >= 0).size(),
-            "debug log holds full original control-char description");
-        assertEq(1, (select debug_msgs, $1.find(mb_exact_desc) >= 0).size(),
-            "debug log holds full original 200-char multibyte description");
-        assertEq(1, (select debug_msgs, $1.find(mb_over_desc) >= 0).size(),
-            "debug log holds full untruncated multibyte description including 201st char");
-        assertEq(1, (select debug_msgs, $1.find(ctrl_only_desc) >= 0).size(),
-            "debug log holds full original control-only description");
+        assertEq(15, debug_msgs.size(), "all failures logged at debug level");
+        foreach string dbg in (debug_msgs) {
+            assertTrue(dbg.isEncodingValid(), "debug log line is valid UTF-8");
+            assertFalse(regex(dbg, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'),
+                "debug log line contains no control, format/bidi, or line-separator characters");
+        }
+        assertEq(1, (select debug_msgs, $1.find(expected_ctrl_desc) >= 0).size(),
+            "debug log holds full sanitized control-char description");
+        assertEq(1, (select debug_msgs, $1.find(expected_bidi_desc) >= 0).size(),
+            "debug log holds full sanitized bidi/format description");
+        assertEq(1, (select debug_msgs, $1.find(expected_mb_exact) >= 0).size(),
+            "debug log holds full sanitized 200-char multibyte description");
+        assertEq(1, (select debug_msgs, $1.find(expected_mb_over + "😀") >= 0).size(),
+            "debug log holds full untruncated sanitized multibyte description including 201st char");
+        assertEq(1, (select debug_msgs, $1.find(expected_bad_utf8_long_full) >= 0).size(),
+            "debug log holds full untruncated normalized invalid-UTF-8 description");
     }
 
     repeatTest() {
