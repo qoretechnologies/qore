@@ -28,9 +28,11 @@ class JsonSchemaInvalidPatternTest inherits QUnit::Test {
         string qore_bin;
 
         #! the child: invalid patterns, compiled when the schema is made, then a valid one
+        # whether std::regex rejects a reversed character range such as "[z-a]" depends on the C++ library (some
+        # libc++ versions accept it), so only patterns that every std::regex implementation rejects are used
         const Child = "%modern
 %requires json
-foreach string pattern in (\"[invalid(regex\", \"a{2,1}\", \"(unclosed\", \"[z-a]\") {
+foreach string pattern in (\"[invalid(regex\", \"a{2,1}\", \"(unclosed\") {
     try {
         JsonSchema schema({\"type\": \"string\", \"pattern\": pattern});
         printf(\"%s: no error: %y\\n\", pattern, schema.validate(\"x\"));
@@ -46,7 +48,6 @@ printf(\"valid: %y %y\\n\", schema.validate(\"abc\"), schema.validate(\"ABC\"));
         const Expected = "[invalid(regex: JSON-SCHEMA-ERROR
 a{2,1}: JSON-SCHEMA-ERROR
 (unclosed: JSON-SCHEMA-ERROR
-[z-a]: JSON-SCHEMA-ERROR
 valid: True False
 ";
     }
