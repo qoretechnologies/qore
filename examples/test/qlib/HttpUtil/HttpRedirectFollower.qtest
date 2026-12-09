@@ -412,11 +412,23 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         assertEq("/plain?q=1&r=%2F", HttpRedirectFollower::encodeTarget("/plain?q=1&r=%2F"));
         assertEq("/a%20b%22%3C%3E%5C%5E%60%7B%7C%7D", HttpRedirectFollower::encodeTarget("/a b\"<>\\^`{|}"));
         assertEq("/%C3%BC%09", HttpRedirectFollower::encodeTarget("/ü\t"));
+        # a fragment is never part of a request target; an encoded '#' is kept (qore#8827)
+        assertEq("/p", HttpRedirectFollower::encodeTarget("/p#frag"));
+        assertEq("/p?q=1", HttpRedirectFollower::encodeTarget("/p?q=1#frag"));
+        assertEq("", HttpRedirectFollower::encodeTarget("#frag"));
+        assertEq("/p", HttpRedirectFollower::encodeTarget("/p#a b#c"));
+        assertEq("/p%23x?q=%23y", HttpRedirectFollower::encodeTarget("/p%23x?q=%23y#z"));
+        assertEq("/%C3%BC?q", HttpRedirectFollower::encodeTarget("/ü?q#ü"));
         # a relative target gets a leading slash in the follower
         HttpRedirectFollower rf("http://a", "x?y", "GET");
         assertEq("/x?y", rf.getPath());
         rf = new HttpRedirectFollower("http://a", "", "GET");
         assertEq("/", rf.getPath());
+        rf = new HttpRedirectFollower("http://a", "#frag", "GET");
+        assertEq("/", rf.getPath());
+        rf = new HttpRedirectFollower("http://a", "/p?q#f:x@b.example", "GET");
+        assertEq("/p?q", rf.getPath());
+        assertEq("http://a/p?q", rf.getRequestUrl());
     }
 
     #! Every error of follow() gives the request URL and the location through the diagnostic mask, and a mask that

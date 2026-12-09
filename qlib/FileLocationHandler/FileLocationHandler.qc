@@ -1748,7 +1748,8 @@ getHandlerNames
 
     #! Returns a file location handler bound to an already-authenticated HTTP client
     /** The returned handler treats a location as a URI path on the client's target rather than as a URL, and
-        neither changes nor closes the client.  Intended for
+        neither changes nor closes the client; as with a URL, any fragment of the location (the text from a raw
+        \c "#") is not sent to the server.  Intended for
         \c ConnectionProvider::AbstractConnection::getFileLocationHandler() implementations, so that a connection
         supplies a native file location handler without reimplementing the transport.
 
