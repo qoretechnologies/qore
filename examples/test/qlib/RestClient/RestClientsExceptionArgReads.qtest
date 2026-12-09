@@ -42,19 +42,30 @@ const ArgShapes = (
 class ChargebeeProbe inherits ChargebeeRestClient::ChargebeeRestClient {
     public {
         auto fail_arg;
+        # the error of the first request, and of the next ones if second_err is set
+        string fail_err = "REQUEST-FAILED";
+        *string second_err;
+        # the number of requests
+        int calls;
     }
 
     constructor() : ChargebeeRestClient::ChargebeeRestClient({"api_key": "k", "url": "http://127.0.0.1:1"}, True) {
     }
 
     private checkLogin(*reference<hash<auto>> info) {
-        throw "REQUEST-FAILED", "the request failed", fail_arg;
+        string err = ++calls > 1 && second_err ? second_err : fail_err;
+        throw err, "the request failed", fail_arg;
     }
 }
 
 class CustomerIoProbe inherits CustomerIoRestClient::CustomerIoRestClient {
     public {
         auto fail_arg;
+        # the error of the first request, and of the next ones if second_err is set
+        string fail_err = "REQUEST-FAILED";
+        *string second_err;
+        # the number of requests
+        int calls;
     }
 
     constructor() : CustomerIoRestClient::CustomerIoRestClient({"url": "http://127.0.0.1:1", "api_key": "k",
@@ -62,13 +73,19 @@ class CustomerIoProbe inherits CustomerIoRestClient::CustomerIoRestClient {
     }
 
     private checkLogin(*reference<hash<auto>> info) {
-        throw "REQUEST-FAILED", "the request failed", fail_arg;
+        string err = ++calls > 1 && second_err ? second_err : fail_err;
+        throw err, "the request failed", fail_arg;
     }
 }
 
 class SendCloudProbe inherits SendCloudRestClient::SendCloudRestClient {
     public {
         auto fail_arg;
+        # the error of the first request, and of the next ones if second_err is set
+        string fail_err = "REQUEST-FAILED";
+        *string second_err;
+        # the number of requests
+        int calls;
     }
 
     constructor() : SendCloudRestClient::SendCloudRestClient({"url": "http://127.0.0.1:1", "public_key": "k",
@@ -76,13 +93,19 @@ class SendCloudProbe inherits SendCloudRestClient::SendCloudRestClient {
     }
 
     private checkLogin(*reference<hash<auto>> info) {
-        throw "REQUEST-FAILED", "the request failed", fail_arg;
+        string err = ++calls > 1 && second_err ? second_err : fail_err;
+        throw err, "the request failed", fail_arg;
     }
 }
 
 class ShipStationProbe inherits ShipStationRestClient::ShipStationRestClient {
     public {
         auto fail_arg;
+        # the error of the first request, and of the next ones if second_err is set
+        string fail_err = "REQUEST-FAILED";
+        *string second_err;
+        # the number of requests
+        int calls;
     }
 
     constructor() : ShipStationRestClient::ShipStationRestClient({"url": "http://127.0.0.1:1", "api_key": "k",
@@ -90,7 +113,8 @@ class ShipStationProbe inherits ShipStationRestClient::ShipStationRestClient {
     }
 
     private checkLogin(*reference<hash<auto>> info) {
-        throw "REQUEST-FAILED", "the request failed", fail_arg;
+        string err = ++calls > 1 && second_err ? second_err : fail_err;
+        throw err, "the request failed", fail_arg;
     }
 }
 
@@ -119,6 +143,7 @@ class AzureProbe inherits AzureDocumentIntelligenceRestClient::AzureDocumentInte
 class RestClientsExceptionArgReadsTest inherits QUnit::Test {
     constructor() : Test("RestClientsExceptionArgReads", "1.0") {
         addTestCase("the 429 retry clients keep the error of a request", \retryClients());
+        addTestCase("a 429 response without information of the request is retried", \retriedStatus());
         addTestCase("Azure Document Intelligence keeps the error of a poll", \azure());
         addTestCase("the BFL download reports the cause of a transfer error", \bfl());
         set_return_value(main());
@@ -148,16 +173,47 @@ class RestClientsExceptionArgReadsTest inherits QUnit::Test {
         checkShapes("Chargebee", nothing sub (auto arg) { chargebee.fail_arg = arg; chargebee.doRequest("GET", "/x"); },
             "REQUEST-FAILED");
         CustomerIoProbe customerio();
-        checkShapes("CustomerIo", nothing sub (auto arg) { customerio.fail_arg = arg; customerio.doRequest("GET", "/x"); },
-            "REQUEST-FAILED");
+        checkShapes("CustomerIo", nothing sub (auto arg) {
+            customerio.fail_arg = arg;
+            customerio.doRequest("GET", "/x");
+        }, "REQUEST-FAILED");
         SendCloudProbe sendcloud();
         checkShapes("SendCloud", nothing sub (auto arg) { sendcloud.fail_arg = arg; sendcloud.doRequest("GET", "/x"); },
             "REQUEST-FAILED");
         ShipStationProbe shipstation();
-        checkShapes("ShipStation", nothing sub (auto arg) { shipstation.fail_arg = arg; shipstation.doRequest("GET", "/x"); },
-            "REQUEST-FAILED");
+        checkShapes("ShipStation", nothing sub (auto arg) {
+            shipstation.fail_arg = arg;
+            shipstation.doRequest("GET", "/x");
+        }, "REQUEST-FAILED");
         assertEq((), failures);
         failures = ();
+    }
+
+    # an error response with the status code 429 and no information of the request is retried: the status code is
+    # read from the argument of the error
+    retriedStatus() {
+        failures = ();
+        retried("Chargebee", new ChargebeeProbe());
+        retried("CustomerIo", new CustomerIoProbe());
+        retried("SendCloud", new SendCloudProbe());
+        retried("ShipStation", new ShipStationProbe());
+        assertEq((), failures);
+        failures = ();
+    }
+
+    private retried(string what, auto client) {
+        client.fail_err = "HTTP-CLIENT-RECEIVE-ERROR";
+        client.fail_arg = {"status_code": 429};
+        client.second_err = "RETRIED";
+        try {
+            client.doRequest("GET", "/x");
+            failures += sprintf("%s: no error", what);
+        } catch (hash<ExceptionInfo> ex) {
+            # the request was made again: the error of the second request is the one that is raised
+            if (ex.err != "RETRIED") {
+                failures += sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            }
+        }
     }
 
     azure() {

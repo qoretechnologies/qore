@@ -221,7 +221,9 @@ class AiProviderExceptionArgReadsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private checkShapes(string what, code<nothing(auto)> run) {
+    #! @param keeps_arg True if the provider rethrows the argument of the error as it was: it must reach the caller
+    #! unchanged, not as the hash copy that the description is read from
+    private checkShapes(string what, code<nothing(auto)> run, bool keeps_arg = True) {
         foreach hash<auto> i in (ArgShapes.pairIterator()) {
             try {
                 run(i.value);
@@ -229,6 +231,8 @@ class AiProviderExceptionArgReadsTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "REQUEST-FAILED") {
                     failures += sprintf("%s: %s: %s: %s", what, i.key, ex.err, ex.desc);
+                } else if (keeps_arg && !(ex.arg === i.value)) {
+                    failures += sprintf("%s: %s: the argument was changed: %y", what, i.key, ex.arg);
                 }
             }
         }
@@ -279,7 +283,8 @@ class AiProviderExceptionArgReadsTest inherits QUnit::Test {
         {
             AiThrowingRest rest();
             VoyageProbe prov(rest);
-            checkShapes("Voyage", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+            # the client of the provider raises the error again with the argument that its retry builds
+            checkShapes("Voyage", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); }, False);
             checkShapes("Voyage before the request", nothing sub (auto arg) { prov.fail_arg = arg; prov.probePost(); });
         }
         {

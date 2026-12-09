@@ -200,13 +200,26 @@ class SalesforceRestExceptionArgReadsTest inherits QUnit::Test {
         obj.fail = True;
         obj.fail_arg = {"request_path": "/p", "status_code": 400, "body": ({"errorCode": "BAD", "message": "m"},),
             "headers": {"x": "y"}};
-        try {
-            obj.update();
-            assertTrue(False, "no error");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq({"request_path": "/p", "status_code": 400, "body": ({"errorCode": "BAD", "message": "m"},)},
-                ex.arg);
+        hash<auto> expected = {"request_path": "/p", "status_code": 400,
+            "body": ({"errorCode": "BAD", "message": "m"},)};
+        hash<string, code> ops = {
+            "create": sub () { obj.create(); },
+            "update": sub () { obj.update(); },
+            "upsert": sub () { obj.upsert(); },
+            "delete": sub () { obj.del(); },
+        };
+        failures = ();
+        foreach hash<auto> op in (ops.pairIterator()) {
+            try {
+                op.value();
+                failures += sprintf("%s: no error", op.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.arg !== expected) {
+                    failures += sprintf("%s: %y", op.key, ex.arg);
+                }
+            }
         }
+        assertEq((), failures);
         # a duplicate is recognized
         obj.fail_arg = {"request_path": "/p", "status_code": 400, "body": ({"errorCode": "DUPLICATE_VALUE",
             "message": "duplicate value found: record with id: 0011a00000AAAAAAAA"},)};

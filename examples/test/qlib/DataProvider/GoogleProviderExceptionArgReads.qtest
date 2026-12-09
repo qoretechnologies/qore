@@ -151,20 +151,32 @@ class GoogleProviderExceptionArgReadsTest inherits QUnit::Test {
     }
 
     # the legacy members that are added to the argument of a hash and of a hashdecl instance that has the members of
-    # a response
+    # a response, by each of the Google providers that add them
     membersAdded() {
         failures = ();
         GoogleThrowingRest rest();
+        CalendarsProbe calendars(rest);
         GmailProbe gmail(rest);
-        foreach auto arg in ({"request_path": "/p", "status_code": 404, "response_body_raw": "nf"},
-                <GoogleErrArgResponse>{"request_path": "/p", "status_code": 404, "response_body_raw": "nf"}) {
-            rest.fail_arg = arg;
-            try {
-                gmail.probe();
-                failures += "no error";
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.arg."request-uri" != "/p" || ex.arg."response-code" != 404 || ex.arg."response-body" != "nf") {
-                    failures += sprintf("%s: %y", arg.fullType(), ex.arg);
+        GoogleApiProbe api(rest);
+        GoogleApiUpdateProbe update(rest);
+        hash<string, code> probes = {
+            "calendars": sub () { calendars.probe(); },
+            "gmail": sub () { gmail.probe(); },
+            "api request": sub () { api.probe(); },
+            "api backfill": sub () { update.probeBackfill(); },
+        };
+        foreach hash<auto> p in (probes.pairIterator()) {
+            foreach auto arg in ({"request_path": "/p", "status_code": 404, "response_body_raw": "nf"},
+                    <GoogleErrArgResponse>{"request_path": "/p", "status_code": 404, "response_body_raw": "nf"}) {
+                rest.fail_arg = arg;
+                try {
+                    p.value();
+                    failures += sprintf("%s: no error", p.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.arg."request-uri" != "/p" || ex.arg."response-code" != 404
+                            || ex.arg."response-body" != "nf") {
+                        failures += sprintf("%s: %s: %y", p.key, arg.fullType(), ex.arg);
+                    }
                 }
             }
         }
