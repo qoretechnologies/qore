@@ -13,6 +13,9 @@
 %requires ../../TestCertificates.qm
 %requires Mime
 %requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
 %requires Logger
 %requires QoreRagTypes
 %requires QoreRagUtils
@@ -498,6 +501,14 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
             UnstructuredRestClient::UnstructuredRestClientBase::getOptions({"apikey": "k"}).url);
         assertEq(NOTHING,
             UnstructuredRestClient::UnstructuredRestClientBase::getOptions({"url": NOTHING, "apikey": "k"}).url);
+        # Positive control: a fresh Program loads UnstructuredRestClient and resolves its public API
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%requires UnstructuredRestClient\n"
+                "string sub f() { return UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl; }\n",
+                "pub-check");
+            assertEq(UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl, p.callFunction("f"));
+        }
         # normalizeTransportUrl() is private:hierarchy (not public API)
         {
             *string err;
@@ -513,6 +524,22 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
             }
             assertEq("PARSE-EXCEPTION", err, "normalizeTransportUrl() must not be publicly callable");
             assertRegex("normalizeTransportUrl", desc);
+        }
+        # normalize_transport_url() is module-private (not exported to callers outside UnstructuredRestClient)
+        {
+            *string err;
+            *string desc;
+            try {
+                Program p(PO_NEW_STYLE);
+                p.parse("%requires UnstructuredRestClient\n"
+                    "string sub f() { return UnstructuredRestClient::normalize_transport_url(\"http://x\"); }\n",
+                    "mod-priv-check");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+            assertEq("PARSE-EXCEPTION", err, "normalize_transport_url() must not be exported from module");
+            assertRegex("normalize_transport_url", desc);
         }
 
         # 6. https:// and unstructured:// remain HTTPS unchanged
