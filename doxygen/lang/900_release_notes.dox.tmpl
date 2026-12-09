@@ -3801,6 +3801,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - an error message that names a path or another string with bytes that are not valid in the default encoding (a
+      file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
+      \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9064">issue 9064</a>)
+
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
       value, a quoted name or a cast in the column is given as in the select list (see
