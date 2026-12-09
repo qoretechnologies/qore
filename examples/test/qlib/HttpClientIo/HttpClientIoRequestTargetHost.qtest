@@ -26,6 +26,9 @@
     (qore#8827): a ':' and an '@' in its query, or an authority-like start ("//host/x", "host/x"), never make the
     request go to another host.  Two listeners stand in for the host of the URL (A) and for the host named in the
     target (B).
+
+    A fragment of a target given apart from the URL is never sent to the server, as it is not with a target taken from
+    the URL (qore#8827).
 */
 
 %modern
@@ -84,6 +87,7 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
         addTestCase("authority-like targets", \authorityTargetTest());
         addTestCase("relative redirects", \redirectTest());
         addTestCase("whole URLs are refused", \wholeUrlTest());
+        addTestCase("fragments are not sent", \fragmentTest());
         set_return_value(main());
     }
 
@@ -132,6 +136,52 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
     private checkNone(string msg) {
         assertEq(0, ha.q.size(), msg + ": A gets nothing");
         assertEq(0, hb.q.size(), msg + ": B gets nothing");
+    }
+
+    # targets with a fragment or an encoded '#', and the target that A must receive: never a fragment
+    private list<list<string>> getFragmentCases() {
+        return (
+            ("/p#frag", "/p"),
+            ("/p?q=1#frag", "/p?q=1"),
+            ("#frag", "/"),
+            ("/p%23x?q=%23y", "/p%23x?q=%23y"),
+            ("/p%23x#frag", "/p%23x"),
+            ("/p?q#f:x@" + b, "/p?q"),
+        );
+    }
+
+    fragmentTest() {
+        foreach list<string> c in (getFragmentCases()) {
+            string msg = sprintf("%y", c[0]);
+            string expected = "GET " + c[1] + " " + a;
+
+            hash<auto> r = mgr.request("http://" + a, "GET", c[0], NOTHING, NOTHING, 30000);
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " request()");
+
+            r = mgr.request("http://" + a, "GET", c[0], NOTHING, NOTHING, 30000, True,
+                <HttpClientRequestOptions>{"max_response_body_size": 1000});
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " request() with max_response_body_size");
+
+            r = mgr.requestAsync("http://" + a, "GET", c[0]).get(30s);
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " requestAsync()");
+
+            r = new HttpClientRequestPollOperation(mgr, "http://" + a + "/ignored", "GET", NOTHING, NOTHING,
+                <HttpClientRequestPollOptions>{"path": c[0]}).startAsync().get(30s);
+            assertEq("A", r.body, msg);
+            checkA((expected,), msg + " path option");
+
+            # a redirect follower for the lower-level APIs gives the target without the fragment
+            HttpRedirectFollower rf = mgr.getRedirectFollower("http://" + a, c[0], "GET");
+            assertEq(c[1], rf.getPath(), msg + " getRedirectFollower()");
+            assertEq("http://" + a + c[1], rf.getRequestUrl(), msg + " getRedirectFollower()");
+            checkNone(msg + " getRedirectFollower()");
+        }
     }
 
     requestTest() {

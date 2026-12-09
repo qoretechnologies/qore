@@ -1998,7 +1998,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @param url the target URL; only scheme, host, and port are used for connection
         management — the URL's path is \b not prepended to \c path
         @param method HTTP method
-        @param path the full request path to send (must include any base path from the URL)
+        @param path the full request path to send (must include any base path from the URL); it is percent-encoded
+        where necessary, and any fragment is removed, so it is never sent to the server (see
+        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()")
         @param headers request headers (optional)
         @param body request body (optional)
         @param decode_text if @ref False, the response body is returned as binary data after its content encoding is
@@ -2046,7 +2048,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         management — the URL's path is \b not prepended to \c path; a \c socket= URL with a URL-encoded
         absolute path addresses a server on a UNIX domain socket (see @ref httpclientio_usage)
         @param method HTTP method
-        @param path the full request path to send (must include any base path from the URL)
+        @param path the full request path to send (must include any base path from the URL); it is percent-encoded
+        where necessary, and any fragment is removed, so it is never sent to the server (see
+        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()")
         @param headers request headers (optional)
         @param body request body (optional)
         @param timeout_ms request timeout (optional; the \c request_timeout option by default): it bounds the whole

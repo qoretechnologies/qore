@@ -119,8 +119,9 @@ public hashdecl HttpClientRequestPollOptions {
     #! The request target (a path with any query), given separately from the URL of the operation
     /** If set, only the scheme, host, and port of the URL are used, and its path and query are ignored, as with
         @ref HttpClientConnectionManager::request(): the target is percent-encoded where necessary (see
-        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()") and a \c "/" is
-        prepended if it does not start with one, and it is never parsed as part of a URL, so a \c ":" or an \c "\@"
+        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()"), any fragment is
+        removed, as from the path of the URL, so it is never sent to the server, and a \c "/" is prepended if it does
+        not start with one; it is never parsed as part of a URL, so a \c ":" or an \c "\@"
         in it (ex: <tt>/p?t=12:00&e=a\@b.example</tt>) or a target that starts with \c "//" cannot change the host
         that the request is sent to (qore#8827)
 
