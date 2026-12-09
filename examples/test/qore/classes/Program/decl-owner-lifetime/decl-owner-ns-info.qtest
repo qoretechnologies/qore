@@ -82,6 +82,7 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             "while the Program is deleted", \heldEntryLockTest());
         addTestCase("a hashdecl import held before it reads the namespace of a parent of another Program while that "
             "Program is deleted", \heldExternalParentTest());
+        addTestCase("the namespace info of declarations whose namespace is merged at parse time", \parseMergeTest());
         set_return_value(main());
     }
 
@@ -429,6 +430,50 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         delete p;
         assertNothing(call_function("dbg_decl_ns_info", "object", o, ""));
         assertEq("", call_function("dbg_class_namespace_path", o));
+    }
+
+    #! the namespace info of declarations whose namespace is merged at parse time into a namespace of the Program
+    #! (qore_ns_private::parseAssimilate()): a namespace declared twice in one parse, a namespace of a later parse
+    #! merged into the committed one, and a subnamespace merged into a committed subnamespace; each declaration is
+    #! moved to the namespace that it is merged into, whose path it reports after the parsed namespace that held it is
+    #! deleted, and a declaration of the deleted Program reports none (qore#8565)
+    parseMergeTest() {
+        skipIfNoDebugging();
+        # a Program that can be parsed again, so that a later parse is merged into the committed namespaces
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE, True);
+        p.parse("namespace DbgPm { class A {} namespace Sub { class S1 {} } }", "merge-1");
+        p.parse("namespace DbgPm { class B {} hashdecl H { int x; } enum E { V = 1 } namespace Sub { class S2 {} "
+            "hashdecl SH { int y; } } } "
+            "namespace DbgPq { class C {} } "
+            "namespace DbgPq { class D {} hashdecl QH { int z; } enum QE { W = 1 } } "
+            "object sub make(string cls) { return create_object(cls); }", "merge-2");
+        foreach list<string> decl in ((
+                ("class", "DbgPm::A", "DbgPm"),
+                ("class", "DbgPm::B", "DbgPm"),
+                ("hashdecl", "DbgPm::H", "DbgPm"),
+                ("enum", "DbgPm::E", "DbgPm"),
+                ("class", "DbgPm::Sub::S1", "DbgPm::Sub"),
+                ("class", "DbgPm::Sub::S2", "DbgPm::Sub"),
+                ("hashdecl", "DbgPm::Sub::SH", "DbgPm::Sub"),
+                ("class", "DbgPq::C", "DbgPq"),
+                ("class", "DbgPq::D", "DbgPq"),
+                ("hashdecl", "DbgPq::QH", "DbgPq"),
+                ("enum", "DbgPq::QE", "DbgPq"),
+            )) {
+            hash<auto> info = call_function("dbg_decl_ns_info", decl[0], p, decl[1]);
+            assertEq(decl[2], info.path, decl[1]);
+        }
+        object b = p.callFunction("make", "DbgPm::B");
+        object s2 = p.callFunction("make", "DbgPm::Sub::S2");
+        object d = p.callFunction("make", "DbgPq::D");
+        assertEq("DbgPm::B", call_function("dbg_class_namespace_path", b));
+        assertEq("DbgPm::Sub::S2", call_function("dbg_class_namespace_path", s2));
+        assertEq("DbgPq::D", call_function("dbg_class_namespace_path", d));
+        delete p;
+        foreach hash<auto> i in ({"label": "B", "obj": b}, {"label": "S2", "obj": s2}, {"label": "D", "obj": d}) {
+            assertNothing(call_function("dbg_decl_ns_info", "object", i.obj, ""), i.label);
+            assertEq("", call_function("dbg_class_namespace_path", i.obj), i.label);
+        }
     }
 
     #! the visibility of the namespace of a declaration: True for a public namespace and for one that a module exports
