@@ -9040,6 +9040,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }
             bool deregistered = False;
             bool cb_handed_over = False;
+            bool headers_submitted = False;
             *HttpServerAsyncIo::AbstractSseConnection sse_conn;
             int stream_id = cx."header-info".stream_id;
             *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
@@ -9059,6 +9060,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     int session_id = cx."header-info".session_id;
                     s.submitQuicResponseStreaming(session_id, stream_id,
                         rv."code" ?? 200, resp_hdr);
+                    headers_submitted = True;
                     # the handler and its event source get the socket of the request, which acts on its own
                     # session only; the listener's socket stays in the server's wake callback (qore#6953)
                     Socket handler_sock = request_helper.handler_sock ?? s;
@@ -9072,6 +9074,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 } else {
                     s.submitHttp2StreamingResponseHeaders(stream_id,
                         rv."code" ?? 200, resp_hdr);
+                    headers_submitted = True;
                     # the handler's socket of the stream ends it gracefully from now on (qore#7214)
                     request_helper.markStreamResponseStarted();
                     if (wake_cb) {
@@ -9167,27 +9170,36 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             cx.id, cid, cx.handler_name, get_exception_string(ex1));
                     }
                 } else {
-                    # End/reset the stream so the client sees the failure at once instead of timing out (qore#8926)
-                    try {
-                        if (sse_conn) {
-                            sse_conn.abort();
-                        } else if (sse_is_http3) {
-                            s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                        } else {
-                            s.resetHttp2Stream(stream_id);
+                    if (headers_submitted) {
+                        # End/reset the stream so the client sees the failure at once instead of timing out (qore#8926)
+                        try {
+                            if (sse_conn) {
+                                # sse_conn.abort() invokes wake_cb (ctrl.wakeSocket(s)) internally
+                                sse_conn.abort();
+                            } else {
+                                if (sse_is_http3) {
+                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                                } else {
+                                    s.resetHttp2Stream(stream_id);
+                                }
+                                if (ctrl) {
+                                    ctrl.wakeSocket(s);
+                                }
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the controller/socket is closed
                         }
-                    } catch () {
-                        # the stream has already ended
-                    }
-                    if (ctrl) {
-                        ctrl.wakeSocket(s);
                     }
                     if (!deregistered) {
                         deregisterSseConnection(listener, handler, cx, cid);
                     }
                 }
-                # Mark dedicated so the controller does not submit a duplicate response on the reset/ended stream
-                request_helper.setDedicated();
+                # Mark dedicated only when headers were submitted (so the controller does not submit a duplicate
+                # response on the reset/ended stream); guard with isDedicated() in case the throw occurred after
+                # setDedicated() in the try block (qore#8926)
+                if (headers_submitted && !request_helper.isDedicated()) {
+                    request_helper.setDedicated();
+                }
             }
         } else if (async_response_out) {
             # HTTP/1.x SSE path — use the poll-op state machine in the
