@@ -114,10 +114,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
             assertFalse(is_dir(dir), "the index directory of the test is removed");
             # the index directory setting is restored (by the on_exit block below, which runs first), so a later
             # lookup of the index directory in the process does not re-create the removed directory (qore#8940)
-            assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
-                "the index directory setting is restored");
             ProviderIndexUtil::tryGetIndexDir();
             assertFalse(is_dir(dir), "a later index directory lookup does not re-create the test's directory");
+            assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+                "the index directory setting is restored");
         }
 
         code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
