@@ -18,6 +18,7 @@
 %requires Util
 %requires QUnit
 %requires FsUtil
+%requires ../../../TestInterpreter.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -41,6 +42,12 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
         addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
         addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget denies", \tzBudgetDeniedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
+        addTestCase("TimeZone: code without filesystem access in a sandbox with a time zone budget",
+            \tzBudgetNoFilesystemTest());
+        addTestCase("TimeZone: a path with a NUL character from restricted code", \tzRestrictedNulTest());
+        addTestCase("TimeZone: a region with a literal backslash and a NUL character", \tzRegionBackslashTest());
         addTestCase("Socket: a missing UNIX socket", \socketMissingTest());
         addTestCase("Socket: a UNIX socket path that is too long", \socketTooLongTest());
         addTestCase("Socket: a UNIX socket in a missing directory", \socketBindTest());
@@ -50,6 +57,10 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("SSLTrustStore: a file without a certificate", \sslFileTest());
         addTestCase("SSLTrustStore: a directory without a certificate", \sslDirTest());
         addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
+        addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
+        addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
+        addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
+        addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
         addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
         addTestCase("Datasource: an SQLite file in a missing directory", \sqliteMissingDirTest());
         addTestCase("FtpClient: a local file that cannot be written", \ftpLocalFileTest());
@@ -155,9 +166,62 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzNoExternalInfoTest() {
         Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-        # code restricted from external information is given the file name only
-        assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-noext-caf\\xe9",
+        # the path is the code's own argument, so it is given as passed, with its directory
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-noext-caf\\xe9",
             sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
+            "zone regions only", ex.desc);
+    }
+
+    #! returns a Program whose code a sandbox governs that grants a budget for time zones loaded from paths
+    private Program getTzBudgetProgram(int po = PO_NEW_STYLE) {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setTimeZonePathLimits(4, 1024 * 1024);
+        return getTzProgram(po, sm);
+    }
+
+    #! a file that the sandbox's code cannot open is refused as a path that the policy denies
+    tzBudgetDeniedTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("FILESYSTEM-ACCESS-DENIED", "tz-budget-missing-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-missing-caf")); }, "TimeZone(budget, missing)");
+        assertEq("access to time zone path '" + dir + "/tz-budget-missing-caf\\xe9' is not permitted by the "
+            "security policy", ex.desc);
+    }
+
+    #! a path with a "." component is refused for sandboxed code with a budget
+    tzBudgetPathTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "'" + dir + "/./tz-dot-caf\\xe9'",
+            sub () { p.callFunction("t", bad(dir + "/./tz-dot-caf")); }, "TimeZone(budget, dot component)");
+        assertTrue(ex.desc =~ /code that a sandbox governs can load only an absolute path/, ex.desc);
+    }
+
+    #! PO_NO_FILESYSTEM refuses a path also where a sandbox grants a budget
+    tzBudgetNoFilesystemTest() {
+        Program p = getTzBudgetProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-budget-nofs-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-nofs-caf")); }, "TimeZone(budget, PO_NO_FILESYSTEM)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-budget-nofs-caf\\xe9' when sandboxing "
+            "restriction PO_NO_FILESYSTEM is set", ex.desc);
+    }
+
+    #! a path with a NUL character that restricted code cannot load is shown whole, not cut at the NUL character
+    tzRestrictedNulTest() {
+        Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        string path = dir + "/tz-nul\x00" + bad("after-caf");
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-nul\\x00after-caf\\xe9",
+            sub () { p.callFunction("t", path); }, "TimeZone(restricted, NUL)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-nul\\x00after-caf\\xe9': restricted code can "
+            "load time zone regions only", ex.desc);
+    }
+
+    #! a literal backslash is doubled where NUL characters are shown, so that a literal "\x00" differs from a NUL
+    tzRegionBackslashTest() {
+        hash<ExceptionInfo> ex = assertValid("TZINFO-ERROR", "region",
+            sub () { TimeZone t("a\\x00b\x00c"); }, "TimeZone(region, literal \\x00 and NUL)");
+        assertEq("unknown time zone region \"a\\\\x00b\\x00c\"", ex.desc);
     }
 
     tzSandboxedTest() {
@@ -307,6 +371,74 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         p.setSandboxManager(sm);
         p.parse("sub o(string n) { Datasource ds(\"sqlite3\", \"\", \"\", n); ds.open(); }", "sqlite");
         return p;
+    }
+
+    #! sandboxed Socket::setSslCaLocations() with an empty CA directory
+    sslCaLocationsTest() {
+        string cadir = bad(dir + "/ca-dir-caf");
+        mkdir(cadir);
+        on_exit rmdir(cadir);
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub s(string d) { Socket s(); s.setSslCaLocations(NOTHING, d); }", "ssl-ca");
+        hash<ExceptionInfo> ex = assertValid("SSLTRUSTSTORE-ERROR", "ca-dir-caf\\xe9",
+            sub () { p.callFunction("s", cadir); }, "Socket::setSslCaLocations()");
+        assertEq("the CA locations (file: '', path: '" + dir + "/ca-dir-caf\\xe9') have no PEM certificate", ex.desc);
+    }
+
+    #! a host name that the resolver refuses (it is not a valid domain name)
+    hostNameTest() {
+        assertValid("QOREADDRINFO-GETINFO-ERROR", "node: 'nohost-caf\\xe9.invalid'",
+            sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
+    }
+
+    #! a parse command for a user module, which supports none, names the module and its file
+    moduleCmdTest() {
+        string mdir = bad(dir + "/mods-caf");
+        mkdir(mdir);
+        on_exit rmdir(mdir);
+        string path = mdir + "/NonUtf8MsgMod9064.qm";
+        createFile(path, "%new-style\nmodule NonUtf8MsgMod9064 { version = \"1.0\"; desc = \"test\"; "
+            "author = \"test\"; url = \"https://qore.org\"; }\n");
+        on_exit unlink(path);
+        load_module(path);
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = assertValid("PARSE-COMMAND-ERROR", "mods-caf\\xe9/NonUtf8MsgMod9064.qm",
+            sub () { p.parse("%module-cmd(NonUtf8MsgMod9064) test\n", "module-cmd"); }, "%module-cmd");
+        assertEq("module 'NonUtf8MsgMod9064' loaded from '" + dir + "/mods-caf\\xe9/NonUtf8MsgMod9064.qm' is a user "
+            "module; only builtin modules can support parse commands", ex.desc);
+    }
+
+    #! the error of a module that cannot be found lists the module path and a module built for another module API
+    moduleSearchPathTest() {
+        string mdir = bad(dir + "/api-caf");
+        mkdir(mdir);
+        on_exit rmdir(mdir);
+        string mod = mdir + "/NonUtf8Api9064-api-0.1.qmod";
+        createFile(mod, "not a module");
+        on_exit unlink(mod);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the child gets the directory in QORE_MODULE_DIR (the shell's printf gives the byte 0xe9) and prints whether
+        # the description is valid, followed by the description
+        string script = "try { load_module(\"NonUtf8Api9064\"); } catch (hash<ExceptionInfo> ex) { "
+            "printf(\"%s %s\", ex.desc.isEncodingValid() ? \"valid\" : \"invalid\", "
+            "ex.desc.isEncodingValid() ? ex.desc : \"\"); }";
+        assertEq(-1, (dir + script).find("'"), "premise: the script and directory can be quoted with single quotes");
+        string cmd = sprintf("env QORE_MODULE_DIR=\"$(printf '%s\\351')\" LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "%s -b -e '%s' 2>&1", dir + "/api-caf", libqore_dir, libqore_dir, qore_bin, script);
+        string out = backquote(cmd);
+        assertTrue(out.isEncodingValid(), sprintf("child output %y is valid", binary(out)));
+        if (!out.isEncodingValid()) {
+            return;
+        }
+        assertTrue(out =~ /^valid /, sprintf("the description is valid: %y", out));
+        assertTrue(out.find("could be found in the module path: " + dir + "/api-caf\\xe9") >= 0, out);
+        assertTrue(out.find("found '" + dir + "/api-caf\\xe9/NonUtf8Api9064-api-0.1.qmod' built for module API 0.1")
+            >= 0, out);
     }
 
     sqliteDirTest() {

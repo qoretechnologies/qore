@@ -2280,24 +2280,40 @@ bool QoreTimeZoneManager::isRegionName(const char* region, size_t len) {
     return component > 0;
 }
 
-void QoreTimeZoneManager::raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink) {
-    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name; the
-    // text between the NUL characters is shown valid in the default encoding (qore#9064), each part on its own, so that
-    // the "\x00" of a NUL character is not escaped again
-    const char* str = region.c_str();
-    const size_t len = region.size();
+//! returns a string with NUL characters for a message, whole (cut at the first NUL character it would be another name)
+/** Each NUL character is shown as \c "\x00" and each backslash as \c "\\", so that a literal \c "\x00" in the string
+    cannot look like a NUL character; the text between them is shown valid in the default encoding (qore#9064), and
+    the result is cut after about 256 bytes, followed by \c "..."
+*/
+static std::string tz_msg_nul_text(const QoreString& text) {
+    static constexpr size_t max_out_bytes = 256;
+    const char* str = text.c_str();
+    const size_t len = text.size();
     std::string shown;
     size_t start = 0;
     for (size_t i = 0; i <= len; ++i) {
-        if (i == len || !str[i]) {
-            shown += qore_msg_text(std::string(str + start, i - start).c_str());
+        if (i == len || !str[i] || str[i] == '\\') {
+            if (i > start) {
+                shown += qore_msg_text(std::string(str + start, i - start).c_str());
+            }
             if (i < len) {
-                shown += "\\x00";
+                shown += str[i] ? "\\\\" : "\\x00";
+            }
+            if (shown.size() > max_out_bytes) {
+                if (i < len) {
+                    shown += "...";
+                }
+                break;
             }
             start = i + 1;
         }
     }
-    raiseUnknownRegion(shown.c_str(), xsink);
+    return shown;
+}
+
+void QoreTimeZoneManager::raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink) {
+    // the region is shown whole, with each NUL character as "\x00"
+    raiseUnknownRegion(tz_msg_nul_text(region).c_str(), xsink);
 }
 
 const AbstractQoreZoneInfo* QoreTimeZoneManager::findDataRegion(const QoreString& region, ExceptionSink* xsink) {
@@ -2328,6 +2344,17 @@ static bool qore_tz_po_restricted(const QoreParseOptions& po) {
 void QoreTimeZoneManager::raiseRestrictedPath(const char* name, ExceptionSink* xsink) {
     xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code can "
         "load time zone regions only", qore_msg_path(name).c_str());
+}
+
+void QoreTimeZoneManager::raiseRestrictedPath(const QoreString& name, ExceptionSink* xsink) {
+    const char* str = name.c_str();
+    if (strlen(str) == name.size()) {
+        raiseRestrictedPath(str, xsink);
+        return;
+    }
+    // a path with a NUL character is shown whole, as cut at the first one it would name another file
+    xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code can "
+        "load time zone regions only", tz_msg_nul_text(name).c_str());
 }
 
 bool QoreTimeZoneManager::callerRestricted() {
@@ -2362,7 +2389,7 @@ int QoreTimeZoneManager::checkRegion(const QoreString& region, bool is_path, Exc
     // error of a path that it cannot load first, whatever the path
     if (is_path || isPathName(region.c_str())) {
         if (callerRestrictedForPaths() && !callerSandboxGrantsPaths()) {
-            raiseRestrictedPath(region.c_str(), xsink);
+            raiseRestrictedPath(region, xsink);
             return -1;
         }
         return q_check_no_nul(region.c_str(), region.size(), "time zone region or path",

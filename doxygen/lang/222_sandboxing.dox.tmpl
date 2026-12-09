@@ -3147,8 +3147,10 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
     characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
     file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
-    encoding is converted to the default encoding.  Code restricted from external information
-    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets only the file name of a path.
+    encoding is converted to the default encoding.  The messages of module loading give code
+    restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    only the file name of a file that the module loader found on the host; a path that the code
+    passed itself, such as a time zone path, is its own argument and is given as passed.
 
     @since %Qore 3.0
 

@@ -3160,7 +3160,7 @@ const AbstractQoreZoneInfo* qore_aot_date_zone(const char* name, QoreProgram* pg
         if ((pgm->getParseOptions64() & PO_NO_FILESYSTEM) || QoreTimeZoneManager::programRestricted(pgm)) {
             xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "the time zone of a date literal is the zoneinfo file "
                 "path '%s', which cannot be loaded in a restricted Program; restricted code can load time zone "
-                "regions only", name);
+                "regions only", qore_msg_path(name).c_str());
             return nullptr;
         }
         // a zone that is loaded already is found by its exact name without access to the file; otherwise the file is

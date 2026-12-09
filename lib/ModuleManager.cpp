@@ -3999,7 +3999,8 @@ static void qore_append_unsupported_api_modules(QoreString& desc, const std::vec
                     continue;
                 }
                 desc.sprintf("; found '%s' built for module API %u.%u: rebuild it for module API %d.%d",
-                    file_name_only ? base : path, major, minor, QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR);
+                    qore_msg_text(file_name_only ? base : path).c_str(), major, minor, QORE_MODULE_API_MAJOR,
+                    QORE_MODULE_API_MINOR);
             }
         }
     }
@@ -4905,24 +4906,25 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     // are the modules that its loads require (see QoreRestrictedMessageScopeHelper)
     if (qore_msg_restricted()) {
         SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("feature '%s' is not builtin and no module "
-            "with this name could be found in the module path", name));
+            "with this name could be found in the module path", qore_msg_text(name).c_str()));
         qore_append_unsupported_api_modules(**desc, search_paths, name, true);
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), desc.release());
         return nullptr;
     }
+    // the feature name and each directory are shown valid in the default encoding (qore#9064)
     SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("feature '%s' is not builtin and no module with "
-        "this name could be found in the module path: ", name));
+        "this name could be found in the module path: ", qore_msg_text(name).c_str()));
     if (!ctx_prepended.empty()) {
         bool first = true;
         for (const std::string& p : ctx_prepended) {
-            desc->sprintf("%s%s", first ? "" : ":", p.c_str());
+            desc->sprintf("%s%s", first ? "" : ":", qore_msg_text(p.c_str()).c_str());
             first = false;
         }
         desc->concat(':');
     }
     moduleDirList.appendPath(**desc);
     for (const std::string& p : ctx_appended) {
-        desc->sprintf(":%s", p.c_str());
+        desc->sprintf(":%s", qore_msg_text(p.c_str()).c_str());
     }
     qore_append_unsupported_api_modules(**desc, search_paths, name);
     xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), desc.release());
