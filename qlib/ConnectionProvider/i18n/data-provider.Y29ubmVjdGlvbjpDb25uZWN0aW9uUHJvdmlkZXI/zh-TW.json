@@ -283,6 +283,18 @@
           "source": "The Kerberos HTTP service principal",
           "message": "Kerberos HTTP 服務主體"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "其他攜帶認證資訊的標頭名稱清單，比對時不區分大小寫；與 `Authorization`、`Cookie` 以及名稱包含 `token`、`secret`、`api-key`、`apikey`、`password` 或 `auth` 的標頭相同，這些標頭在跨來源（cross-origin）重新導向時會被移除，並在連線資訊與診斷資訊中遮蔽"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "敏感標頭"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "其他攜帶認證資訊的標頭名稱"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "以 PEM 格式（字串）或 DER 格式（二進位）表示的 X.509 憑證資料；若設定此選項，則 `ssl_cert_path` 將被忽略"
