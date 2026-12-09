@@ -13,6 +13,7 @@
 %requires QUnit
 %requires HttpServer
 %requires HttpServerUtil
+%requires ../../EncodingCapability.qm
 
 %exec-class HttpServerFastRoutesHeaderTextTest
 
@@ -87,6 +88,31 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! returns the cases whose encoding the iconv library of the platform can convert their text to and from
+    /** @param cases the cases: (description, the bytes of the text before the injected header, their encoding)
+        @param skipped the reason for each encoding that the platform cannot convert (musl has no EBCDIC or UTF-7) is
+        added here as a key
+    */
+    private static list<list<auto>> usable(list<list<auto>> cases, reference<hash<string, bool>> skipped) {
+        list<list<auto>> rv = ();
+        foreach list<auto> c in (cases) {
+            *string reason = encoding_cannot_convert(c[2], Injected);
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
+            rv += (c,);
+        }
+        return rv;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
+    }
+
     #! returns the bad value of the given case: the text with the injected header after it, in its encoding
     private static string makeBad(list<auto> c) {
         return c[1].toString(c[2]) + convert_encoding(Injected, c[2]);
@@ -132,7 +158,8 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
     }
 
     routeHeaderTest() {
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string path = sprintf("/hdr-%d", ++n);
             string v = makeBad(c);
             assertRefused(sub () {
@@ -141,10 +168,12 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             }, c[0]);
             assertNotInjected(path, c[0]);
         }
+        skipUnusable(skipped);
     }
 
     contentTypeTest() {
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string path = sprintf("/ct-%d", ++n);
             string v = makeBad(c);
             assertRefused(sub () {
@@ -153,10 +182,12 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             }, c[0]);
             assertNotInjected(path, c[0]);
         }
+        skipUnusable(skipped);
     }
 
     slotTest() {
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string path = sprintf("/slot-%d", ++n);
             string v = makeBad(c);
             FastResponseSlot slot();
@@ -168,10 +199,12 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             on_exit hs.removeFastRoute(path);
             assertNotInjected(path, c[0]);
         }
+        skipUnusable(skipped);
     }
 
     slotDefaultsTest() {
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string path = sprintf("/def-%d", ++n);
             string v = makeBad(c);
             FastResponseSlot slot();
@@ -188,6 +221,7 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             assertEq(-1, resp.find(binary(Injected)), c[0] + " with a response: no header injected");
             assertTrue(resp.substr(resp.size() - 4) == binary("fast"), c[0] + " with a response: the response kept");
         }
+        skipUnusable(skipped);
     }
 
     extraHeadersTest() {
@@ -198,7 +232,8 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             "content_type": "text/plain"}});
         on_exit hs.removeFastRoute(path);
         on_exit l.setHttpFastExtraHeaders();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c);
             assertRefused(sub () { l.setHttpFastExtraHeaders({"X-A": v}); }, c[0]);
             binary resp = get(path);
@@ -206,6 +241,7 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             assertEq(-1, resp.find(<c285>), c[0] + ": no NEL");
             assertTrue(resp.substr(resp.size() - 4) == binary("fast"), c[0] + ": answered by the route");
         }
+        skipUnusable(skipped);
     }
 
     #! a value with horizontal tab or characters that are not ASCII is sent, in UTF-8 for an extra header
