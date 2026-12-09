@@ -1464,8 +1464,9 @@ struct qore_net_security_private {
 #ifndef _Q_WINDOWS
         } else if (addr->sa_family == AF_UNIX) {
             const struct sockaddr_un* sun = reinterpret_cast<const struct sockaddr_un*>(addr);
-            return std::string("UNIX socket ") + std::string(sun->sun_path,
-                strnlen(sun->sun_path, sizeof(sun->sun_path)));
+            // the path is shown valid in the default encoding (qore#9064)
+            return std::string("UNIX socket ") + qore_msg_path(std::string(sun->sun_path,
+                strnlen(sun->sun_path, sizeof(sun->sun_path))).c_str());
 #endif
         } else {
             return "<unknown>";

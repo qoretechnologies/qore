@@ -2030,7 +2030,8 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
         assert(false);
         if (xsink) {
             xsink->raiseException("NAMESPACE-PURGE-ERROR", "cannot purge namespace '%s': it is attached to a "
-                "namespace tree; only an unattached namespace can be purged", priv->path.c_str());
+                "namespace tree; only an unattached namespace can be purged",
+                qore_msg_text(priv->path.c_str()).c_str());
         }
         return;
     }

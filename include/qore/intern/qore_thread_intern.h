@@ -2616,6 +2616,17 @@ DLLLOCAL std::string qore_msg_path(const char* path);
 //! qore_msg_path(const char*) gives it: valid in QCS_DEFAULT
 DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
+//! Returns \a text for a message, valid in QCS_DEFAULT: unchanged if valid, else escaped as qore_msg_path() escapes a
+//! path, but never shortened to a file name
+/** For text that is not a file-system path or that must be shown whole also to restricted code (a name that the code
+    gave, a label that names a path or region): a time zone region, a class name, a source label
+*/
+DLLLOCAL std::string qore_msg_text(const char* text);
+
+//! Returns \a text for a message, converted from its encoding to QCS_DEFAULT when possible, then as
+//! qore_msg_text(const char*) gives it
+DLLLOCAL std::string qore_msg_text(const QoreString& text);
+
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
 

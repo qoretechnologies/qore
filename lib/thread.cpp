@@ -18571,6 +18571,22 @@ std::string qore_msg_path(const QoreString& path) {
     return qore_msg_path(path.c_str());
 }
 
+std::string qore_msg_text(const char* text) {
+    return text ? sanitize_msg_utf8(std::string(text)) : std::string();
+}
+
+std::string qore_msg_text(const QoreString& text) {
+    if (text.getEncoding() != QCS_DEFAULT) {
+        ExceptionSink xsink;
+        TempEncodingHelper tmp(&text, QCS_DEFAULT, &xsink);
+        if (!xsink && tmp) {
+            return qore_msg_text(tmp->c_str());
+        }
+        xsink.clear();
+    }
+    return qore_msg_text(text.c_str());
+}
+
 QoreStringNode* qore_msg_path_node(const char* path) {
     return new QoreStringNode(qore_msg_path(path));
 }

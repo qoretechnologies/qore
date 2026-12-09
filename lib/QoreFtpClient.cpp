@@ -360,7 +360,8 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
 #endif
     if (ifd < 0) {
         if (!*xsink) {
-            xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'", tmp_path);
+            xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'",
+                qore_msg_path(tmp_path).c_str());
         }
         return -1;
     }
@@ -369,7 +370,7 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
         if (fstat(ifd, &sbuf) || sbuf.st_dev != tmp_dev || sbuf.st_ino != tmp_ino) {
             ::close(ifd);
             xsink->raiseException("FTP-FILE-WRITE-ERROR", "the temporary file '%s' was replaced during the "
-                "download", tmp_path);
+                "download", qore_msg_path(tmp_path).c_str());
             return -1;
         }
     }
@@ -2463,7 +2464,7 @@ int QoreFtpClient::get(const char* remotepath, const char* localname, ExceptionS
     struct stat tmp_sbuf;
     if (fstat(os->getFD(), &tmp_sbuf)) {
         xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot get the status of temporary file '%s'",
-            tmp_path.c_str());
+            qore_msg_path(tmp_path.c_str()).c_str());
         return -1;
     }
     os->close(xsink);

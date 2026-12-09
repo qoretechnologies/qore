@@ -2114,7 +2114,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            root->c_str());
+            qore_msg_path(*root).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
