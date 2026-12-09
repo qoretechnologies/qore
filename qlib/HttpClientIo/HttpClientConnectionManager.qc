@@ -170,7 +170,10 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
 thread_local *hash<string, int> http_client_manager_thread_calls;
 
 #! The number of the deferred-log sections that the current thread is inside of; module-private
-/** See HttpClientDeferredLog (qore#8913)
+/** See HttpClientDeferredLog (qore#8913).  It is declared before http_client_manager_deferred_logs, so that the
+    variables of a Program are destroyed in this order (in the order of their declaration): once the list cannot be
+    assigned, neither can the depth, so a section is never entered again after its list could not be cleared, and
+    the messages of that list are not passed on twice (see HttpClientDeferredLog::deliverPending())
 */
 thread_local *int http_client_manager_deferred_log_depth;
 
@@ -220,9 +223,10 @@ hashdecl HttpClientDeferredLogCall {
 
     The state of a thread is kept in thread-local variables.  When they can no longer be assigned (\c DESTRUCTOR-ERROR:
     the thread is ending, or the variables of the Program were destroyed, as when a connection manager is deleted in the
-    cleanup of the modules at the end of the process), the thread enters no section and logs at once; the messages that
-    it kept before are passed on then if they can be taken, possibly under a lock of the manager, and are dropped
-    otherwise.
+    cleanup of the modules at the end of the process), the thread enters no section and logs at once.  The messages that
+    it kept before are passed on once: when it leaves its outermost section, or, if a section cannot be left, then (if
+    they can be taken; possibly under a lock of the manager); they are dropped if neither the section can be left nor
+    their list cleared.
 */
 class HttpClientDeferredLog {
     #! Enters a deferred-log section of the current thread
@@ -381,7 +385,8 @@ class HttpClientDeferredLog {
         return True;
     }
 
-    #! Passes the messages deferred by the current thread on; called with no section of the thread open
+    #! Passes the messages deferred by the current thread on; called with no section of the thread open, or, with
+    #! @p only_if_taken, when a section cannot be left
     /** The messages are taken before they are passed on, so that the messages that the logger's own calls of the
         manager log are passed on in the logger's calls of their own
 
@@ -403,7 +408,7 @@ class HttpClientDeferredLog {
                 return;
             }
             # the list cannot be cleared: the calls are made, and no later call is kept (the depth is zero and cannot
-            # be raised again, see enter() and add())
+            # be raised again, as it is destroyed before the list: see http_client_manager_deferred_log_depth)
             calls = http_client_manager_deferred_logs;
         }
         *hash<ExceptionInfo> stop;

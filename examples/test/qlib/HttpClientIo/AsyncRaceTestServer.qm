@@ -39,6 +39,13 @@ public class GatedHttp1Server {
         #! the TLS handshakes wait for it to reach zero
         Counter gate(1);
         bool gate_open = False;
+        #! the connections that pass the gate as this one or later (from 1) wait for late_gate; 0: none waits
+        int hold_from = 0;
+        #! the held connections wait for it to reach zero
+        Counter late_gate(1);
+        bool late_open = False;
+        #! the number of connections that passed the gate
+        int passed = 0;
         #! the number of connections that completed their TLS handshake
         int handshakes = 0;
         #! the number of connections that completed their TLS handshake and that the client has not closed
@@ -120,6 +127,23 @@ public class GatedHttp1Server {
         }
     }
 
+    #! Holds the TLS handshakes of the connections that pass the gate as the @p n th one (from 1) or later
+    /** They go on when openLate() or stop() is called
+    */
+    holdFrom(int n) {
+        AutoLock al(m);
+        hold_from = n;
+    }
+
+    #! Lets the TLS handshakes held by holdFrom() go on
+    openLate() {
+        AutoLock al(m);
+        if (!late_open) {
+            late_open = True;
+            late_gate.dec();
+        }
+    }
+
     #! Returns the number of requests answered
     int getRequestCount() {
         AutoLock al(m);
@@ -149,6 +173,7 @@ public class GatedHttp1Server {
             stopping = True;
         }
         open();
+        openLate();
         # the accept loop is woken by a connection
         try {
             Socket s();
@@ -200,6 +225,14 @@ public class GatedHttp1Server {
             try { client.close(); } catch () {}
         }
         if (gate.waitForZero(timeout_ms)) {
+            return;
+        }
+        bool hold;
+        {
+            AutoLock al(m);
+            hold = hold_from && ++passed >= hold_from;
+        }
+        if (hold && late_gate.waitForZero(timeout_ms)) {
             return;
         }
         try {

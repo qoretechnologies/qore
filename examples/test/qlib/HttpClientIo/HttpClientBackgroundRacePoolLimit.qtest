@@ -393,7 +393,9 @@ class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
           manager.  Before the fix, closeAll() waited for the step until the end of its drain
         - \c close-watching: it calls closeAll() for the message with which the step starts the HTTP/1.1 candidate
           (the server refused HTTP/2 via ALPN); the step then watches the race again, so the race goes on, and
-          closeAll() waits for the step of that watch, which ends the race and releases its claim and count
+          closeAll() waits for the step of that watch, which ends the race and releases its claim and count; the
+          server holds the TLS handshake of the HTTP/1.1 candidate (its second connection) until then, so that no
+          step can pool a winner first
 
         The appender is never called with a lock of the manager held.
 
@@ -421,10 +423,16 @@ class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
         # the appender refers to the manager
         on_exit mgr.setLogger();
 
+        if (action == "close-watching") {
+            # the HTTP/2 candidate is the first connection to pass the gate, the HTTP/1.1 candidate the second
+            server.holdFrom(2);
+        }
         hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
         assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
         server.open();
         hash<auto> result = done.get(GuardMs);
+        # closeAll() has been called in the step: the HTTP/1.1 candidate (closed by it) may go on
+        server.openLate();
         assertTrue(result.tid != gettid(), "the appender acts on a callback worker");
         assertTrue(mgr.waitInFlightDone(GuardMs), "the race in the background ends");
         assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
