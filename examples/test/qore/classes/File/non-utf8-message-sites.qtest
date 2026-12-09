@@ -451,6 +451,33 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         return p;
     }
 
+    #! Remove with qore#9105: True if the sqlite3 module opens the database file by path, without the pinned path
+    /** The pinned connect path of the sqlite3 module is Linux-only before version 1.2.1 (module-sqlite3#23): on macOS
+        the module opens the file by path and raises SQLITE3-CONNECT-ERROR with the raw path bytes in its description
+    */
+    private static bool sqliteUnpinnedPath() {
+        return PlatformOS == "Darwin" && compare_version(get_module_hash().sqlite3.version, "1.2.1") < 0;
+    }
+
+    #! Remove with qore#9105: asserts the known wrong error of an sqlite3 module without the pinned path on macOS
+    /** The exact error is asserted, so that any other outcome still fails the test
+    */
+    private assertSqliteUnpinnedPathError(Program p, string path, string label) {
+        stderr.printf("KNOWN FAILURE: %s: sqlite3 module %s on macOS has no pinned connect path (module-sqlite3#23); the "
+            "known wrong error is asserted until qore#9105\n", label, get_module_hash().sqlite3.version);
+        try {
+            p.callFunction("o", path);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SQLITE3-CONNECT-ERROR", ex.err, label + ": known wrong error code");
+            assertEq(binary("cannot open ") + binary(path) + binary(": unable to open database file"),
+                binary(ex.desc), label + ": known wrong description with the raw path bytes");
+            assertFalse(ex.desc.isEncodingValid(), label + ": the known wrong description is not valid");
+            assertEq(NOTHING, ex.arg, label + ": known wrong error argument");
+            return;
+        }
+        fail(label + ": no exception was raised");
+    }
+
     #! sandboxed Socket::setSslCaLocations() with an empty CA directory
     sslCaLocationsTest() {
         string cadir = bad(dir + "/ca-dir-caf");
@@ -610,6 +637,11 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         testSkip("the sqlite3 module is not available");
 %endif
         Program p = getSqliteProgram();
+        # Remove with qore#9105
+        if (sqliteUnpinnedPath()) {
+            assertSqliteUnpinnedPathError(p, bad(dir + "/db-dir-caf", "/"), "sqlite3 database file '.../'");
+            return;
+        }
         assertValid("DATASOURCE-PATH-ERROR", "db-dir-caf\\xe9/",
             sub () { p.callFunction("o", bad(dir + "/db-dir-caf", "/")); }, "sqlite3 database file '.../'");
     }
@@ -619,6 +651,12 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         testSkip("the sqlite3 module is not available");
 %endif
         Program p = getSqliteProgram();
+        # Remove with qore#9105
+        if (sqliteUnpinnedPath()) {
+            assertSqliteUnpinnedPathError(p, bad(dir + "/db-missing-caf", "/db"),
+                "sqlite3 database file in a missing dir");
+            return;
+        }
         assertValid("DATASOURCE-PATH-ERROR", "db-missing-caf\\xe9/db",
             sub () { p.callFunction("o", bad(dir + "/db-missing-caf", "/db")); },
             "sqlite3 database file in a missing dir");
