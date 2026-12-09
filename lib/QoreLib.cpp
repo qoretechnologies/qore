@@ -2809,6 +2809,35 @@ int q_check_secret_no_nul(const char* str, size_t len, const char* what, const c
     return -1;
 }
 
+// returns true if a string of an HTTP message is accepted by q_check_http_string() as it is, by a single pass over its
+// bytes: a string in UTF-8 without a NUL, another control character than horizontal tab, DEL or a NEL character
+// ("\xc2\x85"), or a string in an encoding whose ASCII characters are ASCII bytes with only printable ASCII
+// characters and horizontal tab; false if q_check_http_string() must check it (it is then not necessarily refused)
+static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* enc) {
+    bool utf8 = enc == QCS_UTF8;
+    if (!utf8 && !qore_encoding_private::get(*enc)->isAsciiIdentical()) {
+        return false;
+    }
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(str);
+    const unsigned char* end = p + len;
+    for (; p < end; ++p) {
+        unsigned char c = *p;
+        if (c >= 0x20 && c < 0x7f) {
+            continue;
+        }
+        if (c == '\t') {
+            continue;
+        }
+        // in UTF-8, a byte that is not ASCII is part of a character other than U+0085 unless it is the 0xc2 lead
+        // byte followed by 0x85; in another encoding, it is a character whose code point in UTF-8 needs the
+        // conversion
+        if (c < 0x80 || !utf8 || (c == 0xc2 && p + 1 < end && p[1] == 0x85)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
     if (!headers) {
         return 0;
@@ -2822,16 +2851,23 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         // a string can be held in inline short string storage, which has no QoreStringNode; it is checked as text, as
         // it is converted before it is sent (qore#9022)
         QoreStringValueHelper str(v);
+        // the label of the error is made only for a string that the single pass does not accept
+        if (q_http_text_clean(str->c_str(), str->size(), str->getEncoding())) {
+            return 0;
+        }
         QoreStringMaker what("HTTP header '%s' value", name);
         return q_check_http_string(**str, what.c_str(), "HTTP header values", err, true, xsink);
     };
     ConstHashIterator hi(headers);
     while (hi.next()) {
-        // the name is a hash key, which has no NUL character; a CR or LF in it would start another header
+        // the name is a hash key, which has no NUL character; a CR or LF in it would start another header; it is a
+        // string in the default encoding only for a name that the single pass does not accept
         const char* key = hi.getKey();
-        QoreString name(key, QCS_DEFAULT);
-        if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, false, xsink)) {
-            return -1;
+        if (!q_http_text_clean(key, strlen(key), QCS_DEFAULT)) {
+            QoreString name(key, QCS_DEFAULT);
+            if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, false, xsink)) {
+                return -1;
+            }
         }
         const QoreValue v = hi.get();
         if (v.getType() == NT_LIST) {
@@ -2942,6 +2978,10 @@ static int q_http_utf8_text(const QoreString& str, TempEncodingHelper& utf8, con
 
 int q_check_http_string(const QoreString& str, const char* what, const char* what_plural, const char* err,
         bool secret, ExceptionSink* xsink, bool check_bytes) {
+    // most strings are accepted by a single pass, which gives the same result as the checks below
+    if (q_http_text_clean(str.c_str(), str.size(), str.getEncoding())) {
+        return 0;
+    }
     // the bytes are checked, as some paths write the string as it is (and a string in UTF-16 has NUL bytes) ...
     if (check_bytes && str.getEncoding() != QCS_UTF8
         && q_check_http_text(str.c_str(), str.size(), what, what_plural, err, secret, xsink)) {

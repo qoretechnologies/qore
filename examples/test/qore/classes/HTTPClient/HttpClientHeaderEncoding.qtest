@@ -134,6 +134,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         addTestCase("methods and request targets", \requestTest());
         addTestCase("socket messages", \socketTest());
         addTestCase("text in other encodings is sent", \sentTest());
+        addTestCase("strings at the edges of the single pass", \edgeTest());
         set_return_value(main());
     }
 
@@ -248,6 +249,45 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
                 c[0] + " sendHTTPMessage");
         }
         assertNotInjected(server, "socket");
+    }
+
+    #! strings that the single pass over the bytes of a string accepts or leaves to the full check
+    edgeTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        # accepted: horizontal tab, printable ASCII and characters other than U+0085 whose UTF-8 has a 0x85 or a 0xc2
+        # byte, in UTF-8 and in an encoding whose ASCII characters are ASCII bytes
+        list<string> good = (
+            "a\tb", "~", " ", "\u0105", "\u00c2", "\u00a0", "\u0145", "\u00c2\u00a5",
+            convert_encoding("a\tb~", "ISO-8859-1"), convert_encoding("\u00e9\u00c2", "ISO-8859-1"),
+            convert_encoding("a\tb", "SHIFT_JIS"),
+        );
+        int i = 0;
+        foreach string v in (good) {
+            string name = sprintf("X-Good-%d", ++i);
+            h.get("/", {name: v});
+            string sent = convert_encoding(v, "UTF-8");
+            assertNeq(-1, server.getReceived().find(binary("\r\n" + name + ": " + sent + "\r\n")), sprintf("%y", v));
+        }
+        # refused: DEL, a control character and NEL at the start and the end, in UTF-8 and ISO-8859-1
+        list<string> bad = (
+            "a" + chr(0x7f), chr(0x7f) + "a", chr(1), "a" + chr(0x1f), "\u0085", "a\u0085", "\u0085a", "\u00c2\u0085",
+            convert_encoding("a" + chr(0x7f), "ISO-8859-1"), convert_encoding("a\u0085", "ISO-8859-1"),
+            convert_encoding("\u00c2\u0085", "ISO-8859-1"),
+        );
+        foreach string v in (bad) {
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Bad": v}); }, sprintf("value %y", v));
+            string name = "X-Bad" + convert_encoding(v, "UTF-8");
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "v"}); }, sprintf("name %y", v));
+            assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); },
+                sprintf("method %y", v));
+        }
+        # a header name with a character that is not ASCII is accepted
+        h.get("/", {"X-\u00e9": "v"});
+        assertNeq(-1, server.getReceived().find(binary("\r\nX-\u00e9: v\r\n")), "name with a non-ASCII character");
+        assertEq(-1, server.getReceived().find(binary("X-Bad")), "no refused header sent");
     }
 
     #! a header value in another encoding without a line end is sent in UTF-8
