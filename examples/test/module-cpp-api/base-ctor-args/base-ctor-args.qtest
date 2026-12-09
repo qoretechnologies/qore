@@ -117,7 +117,8 @@ class BaseCtorArgsTest inherits QUnit::Test {
         addTestCase("two classes with the flag in a hierarchy", \twoFlaggedTest());
         addTestCase("negative: a virtual base class", \virtualBaseTest());
         addTestCase("negative: a base class whose private data is set", \presetTest());
-        addTestCase("a call for an outer construction", \outerTest());
+        addTestCase("negative: a call for an outer construction", \outerTest());
+        addTestCase("a class imported with Program::importClass()", \importClassTest());
         addTestCase("a builtin class with a Qore base class", \userBaseTest());
         addTestCase("a Program with a lexical semantic policy", \lexicalTest());
         addTestCase("a class with the flag without base classes", \noBaseClassesTest());
@@ -370,15 +371,28 @@ list<string> sub t() {
     }
 
     outerTest() {
-        # the inner construction runs the constructors of the base classes of the outer object while its own
-        # construction is the innermost one, then its own
-        {
-            BaseCtorProbe::Child c("outer", 1);
-            assertEq(("Root(1)", "Root()", "Child(exec-outer)", "Root destructor", "Child(outer)"),
-                BaseCtorProbe::Root::takeLog());
-            assertEq(2, BaseCtorProbe::Root::live());
-        }
-        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        # the inner construction tries to run the constructors of the base classes of the outer object while its own
+        # construction is the innermost one: only the constructor of the object can make the call, so both
+        # constructions fail and nothing is constructed
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "of class 'Child'.*the construction of another object \\(of "
+            "class 'Child'\\) is running", sub () { BaseCtorProbe::Child c("outer", 1); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    importClassTest() {
+        # a copy of the class made by Program::importClass() with another name keeps the flag: its constructor gives
+        # Root the argument instead of the prelude running Root() first
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importClass("BaseCtorProbe::Child", "ChildCopy");
+        p.parse("sub t(int i) { ChildCopy c(\"args\", i); } sub t2() { ChildCopy c(\"skip\"); }", "import");
+        p.callFunction("t", 4);
+        assertEq(("Root(4)", "Child(args)", "Root destructor"), BaseCtorProbe::Root::takeLog());
+
+        # the copy refuses a constructor that does not make the call, as the class does
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'ChildCopy' returned without running the constructors",
+            \p.callFunction(), ("t2",));
+        assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
     }
 
     userBaseTest() {

@@ -18439,17 +18439,22 @@ thread_local QoreBaseClassConstructionFrame* QoreBaseClassConstructionFrame::cur
 
 int QoreBaseClassConstructionFrame::exec(QoreObject* self, const QoreClass* base, const QoreListNode* args,
         ExceptionSink* xsink) {
-    // the innermost frame of the object: a constructor can construct other objects, also of its own class, before it
-    // calls this
+    // only the innermost frame of the thread: a constructor can construct other objects, also of its own class,
+    // before it calls this, but their frames are gone by then, so a legitimate call is always for the object of the
+    // innermost frame; a call for the object of an outer frame (from the construction of another object) is refused
+    // (qore#8874)
     QoreBaseClassConstructionFrame* f = current;
-    while (f && f->self != self) {
-        f = f->prev;
-    }
     if (!f) {
         xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot run the constructors of the base classes of "
-            "an object of class '%s': the thread is not running a builtin constructor that constructs the object and "
-            "runs the constructors of the base classes itself (QoreClass::setConstructorRunsBaseClassConstructors())",
-            self->getClassName());
+            "an object of class '%s': the thread is not running a builtin constructor that runs the constructors of "
+            "the base classes itself (QoreClass::setConstructorRunsBaseClassConstructors())", self->getClassName());
+        return -1;
+    }
+    if (f->self != self) {
+        xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot run the constructors of the base classes of "
+            "an object of class '%s': the construction of another object (of class '%s') is running; only the "
+            "builtin constructor that constructs the object can make the call", self->getClassName(),
+            f->cls.getName());
         return -1;
     }
     if (f->ran) {
@@ -18522,16 +18527,15 @@ int QoreBaseClassConstructionFrame::exec(QoreObject* self, const QoreClass* base
     return 0;
 }
 
-//! Calls a builtin constructor of a class that runs the constructors of its base classes itself (qore#8874)
-/** Instead of the constructor's prelude: the constructor runs them with QoreObject::execBaseClassConstructors() in the
-    frame; if it returns without an exception and without having run them, the construction fails
+//! Checks the construction after a builtin constructor of a class that runs the constructors of its base classes
+//! itself returned (qore#8874)
+/** If the constructor returned without an exception and without having run them, or after a failed call whose
+    exception it cleared, the construction fails
+
+    @return true if the construction succeeded
 */
-template <typename F>
-static QORE_INTERN_NOINLINE bool qore_eval_constructor_running_base_class_constructors(const QoreClass& thisclass,
-        QoreObject* self, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical, ExceptionSink* xsink,
-        F&& call) {
-    QoreBaseClassConstructionFrame frame(self, thisclass, bcl, bceal, rc, lexical);
-    call();
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_check_base_class_construction(
+        const QoreBaseClassConstructionFrame& frame, const QoreClass& thisclass, ExceptionSink* xsink) {
     if (qore_constructor_has_event(xsink)) {
         return false;
     }
@@ -18551,6 +18555,30 @@ static QORE_INTERN_NOINLINE bool qore_eval_constructor_running_base_class_constr
     return true;
 }
 
+// a cold function with plain arguments (the variants below call it before they set up the code context of the call,
+// which it sets up itself): the path of a constructor without the flag only tests the flag, and keeps nothing in stack
+// slots for it (qore#8874)
+QORE_INTERN_NOINLINE QORE_INTERN_COLD bool BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors(
+        const QoreClass& thisclass, QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal,
+        RuntimeConfig& rc, bool lexical, ExceptionSink* xsink) const {
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
+    // instead of the constructor's prelude: the constructor runs them with QoreObject::execBaseClassConstructors()
+    QoreBaseClassConstructionFrame frame(self, thisclass, bcl, bceal, rc, lexical);
+    constructor(self, args, rc, xsink);
+    return qore_check_base_class_construction(frame, thisclass, xsink);
+}
+
+// see BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors()
+QORE_INTERN_NOINLINE QORE_INTERN_COLD bool
+BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass,
+        QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
+        ExceptionSink* xsink) const {
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
+    QoreBaseClassConstructionFrame frame(self, thisclass, bcl, bceal, rc, lexical);
+    constructor(*qmethod, ptr, self, args, rc, xsink);
+    return qore_check_base_class_construction(frame, thisclass, xsink);
+}
+
 //! returns true if the builtin constructor of the class runs the constructors of its base classes itself (qore#8874)
 /** Also for a class without base classes, whose constructor makes the call, which runs nothing
 */
@@ -18561,14 +18589,12 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_constructor_runs_base_class_construct
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
-
     if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal,
-            ceh.getRuntimeConfig(), Lexical, xsink, [&]() {
-                constructor(self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
-            });
+        return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+            ceh.getRuntimeConfig(), Lexical, xsink);
     }
+
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
@@ -18598,14 +18624,11 @@ const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectB
 bool BuiltinConstructorValueVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self,
         BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const {
     // as evalConstructorImpl(), which runs the constructor with the arguments of the call: there are none
-    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
-
     if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal, rc, false, xsink,
-            [&]() {
-                constructor(self, nullptr, rc, xsink);
-            });
+        return evalConstructorRunningBaseClassConstructors(thisclass, self, nullptr, bcl, bceal, rc, false, xsink);
     }
+
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
     if (constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink))
         return false;
@@ -18622,14 +18645,12 @@ bool BuiltinConstructorValueVariant::evalConstructor(LexicalSemanticPolicy polic
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinExternalConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
-
     if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal,
-            ceh.getRuntimeConfig(), Lexical, xsink, [&]() {
-                constructor(*qmethod, ptr, self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
-            });
+        return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+            ceh.getRuntimeConfig(), Lexical, xsink);
     }
+
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;

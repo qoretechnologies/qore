@@ -341,8 +341,11 @@ public:
 
         @throw BASE-CLASS-CONSTRUCTOR-ERROR raised in the following cases:
         - the calling thread is not running a builtin constructor of a class made with
-          QoreClass::setConstructorRunsBaseClassConstructors() for this object (ex: it is called outside of such a
-          constructor, in another thread, or for another object)
+          QoreClass::setConstructorRunsBaseClassConstructors() (ex: it is called outside of such a constructor or in
+          another thread)
+        - the innermost such constructor that the calling thread is running constructs another object: the
+          constructor of such a class that constructs this object cannot make the call while it runs another such
+          constructor (ex: the constructor of another object of such a class that it constructs)
         - it has already been called for the construction of this object by the constructor
         - \a base is not a base class of the class whose constructor is running
         - \a args are given (a non-empty list) for a base class without a constructor
@@ -358,6 +361,11 @@ public:
         an object.
 
         Any exception that the constructor of a base class raises is raised here too.
+
+        The variant of the constructor of \a base is chosen at run time: its access is checked as for the
+        constructor of the class (as for the base class argument list of a %Qore subclass), and its functional
+        domains as for the code that calls this method (normally the code that constructs the object; when a
+        callback of another %Program makes the call, that %Program).
 
         @note if the builtin constructor returns without an exception and without calling this method, or after this
         method failed (if it cleared the exception), a \c BASE-CLASS-CONSTRUCTOR-ERROR exception is raised and the

@@ -173,10 +173,11 @@ QoreListNode* rest_args(const QoreListNode* args) {
       rest of the arguments for Root
     - \c "preset": sets the private data of Root, then runs them with the rest of the arguments for Root
       (BASE-CLASS-CONSTRUCTOR-ERROR: Root has been constructed for the object)
-    - \c "outer": records the object, constructs <tt>Child("exec-outer")</tt>, which runs them for this object
-      with the rest of the arguments for Root while its own construction is the innermost one, and releases it
-    - \c "exec-outer": runs them for the object recorded by \c "outer" with the rest of the arguments for Root,
-      then for itself without arguments
+    - \c "outer": records the object, constructs <tt>Child("exec-outer")</tt>, which tries to run them for this
+      object with the rest of the arguments for Root while its own construction is the innermost one (refused: only
+      the constructor of the object can make the call), and releases it
+    - \c "exec-outer": tries to run them for the object recorded by \c "outer" with the rest of the arguments for
+      Root, then runs them for itself without arguments
     - \c "swallow": runs them with the rest of the arguments for Root and clears the exception of the call if it
       fails (the construction fails with BASE-CLASS-CONSTRUCTOR-ERROR then)
     - \c "swallow-other": runs them giving \c Other, which is not a base class, the rest of the arguments, and clears

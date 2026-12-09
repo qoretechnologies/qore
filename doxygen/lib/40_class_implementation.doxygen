@@ -62,14 +62,18 @@
     QoreClass::setConstructorRunsBaseClassConstructors() before the class is published (since %Qore 3.0, feature
     macro \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS): its builtin constructors run first, and each must call
     QoreObject::execBaseClassConstructors() exactly once, with the arguments for one base class or with none, before
-    it saves its private data.  A constructor that returns without the call raises a
-    \c BASE-CLASS-CONSTRUCTOR-ERROR exception, as do a second call, a call outside of the constructor, a class that is
-    no base class, a virtual base class, arguments for a base class without a constructor, arguments for a base class
-    that another class of the object has already given arguments to or that has already been constructed for the
-    object, and a base class argument list of any other class of the object (a %Qore base class of the class or of
-    one of its subclasses) that gives arguments to a base class that the builtin constructor has given arguments to.  The constructor of such a class without base classes makes the call too (without arguments),
-    which runs nothing.  A module that is also built with earlier libraries uses the feature in code for which the
-    feature macro is defined only (the flag and the constructors that make the call):
+    it saves its private data.  A constructor that returns without the call raises a \c BASE-CLASS-CONSTRUCTOR-ERROR
+    exception, as do a second call, a call outside of the constructor, a call for an object while the thread runs the
+    constructor of such a class for another object (the constructor of another object of such a class that it
+    constructs, for example), a class that is no base class, a virtual base class, arguments for a base class without a
+    constructor, arguments for a base class that another class of the object has already given arguments to or that has
+    already been constructed for the object, and a base class argument list of any other class of the object (a %Qore
+    base class of the class or of one of its subclasses) that gives arguments to a base class that the builtin
+    constructor has given arguments to.  The constructor of such a class without base classes makes the call too
+    (without arguments), which runs nothing.  The constructor variant of the base class is chosen at run time: its
+    access is checked as for the constructor of the class, and its functional domains as for the code that calls
+    QoreObject::execBaseClassConstructors().  A module that is also built with earlier libraries uses the feature in
+    code for which the feature macro is defined only (the flag and the constructors that make the call):
 
     @code{.cpp}
     QoreClass* cls = new QoreClass("Child", "::Qore::Child");

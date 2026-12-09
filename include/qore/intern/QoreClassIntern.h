@@ -1181,6 +1181,16 @@ public:
     //! runs the constructor as evalConstructor() does, with the call frame set up by the caller (qore#7336)
     DLLLOCAL bool evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, BCList* bcl,
             BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+private:
+    //! runs the constructor of a class that runs the constructors of its base classes itself (qore#8874)
+    /** A cold function, so that the other constructors only test the flag
+
+        @return true if the construction succeeded
+    */
+    DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
+            const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
+            ExceptionSink* xsink) const;
 };
 
 class BuiltinExternalConstructorValueVariant : public BuiltinConstructorVariantBase {
@@ -1206,6 +1216,12 @@ public:
 
     template <bool Lexical>
     DLLLOCAL bool evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+
+private:
+    //! see BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors() (qore#8874)
+    DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
+            const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
+            ExceptionSink* xsink) const;
 };
 
 class BuiltinDestructorVariantBase : public DestructorMethodVariant, public BuiltinFunctionVariantBase {
@@ -4089,11 +4105,12 @@ public:
 
 //! The construction of an object by a builtin constructor of a class that runs the constructors of its base classes
 //! itself (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874)
-/** A frame of a stack of the thread, for the call of the constructor: QoreObject::execBaseClassConstructors() finds the
-    frame of its object (the innermost one, as a constructor can construct other objects, also of the same class, before
-    it calls it) and runs the constructors of the base classes with the list of the construction, as the constructor's
-    prelude does for other classes (ConstructorMethodVariant::constructorPreludeImpl()); the frame is removed when the
-    call of the constructor ends, also with an exception
+/** A frame of a stack of the thread, for the call of the constructor: QoreObject::execBaseClassConstructors() checks
+    that the innermost frame of the thread is for its object (the construction of another object that the constructor
+    runs before the call has removed its frame by then) and runs the constructors of the base classes with the list of
+    the construction, as the constructor's prelude does for other classes
+    (ConstructorMethodVariant::constructorPreludeImpl()); the frame is removed when the call of the constructor ends,
+    also with an exception
 */
 class QoreBaseClassConstructionFrame {
 public:
