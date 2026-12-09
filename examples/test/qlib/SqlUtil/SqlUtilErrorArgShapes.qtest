@@ -10,6 +10,7 @@
 %requires PgsqlSqlUtilBase
 %requires MysqlSqlUtil
 %requires OracleSqlUtilBase
+%requires Sqlite3SqlUtil
 
 # MysqlDatabase's constructor opens a datasource of the mysql DBI driver (MysqlSqlUtil.qm, ds.newDatasource()); the
 # case that constructs one is skipped where the driver is not installed
@@ -34,6 +35,11 @@ hashdecl ErrArgDriverMembers {
 #! the argument of a database exception that is a hashdecl instance with the "alterr" member only
 hashdecl ErrArgAlterrOnly {
     string alterr;
+}
+
+#! the argument of a SQLite exception that is a hashdecl instance with the extended result code
+hashdecl ErrArgExtendedCode {
+    int extended_code;
 }
 
 #! an object argument that is not a Java exception
@@ -164,6 +170,7 @@ class SqlUtilErrorArgShapesTest inherits QUnit::Test {
         addTestCase("Oracle: the schema size of an unreadable dba_segments", \oracleSchemaSize());
         addTestCase("Oracle: the error callback of a materialized view", \oracleErrorCallbackTest());
         addTestCase("get_restart_transaction_reason()", \restartReason());
+        addTestCase("SQLite: isDuplicateRowError()", \sqliteDuplicateRow());
         addTestCase("MySQL: the refusal to create the sequence function", \mysqlSequenceRefusal());
         set_return_value(main());
     }
@@ -259,6 +266,32 @@ class SqlUtilErrorArgShapesTest inherits QUnit::Test {
                 new FakeSqlException("HY000", 1418)) {
             assertThrows("MYSQL-SEQUENCE-ERROR", "log_bin_trust_function_creators",
                 sub () { db.probeSequenceRefusal(sql, mkex(arg)); }, NOTHING, sprintf("%y", arg));
+        }
+    }
+
+    #! The duplicate row check of a SQLite table reads the extended result code of a hash argument only (qore#9047)
+    sqliteDuplicateRow() {
+        ErrorDatasource sqlds("sqlite3", "3.45.0");
+        Sqlite3Table t(sqlds, "t");
+
+        # an argument without the code, or with another code, and a description that is no constraint failure
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertFalse(t.isDuplicateRowError(mkex(i.value)), i.key);
+        }
+        assertFalse(t.isDuplicateRowError(mkex({"extended_code": 787})), "foreign key constraint code");
+        assertFalse(t.isDuplicateRowError(mkex(<ErrArgDriverMembers>{"alterr": "x", "alterr_code": 19})),
+            "hashdecl with the members of other drivers");
+
+        # the extended codes of a primary key and a unique constraint violation: a hash and a hashdecl instance
+        assertTrue(t.isDuplicateRowError(mkex({"extended_code": Sqlite3SqlUtil::SQLITE_CONSTRAINT_PRIMARYKEY})));
+        assertTrue(t.isDuplicateRowError(mkex({"extended_code": Sqlite3SqlUtil::SQLITE_CONSTRAINT_UNIQUE})));
+        assertTrue(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 2067})), "hashdecl, unique");
+        assertTrue(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 1555})), "hashdecl, primary key");
+        assertFalse(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 787})), "hashdecl, other code");
+
+        # a driver that reports no code: the message decides, for any argument
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertTrue(t.isDuplicateRowError(mkex(i.value, "UNIQUE constraint failed: t.id")), "message: " + i.key);
         }
     }
 
