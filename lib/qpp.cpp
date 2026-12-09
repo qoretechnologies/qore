@@ -7907,6 +7907,8 @@ protected:
     strlist_t dom;                 // functional domains
     //! the functional domains that every method of the class has unless it is exempted from them (qore#9125)
     strlist_t method_dom;
+    //! the functional domains that deleting an object of the class (or of a subclass) needs (qore#9125)
+    strlist_t delete_dom;
 
     mmap_t normal_mmap,            // normal method map
         static_mmap;               // static method map
@@ -8037,6 +8039,16 @@ public:
             if (i->first == "method_dom") {
                 // an empty value is an unknown domain for dom_get()
                 if (dom_get(method_dom, i->second)) {
+                    valid = false;
+                }
+                continue;
+            }
+
+            // the functional domains that deleting an object of the class needs: code restricted from one of them
+            // cannot delete such an object, with the delete operator or by deleting the container that holds it, and
+            // only releases it (qore#9125)
+            if (i->first == "delete_dom") {
+                if (dom_get(delete_dom, i->second)) {
                     valid = false;
                 }
                 continue;
@@ -8605,6 +8617,11 @@ public:
                 raw_construction_defaults_to_auto ? "true" : "false");
         }
         fprintf(fp, "    CID_%s = QC_%s->getID();\n", UC.c_str(), UC.c_str());
+        if (!delete_dom.empty()) {
+            fprintf(fp, "    qore_class_set_delete_domain(*QC_%s, ", UC.c_str());
+            dom_output_cpp(fp, delete_dom);
+            fprintf(fp, ");\n");
+        }
         fprintf(fp, "    QC_%s->setSystem();\n", UC.c_str());
         if (!module_public) {
             fprintf(fp, "    reinterpret_cast<QoreBuiltinClass*>(QC_%s)->setModulePublic(false);\n", UC.c_str());

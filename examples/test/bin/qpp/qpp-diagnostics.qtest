@@ -66,6 +66,7 @@ qclass TestCls [arg=void* p; ns=Qore];
         addTestCase("invalid class property fails", \testInvalidClassProperty());
         addTestCase("class method domains", \testMethodDom());
         addTestCase("invalid class method domains fail", \testInvalidMethodDom());
+        addTestCase("class delete domains", \testDeleteDom());
         addTestCase("write error fails", \testWriteError());
 
         set_return_value(main());
@@ -662,6 +663,39 @@ static string TestCls::getName() [dom_exempt=EMBEDDED_LOGIC: returns only a name
         assertRegex("@par Restrictions:\n    @ref Qore::PO_NO_EMBEDDED_LOGIC\n\nruns code", r.dox_text,
             "the tagged method's restriction");
         assertEq(1, (r.dox_text =~ x/(PO_NO_EMBEDDED_LOGIC)/g).size(), "no restriction for exempted methods");
+    }
+
+    #! delete_dom gives the domains that deleting an object of the class needs; an unknown domain is an error
+    testDeleteDom() {
+        hash<auto> r = runQpp("//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; delete_dom=EMBEDDED_LOGIC];
+
+//! runs code
+/** runs code
+*/
+nothing TestCls::runCode() {
+}
+");
+        assertEq(0, r.status, "delete_dom is accepted: " + r.out);
+        assertNRegex("ERROR", r.out);
+        assertRegex("qore_class_set_delete_domain\\(\\*QC_TESTCLS, QDOM_EMBEDDED_LOGIC\\);", r.cpp_text,
+            "the class gets the domain");
+        # the methods do not get it
+        assertNRegex("\"runCode\"[^;]*QDOM_EMBEDDED_LOGIC", r.cpp_text, "the method does not have the domain");
+
+        r = runQpp(ClassStart);
+        assertEq(0, r.status, "a class without delete_dom: " + r.out);
+        assertNRegex("qore_class_set_delete_domain", r.cpp_text, "a class without delete_dom");
+
+        r = runQpp("//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; delete_dom=NO_SUCH_DOMAIN];
+");
+        assertFailed(r, "delete_dom with an unknown domain");
+        assertRegex("unknown domain code: 'NO_SUCH_DOMAIN'", r.out);
     }
 
     #! dom_exempt must give the reason and domains of the class's method_dom; method_dom must give a domain

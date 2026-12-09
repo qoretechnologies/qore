@@ -525,6 +525,11 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
   declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
   declaring module cannot be a conduit for a Program that a caller gives.
+- qpp class property `delete_dom=<domains>` (Program, Expression, ProgramControl): `qore_class_set_delete_domain()`
+  sets `qore_class_private::delete_domain`, which subclasses inherit (`inherit_builtin_member_gates()`, also on AOT
+  class commit); `qore_operator_delete_object()` and `qore_check_object_delete()` (container deletion, take-over)
+  refuse the deletion with `INVALID-FUNCTION-ACCESS` when `runtime_get_parse_options()` denies one, after the
+  shared-object and sandbox-owner rules.  Releasing the last reference is not a deletion.
 - `examples/test/runner/test_program_state_domains.py` enforces it: `method_dom`/class `dom` on the five classes;
   the exempt list (`EXEMPT`, with reasons) equals the `dom_exempt` methods both ways; every qpp function or method
   of `lib/` and `modules/*/src` that takes or returns a Program, ProgramControl or Expression, or is a method of a

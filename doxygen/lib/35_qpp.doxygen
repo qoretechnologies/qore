@@ -68,6 +68,10 @@
       <tt>[dom_exempt=&lt;domains&gt;: &lt;reason&gt;]</tt>, and qpp refuses an exemption without a reason, in a class
       without <tt>method_dom</tt> or of a domain that <tt>method_dom</tt> does not list.  <tt>lib/QC_Program.qpp</tt>
       uses it for the \c EMBEDDED_LOGIC domain.  The reason cannot contain <tt>;</tt> or <tt>]</tt>.
+    - <tt>delete_dom</tt> lists the functional domains that deleting an object of the class or of a subclass needs:
+      code restricted from one of them cannot delete such an object, with the \c delete operator or by deleting the
+      hash key, list element or object member that holds it, and only releases it.  It is for the classes of the
+      library, as the generated code calls an internal function of the library.
     - For a generic class such as <tt>Queue&lt;T&gt;</tt>, <tt>legacy_raw_accepts</tt> permits a raw type to
       accept a parameterized instance. <tt>legacy_raw_construct</tt> defaults omitted type arguments to
       <tt>auto</tt> during construction. <tt>legacy_raw</tt> enables both behaviors.

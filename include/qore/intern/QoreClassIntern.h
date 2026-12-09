@@ -4805,6 +4805,9 @@ public:
     std::vector<const QoreTypeInfo*> parameterized_vparents;
 
     int64 domain;                    // capabilities of builtin class to use in the context of parse restrictions
+    //! the functional domains that deleting an object of the class needs (qore#9125): those of the qpp class property
+    //! delete_dom of the class and of its builtin base classes
+    int64 delete_domain = 0;
 
     //! the identity of this private class instance for the lifetime of the process
     /** Unlike the class ID, which a copy of a class keeps, and the address, which a later class can reuse after this

@@ -900,7 +900,9 @@ const PO_NO_DATABASE = PO_NO_DATABASE;
     it holds an object of such a class that other code gave it (see @ref sandbox_program_capability).  The methods
     that give only information about a %Program, such as @ref Qore::Program::getProgramId() "Program::getProgramId()"
     and @ref Qore::Program::getParseOptions() "Program::getParseOptions()", are not in the domain; the documentation
-    of each method that is gives this option in its restrictions
+    of each method that is gives this option in its restrictions.  Such code cannot delete a
+    @ref Qore::Program "Program", an @ref Qore::Expression "Expression" or a @ref Qore::ProgramControl "ProgramControl"
+    object either; it can release one
 
     @since %Qore 3.0 the methods of the classes above are refused to code with this option also on an object that
     other code gave it
@@ -1816,7 +1818,7 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     data that other code could set chooses (an environment variable, a path in a registry), as the module would be
     loaded with no restrictions of that code.
  */
-qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC];
+qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
 
 //! Creates the program object and optionally sets program capabilities (@ref parse_options "parse options")
 /** Note that if @ref PO_NO_CHILD_PO_RESTRICTIONS is not set in the parent Program when the new Program object is

@@ -41,7 +41,7 @@
 
     @since Qore 0.9.5
 */
-qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC];
+qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
 
 //! Creates the expression object
 /** @param program The @ref Qore::Program "Program" object where the expression will be created

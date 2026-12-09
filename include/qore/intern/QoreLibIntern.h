@@ -3665,6 +3665,10 @@ DLLLOCAL std::string qore_describe_source_domains(int64 dom);
 //! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
 DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
 
+//! sets the functional domains that deleting an object of the builtin class needs (the qpp class property delete_dom,
+//! qore#9125); its subclasses inherit them
+DLLLOCAL void qore_class_set_delete_domain(QoreClass& cls, int64 dom);
+
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
     \c PO_STRICT_ARGS | \c PO_STRONG_ENCAPSULATION.  \c PO_MODERN also implies the extended option

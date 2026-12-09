@@ -114,9 +114,9 @@
     constructor-less base are parse errors — drop the duplicate entry or the arguments (see
     @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
     @par Code Restricted From Embedded Logic Cannot Use Program Objects
-    Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" is refused the methods of
-    @ref Qore::Program "Program", @ref Qore::Expression "Expression" and the debugger classes that reach the code, data
-    or settings of a %Program, and reflection into another %Program, also on an object that other code gave it (see
+    Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot reach the code, data or settings of a
+    %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
+    nor delete Program, Expression or ProgramControl objects, also ones that other code gave it (see
     @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8

@@ -758,7 +758,7 @@ authenticate();
       @ref Qore::Breakpoint "Breakpoint", and the reflection of another %Program except its declarations are in the
       \c EMBEDDED_LOGIC functional domain: code restricted with
       @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" is refused them on any object, also one that other code
-      gave it.  A module whose public function or method calls such a method on a %Program that its caller gives
+      gave it, and cannot delete a Program, an Expression or a ProgramControl object (it can release one).  A module whose public function or method calls such a method on a %Program that its caller gives
       it declares the domain on that function or method (see @ref function_domains); the \c domains key of the
       module declaration relieves only the module's own use of the domain, on the %Program objects that the module
       creates itself
