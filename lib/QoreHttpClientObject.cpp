@@ -3461,8 +3461,11 @@ struct qore_httpclient_priv {
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
             bool& host_override, bool suppress_configured_origin_headers = false,
             const std::set<std::string>* extra_origin_headers = nullptr) {
-        // a header value would be sent cut at a NUL character, or corrupt the message
-        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink)) {
+        // a header value would be sent cut at a NUL character, or corrupt the message; a name is an ASCII HTTP token
+        // (RFC 9110 section 5.6.2), as the HTTP/1.1 writer and HTTP/2 and HTTP/3 require (one such as "Host " or with
+        // ':' would be read as another field), checked here so that the error is this class's; a pseudo-header field
+        // name (":" first) is left to the writer, which does not send one over HTTP/1.1
+        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink, QHNR_TOKEN_SKIP_PSEUDO)) {
             return nullptr;
         }
         ReferenceHolder<QoreHashNode> nh(new QoreHashNode(autoTypeInfo), xsink);
@@ -4632,8 +4635,10 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                 "\"headers\" key in the options hash");
             return -1;
         }
-        // the values are sent as C strings, which would be cut at a NUL character
-        if (q_check_http_header_values(n.get<const QoreHashNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+        // the values are sent as C strings, which would be cut at a NUL character; a name is an ASCII HTTP token, as
+        // for the headers of a request (see getRequestHeaders())
+        if (q_check_http_header_values(n.get<const QoreHashNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink,
+                QHNR_TOKEN_SKIP_PSEUDO)) {
             return -1;
         }
         addDefaultHeaders(n.get<const QoreHashNode>());
