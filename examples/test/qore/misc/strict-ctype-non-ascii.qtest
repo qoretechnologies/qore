@@ -19,7 +19,7 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         addTestCase("scanner directive env var with non-ASCII bytes (isalnum)",
             \testScannerEnvVarExpansion());
         addTestCase("linenoise bind_key() with non-ASCII bytes (tolower)", \testLinenoiseBindKey());
-        addTestCase("HTTP/2 CONNECT response header lowercasing with non-ASCII bytes (tolower)",
+        addTestCase("HTTP/2 CONNECT response: non-ASCII header names refused, ASCII names lowercased",
             \testHttp2ConnectResponseLowercase());
         set_return_value(main());
     }
@@ -95,12 +95,17 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         }
         assertTrue(srv_op.goalReached(), "server received HTTP/2 CONNECT request");
 
-        # Lowercases header names via qore_tolower() in submitConnectResponse() without UB;
-        # "X-Non-Ascii-é" is sent on the wire and dropped by the client's invalid-header callback,
-        # "Connection" is lowercased to "connection" and filtered as a forbidden HTTP/2 header,
-        # and "X-Mixed-Case" is lowercased to "x-mixed-case" and delivered to the client.
+        # a header name with non-ASCII bytes is refused before it is lowercased: an HTTP/2 name is an ASCII token
+        # (RFC 9113 section 8.2.1; qore#9020), and the check reads its bytes without ctype calls, so no lowercasing
+        # of a non-ASCII byte is reachable from a response any more; the rest of the response is still sent
+        assertThrows("HTTP-HEADER-ERROR", "an HTTP header field name is not an HTTP token \\(14 bytes, first byte "
+            "that is not allowed at offset 12\\)", \server.submitHttp2ConnectResponse(), (sid, 200, {
+            "X-Non-Ascii-\u00e9": "1",
+            "X-Mixed-Case": "ok",
+        }));
+        # "Connection" is lowercased to "connection" via qore_tolower() and filtered as a forbidden HTTP/2 header,
+        # and "X-Mixed-Case" is lowercased to "x-mixed-case" and delivered to the client
         server.submitHttp2ConnectResponse(sid, 200, {
-            "X-Non-Ascii-é": "1",
             "Connection": "close",
             "X-Mixed-Case": "ok",
         });
