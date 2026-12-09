@@ -518,7 +518,8 @@ FileReadPollOperation::FileReadPollOperation(ExceptionSink* xsink, File* file, c
     if (file->priv->open_intern(path, O_RDONLY | O_NONBLOCK, 0, file->priv->charset, xsink)) {
 #endif
         if (!*xsink) {
-            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'", path);
+            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'",
+                qore_msg_path(path).c_str());
         }
         file->priv->clearNonBlock(xsink);
         set_non_block = false;

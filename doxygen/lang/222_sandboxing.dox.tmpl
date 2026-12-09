@@ -3094,15 +3094,20 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     - an API that raises exceptions raises its own error code (for example \c FILE-OPEN2-ERROR
       from @ref Qore::File::open2() "File::open2()"), with \c EINVAL as the exception argument and a
       description giving the string (escaped, with at most its first 64 characters) and the byte
-      offset of the NUL character
+      offset of the NUL character; for a file or directory path or a UNIX domain socket path (as
+      opposed to a socket target, a module name or a time zone region or path, whose description is
+      the same for all code), code that is sandboxed or restricted from external information
+      (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets the description
+      <tt>path contains a NUL character; paths cannot contain NUL characters</tt> instead, without
+      the path and the offset, as it is given no paths of the host in other messages either
     - an API that reports errors with its return value and @ref Qore::errno() "errno()" returns its
       failure value (for example @ref False "False" from @ref Qore::is_file() "is_file()",
       @ref nothing from @ref Qore::hstat() "hstat()", or -1 from @ref Qore::unlink() "unlink()"),
       and @ref Qore::errno() "errno()" returns \c EINVAL
 
-    Because the string is refused before the sandbox check, the result is the same with or without
-    a sandbox: the error is never a \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL
-    character.  A time zone region (as opposed to a zoneinfo file path) with a NUL character raises
+    Because the string is refused before the sandbox check, the error is the same with or without
+    a sandbox (only the description of a path differs, as above): it is never a
+    \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL character.  A time zone region (as opposed to a zoneinfo file path) with a NUL character raises
     the error of every region that cannot be loaded, \c TZINFO-ERROR <tt>unknown time zone region</tt>,
     showing each NUL character as <tt>\\x00</tt>; see @ref sandbox_fs_tz_regions.
 

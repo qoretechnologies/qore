@@ -3329,7 +3329,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
             // (qore#7566)
             raisePathDenied(name, "FILESYSTEM-ACCESS-DENIED", xsink);
         } else {
-            xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot open '%s'", name);
+            xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot open '%s'", qore_msg_path(name).c_str());
         }
         return nullptr;
     }

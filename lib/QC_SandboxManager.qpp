@@ -2224,7 +2224,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (!q_absolute_path(root->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", root->c_str());
+            "got '%s'", qore_msg_path(*root).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
