@@ -124,17 +124,18 @@ static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 // that cannot be converted)
 static void qore_get_http_utf8_value(const QoreValue& v, std::string& out) {
     assert(v.getType() == NT_STRING);
-    // a string can be held in inline short string storage, which has no QoreStringNode
-    QoreStringValueHelper str(v);
-    if (str->getEncoding() != QCS_UTF8) {
+    // a string can be held in inline short string storage, which has no QoreStringNode and is always in UTF-8; the
+    // helper reads it in place, without a copy
+    QoreStringDataHelper str(v);
+    if (str.getEncoding() != QCS_UTF8) {
         QoreString utf8(QCS_UTF8);
-        if (!qore_string_private::convert_encoding_intern(str->c_str(), str->size(), str->getEncoding(), utf8,
+        if (!qore_string_private::convert_encoding_intern(str.c_str(), str.size(), str.getEncoding(), utf8,
                 QCS_UTF8, nullptr, false)) {
             out.assign(utf8.c_str(), utf8.size());
             return;
         }
     }
-    out.assign(str->c_str(), str->size());
+    out.assign(str.c_str(), str.size());
 }
 
 // formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), a string as UTF-8
