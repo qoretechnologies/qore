@@ -12,6 +12,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../EncodingCapability.qm
 
 %exec-class HttpClientHeaderEncodingTest
 
@@ -202,6 +203,31 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         return s + convert_encoding(Injected, enc);
     }
 
+    #! returns the cases whose encoding the iconv library of the platform can convert their text to and from
+    /** @param cases the cases: (description, the bytes of the string, its encoding)
+        @param skipped the reason for each encoding that the platform cannot convert (musl has no EBCDIC or UTF-7) is
+        added here as a key
+    */
+    private static list<list<auto>> usable(list<list<auto>> cases, reference<hash<string, bool>> skipped) {
+        list<list<auto>> rv = ();
+        foreach list<auto> c in (cases) {
+            *string reason = encoding_cannot_convert(c[2], "Basic " + Injected);
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
+            rv += (c,);
+        }
+        return rv;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
+    }
+
     #! asserts that the call raises err for a control, NEL or NUL character
     private assertRefused(string err, code call, string desc) {
         try {
@@ -223,7 +249,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Test": v}); }, c[0] + " get");
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.head("/", {"X-Test": v}); }, c[0] + " head");
@@ -243,6 +270,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             }
         }
         assertNotInjected(server, "values");
+        skipUnusable(skipped);
     }
 
     nameTest() {
@@ -251,17 +279,26 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
         # a hash key is kept in UTF-8; a NEL character in it is refused as a line end
-        foreach string name in ("X-A\u0085" + Injected, "X-A\n" + Injected, "X-A\r" + Injected,
-                convert_encoding("X-A\u0085" + Injected, "IBM037")) {
+        list<string> names = ("X-A\u0085" + Injected, "X-A\n" + Injected, "X-A\r" + Injected);
+        # why the iconv library of the platform cannot convert to and from IBM037 (musl has no EBCDIC)
+        *string reason = encoding_cannot_convert("IBM037", "X-A\u0085" + Injected);
+        if (!reason) {
+            names += convert_encoding("X-A\u0085" + Injected, "IBM037");
+        }
+        foreach string name in (names) {
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "v"}); }, sprintf("%y", name));
         }
         assertNotInjected(server, "names");
+        if (reason) {
+            testSkip("%s", reason);
+        }
     }
 
     defaultTest() {
         RecordingHttpServer server();
         on_exit server.stop();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("HTTP-CLIENT-OPTION-ERROR", sub () {
                 HTTPClient h({"url": "http://127.0.0.1:" + server.getPort(), "headers": {"X-Test": v}});
@@ -273,6 +310,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             h.disconnect();
         }
         assertNotInjected(server, "default headers");
+        skipUnusable(skipped);
     }
 
     requestTest() {
@@ -280,7 +318,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             # the request target is percent-encoded before it is sent: it is refused only for a NUL byte, which would
             # cut it, and starts no header otherwise
@@ -293,6 +332,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); }, c[0] + " method");
         }
         assertNotInjected(server, "requests");
+        skipUnusable(skipped);
     }
 
     socketTest() {
@@ -301,12 +341,14 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         Socket s();
         s.connect("127.0.0.1:" + server.getPort());
         on_exit s.close();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Test": v}); },
                 c[0] + " sendHTTPMessage");
         }
         assertNotInjected(server, "socket");
+        skipUnusable(skipped);
     }
 
     #! strings that the single pass over the bytes of a string accepts or leaves to the full check
@@ -381,13 +423,21 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     sentTest() {
         RecordingHttpServer server();
         on_exit server.stop();
+        hash<string, bool> skipped = {};
         foreach string enc in ("IBM037", "IBM500", "UTF-7", "ISO-8859-1") {
+            # musl has no EBCDIC or UTF-7
+            *string reason = encoding_cannot_convert(enc, "val-é-" + enc);
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
             string v = convert_encoding("val-é-" + enc, enc);
             HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
             h.get("/", {"X-Test": v});
             h.disconnect();
             assertNeq(-1, server.getReceived().find(binary("\r\nX-Test: val-é-" + enc + "\r\n")), enc);
         }
+        skipUnusable(skipped);
     }
 
     #! creates an HTTP/1.1 or HTTP/2 client poll operation that connects through the proxy at the port with a tunnel
@@ -444,6 +494,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             ("UTF-8 DEL", <617f>, "UTF-8"),
             ("UTF-8 NUL", <6100>, "UTF-8"),
         );
+        hash<string, bool> skipped = {};
+        bad = usable(bad, \skipped);
         foreach string cls in ("Http1ClientPollOperationBase", "Http2ClientPollOperationBase") {
             foreach list<auto> c in (bad) {
                 string desc = cls + " " + c[0];
@@ -482,6 +534,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
                 assertNeq(-1, got.find(binary("\r\nProxy-Authorization: " + v + "\r\n")), cls + " " + v + ": sent");
             }
         }
+        skipUnusable(skipped);
     }
 
     #! a string that is not valid in its encoding, and so cannot be converted to UTF-8 to be checked as text, is
@@ -502,6 +555,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         Socket s();
         s.connect("127.0.0.1:" + server.getPort());
         on_exit s.close();
+        hash<string, bool> skipped = {};
         code check = sub (string err, code call, string desc) {
             try {
                 call();
@@ -519,13 +573,22 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             check("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Invalid": v}); }, c[0] + " HTTPClient value");
             check("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X-Invalid": v}); },
                 c[0] + " default header");
-            check("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, convert_encoding("GET", c[2]) + v, "/"); },
-                c[0] + " method");
+            # the method and the status message are text in the encoding before the string, which needs its encoder
+            # (musl can decode GB18030 but not encode it)
+            *string reason = encoding_cannot_encode(c[2], "GET OK");
+            if (reason) {
+                skipped{reason} = True;
+            } else {
+                check("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, convert_encoding("GET", c[2]) + v, "/"); },
+                    c[0] + " method");
+            }
             check("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Invalid": v}); },
                 c[0] + " Socket value");
-            check("SOCKET-SEND-ERROR", sub () {
-                s.sendHTTPResponse(200, convert_encoding("OK", c[2]) + v, "1.1", {}, binary());
-            }, c[0] + " Socket status message");
+            if (!reason) {
+                check("SOCKET-SEND-ERROR", sub () {
+                    s.sendHTTPResponse(200, convert_encoding("OK", c[2]) + v, "1.1", {}, binary());
+                }, c[0] + " Socket status message");
+            }
             # the connection object is kept while the operation exists: the operation does not hold it
             AbstractHttpPollConnection conn();
             Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:1", "target.example", 443, True, True, False,
@@ -536,5 +599,6 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         h.get("/");
         assertEq(-1, server.getReceived().find(binary("X-Invalid")), "no refused header sent");
         assertEq(-1, server.getReceived().find(binary("OKa")), "no refused status line sent");
+        skipUnusable(skipped);
     }
 }

@@ -10,6 +10,7 @@
 
 %requires NdjsonDataProvider
 %requires FsUtil
+%requires ../../EncodingCapability.qm
 
 %exec-class NdjsonTest
 
@@ -466,7 +467,14 @@ null
         string cwd = getcwd();
         chdir(tmp.path);
         on_exit chdir(cwd);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
         foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "/nodir/usr:pw@hostx/f.ndjson");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
             string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.ndjson", enc);
             foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
                 string label = enc + ": " + i.key;
@@ -481,6 +489,9 @@ null
                 assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
                 checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
             }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
         }
     }
 
@@ -507,14 +518,24 @@ null
         string secret = "pw" + get_random_string(12);
         string nul = chr(0);
         string path = "/nodir/usr:" + secret + "@hostx/f.ndjson";
-        # (path, the message expected, or NOTHING for "<masked>")
-        list<list<auto>> cases = (
+        # why the iconv library of the platform cannot convert to and from IBM037 (musl has no EBCDIC)
+        *string reason = encoding_cannot_convert("IBM037", "/nodir/usr:pw@hostx/f.ndjson");
+        # (path, the message expected, or NOTHING for "<masked>"); NOTHING for a case that the platform cannot run
+        list<*list<auto>> cases = (
             (path, "^cannot open '/nodir/usr:<masked>@hostx/f\\.ndjson': "),
-            (convert_encoding(path, "IBM037"), NOTHING),
+            reason ? NOTHING : (convert_encoding(path, "IBM037"), NOTHING),
             (convert_encoding(path, "UTF-16LE"), NOTHING),
             ("/nodir/usr:" + secret + nul + "@hostx/f.ndjson", NOTHING),
         );
-        foreach list<auto> c in (cases) {
+        list<string> forms = (secret,);
+        if (!reason) {
+            forms += convert_encoding(secret, "IBM037");
+        }
+        forms += convert_encoding(secret, "UTF-16LE");
+        foreach *list<auto> c in (cases) {
+            if (!c) {
+                continue;
+            }
             string label = sprintf("case %d", $#);
             try {
                 NdjsonReadDataProvider p({"path": c[0]});
@@ -528,8 +549,7 @@ null
                     assertEq("<masked>", ex.desc, label);
                 }
                 binary b = binary(get_exception_string(ex));
-                foreach string form in (secret, convert_encoding(secret, "IBM037"),
-                        convert_encoding(secret, "UTF-16LE")) {
+                foreach string form in (forms) {
                     assertEq(-1, b.find(binary(form)), label + ": no password");
                 }
             }
@@ -542,6 +562,9 @@ null
         } catch (hash<ExceptionInfo> ex) {
             assertEq("FILE-OPEN2-ERROR", ex.err);
             assertRegex("^cannot open '/nodir/plain\\.ndjson': ", ex.desc);
+        }
+        if (reason) {
+            testSkip("%s", reason);
         }
     }
 
