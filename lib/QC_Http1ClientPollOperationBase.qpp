@@ -2589,7 +2589,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
             ++i;
         }
         if (!digits || i != hex_len) {
-            QoreStringMaker desc("invalid chunk size line: %s", QoreString(str, len).c_str());
+            // the line that the server sent is given valid in the default encoding (qore#9064)
+            QoreStringMaker desc("invalid chunk size line: %s", qore_msg_text(QoreString(str, len).c_str()).c_str());
             setError("HTTP1-RECV-ERROR", desc.c_str(), xsink);
             return nullptr;
         }
