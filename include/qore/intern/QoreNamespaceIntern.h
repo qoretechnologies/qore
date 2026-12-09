@@ -100,6 +100,18 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
     return QoreInheritedRedeclaration::DUPLICATE;
 }
 
+//! Makes room for one more element in a vector, growing its capacity geometrically
+/** Called before a change that must be recorded in the vector, so that the record cannot fail once the change is
+    made (q_inherited_redeclaration(), qore#8948); a growth of one element at a time would copy the vector on each
+    call
+*/
+template <typename T>
+DLLLOCAL inline void q_reserve_one(std::vector<T>& v) {
+    if (v.size() == v.capacity()) {
+        v.reserve(v.empty() ? 4 : v.size() * 2);
+    }
+}
+
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
