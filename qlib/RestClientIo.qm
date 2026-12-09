@@ -8963,6 +8963,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                     # A real connect failure ends this ping with a bounded error;
                     # PollingConnectionMonitor owns the next scheduled attempt.
                     checkConnectionAttemptLimit(False);
+                    remove connection_error;
                 }
                 # Re-drive the connect via doStartConnecting(), which re-invokes
                 # acquireConnectionAsync().  This is REQUIRED for the happy-eyeballs
@@ -9211,27 +9212,29 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     private doStartConnecting() {
         connection_ready_notifier = startMainConnectionAsync();
         if (!connection_ready_notifier) {
-            # startConnectionAsync() returns NOTHING for both "already READY" and
-            # "already CLOSED/terminal" states.  Attempt to submit the ping; if the
-            # connection was actually closed (stale pool connection), catch the error
-            # and retry with a self-signaling notifier so continuePoll() re-enters.
+            if (connection_error) {
+                # startMainConnectionAsync() recorded a synchronous connect failure; never throw
+                # from here because this method is also called from the constructor.  Arm a
+                # self-signaling notifier so continuePoll() performs the attempt-limit check
+                # without submitting another connection attempt.
+                connection_ready_notifier = new EventNotifier();
+                connection_ready_notifier.notify();
+                state = SPS_CONNECTING;
+                waiting_for_connection = False;
+                return;
+            }
+            # startMainConnectionAsync() returned NOTHING because a pooled connection was READY.
+            # Attempt to submit the ping; if another request claimed that connection's only
+            # stream (e.g. a pooled HTTP/1.1 connection) or the connection closed between
+            # acquisition and submission, retry with a self-signaling notifier without counting
+            # a failed connection attempt, matching RestClientIoAsyncRequestOperation and
+            # HttpClientRequestPollOperation (qore#8955).  If the endpoint is actually down,
+            # the replacement connection created on the next acquisition step will fail and be
+            # counted by recordTrackedConnectionFailure().
             try {
                 doSubmitPing();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-NOT-READY") {
-                    # The connection handed back was not actually ready (stale pooled
-                    # connection).  Record it as a bounded connect failure so
-                    # continuePoll() surfaces a connection error instead of looping;
-                    # never throw here — this method is also called from the
-                    # constructor, which must not throw.  The self-signaling notifier
-                    # re-enters continuePoll(), which performs the attempt-limit check.
-                    if (!connection_error) {
-                        connection_error = <ExceptionInfo>{
-                            "err": "HTTPCLIENT-CONNECT-ERROR",
-                            "desc": ex.desc ?? "connection closed before it became ready",
-                        };
-                        ++connection_attempts;
-                    }
                     connection_ready_notifier = new EventNotifier();
                     connection_ready_notifier.notify();
                     state = SPS_CONNECTING;
