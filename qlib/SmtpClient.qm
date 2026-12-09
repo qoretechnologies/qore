@@ -2154,7 +2154,8 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 "smtps": True,
                 "smtp": True,
             },
-            "options": HttpConnection::ConnectionScheme.options + {
+            # SmtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames) + {
                 "auth_mechanism": <ConnectionOptionInfo>{
                     "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",

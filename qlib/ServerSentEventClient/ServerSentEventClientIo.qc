@@ -243,6 +243,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data, \c ssl_key_password, \c max_response_body_size:
           HTTP options of the REST client; \c ssl_verify_cert must be a \c bool, an \c int or a string that is a
           boolean value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        - the other TLS client options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (such as
+          \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert), checked with
+          @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" (qore#9124)
         - \c logger: a logger
         - \c yield: callable to yield thread execution (for sandboxed environments); the event thread holds it while it
           reads events, so a closure that refers to the client (one created in a method of a subclass, for example)
@@ -348,6 +351,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 rest_opts{key} = opts{key};
             }
         }
+        # all the TLS client options of the caller, checked: also the CA locations, the trust store and the pinned
+        # certificate (qore#9124); ssl_verify_cert is given above as ssl_verify_mode
+        rest_opts += HttpClientIo::http_client_tls_client_options(opts - "ssl_verify_cert", True, "SSE-ERROR");
         rest = new RestClientIo::RestClientIo(rest_opts);
     }
 

@@ -477,6 +477,7 @@ public class CdsRestClientBase {
         @since CdsRestClient 2.2
     */
     static *hash<auto> discoverInstanceOptions(string token, *string org, *LoggerInterface logger) {
+        # tls-options: none - the vendor's fixed discovery endpoint, verified with the system's CAs
         RestClientIo::RestClientIo rest({
             "url": "https://" + GlobalDiscoveryHost,
             "data": "json",

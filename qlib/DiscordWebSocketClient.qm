@@ -1860,6 +1860,7 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
     */
     static string discoverUrl(string discovery_url = GatewayDiscoveryUrl) {
         # lookup gateway address
+        # tls-options: none - the gateway discovery endpoint, verified with the system's CAs
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "connect_timeout": GatewayDiscoveryConnectTimeout,
             "request_timeout": GatewayDiscoveryTimeout,

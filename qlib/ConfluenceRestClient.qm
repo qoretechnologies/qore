@@ -390,6 +390,7 @@ public class ConfluenceRestClientBase {
         @throw REST-RESPONSE-ERROR the call failed; callers treat that as non-fatal
     */
     static *hash<auto> discoverSiteOptions(string token, *LoggerInterface logger) {
+        # tls-options: none - the vendor's fixed discovery endpoint, verified with the system's CAs
         RestClientIo::RestClientIo rest({
             "url": GatewayUrl,
             "data": DefaultData,

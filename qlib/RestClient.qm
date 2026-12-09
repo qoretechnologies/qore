@@ -2269,6 +2269,7 @@ public final class SealedOAuth2Credentials {
             opts.proxy = proxy;
         }
         opts.ssl_trust_store = trust_store;
+        # tls-options: none - the token endpoint of sealed OAuth2 credentials, with their trust store
         return new RestClient(opts, True);
     }
 

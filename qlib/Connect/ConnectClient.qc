@@ -26,7 +26,20 @@ public namespace Connect {
 
 #! Connect client options hashdecl
 public hashdecl ConnectClientOptions {
-    #! TLS options (hash passed to connection manager)
+    #! TLS options for the connection manager
+    /** The TLS client options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", by the names of
+        @ref Qore::HTTPClient "HTTPClient" (such as \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_ca_file,
+        \c ssl_trust_store, \c ssl_cert_path and \c ssl_key_path), and \c client_cert and \c client_pk
+        (@ref Qore::SSLCertificate "SSLCertificate" and @ref Qore::SSLPrivateKey "SSLPrivateKey" objects); a pinned
+        certificate, CA certificates, a trust store or a verification mode that verifies the server turn the
+        default of \c accept_all_certs off, and its \c accept_all_certs option is used if the \c accept_all_certs
+        option of the client is not given (qore#9124);
+        an opt-out in it (\c ssl_verify_cert @ref False "False", or an \c ssl_verify_mode without
+        \c SSL_VERIFY_PEER) with the \c accept_all_certs option of the client set to @ref False "False", which asks
+        for the verification of the server, is refused with \c CONNECT-ERROR for a URL that is requested with TLS
+        (an \c https URL, or one without a scheme), also with a pinned certificate; it does not apply to an \c http
+        URL
+    */
     *hash<auto> ssl;
     #! Maximum message size in bytes (0 = no limit)
     *int max_message_size;
@@ -58,8 +71,12 @@ public namespace Connect {
     certificates of development and internal Connect servers.  To verify the server, give \c accept_all_certs
     @ref False "False": the server's certificate chain and host name are then verified according to the process-wide
     mode (with the default @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", with the system's CA certificates), or
-    always when the \c ssl option is given.  The ping of a Connect connection (the \c connect scheme of the
-    ConnectDataProvider module) verifies the server as its client does.
+    always when the \c ssl option is given, unless it turns verification off itself (with \c ssl_verify_cert
+    @ref False "False", for example).  The default does not apply when the \c ssl option gives a pinned
+    certificate, CA certificates or a trust store, or turns verification on (with \c ssl_verify_cert
+    @ref True "True", or an \c ssl_verify_mode with @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; see
+    @ref Connect::ConnectClientOptions "ConnectClientOptions").  The ping of a Connect connection (the \c connect
+    scheme of the ConnectDataProvider module) verifies the server as its client does.
 
     @par Example (a client that verifies the server):
     @code{.py}
@@ -117,13 +134,43 @@ public class ConnectClient {
         m_max_message_size = opts.max_message_size ?? CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
 
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts();
+        # the TLS options of the ssl option, which were ignored (qore#9124)
+        hash<auto> ssl_mgr_opts = ConnectClient::getSslManagerOptions(opts.ssl);
+        # the client connects with TLS when the manager requests the URL over https: an https URL, of any case, or
+        # a URL without a scheme (qore#9007); a URL that cannot be parsed is taken as one with TLS, and fails with
+        # the request
+        bool tls = True;
+        try {
+            tls = HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(url)) == "https";
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        # an explicit accept_all_certs False asks for the verification of the server, which an opt-out of the ssl
+        # option (ssl_verify_cert False, or an ssl_verify_mode without SSL_VERIFY_PEER) turns off: the conflict is
+        # refused for a TLS URL, rather than the server connected without verification (qore#9124); TLS does not
+        # apply to an http URL; a pin with the opt-out is refused too, although the pin would still be checked, as
+        # the options contradict each other
+        if (tls && exists opts.accept_all_certs && !opts.accept_all_certs
+                && exists ssl_mgr_opts.ssl_verify_mode && !(ssl_mgr_opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER)) {
+            throw "CONNECT-ERROR", "option \"accept_all_certs\" is False, which asks for the verification of the "
+                "server, but option \"ssl\" turns the verification off with \"ssl_verify_cert\" or "
+                "\"ssl_verify_mode\"; give only one of them";
+        }
         if (url =~ /^https:/) {
-            if (opts.accept_all_certs ?? True) {
+            # the accept_all_certs option, else the one of the ssl option, else the default (True), which does not
+            # apply when the ssl option asks for the verification of the server: with a pinned certificate, CA
+            # certificates or a trust store, or with ssl_verify_cert or an ssl_verify_mode with SSL_VERIFY_PEER
+            # turning verification on (qore#9124)
+            *bool ssl_accept_all = exists opts.ssl.accept_all_certs
+                ? HttpClientIo::http_client_bool_option("accept_all_certs", opts.ssl.accept_all_certs)
+                : NOTHING;
+            if (opts.accept_all_certs ?? ssl_accept_all ?? !ConnectClient::sslAsksForVerification(ssl_mgr_opts)) {
                 mgr_opts.accept_all_certs = True;
-            } else if (opts.ssl) {
+            } else if (opts.ssl && !exists ssl_mgr_opts.ssl_verify_mode) {
                 mgr_opts.ssl_verify_mode = SSL_VERIFY_PEER;
             }
         }
+        # the accept_all_certs option of the ssl option is applied above
+        mgr_opts += ssl_mgr_opts - "accept_all_certs";
         if (opts.protocol) {
             mgr_opts.protocol = opts.protocol;
         }
@@ -135,6 +182,58 @@ public class ConnectClient {
         }
 
         m_mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
+    }
+
+    #! Returns the options of the connection manager that the \c ssl option gives
+    /** @param ssl the value of the @ref Connect::ConnectClientOptions "ssl" option: the TLS client options of
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (by the names of @ref Qore::HTTPClient
+        "HTTPClient"), and the \c client_cert and \c client_pk options of the connection manager
+
+        @return the options of the connection manager
+
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
+        @throw CONNECT-ERROR the loaded ConnectionProvider module is too old to load the TLS client options
+    */
+    private static hash<auto> getSslManagerOptions(*hash<auto> ssl) {
+        if (!ssl) {
+            return {};
+        }
+        hash<auto> rv;
+        # the client certificate and key as objects, by the names of the connection manager
+        foreach string key in (("client_cert", "client_pk")) {
+            if (exists ssl{key}) {
+                rv{key} = ssl{key};
+            }
+        }
+        # the client certificate and key by the names of HTTPClient are loaded with ConnectionProvider, which reads
+        # a location with FileLocationHandler (qore#9124); it is loaded here so that the module does not depend on
+        # it when the option is not used
+        load_module("ConnectionProvider");
+        Class c = Class::forName("ConnectionProvider::HttpConnection");
+        # the version of ConnectionProvider is checked by what it provides: one that does not load the TLS client
+        # options (HttpConnection::getAsyncTlsManagerOptions(), new in this release) is refused, and no client is
+        # created (fail closed)
+        StaticMethod m;
+        try {
+            m = c.getStaticMethod("getAsyncTlsManagerOptions");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNKNOWN-METHOD") {
+                rethrow;
+            }
+            throw "CONNECT-ERROR", "option \"ssl\" needs a version of the ConnectionProvider module that loads TLS "
+                "client options (HttpConnection::getAsyncTlsManagerOptions()); the loaded version does not";
+        }
+        rv += m.call(ssl - ("client_cert", "client_pk"));
+        return rv;
+    }
+
+    #! Returns @ref True "True" if the options of the connection manager of the \c ssl option ask for the
+    #! verification of the server
+    private static bool sslAsksForVerification(hash<auto> ssl_mgr_opts) {
+        return exists ssl_mgr_opts.ssl_pinned_cert || ssl_mgr_opts.ssl_ca_file || ssl_mgr_opts.ssl_ca_path
+            || ssl_mgr_opts.ssl_trust_store
+            || (exists ssl_mgr_opts.ssl_verify_mode && (ssl_mgr_opts.ssl_verify_mode & SSL_VERIFY_PEER) != 0);
     }
 
     #! Unary RPC: single request, single response

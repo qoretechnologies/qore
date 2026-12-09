@@ -2949,8 +2949,9 @@
 
     @par Private Certificate Authorities for TLS Clients
     @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" and the \c ssl_ca_file and \c ssl_ca_path
-    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" set the CA certificates that server
-    certificates are verified against.
+    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" and of
+    @ref ConnectionProvider::HttpConnection "HTTP connections" set the CA certificates that server certificates are
+    verified against (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
     @par Complete Certificate Serial Numbers
     The new @ref Qore::SSLCertificate::getSerialNumberHex() "SSLCertificate::getSerialNumberHex()" returns serial

@@ -372,6 +372,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         if (!rest) {
             return;
         }
+        # tls-options: none - the manager of the provider's client, with its TLS options
         return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({
             "url": rest.getUrl(),
             "headers": getGcsHeaders(),

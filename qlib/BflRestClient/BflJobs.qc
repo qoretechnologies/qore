@@ -238,6 +238,7 @@ public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_by
     binary content;
     on_exit { if (stream) { stream.cancel(); } }
     try {
+        # tls-options: none - a job's delivery host, verified with the system's CAs
         HttpClientIo::HttpClientConnectionManager manager(<HttpClientIo::HttpClientConnectionManagerOptions>{"request_timeout": budget,
             "connect_timeout": min(10000, int(budget)), "ssl_verify_mode": SSL_VERIFY_PEER,
             "accept_all_certs": False, "max_request_retries": 0});

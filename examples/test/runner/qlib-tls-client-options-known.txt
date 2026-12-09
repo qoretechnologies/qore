@@ -1,0 +1,76 @@
+# The qlib sites that create an HTTP client from a selection of their caller's options without the TLS client options
+# (qore#9124), by file and function; see test_qlib_tls_client_options.py.  This list may only shrink: remove an entry
+# when its site is fixed (an entry that no longer fails is an error), and never add one.
+
+# #9124 fu1: the sites that take TLS options of their caller today and drop them, in the order of their fixes
+
+# qore#9131: the Connect connection and data providers (accept_all_certs defaults to True; the ssl option is not
+# passed on)
+qlib/ConnectDataProvider/ConnectConnection.qc:getImpl
+qlib/ConnectDataProvider/ConnectConnection.qc:pingImpl
+qlib/ConnectDataProvider/ConnectDataProviderBase.qc:createClient
+qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
+qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
+qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
+
+# Deel: a deliberate selection that refuses a verification opt-out, and drops the trust, the pin and the client
+# certificate too (to use http_client_tls_client_options() with allow_verify_opt_out = False)
+qlib/DeelDataProvider/DeelDataProviderBase.qc:constructor
+
+# the second clients of a provider, for another base URL of the same service
+qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getRestClientForGenericCallImpl
+qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getUploadClient
+qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProviderBase.qc:getRestClientForGenericCallImpl
+qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
+
+# the data providers of the SSE and WebSocket connections, which take no TLS options (new constructor options of
+# each provider)
+qlib/ServerSentEventClient/ServerSentEventConnection.qc:getDataProvider
+qlib/WebSocketClient.qm:getDataProvider
+
+# the RAG clients, whose configuration options are not given to their REST client
+qlib/ChromaRestClient.qm:ensureRestClient
+qlib/CohereRestClient.qm:ensureRestClient
+qlib/JinaRestClient.qm:ensureRestClient
+qlib/LlamaParseRestClient.qm:ensureRestClient
+qlib/MilvusRestClient.qm:ensureRestClient
+qlib/PineconeRestClient.qm:ensureControlClient
+qlib/PineconeRestClient.qm:ensureDataClient
+qlib/UnstructuredRestClient.qm:ensureRestClient
+qlib/WeaviateRestClient.qm:ensureRestClient
+
+# fail-closed: the client certificate of RestClient::ServiceTlsOptions, and the track API client of Customer.io
+qlib/QoreOcrUtils/OcrEngine.qc:ensureRestClient
+qlib/QoreRagUtils/HttpGatewayReranker.qc:ensureRestClient
+qlib/QoreTokenizerUtils/CrossEncoderReranker.qc:ensureRestClient
+qlib/QoreTokenizerUtils/EmbeddingModel.qc:ensureRestClient
+qlib/CustomerIoDataProvider/CustomerIoDataProviderBase.qc:getTrackRestClient
+qlib/CustomerIoDataProvider/CustomerIoDataProviderBase.qc:doTrackV2Post
+
+# SMTP: SmtpClient takes ssl_verify_cert only, not the pin or the client certificate of the HTTP options that the
+# smtp connection offers (pre-existing; new options of SmtpClient).  The ftp connection drops them too, for the same
+# reason (FtpClient takes ssl_verify_cert only), but the check does not see FtpClient, a builtin class.
+qlib/SmtpClient.qm:getImpl
+
+# #9130: the sites whose option types have no TLS options (new options of each module)
+qlib/AssemblyAiRestClient.qm:constructor
+qlib/AwsTextractDataProvider/AwsTextractDataProviderCommon.qc:constructor
+qlib/AzureDocumentIntelligenceDataProvider/AzureDocumentIntelligenceDataProviderCommon.qc:constructor
+qlib/BedrockDataProvider/BedrockDataProviderCommon.qc:constructor
+qlib/BflRestClient/BflRestClient.qm:constructor
+qlib/BflRestClient/BflRestClient.qm:constructor
+qlib/ChromaDataProvider/ChromaDataProviderCommon.qc:constructor
+qlib/DeepgramRestClient.qm:constructor
+qlib/DeepgramRestClient.qm:constructor
+qlib/ExaDataProvider/ExaDataProvider.qc:constructor
+qlib/LlamaParseDataProvider/LlamaParseDataProvider.qc:constructor
+qlib/A2aClientDataProvider/A2aClientDataProviderBase.qc:getA2aClient
+qlib/McpClientDataProvider/McpClientDataProviderBase.qc:getMcpClient
+qlib/MilvusDataProvider/MilvusDataProvider.qc:constructor
+qlib/OneRecordClient/OneRecordClient.qc:constructor
+qlib/PineconeDataProvider/PineconeDataProvider.qc:getRestClient
+qlib/StabilityAiRestClient/StabilityAiRestClient.qm:constructor
+qlib/UnstructuredDataProvider/UnstructuredDataProvider.qc:constructor
+qlib/UrlDownloader/UrlDownloader.qc:getManager
+qlib/VertexAiDataProvider/VertexAiDataProviderCommon.qc:constructor
+qlib/WeaviateDataProvider/WeaviateDataProvider.qc:constructor
