@@ -124,6 +124,15 @@ class HttpClientIoSocketAccess {
         conn.setRaceOutcomeFor(token, error);
     }
 
+    #! Records the close of a connection that the code of this module closes with its manager (qore#9137)
+    /** @param mgr the connection manager of the connection
+        @param conn the connection that is closed
+        @param reason why it is closed
+    */
+    static recordClose(HttpClientConnectionManager mgr, HttpClientConnection conn, string reason) {
+        mgr.recordCloseFor(token, conn, reason);
+    }
+
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
     static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
         return new HttpClientConnectionStatus(token, conn);

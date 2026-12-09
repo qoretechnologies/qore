@@ -662,6 +662,38 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         self.setClosed();
     }
 
+    #! Raises the error of a request that cannot be submitted because the connection is not ready
+    /** If the connection ended, the error of its end (see @ref raiseIfEndedOnSubmit()), otherwise
+        \c HTTPCLIENT-STATE-ERROR
+
+        @throw HTTPCLIENT-STATE-ERROR the connection is not ready
+    */
+    private throwNotReadyForSubmit() {
+        raiseIfEndedOnSubmit();
+        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState());
+    }
+
+    #! Raises the error of the connection's end if a request could not be submitted because the connection ended
+    /** This implementation raises nothing: see @ref Http3ClientConnection::raiseIfEndedOnSubmit() (qore#9137)
+    */
+    private raiseIfEndedOnSubmit() {
+    }
+
+    #! Records why the connection is closed with its connection manager, if any, before the connection closes it
+    /** The manager records the connection in the recent closes of its @ref HttpClientConnectionManager::getStats(),
+        as when it closes the connection itself; without a manager only the reason is recorded (see
+        @ref setCloseReason()) (qore#9137)
+
+        @param reason why the connection is closed
+    */
+    private recordCloseWithManager(string reason) {
+        if (manager_ref) {
+            HttpClientIoSocketAccess::recordClose(manager_ref, self, reason);
+        } else {
+            setCloseReason(reason);
+        }
+    }
+
     #! Records why the connection is closed; the first reason recorded is kept (qore#7443)
     /** Called where the connection is closed or marked closed, before it is: the reason is reported in
         @ref getConnectionInfo() and in the recent closes of its manager's @ref HttpClientConnectionManager::getStats().
@@ -724,14 +756,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             bool suppress_wake = False) {
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
+        bool ready;
         {
             AutoLock al(lock);
-            if (!self.isReady()) {
-                throw "HTTPCLIENT-STATE-ERROR",
-                    sprintf("connection not ready: state=%y", self.getConnectionState());
+            if (ready = self.isReady()) {
+                touchActivityLocked();
+                ctl = controller_ref;
             }
-            touchActivityLocked();
-            ctl = controller_ref;
+        }
+        if (!ready) {
+            throwNotReadyForSubmit();
         }
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s", method, http_client_diagnostic_target(path));
@@ -744,6 +778,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             # Mark connection Closed only for connection-fatal errors so the
             # pool evicts it immediately; transient errors leave it Ready
             submitFailed(ex);
+            raiseIfEndedOnSubmit();
             rethrow;
         }
         @assert(stream_id >= 0);
@@ -786,14 +821,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             *data body, EventNotifier notifier) {
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
+        bool ready;
         {
             AutoLock al(lock);
-            if (!self.isReady()) {
-                throw "HTTPCLIENT-STATE-ERROR",
-                    sprintf("connection not ready: state=%y", self.getConnectionState());
+            if (ready = self.isReady()) {
+                touchActivityLocked();
+                ctl = controller_ref;
             }
-            touchActivityLocked();
-            ctl = controller_ref;
+        }
+        if (!ready) {
+            throwNotReadyForSubmit();
         }
 
         log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, http_client_diagnostic_target(path));
@@ -804,6 +841,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier);
         } catch (hash<ExceptionInfo> ex) {
             submitFailed(ex);
+            raiseIfEndedOnSubmit();
             rethrow;
         }
         @assert(stream_id >= 0);

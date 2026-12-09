@@ -2034,9 +2034,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
 
         bool from_pool = False;
-        # set if no stream of the connection was reserved: a new connection whose connect failed or that is closing;
-        # its request raises the connection's error, and no reservation is marked or released (#6193; see
-        # getConnection())
+        # set if no stream of the connection was reserved: a new connection whose connect failed or that is closing
+        # (see HttpClientConnection::isClosing(); an HTTP/3 connection whose QUIC session ended is closed before it is
+        # returned, qore#9137); its request raises the connection's error, and no reservation is marked or released
+        # (#6193; see getConnection())
         bool unreserved;
         HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved, deadline,
             \expired_before_wait);
@@ -4462,7 +4463,8 @@ printf("%d connection(s) migrated\n", migrated);
         no longer alters connection establishment — the cancelable non-blocking
         happy-eyeballs path is @ref acquireConnectionAsync().
         @param unreserved set to True if a stream of the connection was not reserved for the caller: only a new
-        connection whose connect failed, or that is closing (see HttpClientConnection::isClosing()), before its
+        connection whose connect failed, or that is closing (see HttpClientConnection::isClosing(); an HTTP/3
+        connection whose QUIC session ended is closed before it is returned), before its
         reservation (see below); the caller then neither marks nor releases a reservation
         @param deadline the time by which the connection must be acquired, if any, on the monotonic clock in
         microseconds: it bounds the wait for a connection that another request is creating and the happy-eyeballs
@@ -4477,9 +4479,12 @@ printf("%d connection(s) migrated\n", migrated);
         reserved it first; its reservation fails only if the connection is closed (its connect failed) or closing
         (see HttpClientConnection::isClosing(): draining, or an HTTP/3 connection whose QUIC session the server
         closed after the handshake, which is marked closed once the error of the close is recorded), and then no
-        request can reserve it later either.  The connection is returned anyway, so that the request
-        raises the connection's own error (a sandbox denial, a refused connect, a proxy error), and the closed
-        connection is evicted by the next pool scan.
+        request can reserve it later either.  An HTTP/3 connection whose QUIC session closed is closed here (the close
+        waits for its I/O thread, which records the error of the close first, qore#9137).  The connection is returned
+        anyway, so that the request raises the connection's own error (a sandbox denial, a refused connect, a proxy
+        error, the server's close), and the closed connection is evicted by the next pool scan.  A session that ends
+        after the reservation, before the request is submitted, is handled by the submit (see
+        Http3ClientConnection::raiseIfEndedOnSubmit()).
 
         @par The limit of connections per host (qore#8960)
         \c max_connections_per_host counts the open connections of the pool that can take requests (neither closed
@@ -4725,6 +4730,9 @@ printf("%d connection(s) migrated\n", migrated);
             on_error if (!pooled && !conn.isClosed()) {
                 closeOutsidePool(conn, "its creation failed");
             }
+            # set if the new connection refused its first reservation while it was neither closed nor draining: an
+            # HTTP/3 connection whose QUIC session ended (see below; qore#9137)
+            bool session_ended;
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -4763,9 +4771,37 @@ printf("%d connection(s) migrated\n", migrated);
                         # reservation, so no other request has or can get one
                         @assert(conn.isClosing());
                         unreserved = True;
+                        # a connection that is closing but neither closed nor draining is an HTTP/3 connection whose
+                        # QUIC session has ended, which its I/O thread finds before it records the session's error and
+                        # marks the connection closed: a server that closes the session right after the handshake (an
+                        # mTLS server that refuses a client without a certificate) leaves the connection ready and
+                        # open for that time; it is closed below, outside the pool's lock (qore#9137); an HTTP/1 or
+                        # HTTP/2 connection is closing only when closed or draining, which it can become between
+                        # two reads of its state, so the state is read once, and only for an HTTP/3 connection
+                        if (conn instanceof Http3ClientConnection) {
+                            int cs = conn.getConnectionState();
+                            session_ended = cs != HttpClientConnectionState::Closed
+                                && cs != HttpClientConnectionState::Draining;
+                        }
                     }
-                    return conn;
+                    if (!session_ended) {
+                        return conn;
+                    }
                 }
+            }
+            if (session_ended) {
+                # the close waits for the connection's I/O thread, which records the session's error first, so the
+                # request raises the connection's own error (the server's), as with a connection that was closed
+                # before its reservation (#6193), and not the error of a submit on an ended session; the pool drops
+                # the closed connection at its next checkout
+                # logged before recordClose(), which reads the connection's active streams under the lock that the
+                # I/O thread holds while it records the session's error
+                log(LoggerLevel::DEBUG, "the QUIC session of %s connection %d ended before its first stream was "
+                    "reserved; closing it", conn.getProtocol(), conn.getConnectionId());
+                recordClose(conn, "its QUIC session ended before its first stream was reserved");
+                try { conn.close(); } catch () {}
+                @assert(conn.isClosed());
+                return conn;
             }
             closeOutsidePool(conn, sprintf("the pool of %s was full when it was created (max_connections_per_host "
                 "%d), so its request went back to the pool", key, opts.max_connections_per_host));
@@ -8500,6 +8536,22 @@ printf("%d connection(s) migrated\n", migrated);
     private logRecordedClose(hash<auto> entry) {
         log(LoggerLevel::DEBUG, "closing %s connection %d with %d active stream(s): %s", entry.protocol,
             entry.connection_id, entry.active_streams, entry.reason);
+    }
+
+    #! Records why a connection is closed for the code of this module, which closes it (qore#9137)
+    /** Reserved for the code of this module (see HttpClientIoSocketAccess::recordClose()); see @ref recordClose()
+
+        @param access the token of the module
+        @param conn the connection that is closed
+        @param reason why it is closed
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.0
+    */
+    final recordCloseFor(object access, HttpClientConnection conn, string reason) {
+        HttpClientIoSocketAccess::check(access);
+        recordClose(conn, reason);
     }
 
     #! Internal: closes the stale connection of a request that timed out on it, before the request is sent again

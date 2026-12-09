@@ -470,6 +470,7 @@ getter handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::load
 entry handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::registerSchema
 gate - qlib/HttpClientIo/Http1ClientPollOperationImpl.qc Http1ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperation::getSocket
+entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
 gate - qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwnsConnection
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
@@ -481,6 +482,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection
 gate - qlib/HttpServer.qm Http1HandlerSocket::applyChunkedLimit
