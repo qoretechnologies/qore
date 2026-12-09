@@ -4,6 +4,19 @@
 # RestClientPoolPerf.qtest - Integration and scalability tests for RestClientPool and
 # RestClientIoPool against a real nginx server running in podman.
 #
+# The test needs podman, the docker.io/library/nginx:alpine image in a local image store and openssl; without one of
+# them it skips.  The container is started with --rm and --timeout, so that podman ends and removes it after
+# ContainerTimeout also when the test is interrupted or killed before its global teardown removes it.  Its host ports
+# are chosen and bound by podman: the test does not choose a port that another process could take before it is used,
+# but podman itself chooses a free port before its port forwarder binds it, a race inside podman that the test cannot
+# close.
+#
+# Environment:
+# - QORE_RESTCLIENT_POOL_PERF_STRESS: when set, the scalability cases run the stress profile (more threads and
+#   requests)
+# - QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT: test-only override of ContainerTimeout in seconds, for the check
+#   that an interrupted run leaves no container; a value below the time of the test ends the container during it
+#
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 #
 # Permission is hereby granted, free of charge, to any person obtaining a
@@ -47,6 +60,18 @@
 
 %exec-class RestClientPoolPerfTest
 
+#! The result of a run of concurrent requests (RestClientPoolPerfTest::runLoad())
+hashdecl LoadResult {
+    #! the number of requests that succeeded
+    int success = 0;
+    #! each failed request, with its thread, its index and its exception or response
+    list<string> failures = ();
+    #! the number of threads that made all of their requests
+    int finished = 0;
+    #! the time of the run in milliseconds
+    float ms = 0.0;
+}
+
 class RestClientPoolPerfTest inherits QUnit::Test {
     public {
         #! Default thread counts for scalability tests.  The full stress profile is available with
@@ -63,23 +88,40 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         const ProbeTimeout = 20s;
         #! The pause between two readiness probes
         const ProbeInterval = 200ms;
+        #! The number of readiness probes in a row whose container state podman cannot give before the setup fails
+        const MaxStateErrors = 3;
+
+        #! The time after which podman ends and removes the nginx container, in seconds
+        /** Above the time limit of a test in run_tests.sh (300 seconds plus 60 before it is killed), so that the
+            container outlives any run of the test and is still removed when the test is interrupted or killed;
+            QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT overrides it for a test of that removal only
+        */
+        const ContainerTimeout = 600;
+
+        #! The time limit of each request of the pools, so that a request that stalls is a recorded failure
+        const RequestTimeout = 15s;
+        #! The time limit of the connection of each client of the pools
+        const ConnectTimeout = 10s;
     }
 
     private {
         #! Container name for podman
         string container_name;
 
-        #! Host port mapped to nginx HTTPS
+        #! Host port mapped to the TCP port of nginx (HTTPS over HTTP/1.1 and HTTP/2), chosen by podman
         int nginx_port;
 
-        #! Base URL for REST requests
+        #! Host port mapped to the UDP port of nginx (HTTP/3 over QUIC), chosen by podman
+        int nginx_quic_port;
+
+        #! Base URL for REST requests over TCP
         string base_url;
+
+        #! URL for the clients that use HTTP/3 only, which reach nginx over UDP
+        string h3_url;
 
         #! Temp dir for nginx config and certs
         TmpDir tmp_dir();
-
-        #! True if podman is available and container started
-        bool container_running = False;
 
         #! True once a podman command was run, so teardown has something to clean up
         bool podman_used = False;
@@ -140,12 +182,6 @@ class RestClientPoolPerfTest inherits QUnit::Test {
                 sys_rc);
         }
 
-        # Find a free port by binding to port 0 and reading the assigned port
-        Socket sock();
-        sock.bind("127.0.0.1:0");
-        nginx_port = sock.getSocketInfo().port;
-        delete sock;
-
         # Write nginx config with HTTP/2 and HTTP/3 (QUIC) enabled
         string nginx_conf = tmp_dir.path + "/nginx.conf";
         {
@@ -190,16 +226,20 @@ http {
 ");
         }
 
-        # Start nginx in podman with both TCP and UDP on the same port (UDP for QUIC/HTTP3)
+        # Start nginx in podman with its TCP port (HTTPS) and its UDP port (QUIC/HTTP3) published on host ports that
+        # podman chooses and binds itself, so that no other process can take them between the test's choice and the
+        # bind (podman's own choice of a free port before its forwarder binds it is outside the test's control); the
+        # ports are read back below.  --timeout and --rm make podman end and remove the container after
+        # containerTimeout() seconds also if this process is interrupted or killed before globalTearDown() runs.
         string cmd = sprintf(
-            "podman run -d --name %s"
+            "podman run -d --rm --timeout %d --name %s"
             + " -v %s:/etc/nginx/nginx.conf:ro"
             + " -v %s:/etc/nginx/ssl/server.crt:ro"
             + " -v %s:/etc/nginx/ssl/server.key:ro"
-            + " -p %d:8443/tcp"
-            + " -p %d:8443/udp"
+            + " -p 127.0.0.1::8443/tcp"
+            + " -p 127.0.0.1::8443/udp"
             + " docker.io/library/nginx:alpine 2>&1",
-            container_name, nginx_conf, cert_path, key_path, nginx_port, nginx_port);
+            containerTimeout(), container_name, nginx_conf, cert_path, key_path);
         # podman and the image are there (checked above), so a container that does not start is a failure, not a
         # skip; the container is removed by name in globalTearDown(), also when the global setup fails
         podman_used = True;
@@ -209,7 +249,12 @@ http {
             throw "NGINX-SETUP-ERROR", sprintf("podman could not start the nginx container %y (exit code %d): %s",
                 container_name, run_rc, trim(output));
         }
+        nginx_port = getPublishedPort("8443/tcp");
+        nginx_quic_port = getPublishedPort("8443/udp");
         base_url = sprintf("https://127.0.0.1:%d", nginx_port);
+        # podman chooses the TCP and the UDP host port separately; a client that uses HTTP/3 only connects with QUIC to
+        # the port of its URL
+        h3_url = sprintf("https://127.0.0.1:%d", nginx_quic_port);
 
         # Wait for nginx to answer; the server certificate is self-signed, so the probe does not verify it, with the
         # option of the synchronous client that turns verification off (RestClient passes its options to HTTPClient,
@@ -218,6 +263,8 @@ http {
         *hash<ExceptionInfo> last_ex;
         *int last_status;
         date deadline = now_us() + ProbeTimeout;
+        # the number of probes in a row for which podman could not give the state of the container
+        int state_errors = 0;
         while (True) {
             try {
                 RestClient rc({"url": base_url, "ssl_verify_cert": False, "timeout": 2s});
@@ -231,6 +278,26 @@ http {
                 # the server is not ready yet; the last error is given if it never is
                 last_ex = ex;
             }
+            # a container that is no longer running will never answer: the setup fails at once; a state that podman
+            # cannot give is read again at the next probe, and fails the setup only after MaxStateErrors probes in a
+            # row (with --rm, a container that ended is also removed, and then has no state)
+            string state_error;
+            *string state = getContainerState(\state_error);
+            if (!exists state) {
+                if (++state_errors >= MaxStateErrors) {
+                    throw "NGINX-SETUP-ERROR", sprintf("podman could not give the state of the nginx container %y "
+                        "%d times in a row (the container may have ended and been removed): %s; it did not answer "
+                        "GET /health on port %d; last status: %y; last error: %s", container_name, state_errors,
+                        state_error, nginx_port, last_status,
+                        last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                }
+            } else if (state != "running") {
+                throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y is not running (state: %s) and did not "
+                    "answer GET /health on port %d; last status: %y; last error: %s", container_name, state,
+                    nginx_port, last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+            } else {
+                state_errors = 0;
+            }
             if (now_us() >= deadline) {
                 break;
             }
@@ -240,15 +307,102 @@ http {
         # podman, the image and the container are there: a server that does not answer is a failure
         if (!ready) {
             throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y did not answer GET /health on port %d with "
-                "status 200 within %y; last status: %y; last error: %s", container_name, nginx_port, ProbeTimeout,
-                last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                "status 200 within %d seconds; last status: %y; last error: %s", container_name, nginx_port,
+                ProbeTimeout.durationSeconds(), last_status,
+                last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
         }
-
-        container_running = True;
 
         if (m_options.verbose > 2) {
-            printf("nginx container %s ready on port %d\n", container_name, nginx_port);
+            printf("nginx container %s ready on TCP port %d and UDP port %d\n", container_name, nginx_port,
+                nginx_quic_port);
         }
+    }
+
+    #! Returns the host port that podman published for a port of the container
+    /** @param container_port the port of the container with its protocol, ex: \c "8443/tcp"
+
+        @throw NGINX-SETUP-ERROR the port cannot be read
+    */
+    private int getPublishedPort(string container_port) {
+        int rc;
+        string output = trim(backquote(sprintf("podman port %s %s 2>&1", container_name, container_port), \rc));
+        # the output is one line per address: "127.0.0.1:<port>"
+        *string port = (output =~ x/^127\.0\.0\.1:([0-9]+)$/m)[0];
+        if (rc || !port) {
+            throw "NGINX-SETUP-ERROR", sprintf("podman did not give the host port of %s of the nginx container %y "
+                "(exit code %d): %s", container_port, container_name, rc, output);
+        }
+        return port.toInt();
+    }
+
+    #! Returns the state of the container (ex: \c "running" or \c "exited"), or nothing if podman cannot give it
+    /** @param error set to the exit code and the output of podman when it cannot give the state
+    */
+    private *string getContainerState(reference<string> error) {
+        int rc;
+        string output = trim(backquote(sprintf("podman inspect --format '{{.State.Status}}' %s 2>&1",
+            container_name), \rc));
+        if (rc || !output.val()) {
+            error = sprintf("exit code %d: %s", rc, output);
+            return;
+        }
+        return output;
+    }
+
+    #! Returns the time after which podman ends and removes the container, in seconds
+    /** @throw NGINX-SETUP-ERROR the override in the environment is not a positive number of seconds
+    */
+    private int containerTimeout() {
+        *string val = ENV.QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT;
+        if (!val.val()) {
+            return ContainerTimeout;
+        }
+        if (val !~ /^[0-9]+$/ || val.toInt() <= 0) {
+            throw "NGINX-SETUP-ERROR", sprintf("QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT must be a positive number "
+                "of seconds; got %y", val);
+        }
+        return val.toInt();
+    }
+
+    #! Returns the options of a RestClient of the pools
+    /** The server certificate is self-signed: RestClient passes its options to HTTPClient, whose option that turns
+        verification off is \c ssl_verify_cert (it does not take \c accept_all_certs).  The time limits make a
+        request that stalls a recorded failure of its thread instead of a hang of the test.
+    */
+    private hash<auto> restClientOptions(string url, *hash<auto> opts) {
+        return {
+            "url": url,
+            "data": "json",
+            "ssl_verify_cert": False,
+            "timeout": RequestTimeout,
+            "connect_timeout": ConnectTimeout,
+        } + opts;
+    }
+
+    #! Returns the options of a RestClientIo of the pools
+    /** RestClientIo takes \c accept_all_certs for the self-signed server certificate; the time limits make a request
+        that stalls a recorded failure of its thread instead of a hang of the test.
+    */
+    private hash<auto> restClientIoOptions(string url, string protocol) {
+        return {
+            "url": url,
+            "data": "json",
+            "error_passthru": True,
+            "accept_all_certs": True,
+            "protocol": protocol,
+            "timeout": RequestTimeout,
+            "connect_timeout": ConnectTimeout,
+        };
+    }
+
+    #! Returns the options of a connection manager that RestClientIo pools share
+    private hash<HttpClientIo::HttpClientConnectionManagerOptions> sharedManagerOptions(string protocol) {
+        return <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "accept_all_certs": True,
+            "protocol": protocol,
+            "connect_timeout": ConnectTimeout,
+            "request_timeout": RequestTimeout,
+        };
     }
 
     #! Returns True if the image is in a local image store, read from its files (no podman command is run)
@@ -285,8 +439,14 @@ http {
             # podman was never run: nothing to remove, and a podman command would start its pause process
             return;
         }
-        # Stop and remove container
-        system(sprintf("podman rm -f %s >/dev/null 2>&1", container_name));
+        # Stop and remove the container; a removal that fails is reported, as the container would be left running;
+        # --ignore: a container that has already ended was removed by podman (it runs with --rm), and is not an error
+        int rc;
+        string output = backquote(sprintf("podman rm -f --ignore %s 2>&1", container_name), \rc);
+        if (rc) {
+            throw "NGINX-TEARDOWN-ERROR", sprintf("podman could not remove the nginx container %y (exit code %d): %s",
+                container_name, rc, trim(output));
+        }
     }
 
     #! Compute elapsed milliseconds from a start timestamp
@@ -332,16 +492,98 @@ http {
         }
     }
 
+    # ── load helper ────────────────────────────────────────────────────
+
+    #! Runs a number of requests in each of a number of threads and waits for every thread to end
+    /** A request fails if its call raises an exception, or if its response does not have status 200 and the body of
+        the echo location; each failure is recorded with its thread, its index and its exception or response, and the
+        other requests of the thread are still made.  Each thread decrements a Counter when it ends, also after an
+        exception, and the call waits for it without a time limit; a thread that made all of its requests counts as
+        finished.
+
+        @param threads the number of threads
+        @param per_thread the number of requests that each thread makes
+        @param request makes one request with the thread index and the request index and returns its response
+
+        @return the result of the run
+    */
+    private hash<LoadResult> runLoad(int threads, int per_thread, code request) {
+        hash<LoadResult> rv();
+        Counter done();
+        Mutex mtx();
+        date start = microseconds(clock_get_monotonic_us());
+        # the threads that were started are waited for also if a thread cannot be started
+        on_exit done.waitForZero();
+        for (int t = 0; t < threads; ++t) {
+            # a variable of each iteration, so that each thread has its own index
+            int thread_index = t;
+            # counted before the thread starts, so that the wait below cannot end before the thread has started
+            done.inc();
+            on_error done.dec();
+            background sub () {
+                on_exit done.dec();
+                for (int i = 0; i < per_thread; ++i) {
+                    *string failure;
+                    try {
+                        hash<auto> resp = request(thread_index, i);
+                        if (resp.status_code != 200 || resp.body.status != "ok") {
+                            failure = sprintf("status %y, body %y", resp.status_code, resp.body);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        failure = sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line);
+                    }
+                    mtx.lock();
+                    on_exit mtx.unlock();
+                    if (failure) {
+                        rv.failures += sprintf("thread %d request %d: %s", thread_index, i, failure);
+                    } else {
+                        ++rv.success;
+                    }
+                }
+                mtx.lock();
+                on_exit mtx.unlock();
+                ++rv.finished;
+            }();
+        }
+        done.waitForZero();
+        rv.ms = elapsedMs(start);
+        return rv;
+    }
+
+    #! Asserts that every thread of a run finished and that no request failed
+    private checkLoad(string label, int threads, int per_thread, hash<LoadResult> r) {
+        assertEq(threads, r.finished, sprintf("%s: every thread made all of its requests", label));
+        assertEq((), r.failures, sprintf("%s: no request failed", label));
+        assertEq(threads * per_thread, r.success, sprintf("%s: every request succeeded", label));
+        if (m_options.verbose > 2) {
+            printf("    %s: %d threads, %d/%d OK in %.1fms = %.1f req/s\n", label, threads, r.success,
+                threads * per_thread, r.ms, r.success * 1000.0 / r.ms);
+        }
+    }
+
+    #! Returns a request that a thread makes with a RestClientPool
+    private static code restClientRequest(RestClient::RestClientPool pool) {
+        return hash<auto> sub (int t, int i) {
+            RestClient rc = cast<RestClient>(pool.acquire());
+            on_exit pool.release();
+            return rc.get(sprintf("/api/echo?t=%d&i=%d", t, i));
+        };
+    }
+
+    #! Returns a request that a thread makes with a RestClientIoPool
+    private static code restClientIoRequest(RestClientIo::RestClientIoPool pool) {
+        return hash<auto> sub (int t, int i) {
+            RestClientIo::RestClientIo rc = pool.acquire();
+            on_exit pool.release();
+            return rc.restGet(sprintf("/api/echo?t=%d&i=%d", t, i));
+        };
+    }
+
     # ── RestClientPool tests ────────────────────────────────────────────
 
     testRestClientPoolSequential() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "ssl_verify_cert": False},
+            restClientOptions(base_url),
             <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": 5});
         on_exit pool.shutdown();
 
@@ -367,14 +609,8 @@ http {
     }
 
     testRestClientIoPoolSequential() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
         RestClientIo::RestClientIoPool pool(
-            {"url": base_url, "data": "json", "error_passthru": True,
-             "accept_all_certs": True, "protocol": "h2"},
+            restClientIoOptions(base_url, "h2"),
             <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": 5});
         on_exit pool.shutdown();
 
@@ -401,674 +637,156 @@ http {
     # ── Concurrent correctness ─────────────────────────────────────────
 
     testRestClientPoolConcurrent() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "ssl_verify_cert": False},
+            restClientOptions(base_url),
             <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 20});
         on_exit pool.shutdown();
 
         int thread_count = 20;
         int per_thread = requestsPerThread();
-        int total = thread_count * per_thread;
-
-        Counter done(thread_count);
-        Mutex mtx();
-        int success_count = 0;
-        int error_count = 0;
-
-        date start = microseconds(clock_get_monotonic_us());
-        for (int t = 0; t < thread_count; ++t) {
-            background sub () {
-                on_exit done.dec();
-                for (int i = 0; i < per_thread; ++i) {
-                    try {
-                        RestClient rc = cast<RestClient>(pool.acquire());
-                        on_exit pool.release();
-                        hash<auto> resp = rc.get(sprintf("/api/echo?t=%d&i=%d", t, i));
-                        if (resp.status_code == 200) {
-                            mtx.lock();
-                            on_exit mtx.unlock();
-                            ++success_count;
-                        }
-                    } catch () {
-                        mtx.lock();
-                        on_exit mtx.unlock();
-                        ++error_count;
-                    }
-                }
-            }();
-        }
-        int remaining = done.waitForZero(120s);
-        float total_ms = elapsedMs(start);
-
-        assertEq(0, remaining, "all threads should complete");
-        assertEq(total, success_count + error_count, "all requests accounted for");
-        # Allow up to 5% failure rate under heavy concurrency
-        assertGe(total * 95 / 100, success_count,
-            sprintf("at least 95%% success (got %d/%d)", success_count, total));
-
-        printThroughput(sprintf("RestClientPool %d threads", thread_count), success_count, total_ms);
+        checkLoad("RestClientPool concurrent", thread_count, per_thread,
+            runLoad(thread_count, per_thread, restClientRequest(pool)));
     }
 
     testRestClientIoPoolConcurrent() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
         RestClientIo::RestClientIoPool pool(
-            {"url": base_url, "data": "json", "error_passthru": True,
-             "accept_all_certs": True, "protocol": "h2"},
+            restClientIoOptions(base_url, "h2"),
             <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 20});
         on_exit pool.shutdown();
 
         int thread_count = 20;
         int per_thread = requestsPerThread();
-        int total = thread_count * per_thread;
-
-        Counter done(thread_count);
-        Mutex mtx();
-        int success_count = 0;
-        int error_count = 0;
-
-        date start = microseconds(clock_get_monotonic_us());
-        for (int t = 0; t < thread_count; ++t) {
-            background sub () {
-                on_exit done.dec();
-                for (int i = 0; i < per_thread; ++i) {
-                    try {
-                        RestClientIo::RestClientIo rc = pool.acquire();
-                        on_exit pool.release();
-                        hash<RestClient::RestResponseInfo> resp =
-                            rc.restGet(sprintf("/api/echo?t=%d&i=%d", t, i));
-                        if (resp.status_code == 200) {
-                            mtx.lock();
-                            on_exit mtx.unlock();
-                            ++success_count;
-                        }
-                    } catch () {
-                        mtx.lock();
-                        on_exit mtx.unlock();
-                        ++error_count;
-                    }
-                }
-            }();
-        }
-        int remaining = done.waitForZero(120s);
-        float total_ms = elapsedMs(start);
-
-        assertEq(0, remaining, "all threads should complete");
-        assertEq(total, success_count + error_count, "all requests accounted for");
-        assertGe(total * 95 / 100, success_count,
-            sprintf("at least 95%% success (got %d/%d)", success_count, total));
-
-        printThroughput(sprintf("RestClientIoPool %d threads", thread_count), success_count, total_ms);
+        checkLoad("RestClientIoPool concurrent", thread_count, per_thread,
+            runLoad(thread_count, per_thread, restClientIoRequest(pool)));
     }
 
     # ── Scalability: increasing thread counts ──────────────────────────
 
     testRestClientPoolScalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientPool scalability (blocking I/O):\n");
-        }
-
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False},
+                restClientOptions(base_url),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClient rc = cast<RestClient>(pool.acquire());
-                            on_exit pool.release();
-                            hash<auto> resp = rc.get("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch () {
-                            # count failure silently
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            assertGe(total * 90 / 100, success_count,
-                sprintf("%d-thread: at least 90%% success (got %d/%d)", threads, success_count, total));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s\n",
-                    threads, success_count, total, total_ms, throughput);
-            }
+            checkLoad("RestClientPool (blocking I/O)", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientRequest(pool)));
         }
     }
 
     testRestClientIoPoolScalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientIoPool scalability (async multiplexed I/O):\n");
-        }
-
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch () {
-                            # count failure silently
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            assertGe(total * 90 / 100, success_count,
-                sprintf("%d-thread: at least 90%% success (got %d/%d)", threads, success_count, total));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s\n",
-                    threads, success_count, total, total_ms, throughput);
-            }
+            checkLoad("RestClientIoPool (async multiplexed I/O)", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientIoRequest(pool)));
         }
     }
 
     testRestClientIoPoolSharedMgrScalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientIoPool + shared manager scalability:\n");
-        }
-
         # Single shared connection manager for all pooled instances
         HttpClientIo::HttpClientConnectionManager shared_mgr(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
-                "accept_all_certs": True,
-                "protocol": "h2",
-            }
+            sharedManagerOptions("h2")
         );
 
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5},
                 shared_mgr);
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch () {
-                            # count failure silently
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            # Shared manager funnels all streams through fewer connections, so under heavy
-            # concurrency HTTP/2 stream limits can cause some failures — use 80% threshold
-            assertGe(total * 80 / 100, success_count,
-                sprintf("%d-thread: at least 80%% success (got %d/%d)", threads, success_count, total));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s\n",
-                    threads, success_count, total, total_ms, throughput);
-            }
+            checkLoad("RestClientIoPool + shared manager", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientIoRequest(pool)));
         }
     }
 
     testRestClientIoPoolSharedMgrH3Scalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientIoPool + shared manager H3 scalability:\n");
-        }
-
         # Single shared connection manager persists across all thread-count
         # iterations — exercises dead-connection detection and eviction
         # between bursts when QUIC sessions are recycled by the server.
         HttpClientIo::HttpClientConnectionManager shared_mgr(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
-                "accept_all_certs": True,
-                "protocol": "h3",
-            }
+            sharedManagerOptions("h3")
         );
 
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5},
                 shared_mgr);
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-            hash<string, int> errors();
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            mtx.lock();
-                            on_exit mtx.unlock();
-                            errors{ex.err} = (errors{ex.err} ?? 0) + 1;
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            assertGe(total * 90 / 100, success_count,
-                sprintf("%d-thread: at least 90%% success (got %d/%d, errors: %y)",
-                    threads, success_count, total, errors));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s",
-                    threads, success_count, total, total_ms, throughput);
-                if (errors) {
-                    printf(" errors: %y", errors);
-                }
-                printf("\n");
-            }
+            checkLoad("RestClientIoPool + shared manager H3", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientIoRequest(pool)));
         }
     }
 
     # ── HTTP/3 scalability ─────────────────────────────────────────────
 
     testRestClientPoolH3Scalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientPool H3 scalability (blocking I/O, HTTP/3 QUIC):\n");
-        }
-
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False,
-                 "http_version": "3.0"},
+                restClientOptions(h3_url, {"http_version": "3.0"}),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClient rc = cast<RestClient>(pool.acquire());
-                            on_exit pool.release();
-                            hash<auto> resp = rc.get("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch () {
-                            # count failure silently
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            assertGe(total * 90 / 100, success_count,
-                sprintf("%d-thread: at least 90%% success (got %d/%d)", threads, success_count, total));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s\n",
-                    threads, success_count, total, total_ms, throughput);
-            }
+            checkLoad("RestClientPool (blocking I/O, HTTP/3)", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientRequest(pool)));
         }
     }
 
     testRestClientIoPoolH3Scalability() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
-        if (m_options.verbose > 2) {
-            printf("\n  RestClientIoPool H3 scalability (async multiplexed I/O, HTTP/3 QUIC):\n");
-        }
-
         foreach int threads in (threadCounts()) {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
-            int per_thread = requestsPerThread();
-            int total = threads * per_thread;
-            Counter done(threads);
-            Mutex mtx();
-            int success_count = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++success_count;
-                            }
-                        } catch () {
-                            # count failure silently
-                        }
-                    }
-                }();
-            }
-            int remaining = done.waitForZero(120s);
-            float total_ms = elapsedMs(start);
-
-            assertEq(0, remaining, sprintf("%d-thread: all threads should complete", threads));
-            assertGe(total * 90 / 100, success_count,
-                sprintf("%d-thread: at least 90%% success (got %d/%d)", threads, success_count, total));
-
-            if (m_options.verbose > 2) {
-                float throughput = success_count * 1000.0 / total_ms;
-                printf("    %3d threads: %4d/%4d OK in %7.1fms = %7.1f req/s\n",
-                    threads, success_count, total, total_ms, throughput);
-            }
+            checkLoad("RestClientIoPool (async multiplexed I/O, HTTP/3)", threads, requestsPerThread(),
+                runLoad(threads, requestsPerThread(), restClientIoRequest(pool)));
         }
     }
 
     # ── Head-to-head comparison ────────────────────────────────────────
 
     testPoolComparison() {
-        if (!container_running) {
-            testSkip("nginx container not available");
-            return;
-        }
-
         int threads = 25;
         int per_thread = requestsPerThread();
-        int total = threads * per_thread;
 
-        # --- RestClientPool (blocking) ---
-        float blocking_ms;
-        int blocking_success;
         {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False},
+                restClientOptions(base_url),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
-
-            Counter done(threads);
-            Mutex mtx();
-            blocking_success = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClient rc = cast<RestClient>(pool.acquire());
-                            on_exit pool.release();
-                            hash<auto> resp = rc.get("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++blocking_success;
-                            }
-                        } catch () {}
-                    }
-                }();
-            }
-            done.waitForZero(120s);
-            blocking_ms = elapsedMs(start);
+            checkLoad("RestClientPool (H2 blocking)", threads, per_thread,
+                runLoad(threads, per_thread, restClientRequest(pool)));
         }
-
-        # --- RestClientIoPool H2 (async multiplexed) ---
-        float async_h2_ms;
-        int async_h2_success;
         {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h2"},
+                restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
-
-            Counter done(threads);
-            Mutex mtx();
-            async_h2_success = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++async_h2_success;
-                            }
-                        } catch () {}
-                    }
-                }();
-            }
-            done.waitForZero(120s);
-            async_h2_ms = elapsedMs(start);
+            checkLoad("RestClientIoPool (H2 async)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
         }
-
-        # --- RestClientPool H3 (blocking, QUIC) ---
-        float blocking_h3_ms;
-        int blocking_h3_success;
         {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "ssl_verify_cert": False,
-                 "http_version": "3.0"},
+                restClientOptions(h3_url, {"http_version": "3.0"}),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
-
-            Counter done(threads);
-            Mutex mtx();
-            blocking_h3_success = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClient rc = cast<RestClient>(pool.acquire());
-                            on_exit pool.release();
-                            hash<auto> resp = rc.get("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++blocking_h3_success;
-                            }
-                        } catch () {}
-                    }
-                }();
-            }
-            done.waitForZero(120s);
-            blocking_h3_ms = elapsedMs(start);
+            checkLoad("RestClientPool (H3 blocking)", threads, per_thread,
+                runLoad(threads, per_thread, restClientRequest(pool)));
         }
-
-        # --- RestClientIoPool H3 (async multiplexed, QUIC) ---
-        float async_h3_ms;
-        int async_h3_success;
         {
             RestClientIo::RestClientIoPool pool(
-                {"url": base_url, "data": "json", "error_passthru": True,
-                 "accept_all_certs": True, "protocol": "h3"},
+                restClientIoOptions(h3_url, "h3"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
-
-            Counter done(threads);
-            Mutex mtx();
-            async_h3_success = 0;
-
-            date start = microseconds(clock_get_monotonic_us());
-            for (int t = 0; t < threads; ++t) {
-                background sub () {
-                    on_exit done.dec();
-                    for (int i = 0; i < per_thread; ++i) {
-                        try {
-                            RestClientIo::RestClientIo rc = pool.acquire();
-                            on_exit pool.release();
-                            hash<RestClient::RestResponseInfo> resp = rc.restGet("/api/echo");
-                            if (resp.status_code == 200) {
-                                mtx.lock();
-                                on_exit mtx.unlock();
-                                ++async_h3_success;
-                            }
-                        } catch () {}
-                    }
-                }();
-            }
-            done.waitForZero(120s);
-            async_h3_ms = elapsedMs(start);
-        }
-
-        # All variants should succeed
-        assertGe(total * 90 / 100, blocking_success,
-            sprintf("blocking H2: at least 90%% success (got %d/%d)", blocking_success, total));
-        assertGe(total * 90 / 100, async_h2_success,
-            sprintf("async H2: at least 90%% success (got %d/%d)", async_h2_success, total));
-        assertGe(total * 90 / 100, blocking_h3_success,
-            sprintf("blocking H3: at least 90%% success (got %d/%d)", blocking_h3_success, total));
-        assertGe(total * 90 / 100, async_h3_success,
-            sprintf("async H3: at least 90%% success (got %d/%d)", async_h3_success, total));
-
-        if (m_options.verbose > 2) {
-            float blocking_rps = blocking_success * 1000.0 / blocking_ms;
-            float async_h2_rps = async_h2_success * 1000.0 / async_h2_ms;
-            float blocking_h3_rps = blocking_h3_success * 1000.0 / blocking_h3_ms;
-            float async_h3_rps = async_h3_success * 1000.0 / async_h3_ms;
-            printf("\n  Head-to-head comparison (%d threads x %d requests):\n", threads, per_thread);
-            printf("    RestClientPool     (H2 blocking): %d/%d OK in %7.1fms = %7.1f req/s\n",
-                blocking_success, total, blocking_ms, blocking_rps);
-            printf("    RestClientIoPool   (H2 async)   : %d/%d OK in %7.1fms = %7.1f req/s\n",
-                async_h2_success, total, async_h2_ms, async_h2_rps);
-            printf("    RestClientPool     (H3 blocking): %d/%d OK in %7.1fms = %7.1f req/s\n",
-                blocking_h3_success, total, blocking_h3_ms, blocking_h3_rps);
-            printf("    RestClientIoPool   (H3 async)   : %d/%d OK in %7.1fms = %7.1f req/s\n",
-                async_h3_success, total, async_h3_ms, async_h3_rps);
+            checkLoad("RestClientIoPool (H3 async)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
         }
     }
 }
