@@ -1363,8 +1363,11 @@ class HttpIoRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
         # a handler bound to a connection manager did not load the module yet
         load_module(HttpIoSupport::ModuleName);
         TypedHash th(OptionsType);
-        op = create_object(OperationClass, mgr, info.origin + info.path, info.method, info.headers, info.body,
+        # the request target is given separately and never joined to the origin and parsed with it, where a ':' and
+        # an '@' in it could be read as user information and the text after the '@' as the host (qore#8827)
+        op = create_object(OperationClass, mgr, info.origin, info.method, info.headers, info.body,
             th.doCast({
+                "path": info.path,
                 "goal": sprintf("HTTP %s %s%s", info.method, info.origin, info.path),
                 "keep_stream": stream_mode,
                 "timeout": info.timeout,

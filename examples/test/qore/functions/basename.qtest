@@ -200,6 +200,12 @@ public class BasenameTest inherits QUnit::Test {
         # Plain ASCII with both '/' and '\\'
         assertEq(6, dbg_find_last_path_sep_windows("C:/dir\\file"), "ASCII Windows walk finds last separator");
         assertEq(-1, dbg_find_last_path_sep_windows("plainfile"), "ASCII Windows walk returns -1 when no separator");
+        # strings of up to 6 bytes can be inline short strings with no string node (qore#7038, qore#9026)
+        foreach list<auto> c in ((1, "a/b"), (1, "a\\bc"), (0, "\\"), (-1, "abc"), (-1, "")) {
+            string str = c[1];
+            assertEq(c[0], dbg_find_last_path_sep_windows(str), sprintf("short string %y", str));
+            assertEq(c[0], dbg_find_last_path_sep_windows({"p": str}.p), sprintf("short string %y in a hash", str));
+        }
 %endif
     }
 

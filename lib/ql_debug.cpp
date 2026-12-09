@@ -54716,8 +54716,10 @@ static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeC
 /** Returns -1 if no separator is found (qore#9026).
 */
 static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
-    const QoreStringNode* path = get_param_value(params, 0).get<const QoreStringNode>();
-    size_t pos = q_find_last_path_sep_windows(*path);
+    // the path can be an inline short string (issue #7038), for which get<const QoreStringNode>() returns nullptr;
+    // QoreStringValueHelper reads either representation and keeps the encoding that the DBCS walk depends on
+    QoreStringValueHelper path(get_param_value(params, 0));
+    size_t pos = q_find_last_path_sep_windows(**path);
     return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
 }
 #endif
