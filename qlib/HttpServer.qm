@@ -7880,7 +7880,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            logErrorIntern("%s", str);
+            if (ex.err == "SSE-HANDLER-ERROR") {
+                logErrorToListener(listener, "cid %d: %s", cx.id, str);
+            } else {
+                logErrorIntern("%s", str);
+            }
         }
     }
     #! @endcond
@@ -9003,7 +9007,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             string err = sprintf("SSE response (Content-Type: %s) returned from handler %y with "
                 "connection close flag set — SSE requires a persistent connection",
                 MimeTypeSse, cx.handler_name);
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
             deregisterSseConnection(listener, handler, cx, getSseCid(cx));
             throw "SSE-HANDLER-ERROR", err;
@@ -9012,7 +9015,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 "handler does not inherit AbstractHttpSocketHandlerInterface (class: %y) — SSE "
                 "requires a handler that implements setupAsyncSseConnection{,Http2,Http3}()",
                 MimeTypeSse, cx.handler_name, handler.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         } else if (sse_is_http2 || sse_is_http3) {
@@ -9293,17 +9295,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ex.desc));
                 if (close_cb_registered) {
                     # when server_header is set, async_response_out is replaced below so the controller never
-                    # receives poll_op; take and run its close callback here (one-shot)
+                    # receives poll_op; take and run its close callback here (one-shot), guarding both the take
+                    # and invocation so async_response_out = {close, sent} always runs
                     if (server_header && poll_op) {
-                        *code<nothing()> end_cb = poll_op.takeCloseCallback();
-                        if (end_cb) {
-                            try {
+                        try {
+                            *code<nothing()> end_cb = poll_op.takeCloseCallback();
+                            if (end_cb) {
                                 end_cb();
-                            } catch (hash<ExceptionInfo> ex1) {
-                                logErrorToListener(listener,
-                                    "cid %d: error closing SSE connection %y of handler %y: %s",
-                                    cx.id, cid, cx.handler_name, get_exception_string(ex1));
                             }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            logErrorToListener(listener,
+                                "cid %d: error closing SSE connection %y of handler %y: %s",
+                                cx.id, cid, cx.handler_name, get_exception_string(ex1));
                         }
                     }
                 } else {
@@ -9337,7 +9340,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!(rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
             string err = sprintf("handler %y returned an sse_source of class %y; expecting "
                 "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, rv.sse_source.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         }
         Priv::SseEventSourceRun run(rv.sse_source, listener, cx.id, cx.handler_name, getHandlerPoolSubmitter(), use);
