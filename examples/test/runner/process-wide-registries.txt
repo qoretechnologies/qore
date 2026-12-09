@@ -633,6 +633,7 @@ getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::ge
 getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
+gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
