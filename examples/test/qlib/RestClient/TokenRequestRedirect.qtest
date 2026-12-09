@@ -523,6 +523,34 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         });
         # the shared manager still follows redirects for its other requests
         checkRequestFollowsRedirect("the shared manager", sub () { bound.request(redirect.url, "GET", "/api"); });
+
+        # the copies of the token client keep its limit: copyWithUrl(), and a client created from its constructor
+        # options, on the shared manager and on the client's own manager (qore#9035)
+        foreach hash<auto> c in ((
+            {"name": "shared manager", "client": brcio, "mgr": bound},
+            {"name": "own manager", "client": rcio},
+        )) {
+            hash<auto> h = c.client.startOAuth2PollRefreshToken();
+            assertEq(0, h.rcio.getRequestMaxRedirects(), c.name + ": the token client's limit");
+            assertEq(0, h.rcio.getConstructorOptions().request_max_redirects, c.name + ": the limit is an option");
+            RestClientIo copy = cast<RestClientIo>(h.rcio.copyWithUrl(h.rcio.getUrl()));
+            assertEq(0, copy.getRequestMaxRedirects(), c.name + ": the limit of the copyWithUrl() copy");
+            checkTokenRequest("token client copied with copyWithUrl() (" + c.name + ")", auto sub () {
+                return copy.restDoRawRequest("POST", h.path, h.body, h.headers);
+            });
+            RestClientIo from_opts(h.rcio.getConstructorOptions(), c.mgr);
+            assertEq(0, from_opts.getRequestMaxRedirects(), c.name + ": the limit of a client of the options");
+            checkTokenRequest("token client created from its constructor options (" + c.name + ")", auto sub () {
+                return from_opts.restDoRawRequest("POST", h.path, h.body, h.headers);
+            });
+        }
+        # the option takes an integer >= 0
+        assertThrows("RESTCLIENTIO-ERROR", "request_max_redirects", sub () {
+            new RestClientIo({"url": redirect.url, "request_max_redirects": -1});
+        });
+        assertThrows("RESTCLIENTIO-ERROR", "request_max_redirects", sub () {
+            new RestClientIo({"url": redirect.url, "request_max_redirects": "x"});
+        });
     }
 
     #! Calls a non-blocking token start in another thread and returns its error code, "started" or "blocked"
