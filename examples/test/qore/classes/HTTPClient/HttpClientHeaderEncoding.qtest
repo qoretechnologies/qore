@@ -285,38 +285,52 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); },
                 sprintf("method %y", v));
         }
-        # a header name with a character that is not ASCII is accepted
-        h.get("/", {"X-\u00e9": "v"});
-        assertNeq(-1, server.getReceived().find(binary("\r\nX-\u00e9: v\r\n")), "name with a non-ASCII character");
+        # a header name with a character that is not ASCII is refused: a name is an ASCII HTTP token (RFC 9110
+        # section 5.6.2), as over HTTP/2 and HTTP/3, where a peer could fold such a character to another field
+        # (qore#9020)
+        try {
+            h.get("/", {"X-\u00e9": "v"});
+            assertTrue(False, "name with a non-ASCII character: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-HEADER-ERROR", ex.err, "name with a non-ASCII character");
+            assertRegex("not an HTTP token \\(4 bytes, first byte that is not allowed at offset 2\\)", ex.desc,
+                "name with a non-ASCII character");
+        }
+        assertEq(-1, server.getReceived().find(binary("X-\u00e9")), "name with a non-ASCII character: not sent");
         assertEq(-1, server.getReceived().find(binary("X-Bad")), "no refused header sent");
     }
 
-    #! the description of an error for a name or a method shows a C1 control character escaped, not as a line end
+    #! the description of an error for a method shows a C1 control character escaped, not as a line end; the error of a
+    #! name gives no character of it, only its length and the offset of its first byte that is not allowed, as a value
+    #! or a secret can be in a name given as "name: value" (qore#9020)
     escapeTest() {
         RecordingHttpServer server();
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
+        try {
+            h.send(NOTHING, "GET\u0085" + Injected, "/");
+            assertTrue(False, "method: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("contains a NEL character", ex.desc, "method");
+            assertEq(-1, ex.desc.find("\u0085"), "method: no raw NEL");
+            assertNeq(-1, ex.desc.find("\\xc2\\x85"), "method: NEL escaped");
+        }
         foreach list<auto> c in (
-                ("name", sub () { h.get("/", {"X-A\u0085" + Injected: "v"}); }),
-                ("method", sub () { h.send(NOTHING, "GET\u0085" + Injected, "/"); }),
-                ("name with another C1 control", sub () { h.get("/", {"X-A\u0085\u009f": "v"}); }),
+                ("name", sub () { h.get("/", {"X-A\u0085" + Injected: "v"}); }, "3"),
+                ("name with another C1 control", sub () { h.get("/", {"X-A\u0085\u009f": "v"}); }, "3"),
+                ("name with a C1 control before NEL", sub () { h.get("/", {"X-A\u009f\u0085": "v"}); }, "5"),
             ) {
             try {
                 c[1]();
                 assertTrue(False, c[0] + ": no exception");
             } catch (hash<ExceptionInfo> ex) {
-                assertRegex("contains a NEL character", ex.desc, c[0]);
+                assertRegex("name contains a control character or a NEL character.*first byte that is not allowed at "
+                    "offset " + c[2] + "\\)", ex.desc, c[0]);
+                assertEq(-1, ex.desc.find("X-A"), c[0] + ": no character of the name");
                 assertEq(-1, ex.desc.find("\u0085"), c[0] + ": no raw NEL");
-                assertNeq(-1, ex.desc.find("\\xc2\\x85"), c[0] + ": NEL escaped");
+                assertEq(-1, ex.desc.find("\\xc2"), c[0] + ": no escaped character of the name");
             }
-        }
-        try {
-            h.get("/", {"X-A\u009f\u0085": "v"});
-            assertTrue(False, "C1: no exception");
-        } catch (hash<ExceptionInfo> ex) {
-            assertNeq(-1, ex.desc.find("\"X-A\\xc2\\x9f\\xc2\\x85\""), "C1 escaped: " + ex.desc);
-            assertEq(-1, ex.desc.find("\u009f"), "no raw C1");
         }
     }
 
