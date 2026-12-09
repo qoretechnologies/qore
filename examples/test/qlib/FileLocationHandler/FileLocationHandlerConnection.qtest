@@ -917,6 +917,32 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # a non-blocking poller is not available for a request/response application
         assertThrows("UNIMPLEMENTED", "non-blocking I/O is not supported",
             \FileLocationHandler::getIoPollerForLocation(), "conn://testapp/docs/report.txt");
+
+        # the error for text that is not valid in its encoding names the location with the connection name masked
+        # (qore#9022)
+        TestStore::files."bad.txt" = <61ff62>;
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... and the location of a connection name without user information as is
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/bad\\.txt: ", ex.desc);
+        # ... and the path after the connection name with any password masked too
+        TestStore::files{"usr:" + PasswordMarker + "@hostx/bad.txt"} = <61ff62>;
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... also with user information in both
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
     }
 
     #! Reads where the application returns a URL rather than content, and writes
@@ -1175,6 +1201,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     tier1bNegativeTest() {
         assertThrows("LOCATION-ERROR", "does not inherit AbstractFileLocationHandler",
             \FileLocationHandler::getTextFileFromLocation(), "conn://bad-native/x.txt");
+
+        # ... named with user information in the location: the error masks the password (qore#9022)
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@bad-native/x.txt",));
+        assertEq("LOCATION-ERROR", ex.err);
+        assertRegex("^connection \"nfuser:<masked>@bad-native\" \\(type \"nativefiles\"\\) returned a file "
+            "location handler of class .* which does not inherit AbstractFileLocationHandler", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
     }
 
     #! Handlers bound to an already-authenticated client accept only the options that still apply
@@ -1301,6 +1335,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("LOCATION-ERROR", ex.err);
         assertRegex("does not support file locations", ex.desc);
         assertRegex("nofiles", ex.desc, "the error must name the connection type");
+
+        # ... named with user information in the location: the error masks the password (qore#9022)
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@no-files/x.txt",));
+        assertEq("LOCATION-ERROR", ex.err);
+        assertRegex("^connection \"nfuser:<masked>@no-files\" \\(type \"nofiles\"\\) does not support file "
+            "locations", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
 
         # a missing file below the root produces the target handler's error, not a location error
         assertThrows("FILE-OPEN2-ERROR", \FileLocationHandler::getTextFileFromLocation(), p("no-such-file.txt"));

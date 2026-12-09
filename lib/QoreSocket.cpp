@@ -5838,7 +5838,8 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
         concat_target(*desc, addr);
     } else {
         if (host && host[0]) {
-            desc->sprintf(" (target: %s", host);
+            // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
+            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -5902,7 +5903,8 @@ void qore_socket_error_intern(int rc, ExceptionSink* xsink, const char* err, con
         concat_target(*desc, addr);
     } else {
         if (host) {
-            desc->sprintf(" (target: %s", host);
+            // the target (a host name or a UNIX socket path) is shown valid in the default encoding (qore#9064)
+            desc->sprintf(" (target: %s", qore_msg_text(host).c_str());
             if (svc && strcmp(svc, "-1")) {
                 desc->sprintf(":%s", svc);
             }
@@ -5934,7 +5936,7 @@ void concat_target(QoreString& str, const struct sockaddr *addr, const char* typ
     q_addr_to_string2(addr, host);
     if (!host.empty()) {
         int port = q_get_port_from_addr(addr);
-        str.sprintf(" (%s: %s", type, host.c_str());
+        str.sprintf(" (%s: %s", type, qore_msg_text(host).c_str());
         if (port != -1) {
             str.sprintf(":%d", port);
         }
@@ -15721,7 +15723,7 @@ int qore_socket_check_unix_path(const char* path, const char* err, ExceptionSink
     if (len >= sizeof(((struct sockaddr_un*)nullptr)->sun_path)) {
         sock_set_raw_error(ENAMETOOLONG);
         xsink->raiseException(err, "UNIX socket path is %d bytes long; the maximum is %d bytes: '%s'", (int)len,
-            (int)sizeof(((struct sockaddr_un*)nullptr)->sun_path) - 1, path);
+            (int)sizeof(((struct sockaddr_un*)nullptr)->sun_path) - 1, qore_msg_path(path).c_str());
         return -1;
     }
     return 0;
@@ -15789,13 +15791,14 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (rc) {
         // the error of the operation, as without a policy
         sock_set_raw_error(errno);
-        xsink->raiseErrnoException(err, errno, "error %s UNIX socket '%s'", bind ? "binding" : "connecting to", path);
+        xsink->raiseErrnoException(err, errno, "error %s UNIX socket '%s'", bind ? "binding" : "connecting to",
+            qore_msg_path(path).c_str());
         return -1;
     }
     if (pin.alias) {
         qore_socket_set_sandbox_denied_error();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias is not a UNIX "
-            "socket path", path);
+            "socket path", qore_msg_path(path).c_str());
         return -1;
     }
     addr = {};
@@ -15809,7 +15812,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (faccessat(AT_FDCWD, procfd, X_OK, 0)) {
         qore_socket_set_sandbox_denied_error();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path cannot be pinned without "
-            "procfs", path);
+            "procfs", qore_msg_path(path).c_str());
         return -1;
     }
     int n;
@@ -15834,11 +15837,11 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
             if (e == ELOOP) {
                 qore_socket_set_sandbox_denied_error();
                 xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it "
-                    "was checked", path);
+                    "was checked", qore_msg_path(path).c_str());
                 return -1;
             }
             sock_set_raw_error(e);
-            xsink->raiseErrnoException(err, e, "error connecting to UNIX socket '%s'", path);
+            xsink->raiseErrnoException(err, e, "error connecting to UNIX socket '%s'", qore_msg_path(path).c_str());
             return -1;
         }
         upin.fd = fd;
@@ -15846,7 +15849,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         if (!fstat(fd, &sbuf) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
-                "checked", path);
+                "checked", qore_msg_path(path).c_str());
             return -1;
         }
         n = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%d", procfd, upin.fd);
@@ -15854,7 +15857,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     if (n < 0 || (size_t)n >= sizeof(addr.sun_path)) {
         sock_set_raw_error(ENAMETOOLONG);
         xsink->raiseException(err, "the UNIX socket path '%s' cannot be reached through its pinned directory: the "
-            "name of the socket file is too long", path);
+            "name of the socket file is too long", qore_msg_path(path).c_str());
         return -1;
     }
     return 0;
@@ -15872,13 +15875,13 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
 #endif
         sock_set_raw_error(ENAMETOOLONG);
 #ifdef __FreeBSD__
-        xsink->raiseException(err, "UNIX socket name '%s' is too long", pin.leaf.c_str());
+        xsink->raiseException(err, "UNIX socket name '%s' is too long", qore_msg_path(pin.leaf.c_str()).c_str());
 #else
         if (thread_cwd) {
-            xsink->raiseException(err, "UNIX socket name '%s' is too long", pin.leaf.c_str());
+            xsink->raiseException(err, "UNIX socket name '%s' is too long", qore_msg_path(pin.leaf.c_str()).c_str());
         } else {
-            xsink->raiseException(err, "the canonical path of UNIX socket '%s' is too long: '%s'", path,
-                pin.canon.c_str());
+            xsink->raiseException(err, "the canonical path of UNIX socket '%s' is too long: '%s'",
+                qore_msg_path(path).c_str(), qore_msg_path(pin.canon.c_str()).c_str());
         }
 #endif
         return -1;
@@ -15889,7 +15892,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
             qore_socket_set_sandbox_denied_error();
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
-                "checked", path);
+                "checked", qore_msg_path(path).c_str());
             return -1;
         }
     }
@@ -15910,7 +15913,7 @@ int qore_socket_pin_unix_path(QoreSandboxManager& sm, const char* path, bool bin
     // rather than raced
     qore_socket_set_sandbox_denied_error();
     xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: UNIX socket paths cannot be pinned on "
-        "this system", path);
+        "this system", qore_msg_path(path).c_str());
     return -1;
 #endif
 }

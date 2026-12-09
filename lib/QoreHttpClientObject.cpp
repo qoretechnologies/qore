@@ -4345,11 +4345,28 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // check if proxy is true
     n = opts->getKeyValue("proxy");
     if (n.getType() == NT_STRING) {
-        QoreStringValueHelper str(n);
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1
+        // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
+        std::string str;
+        bool converted;
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
+                    "encoding");
+            }
+            return -1;
+        }
+        if (!converted) {
+            str.assign(val->c_str(), val->size());
+        }
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
-        if (q_check_http_text(str->c_str(), str->size(), "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink)
-            || http_priv->setProxyUrlUnlocked(str->c_str(), xsink)) {
+        if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink)) {
             return -1;
         }
     }
@@ -4357,11 +4374,27 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
     // parse url option if present
     n = opts->getKeyValue("url");
     if (n.getType() == NT_STRING) {
-        QoreStringValueHelper str(n);
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1
+        // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
+        std::string str;
+        bool converted;
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+            }
+            return -1;
+        }
+        if (!converted) {
+            str.assign(val->c_str(), val->size());
+        }
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
-        if (q_check_http_text(str->c_str(), str->size(), "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink)
-            || http_priv->setUrlUnlocked(str->c_str(), xsink)) {
+        if (q_check_http_string(**val, "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
+            || http_priv->setUrlUnlocked(str.c_str(), xsink)) {
             return -1;
         }
     }

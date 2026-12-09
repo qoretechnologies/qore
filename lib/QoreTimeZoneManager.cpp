@@ -628,9 +628,12 @@ QoreZoneInfo::QoreZoneInfo(std::string& n_name, const unsigned char* data, size_
     init(data, len, fn, xsink);
 }
 
-void QoreZoneInfo::init(const unsigned char* data, size_t len, const char* fn, ExceptionSink* xsink) {
+void QoreZoneInfo::init(const unsigned char* data, size_t len, const char* label, ExceptionSink* xsink) {
     assert(!valid);
     assert(data || !len);
+    // the label (a path or a region) is shown in the messages of the parser valid in the default encoding
+    const std::string msg_label = qore_msg_text(label);
+    const char* fn = msg_label.c_str();
     if (len > MaxFileSize) {
         xsink->raiseException("TZINFO-ERROR", "%s: the file is larger than the maximum TZif file size of %llu "
             "bytes", fn, static_cast<unsigned long long>(MaxFileSize));
@@ -1078,7 +1081,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     if (strlen(offset) < 3) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': less than minimum 3 "
-                "characters long; %s", offset, fmt);
+                "characters long; %s", qore_msg_text(offset).c_str(), fmt);
         }
         return nullptr;
     }
@@ -1087,7 +1090,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
-                "after the offset sign character; %s", offset, fmt);
+                "after the offset sign character; %s", qore_msg_text(offset).c_str(), fmt);
         }
         return nullptr;
     }
@@ -1096,7 +1099,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 digit "
-                "value for the hours portion of the UTC offset; %s", offset, fmt);
+                "value for the hours portion of the UTC offset; %s", qore_msg_text(offset).c_str(), fmt);
         }
         return nullptr;
     }
@@ -1108,7 +1111,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
-                    "for the minutes portion of the UTC offset; %s", offset, fmt);
+                    "for the minutes portion of the UTC offset; %s", qore_msg_text(offset).c_str(), fmt);
             }
             return nullptr;
         }
@@ -1117,7 +1120,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
-                    "digit value for the minutes portion of the UTC offset; %s", offset, fmt);
+                    "digit value for the minutes portion of the UTC offset; %s", qore_msg_text(offset).c_str(), fmt);
             }
             return nullptr;
         }
@@ -1129,7 +1132,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
             if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a "
-                        "digit for the seconds portion of the UTC offset; %s", offset, fmt);
+                        "digit for the seconds portion of the UTC offset; %s", qore_msg_text(offset).c_str(), fmt);
                 }
                 return nullptr;
             }
@@ -1138,7 +1141,8 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
             if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
-                        "digit value for the seconds portion of the UTC offset; %s", offset, fmt);
+                        "digit value for the seconds portion of the UTC offset; %s",
+                        qore_msg_text(offset).c_str(), fmt);
                 }
                 return nullptr;
             }
@@ -1147,7 +1151,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
             if (*p) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': excess text after "
-                        "the seconds value; %s", offset, fmt);
+                        "the seconds value; %s", qore_msg_text(offset).c_str(), fmt);
                 }
                 return nullptr;
             }
@@ -2277,14 +2281,20 @@ bool QoreTimeZoneManager::isRegionName(const char* region, size_t len) {
 }
 
 void QoreTimeZoneManager::raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink) {
-    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name
+    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name; the
+    // text between the NUL characters is shown valid in the default encoding (qore#9064), each part on its own, so that
+    // the "\x00" of a NUL character is not escaped again
     const char* str = region.c_str();
+    const size_t len = region.size();
     std::string shown;
-    for (size_t i = 0, e = region.size(); i < e; ++i) {
-        if (str[i]) {
-            shown += str[i];
-        } else {
-            shown += "\\x00";
+    size_t start = 0;
+    for (size_t i = 0; i <= len; ++i) {
+        if (i == len || !str[i]) {
+            shown += qore_msg_text(std::string(str + start, i - start).c_str());
+            if (i < len) {
+                shown += "\\x00";
+            }
+            start = i + 1;
         }
     }
     raiseUnknownRegion(shown.c_str(), xsink);
@@ -2302,7 +2312,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findDataRegion(const QoreString
 
 void QoreTimeZoneManager::raiseUnknownRegion(const char* region, ExceptionSink* xsink) {
     assert(region);
-    xsink->raiseException("TZINFO-ERROR", "unknown time zone region \"%s\"", region);
+    xsink->raiseException("TZINFO-ERROR", "unknown time zone region \"%s\"", qore_msg_text(region).c_str());
 }
 
 bool QoreTimeZoneManager::isPathName(const char* name) {
@@ -2317,7 +2327,7 @@ static bool qore_tz_po_restricted(const QoreParseOptions& po) {
 
 void QoreTimeZoneManager::raiseRestrictedPath(const char* name, ExceptionSink* xsink) {
     xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code can "
-        "load time zone regions only", name);
+        "load time zone regions only", qore_msg_path(name).c_str());
 }
 
 bool QoreTimeZoneManager::callerRestricted() {
@@ -2868,7 +2878,8 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::getZone(const std::string& name
         if (region) {
             raiseUnknownRegion(name.c_str(), xsink);
         } else {
-            xsink->raiseException("TZINFO-ERROR", "cannot load time zone file '%s': cannot compute its digest", label);
+            xsink->raiseException("TZINFO-ERROR", "cannot load time zone file '%s': cannot compute its digest",
+                qore_msg_text(label).c_str());
         }
         return nullptr;
     }
@@ -2979,7 +2990,7 @@ void QoreTimeZoneManager::raiseSandboxPathError(const char* name, bool directive
             "path in a restricted Program: %s", reason);
     } else {
         xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code "
-            "can load time zone regions only; %s", name, reason);
+            "can load time zone regions only; %s", qore_msg_path(name).c_str(), reason);
     }
 }
 
@@ -3063,16 +3074,17 @@ void QoreTimeZoneManager::raiseChargeError(TzChargeResult res, const char* name,
         case TZC_SANDBOX_ZONES:
             xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': a sandbox that "
                 "governs the code has loaded the most time zones from paths that its budget allows (see "
-                "SandboxManager::setTimeZonePathLimits())", name);
+                "SandboxManager::setTimeZonePathLimits())", qore_msg_path(name).c_str());
             break;
         case TZC_SANDBOX_BYTES:
             xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': the time zones that "
                 "a sandbox that governs the code loaded from paths would exceed the memory that its budget allows "
-                "(see SandboxManager::setTimeZonePathLimits())", name);
+                "(see SandboxManager::setTimeZonePathLimits())", qore_msg_path(name).c_str());
             break;
         case TZC_DOMAIN:
             xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': the code of the "
-                "isolation domain has loaded the most time zones from paths that a domain can load", name);
+                "isolation domain has loaded the most time zones from paths that a domain can load",
+                qore_msg_path(name).c_str());
             break;
         default:
             assert(false);
@@ -3235,7 +3247,7 @@ int QoreTimeZoneManager::dbgSetZoneinfoRoot(const char* dir, ExceptionSink* xsin
         new_root.trim_trailing('/');
         if (!q_absolute_path(new_root.c_str())) {
             xsink->raiseException("DBG-ARGUMENT-ERROR", "the zoneinfo directory '%s' is not an absolute path",
-                new_root.c_str());
+                qore_msg_path(new_root).c_str());
             return -1;
         }
         QoreAutoRWWriteLocker al(rwl);
@@ -3310,7 +3322,8 @@ int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& pa
 }
 
 void QoreTimeZoneManager::raisePathDenied(const char* name, const char* code, ExceptionSink* xsink) {
-    xsink->raiseException(code, "access to time zone path '%s' is not permitted by the security policy", name);
+    xsink->raiseException(code, "access to time zone path '%s' is not permitted by the security policy",
+        qore_msg_path(name).c_str());
 }
 
 const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, const std::string& path,
@@ -3344,7 +3357,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
             raisePathDenied(name, "FILESYSTEM-ACCESS-DENIED", xsink);
         } else {
             xsink->raiseException("TZINFO-ERROR", "time zone file '%s' was replaced or removed while it was loaded",
-                name);
+                qore_msg_path(name).c_str());
         }
         return nullptr;
     }
@@ -3368,9 +3381,11 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
     struct stat rbuf;
     if (read_zone_fd(fd, data, rbuf)) {
         if (!errno) {
-            xsink->raiseException("TZINFO-ERROR", "time zone file '%s' is not a regular file", name);
+            xsink->raiseException("TZINFO-ERROR", "time zone file '%s' is not a regular file",
+                qore_msg_path(name).c_str());
         } else {
-            xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot read time zone file '%s'", name);
+            xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot read time zone file '%s'",
+                qore_msg_path(name).c_str());
         }
         return nullptr;
     }
@@ -3624,7 +3639,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
     // the restrictions of the calling code apply before anything else, also to a zone that is cached already
     if (runtime_check_parse_option(PO_NO_FILESYSTEM)) {
         xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s' when sandboxing "
-            "restriction PO_NO_FILESYSTEM is set", name);
+            "restriction PO_NO_FILESYSTEM is set", qore_msg_path(name).c_str());
         return nullptr;
     }
     if (!*name) {
@@ -3640,7 +3655,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
         char* cwd = _getcwd(nullptr, 0);
         if (!cwd) {
             xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot load the time zone from relative path '%s': "
-                "cannot determine the current directory", name);
+                "cannot determine the current directory", qore_msg_path(name).c_str());
             return nullptr;
         }
         path = cwd;
@@ -3671,7 +3686,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
     // only trusted code loads paths on Windows; the number of zones is bounded, as they are never freed
     if (path_zone_count >= MaxPathZones) {
         xsink->raiseException("TZINFO-ERROR", "cannot load time zone file '%s': the process has loaded the maximum "
-            "of %u time zone files", name, MaxPathZones);
+            "of %u time zone files", qore_msg_path(name).c_str(), MaxPathZones);
         return nullptr;
     }
     QoreZoneInfo* rv = tzi.get();
@@ -3690,7 +3705,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
         std::unique_ptr<char, decltype(&free)> cwd(getcwd(nullptr, 0), &free);
         if (!cwd) {
             xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot load the time zone from relative path '%s': "
-                "cannot determine the current directory", name);
+                "cannot determine the current directory", qore_msg_path(name).c_str());
             return nullptr;
         }
         path = cwd.get();

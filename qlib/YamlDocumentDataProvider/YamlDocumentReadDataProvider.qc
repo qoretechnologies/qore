@@ -193,13 +193,50 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
 
     #! Returns the provider name
     string getName() {
-        return opts.path ?? "yamldoc";
+        # the location is given with any password masked (qore#9022)
+        return opts.path ? get_masked_url(opts.path) : "yamldoc";
+    }
+
+    #! Returns the message of an error of the file with any password in its path masked (qore#9022)
+    /** @param desc the message of the error
+        @param path the path of the file
+
+        @return the message as given if the path holds no password, the message with the path masked where it
+        gives it as is, or \c "<masked>" if it gives the path in another form (for example with a NUL character
+        escaped), as the password cannot be found in it then
+    */
+    private static string maskPathError(string desc, string path) {
+        string utf8;
+        try {
+            utf8 = convert_encoding(path, "UTF-8");
+        } catch () {
+            # a path that is not valid in its encoding cannot be checked
+            return "<masked>";
+        }
+        string masked = get_masked_url(utf8);
+        if (masked == utf8) {
+            return desc;
+        }
+        string text;
+        try {
+            text = convert_encoding(desc, "UTF-8");
+        } catch () {
+            return "<masked>";
+        }
+        # the message must give the path as is, so that the password is found in it
+        if (text.find(utf8) < 0) {
+            return "<masked>";
+        }
+        string rv = replace(text, utf8, masked);
+        # ... and no other text that holds it (a fail-safe)
+        return get_masked_url(rv) == rv ? rv : "<masked>";
     }
 
     #! Returns provider description
     *string getDesc() {
         if (opts.path) {
-            return sprintf("YAML document provider for file: %s", opts.path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("YAML document provider for file: %s", get_masked_url(opts.path));
         } else if (opts.stream) {
             return "YAML document provider for input stream";
         }
@@ -235,7 +272,12 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
         } else {
             # the path is the creator's input (qore#7806)
             check_creator_file_access("the 'path' option");
-            stream = new FileInputStream(opts.path);
+            try {
+                stream = new FileInputStream(opts.path);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error gives the path with any password masked (qore#9022)
+                rethrow ex.err, maskPathError(ex.desc, opts.path), ex.arg;
+            }
         }
         return new YAML::YamlDocumentIterator(stream, iter_opts);
     }
