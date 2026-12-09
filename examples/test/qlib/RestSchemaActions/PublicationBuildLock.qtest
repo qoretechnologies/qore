@@ -355,20 +355,26 @@ class PublicationBuildLockTest inherits QUnit::Test {
     crossAppTest() {
 %ifdef QoreDebug
         string scheme = "pblscheme" + get_random_string(8).lwr();
-        HashDataType held("PblHeld");
-        held.addField(new QoreDataField("x", "x", AbstractDataProviderTypeMap."int"));
         string first = registerTypeApp("PblFirst", scheme, (new HashDataType("PblF1"), new HashDataType("PblF2")));
-        string second = registerTypeApp("PblSecond", scheme, (new HashDataType("PblS1"), held));
-        # another thread changes a member of a type of the second app while the batch publishes it
-        Counter b_held(1);
-        Counter b_go(1);
-        on_exit PublicationBuildLockTest::release(b_go);
-        background dbg_object_with_write_lock(held, sub () {
-            b_held.dec();
-            b_go.waitForZero();
-        });
-        b_held.waitForZero();
-        # read in another thread, so that a read that waits for the member lock fails the test instead of hanging it
+        # the values of the second app are deferred with an owner, whose walk finds a lock held by another thread:
+        # the walk takes its first object as busy (dbg_publication_busy_next()); a member write held by another
+        # thread is not used here, as the reader dereferences the second app's values while the write is held, and
+        # a dereference of an object waits for a writer of its members (busyTest uses one, with the reader's values
+        # released after the write)
+        string second = registerApp("PblSecond", scheme);
+        RecordingOwner owner("PblSecondOwner");
+        RecordingOwner::take();
+        registerDeferringAction(second, "t1", owner);
+        registerDeferringAction(second, "t2", owner);
+        if (!PublicationBuildLockTest::setOwnerHook(sub (string app, object o) {
+            if (app == second) {
+                dbg_publication_busy_next(1);
+            }
+        })) {
+            testSkip("the catalog has no owner hook (DataProviderActionCatalog::dbgSetPublicationOwnerHook())");
+        }
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        # read in another thread, so that a read that waits fails the test instead of hanging it
         Queue read();
         background sub () {
             try {
@@ -379,18 +385,21 @@ class PublicationBuildLockTest inherits QUnit::Test {
             }
         }();
         string err = read.get(Deadline);
-        b_go.dec();
         assertEq("SANDBOX-REGISTRATION-BUSY", err, "the publication of the second app is busy");
         hash<DataProviderActionInfo> a1 = PublicationBuildLockTest::actionNoInit(first, "t1");
         assertFalse(exists a1.get_output_type, "the first app was stored");
         assertEq("PblF1", a1.output_type.getName(), "its output type is usable");
         assertTrue(exists PublicationBuildLockTest::actionNoInit(second, "t1").get_output_type,
             "the second app stays pending");
-        # once the member is not held, the second app is published
+        assertEq((), (map $1, RecordingOwner::take().events, $1 =~ /^commit:/), "nothing of the second app committed");
+        # once the walk is not busy, the second app is published, and its deferred values are committed
+        PublicationBuildLockTest::setOwnerHook();
         assertEq(("t1", "t2"), sort(map $1.action, DataProviderActionCatalog::getActions(second, False)));
-        assertEq("PblHeld", DataProviderActionCatalog::getAppActionEx(second, "t2").output_type.getName());
+        assertEq("t2", DataProviderActionCatalog::getAppActionEx(second, "t2").output_type.getName());
+        assertEq(("commit:t1@PblSecondOwner", "commit:t2@PblSecondOwner"),
+            sort(map $1, RecordingOwner::take().events, $1 =~ /^commit:/), "the second app's values committed");
 %else
-        testSkip("requires a debug build (dbg_object_with_write_lock())");
+        testSkip("requires a debug build (dbg_publication_busy_next())");
 %endif
     }
 
