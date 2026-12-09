@@ -141,21 +141,21 @@ variables are only try-locked; the private-data visitors of some builtin classes
   `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
-#7882 over-mark. Objects that record a sandbox are refused before any mark and are never marked, with one exception
-in host mode: an object that records a sandbox and that governed code attaches to a host object between the first
-check and the marking walk is marked as registered by that walk (which checks nothing) before the second check refuses
-the publication. That leaves the registered mark (never the shared mark) on the attaching tenant's own object, the same
-over-mark as #7882's host store; a governed publication checks before every mark and has no such window.
-
-The host-mode marking walk of a publication closes that window (qore#9012): `qore_publication_host()` runs it with
-the `publication` flag of `QoreRegisteredGraphMarker`, whose `markObject()` applies the check's test of the object
-itself (`QoreDetachedValueCheck::objectPassesSelfTest()`, the test that `checkObject()` makes; it allocates nothing)
-before it marks each object. An object that fails it stops the walk before it is marked (`QRMR_NOT_DETACHED`), and the
-publication is refused as by the check (`SANDBOX-REGISTRATION-ERROR`), so a refused publication never marks a sandbox's
-object, nor anything that only such an object holds, whatever stops the walk (a refusal, a busy lock, a stop or the
-node limit). Marks are never reverted: the objects that the walk marked before it stopped stay marked (the #7882
-over-mark), as does an object that an earlier registration marked, because another thread can rely on a registered
-mark as soon as it is set (a host marking walk does not read the contents of a registered object that is done).
+#7882 over-mark. Objects and call references that the publication refuses itself are never marked or followed, also
+when they are attached to the value between the first check and the marking walk. A governed publication checks
+before every mark. The host-mode marking walk (`qore_publication_host()`) runs with the `publication` flag of
+`QoreRegisteredGraphMarker`, which applies the check's own tests of a value itself (not of what it holds; both allocate
+nothing) before it goes on: `markObject()` applies `QoreDetachedValueCheck::objectPassesSelfTest()` (the test that
+`checkObject()` makes) before it marks each object, and the walk applies
+`QoreDetachedValueCheck::callReferencePassesSelfTest()` (the test that `checkCallReference()` makes) before it follows
+each call reference to what it holds (captured values, its bound object or callback). A value that fails stops the walk
+(`QRMR_NOT_DETACHED`) before it is marked or followed, and the publication is refused as by the check
+(`SANDBOX-REGISTRATION-ERROR`; its message says that the objects marked before stay registered), so a refused
+publication never marks a sandbox's object, nor anything that only such an object or call reference holds, whatever
+stops the walk (a refusal, a busy lock or a stop). Marks are never reverted: the objects that the walk marked before it
+stopped stay marked (registered, never shared: the #7882 over-mark), as does an object that an earlier registration
+marked, because another thread can rely on a registered mark as soon as it is set (a host marking walk does not read
+the contents of a registered object that is done).
 
 ## LazySharedValue (`lib/QoreLazyShared.cpp`)
 
@@ -245,7 +245,8 @@ hand-written and event actions of its module) with one publication walk for the 
   to the caller then, with the list registered. A refusal in (1) or (2) leaves nothing of the list
   registered for any app. A walk refused after it started to mark leaves marked values that nothing stores, as a
   refused output-type batch does: a busy lock, a stop (cancellation, interrupt or limit) or the node limit met by the
-  marking walk, or a change made meanwhile that the last check walk finds.
+  marking walk, a value attached meanwhile that the marking walk refuses, or a change made meanwhile
+  that the last check walk finds.
 - `waitForPublications()` waits until no publication reserves any app of the list before (1), and checks the list
   again from its start after each wait (each wait releases the lock, and an app before or after the one waited for
   can be reserved meanwhile); a list is reserved only as a whole, under the lock, so that two registrations of lists

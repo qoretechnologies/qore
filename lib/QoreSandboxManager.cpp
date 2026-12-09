@@ -5472,6 +5472,30 @@ public:
         return true;
     }
 
+    //! Returns true if the call reference \a v itself passes the test that the check makes of every call reference,
+    //! not of what it holds
+    /** Refused: a reference that records the provenance of a sandbox (the host attestation's tag alone is none;
+        qore#8257) or the origin restrictions of the code that created it, or whose code is a sandboxed Program's.
+        Allocates nothing.  The marking walk of a publication of host code applies it to each call reference before it
+        follows it, as objectPassesSelfTest() to each object (qore#9012)
+    */
+    static bool callReferencePassesSelfTest(const QoreValue v) {
+        const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
+        if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
+            const bool tag_only = creation->isAttestTagOnly();
+            creation->deref();
+            if (!tag_only) {
+                return false;
+            }
+        }
+        if (!qore_callable_origin_restrictions_po(v).empty()) {
+            return false;
+        }
+        // the code that the reference runs: a closure's, function's or method's Program
+        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+        return !code_pgm || !qore_program_is_sandboxed(code_pgm);
+    }
+
     //! true if a walk of code that no sandbox governs skips the object \a obj that the call reference \a ref is bound
     //! to (the host's own state, which a registration of the callback does not make the registered graph's): the
     //! rule of QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882)
@@ -6020,20 +6044,7 @@ private:
         if (!countNode()) {
             return false;
         }
-        QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
-        if (creation) {
-            // the host attestation's tag alone is not a provenance for this check (qore#8257)
-            if (creation->isAttestTagOnly()) {
-                creation->deref();
-                creation = nullptr;
-            } else {
-                creation->deref();
-            }
-        }
-        // the code that the reference runs: a closure's, function's or method's Program
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if (creation || !qore_callable_origin_restrictions_po(v).empty()
-                || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
+        if (!callReferencePassesSelfTest(v)) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
         }
         if (!deep) {
@@ -6654,6 +6665,23 @@ private:
         }
     }
 
+    //! for the walk of a publication of host code: records the refusal of the object \a obj, or else of the call
+    //! reference described by \a ref_desc, with the description of the value refused in fail.class_name (qore#9012)
+    void setPublicationFailure(const QoreObject* obj, const char* ref_desc) noexcept {
+        if (fail.reason != QRMR_NONE) {
+            return;
+        }
+        fail.reason = QRMR_NOT_DETACHED;
+        try {
+            if (obj) {
+                fail.class_name = std::string("an object of class '") + obj->getClassName() + "'";
+            } else {
+                fail.class_name = ref_desc;
+            }
+        } catch (...) {
+        }
+    }
+
     //! true if the thread is cancelled or interrupted, or, for governed code, at a limit of its sandbox; checked
     //! every 4096 steps
     //! \a count: false for a step that does not visit a value (the read of an object that was counted when it was found),
@@ -6782,7 +6810,7 @@ private:
         // what it holds; the objects marked before stay marked (over-marking, fails closed), and none is unmarked, as
         // another thread can rely on a mark once it is set (qore#9012)
         if (publication && !QoreDetachedValueCheck::objectPassesSelfTest(obj)) {
-            setFailure(QRMR_NOT_DETACHED, obj);
+            setPublicationFailure(obj, nullptr);
             return false;
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
@@ -6925,6 +6953,13 @@ private:
                         break;
                     }
                     if (checked && !passesRegistrationTest(v, nullptr)) {
+                        return -1;
+                    }
+                    // the walk of a publication of host code follows no call reference that the publication refuses
+                    // itself, as it marks no such object: what only the reference holds is not marked (qore#9012)
+                    if (publication && !QoreDetachedValueCheck::callReferencePassesSelfTest(v)) {
+                        setPublicationFailure(nullptr,
+                            v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
                         return -1;
                     }
                     int rc = walkCallReference(v, work);
@@ -8339,8 +8374,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 }
 
 //! Raises the exception of a refused registration or publication: \a rc is a code of
-//! qore_process_wide_registration_decision(), 6 for a value that kept changing, or 9 for a governed publication of a
-//! detached object whose creator cannot be compared with the publisher (qore#8574)
+//! qore_process_wide_registration_decision(), 6 for a value that kept changing, 9 for a governed publication of a
+//! detached object whose creator cannot be compared with the publisher (qore#8574), or 11 for a publication of host
+//! code that its marking walk refused (qore#9012)
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
         ExceptionSink* xsink) {
     switch (rc) {
@@ -8404,6 +8440,15 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "sandboxes), so the publication can neither freeze it nor leave it to another sandbox; nothing was "
                 "marked as shared", what, desc.c_str());
             return;
+        case 11:
+            // a publication of host code refused by its marking walk (qore#9012): the objects that it marked before
+            // the refusal stay registered (never shared)
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the provenance "
+                "of a sandbox, is of a class that sandboxed code declared, or runs the code of a sandboxed "
+                "Program, or that cannot be checked: a published value is shared by the code of every Program in "
+                "the process; nothing was published or marked as shared, but the objects of the value that were "
+                "marked as registered before the refusal stay registered", what, desc.c_str());
+            return;
         default:
             xsink->outOfMemory();
             return;
@@ -8441,9 +8486,9 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
         }
         switch (fail.reason) {
             case QRMR_NOT_DETACHED:
-                // refused as by the check: an object that the publication does not accept
+                // refused as by the check: an object or call reference that the publication does not accept
                 try {
-                    qore_registration_raise(3, what, "an object of class '" + fail.class_name + "'", true, xsink);
+                    qore_registration_raise(11, what, fail.class_name, true, xsink);
                 } catch (...) {
                     xsink->outOfMemory();
                 }
