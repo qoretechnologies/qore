@@ -44,6 +44,12 @@ public class ConnectionSchemeInitDeadlockTest inherits QUnit::Test {
         }
         addTestCase("a lookup made with the lock of the module loader held does not wait for the initialization that "
             "another thread runs", bindCase(\deadlockTest(), "module-waiter", "trusted"));
+        addTestCase("two initializations that look each other up end in either order, and the waiting lookup is "
+            "woken by the end of the other's run", bindCase(\deadlockTest(), "cycle", "trusted"));
+        addTestCase("an initialization that looks up its own scheme does not wait for itself",
+            bindCase(\deadlockTest(), "own", "trusted"));
+        addTestCase("an initialization that fails for a sandbox leaves no mark of its run for another thread",
+            bindCase(\deadlockTest(), "failed-mark", "sandbox"));
         set_return_value(main());
     }
 
@@ -100,6 +106,20 @@ public class ConnectionSchemeInitDeadlockTest inherits QUnit::Test {
             assertRegex("(?m)^certify module: True$", out, label + ": the module of the scheme is loaded");
         }
         assertRegex("(?m)^lookup: True$", out, label + ": the lookup resolves the scheme");
+        switch (what) {
+            case "cycle":
+                assertRegex("(?m)^cycle: sid True sid-a True$", out, label + ": both schemes are registered");
+                assertRegex("(?m)^cycle one resolved: True$", out, label + ": one lookup waited, the other did not");
+                return;
+            case "own":
+                assertRegex("(?m)^own lookup: False$", out, label + ": the lookup in the initialization does not "
+                    "resolve its own scheme");
+                return;
+            case "failed-mark":
+                assertRegex("(?m)^sandbox: SANDBOX-INIT-FAILED$", out, label + ": the initialization fails for the "
+                    "sandbox");
+                return;
+        }
         assertRegex("(?m)^loader: loaded$", out, label + ": the other thread loads its module");
         if (what == "module-waiter") {
             assertRegex("(?m)^waiter lookup: False$", out, label + ": the lookup in the module's initialization does "
