@@ -563,53 +563,105 @@ class SelectForShareTest inherits QUnit::Test {
         ds.rollback();
 
         # getStatement / getStatementWithInfo / getRowIterator / getStatementNoExec transaction handling
+        # for both forshare and forupdate (including implicit begin + rollback-on-error and caller-tx preservation)
         ds.fail_select = False;
-        int base_begins = ds.begin_count;
-        int base_rollbacks = ds.rollback_count;
+        {
+            int plain_begins = ds.begin_count;
+            int plain_rollbacks = ds.rollback_count;
+            AbstractSQLStatement pst = t.getStatement({"columns": ("id", "val")});
+            assertEq(plain_begins, ds.begin_count, "plain getStatement does not call beginTransaction");
+            assertFalse(ds.in_tx);
+            pst.close();
 
-        AbstractSQLStatement st = t.getStatement({"columns": ("id", "val"), "forshare": True});
-        assertEq(base_begins + 1, ds.begin_count);
-        assertTrue(ds.in_tx);
-        st.close();
-        ds.commit();
+            ds.fail_select = True;
+            assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), ({"columns": ("id", "val")},));
+            assertEq(plain_begins, ds.begin_count, "failed plain getStatement does not call beginTransaction");
+            assertEq(plain_rollbacks, ds.rollback_count, "failed plain getStatement does not call rollback");
+            assertFalse(ds.in_tx);
+            ds.fail_select = False;
+        }
 
-        hash<SqlResultInfo> sinfo = t.getStatementWithInfo({"columns": ("id", "val"), "forshare": True});
-        assertEq(base_begins + 2, ds.begin_count);
-        assertTrue(ds.in_tx);
-        sinfo.result.close();
-        ds.commit();
+        foreach string lock_opt in ("forshare", "forupdate") {
+            hash<auto> sh = {"columns": ("id", "val"), lock_opt: True};
+            int base_begins = ds.begin_count;
+            int base_rollbacks = ds.rollback_count;
 
-        AbstractSQLStatement rit = t.getRowIterator({"columns": ("id", "val"), "forshare": True});
-        assertEq(base_begins + 3, ds.begin_count);
-        assertTrue(ds.in_tx);
-        rit.close();
-        ds.commit();
+            AbstractSQLStatement st = t.getStatement(sh);
+            assertEq(base_begins + 1, ds.begin_count, lock_opt + ": getStatement begins tx");
+            assertTrue(ds.in_tx, lock_opt + ": getStatement holds tx");
+            st.close();
+            ds.commit();
 
-        # getStatementNoExec and getStatementNoExecWithInfo must NOT begin a transaction
-        AbstractSQLStatement nst = t.getStatementNoExec({"columns": ("id", "val"), "forshare": True});
-        assertEq(base_begins + 3, ds.begin_count);
-        assertFalse(ds.in_tx);
-        nst.close();
+            hash<SqlResultInfo> sinfo = t.getStatementWithInfo(sh);
+            assertEq(base_begins + 2, ds.begin_count, lock_opt + ": getStatementWithInfo begins tx");
+            assertTrue(ds.in_tx, lock_opt + ": getStatementWithInfo holds tx");
+            sinfo.result.close();
+            ds.commit();
 
-        hash<SqlResultInfo> nsinfo = t.getStatementNoExecWithInfo({"columns": ("id", "val"), "forshare": True});
-        assertEq(base_begins + 3, ds.begin_count);
-        assertFalse(ds.in_tx);
-        nsinfo.result.close();
+            AbstractSQLStatement rit = t.getRowIterator(sh);
+            assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getRowIterator begins tx");
+            assertTrue(ds.in_tx, lock_opt + ": getRowIterator holds tx");
+            rit.close();
+            ds.commit();
 
-        # failed getStatement rolls back an implicitly started transaction
-        ds.fail_select = True;
-        assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},));
-        assertEq(base_begins + 4, ds.begin_count);
-        assertEq(base_rollbacks + 1, ds.rollback_count);
-        assertFalse(ds.in_tx);
+            # getStatementNoExec and getStatementNoExecWithInfo must NOT begin a transaction
+            AbstractSQLStatement nst = t.getStatementNoExec(sh);
+            assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExec does not begin tx");
+            assertFalse(ds.in_tx);
+            nst.close();
 
-        # failed getStatement preserves an already-open caller transaction
-        ds.beginTransaction();
-        assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},));
-        assertEq(base_begins + 5, ds.begin_count);
-        assertEq(base_rollbacks + 1, ds.rollback_count);
-        assertTrue(ds.in_tx);
-        ds.rollback();
+            hash<SqlResultInfo> nsinfo = t.getStatementNoExecWithInfo(sh);
+            assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExecWithInfo does not begin tx");
+            assertFalse(ds.in_tx);
+            nsinfo.result.close();
+
+            # failed getStatement / getStatementWithInfo / getRowIterator roll back an implicitly started transaction
+            ds.fail_select = True;
+            assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), (sh,), lock_opt + ": getStatement failure");
+            assertEq(base_begins + 4, ds.begin_count, lock_opt + ": failed getStatement began tx");
+            assertEq(base_rollbacks + 1, ds.rollback_count, lock_opt + ": failed getStatement rolled back implicit tx");
+            assertFalse(ds.in_tx, lock_opt + ": failed getStatement leaves no tx open");
+
+            assertThrows("MOCK-SELECT-ERROR", \t.getStatementWithInfo(), (sh,),
+                lock_opt + ": getStatementWithInfo failure");
+            assertEq(base_begins + 5, ds.begin_count, lock_opt + ": failed getStatementWithInfo began tx");
+            assertEq(base_rollbacks + 2, ds.rollback_count,
+                lock_opt + ": failed getStatementWithInfo rolled back implicit tx");
+            assertFalse(ds.in_tx, lock_opt + ": failed getStatementWithInfo leaves no tx open");
+
+            assertThrows("MOCK-SELECT-ERROR", \t.getRowIterator(), (sh,), lock_opt + ": getRowIterator failure");
+            assertEq(base_begins + 6, ds.begin_count, lock_opt + ": failed getRowIterator began tx");
+            assertEq(base_rollbacks + 3, ds.rollback_count,
+                lock_opt + ": failed getRowIterator rolled back implicit tx");
+            assertFalse(ds.in_tx, lock_opt + ": failed getRowIterator leaves no tx open");
+
+            # failed getStatement / getStatementWithInfo / getRowIterator preserve an already-open caller transaction
+            ds.beginTransaction();
+            assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), (sh,),
+                lock_opt + ": getStatement failure in caller tx");
+            assertEq(base_begins + 7, ds.begin_count, lock_opt + ": caller tx begin counted");
+            assertEq(base_rollbacks + 3, ds.rollback_count,
+                lock_opt + ": failed getStatement does not roll back caller tx");
+            assertTrue(ds.in_tx, lock_opt + ": caller tx preserved after getStatement failure");
+
+            assertThrows("MOCK-SELECT-ERROR", \t.getStatementWithInfo(), (sh,),
+                lock_opt + ": getStatementWithInfo failure in caller tx");
+            assertEq(base_begins + 7, ds.begin_count,
+                lock_opt + ": failed getStatementWithInfo did not start another tx");
+            assertEq(base_rollbacks + 3, ds.rollback_count,
+                lock_opt + ": failed getStatementWithInfo does not roll back caller tx");
+            assertTrue(ds.in_tx, lock_opt + ": caller tx preserved after getStatementWithInfo failure");
+
+            assertThrows("MOCK-SELECT-ERROR", \t.getRowIterator(), (sh,),
+                lock_opt + ": getRowIterator failure in caller tx");
+            assertEq(base_begins + 7, ds.begin_count,
+                lock_opt + ": failed getRowIterator did not start another tx");
+            assertEq(base_rollbacks + 3, ds.rollback_count,
+                lock_opt + ": failed getRowIterator does not roll back caller tx");
+            assertTrue(ds.in_tx, lock_opt + ": caller tx preserved after getRowIterator failure");
+            ds.rollback();
+            ds.fail_select = False;
+        }
     }
 
     liveSqlite3RefusalTest() {
@@ -642,6 +694,33 @@ class SelectForShareTest inherits QUnit::Test {
         ds.open();
         ds.setAutoCommit(False);
         return ds;
+    }
+
+    #! Deterministically waits until PostgreSQL reports holder_pid in pg_blocking_pids(waiter_pid)
+    /** Queries PostgreSQL's lock manager from an independent observer session (no timing assumption);
+        returns False immediately if waiter_pid is missing or if the worker finishes without ever being
+        blocked by holder_pid.
+    */
+    private bool waitForPgsqlBlocked(Datasource observer, *int waiter_pid, int holder_pid, Counter done,
+            timeout limit = 10s) {
+        if (!waiter_pid || waiter_pid <= 0) {
+            return False;
+        }
+        date deadline = now_us() + limit;
+        while (now_us() < deadline) {
+            int is_blocked = observer.selectRow(
+                "select case when %v = any(pg_blocking_pids(%v)) then 1 else 0 end as blocked",
+                holder_pid, waiter_pid).blocked.toInt();
+            observer.rollback();
+            if (is_blocked) {
+                return True;
+            }
+            # Wakes immediately if the worker completes without blocking; avoids busy-waiting
+            if (done.waitForZero(25ms) == 0) {
+                return False;
+            }
+        }
+        return False;
     }
 
     private string getIsolatedConnStr(string db, string connstr) {
@@ -734,77 +813,169 @@ class SelectForShareTest inherits QUnit::Test {
             b.rollback();
         }
 
-        # 4. Blocking proof: second session's FOR UPDATE blocks until first session releases FOR SHARE
-        {
-            Counter started(1);
-            Counter done(1);
-            *hash<auto> worker_result;
-            *hash<ExceptionInfo> worker_err;
-            background sub () {
-                on_exit {
-                    if (started.getCount() > 0) {
-                        started.dec();
-                    }
-                    done.dec();
-                }
-                try {
-                    Datasource w = openConn(connstr);
-                    on_exit w.rollback();
-                    AbstractTable tw = (new Table(w, name)).getTable();
-                    started.dec();
-                    worker_result = tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
-                } catch (hash<ExceptionInfo> ex) {
-                    worker_err = ex;
-                }
-            }();
-            on_exit {
-                a.rollback();
-                done.waitForZero(10s);
-            }
-            assertEq(0, started.waitForZero(10s), "FOR UPDATE worker started");
-            # While session A still holds FOR SHARE, the worker must still be blocked
-            assertNeq(0, done.waitForZero(200ms), "FOR UPDATE must block while FOR SHARE is held");
-            # Release session A's shared lock; worker must unblock and acquire the row
-            a.rollback();
-            assertEq(0, done.waitForZero(10s), "FOR UPDATE unblocks after FOR SHARE is released");
-            assertNothing(worker_err, sprintf("worker error: %y", worker_err));
-            assertEq(LockedRow, worker_result.id.toInt());
-        }
+        # 4 & 4b. Deterministic blocking proofs: second session's FOR UPDATE and UPDATE block until first
+        # session releases FOR SHARE (verified via pg_blocking_pids() on PostgreSQL from a third session,
+        # or InnoDB's lock manager on MySQL/MariaDB; no timing-based assertions)
+        if (db == "pgsql") {
+            Datasource observer = openConn(connstr);
+            on_exit observer.rollback();
 
-        # 4b. Blocking proof: second session's UPDATE blocks until first session releases FOR SHARE
-        {
-            assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forshare": True}).val.toInt());
-            Counter upd_started(1);
-            Counter upd_done(1);
-            *int upd_rows;
-            *hash<ExceptionInfo> upd_err;
-            background sub () {
-                on_exit {
-                    if (upd_started.getCount() > 0) {
-                        upd_started.dec();
+            # 4. FOR UPDATE blocks on FOR SHARE holder (verified via pg_blocking_pids)
+            {
+                int holder_pid = a.selectRow("select pg_backend_pid() as pid").pid.toInt();
+                Counter started(1);
+                Counter done(1);
+                *int worker_pid;
+                *hash<auto> worker_result;
+                *hash<ExceptionInfo> setup_err;
+                *hash<ExceptionInfo> worker_err;
+                background sub () {
+                    on_exit {
+                        if (started.getCount() > 0) {
+                            started.dec();
+                        }
+                        done.dec();
                     }
-                    upd_done.dec();
-                }
-                try {
-                    Datasource w = openConn(connstr);
+                    *Datasource w;
+                    *AbstractTable tw;
+                    try {
+                        w = openConn(connstr);
+                        tw = (new Table(w, name)).getTable();
+                        worker_pid = w.selectRow("select pg_backend_pid() as pid").pid.toInt();
+                        w.rollback();
+                    } catch (hash<ExceptionInfo> ex) {
+                        setup_err = ex;
+                        if (w) {
+                            w.rollback();
+                        }
+                        return;
+                    }
                     on_exit w.rollback();
-                    AbstractTable tw = (new Table(w, name)).getTable();
-                    upd_started.dec();
-                    upd_rows = tw.update({"val": 99}, {"id": LockedRow});
-                } catch (hash<ExceptionInfo> ex) {
-                    upd_err = ex;
+                    started.dec();
+                    try {
+                        worker_result = tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
+                    } catch (hash<ExceptionInfo> ex) {
+                        worker_err = ex;
+                    }
+                }();
+                on_exit {
+                    a.rollback();
+                    done.waitForZero(10s);
                 }
-            }();
-            on_exit {
+                bool started_ok = (started.waitForZero(10s) == 0);
+                assertTrue(started_ok, "FOR UPDATE worker started");
+                assertNothing(setup_err, sprintf("worker setup error: %y", setup_err));
+                assertTrue(exists worker_pid && worker_pid > 0, "FOR UPDATE worker backend pid obtained");
+                if (started_ok && exists worker_pid && worker_pid > 0) {
+                    assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, done),
+                        "FOR UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
+                    assertEq(1, done.getCount(), "FOR UPDATE worker has not finished while blocked");
+                }
+                # Release session A's shared lock; worker must unblock and acquire the row
                 a.rollback();
-                upd_done.waitForZero(10s);
+                assertEq(0, done.waitForZero(10s), "FOR UPDATE unblocks after FOR SHARE is released");
+                assertNothing(worker_err, sprintf("worker error: %y", worker_err));
+                assertEq(LockedRow, worker_result.id.toInt());
             }
-            assertEq(0, upd_started.waitForZero(10s), "UPDATE worker started");
-            assertNeq(0, upd_done.waitForZero(200ms), "UPDATE must block while FOR SHARE is held");
+
+            # 4b. UPDATE blocks on FOR SHARE holder (verified via pg_blocking_pids)
+            {
+                assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forshare": True}).val.toInt());
+                int holder_pid = a.selectRow("select pg_backend_pid() as pid").pid.toInt();
+                Counter upd_started(1);
+                Counter upd_done(1);
+                *int worker_pid;
+                *int upd_rows;
+                *hash<ExceptionInfo> upd_setup_err;
+                *hash<ExceptionInfo> upd_err;
+                background sub () {
+                    on_exit {
+                        if (upd_started.getCount() > 0) {
+                            upd_started.dec();
+                        }
+                        upd_done.dec();
+                    }
+                    *Datasource w;
+                    *AbstractTable tw;
+                    try {
+                        w = openConn(connstr);
+                        tw = (new Table(w, name)).getTable();
+                        worker_pid = w.selectRow("select pg_backend_pid() as pid").pid.toInt();
+                        w.rollback();
+                    } catch (hash<ExceptionInfo> ex) {
+                        upd_setup_err = ex;
+                        if (w) {
+                            w.rollback();
+                        }
+                        return;
+                    }
+                    on_exit w.rollback();
+                    upd_started.dec();
+                    try {
+                        upd_rows = tw.update({"val": 99}, {"id": LockedRow});
+                    } catch (hash<ExceptionInfo> ex) {
+                        upd_err = ex;
+                    }
+                }();
+                on_exit {
+                    a.rollback();
+                    upd_done.waitForZero(10s);
+                }
+                bool upd_started_ok = (upd_started.waitForZero(10s) == 0);
+                assertTrue(upd_started_ok, "UPDATE worker started");
+                assertNothing(upd_setup_err, sprintf("UPDATE worker setup error: %y", upd_setup_err));
+                assertTrue(exists worker_pid && worker_pid > 0, "UPDATE worker backend pid obtained");
+                if (upd_started_ok && exists worker_pid && worker_pid > 0) {
+                    assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, upd_done),
+                        "UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
+                    assertEq(1, upd_done.getCount(), "UPDATE worker has not finished while blocked");
+                }
+                a.rollback();
+                assertEq(0, upd_done.waitForZero(10s), "UPDATE unblocks after FOR SHARE is released");
+                assertNothing(upd_err, sprintf("UPDATE worker error: %y", upd_err));
+                assertEq(1, upd_rows);
+            }
+        } else if (db == "mysql") {
+            Datasource w = openConn(connstr);
+            on_exit w.rollback();
+            w.execRaw("set session innodb_lock_wait_timeout = 1");
+            w.commit();
+            AbstractTable tw = (new Table(w, name)).getTable();
+
+            # 4. FOR UPDATE is blocked by InnoDB lock manager while FOR SHARE is held
+            bool got_forupdate_timeout = False;
+            try {
+                tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
+                    sprintf("%s: %s", ex.err, ex.desc));
+                got_forupdate_timeout = True;
+            }
+            assertTrue(got_forupdate_timeout, "FOR UPDATE blocked by FOR SHARE on MySQL/MariaDB");
+            w.rollback();
             a.rollback();
-            assertEq(0, upd_done.waitForZero(10s), "UPDATE unblocks after FOR SHARE is released");
-            assertNothing(upd_err, sprintf("UPDATE worker error: %y", upd_err));
-            assertEq(1, upd_rows);
+            assertEq(LockedRow, tw.selectRow({"where": {"id": LockedRow}, "forupdate": True}).id.toInt(),
+                "FOR UPDATE succeeds after FOR SHARE is released");
+            w.rollback();
+
+            # 4b. UPDATE is blocked by InnoDB lock manager while FOR SHARE is held
+            assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forshare": True}).val.toInt());
+            bool got_update_timeout = False;
+            try {
+                tw.update({"val": 99}, {"id": LockedRow});
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
+                    sprintf("%s: %s", ex.err, ex.desc));
+                got_update_timeout = True;
+            }
+            assertTrue(got_update_timeout, "UPDATE blocked by FOR SHARE on MySQL/MariaDB");
+            w.rollback();
+            a.rollback();
+            assertEq(1, tw.update({"val": 99}, {"id": LockedRow}),
+                "UPDATE succeeds after FOR SHARE is released");
+            w.rollback();
+        } else {
+            a.rollback();
         }
 
         # 5. ForUpdate + ForShare conflicts (NOWAIT fails, SKIP LOCKED skips)
@@ -848,8 +1019,30 @@ class SelectForShareTest inherits QUnit::Test {
             a.rollback();
         }
 
-        # 7. getStatement with forshare acquires and holds the shared lock (and rolls back on failure)
+        # 7. getStatement / getStatementWithInfo / getRowIterator with forshare & forupdate
+        # acquires and holds locks, rolls back implicitly started transactions on failure,
+        # and preserves caller-owned transactions on failure
         {
+            # Live success path for getStatement, getStatementWithInfo, and getRowIterator (forshare & forupdate)
+            foreach string lock_opt in ("forshare", "forupdate") {
+                hash<auto> sh = {"where": {"id": LockedRow}, lock_opt: True};
+                hash<SqlResultInfo> sinfo = ta.getStatementWithInfo(sh);
+                assertTrue(a.currentThreadInTransaction(),
+                    "getStatementWithInfo(" + lock_opt + ": True) holds transaction");
+                assertTrue(sinfo.result.next());
+                assertEq(10, sinfo.result.fetchRow().val.toInt());
+                sinfo.result.close();
+                a.rollback();
+
+                AbstractSQLStatement rit = ta.getRowIterator(sh);
+                assertTrue(a.currentThreadInTransaction(),
+                    "getRowIterator(" + lock_opt + ": True) holds transaction");
+                assertTrue(rit.next());
+                assertEq(10, rit.fetchRow().val.toInt());
+                rit.close();
+                a.rollback();
+            }
+
             AbstractSQLStatement stmt = ta.getStatement({"where": {"id": LockedRow}, "forshare": True});
             assertTrue(a.currentThreadInTransaction(), "getStatement(forshare: True) holds transaction");
             assertTrue(stmt.next());
@@ -858,32 +1051,121 @@ class SelectForShareTest inherits QUnit::Test {
                 assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forshare": True,
                     "lock_wait": "nowait"}).val.toInt());
                 b.rollback();
-                bool got_lock_err = False;
-                try {
-                    tb.getStatement({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
-                } catch (hash<ExceptionInfo> ex) {
-                    assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
-                    got_lock_err = True;
+
+                # Failed getStatement / getStatementWithInfo / getRowIterator with forupdate roll back implicit tx
+                # and preserve caller-owned transactions
+                hash<auto> fu_nowait = {"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"};
+                foreach hash<auto> call in ((
+                    {"label": "getStatement", "fn": sub () { tb.getStatement(fu_nowait); }},
+                    {"label": "getStatementWithInfo", "fn": sub () { tb.getStatementWithInfo(fu_nowait); }},
+                    {"label": "getRowIterator", "fn": sub () { tb.getRowIterator(fu_nowait); }},
+                )) {
+                    assertFalse(b.currentThreadInTransaction(), call.label + ": not in tx before");
+                    bool got_lock_err = False;
+                    try {
+                        call.fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s: %s", call.label, ex.err, ex.desc));
+                        got_lock_err = True;
+                    }
+                    assertTrue(got_lock_err, call.label + "(forupdate: True) conflicts with FOR SHARE");
+                    assertFalse(b.currentThreadInTransaction(),
+                        "failed " + call.label + "(forupdate: True) rolled back implicit transaction");
+
+                    b.beginTransaction();
+                    bool got_caller_tx_err = False;
+                    try {
+                        call.fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s: %s", call.label, ex.err, ex.desc));
+                        got_caller_tx_err = True;
+                    }
+                    assertTrue(got_caller_tx_err,
+                        call.label + "(forupdate: True) in caller tx conflicts with FOR SHARE");
+                    assertTrue(b.currentThreadInTransaction(),
+                        "failed " + call.label + "(forupdate: True) preserves caller-owned transaction");
+                    b.rollback();
                 }
-                assertTrue(got_lock_err, "getStatement(forshare: True) holds FOR SHARE lock");
-                assertFalse(b.currentThreadInTransaction(), "failed getStatement rolled back implicit transaction");
             }
             stmt.close();
             a.rollback();
 
-            # getStatementNoExec prepares without executing or acquiring any row lock
-            AbstractSQLStatement noexec_nobind = ta.getStatementNoExec({"forshare": True});
-            assertFalse(a.currentThreadInTransaction(), "getStatementNoExec without binds does not start transaction");
-            noexec_nobind.close();
-
-            AbstractSQLStatement noexec = ta.getStatementNoExec({"where": {"id": LockedRow}, "forshare": True});
+            # Symmetric live check for failed getStatement / getStatementWithInfo / getRowIterator(forshare: True)
+            # against FOR UPDATE holder
+            AbstractSQLStatement fu_stmt = ta.getStatement({"where": {"id": LockedRow}, "forupdate": True});
+            assertTrue(a.currentThreadInTransaction(), "getStatement(forupdate: True) holds transaction");
+            assertTrue(fu_stmt.next());
+            assertEq(10, fu_stmt.fetchRow().val.toInt());
             if (tb.supportsLockWait("nowait")) {
-                assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
-                    "lock_wait": "nowait"}).val.toInt(), "getStatementNoExec does not lock the row");
-                b.rollback();
+                hash<auto> fs_nowait = {"where": {"id": LockedRow}, "forshare": True, "lock_wait": "nowait"};
+                foreach hash<auto> call in ((
+                    {"label": "getStatement", "fn": sub () { tb.getStatement(fs_nowait); }},
+                    {"label": "getStatementWithInfo", "fn": sub () { tb.getStatementWithInfo(fs_nowait); }},
+                    {"label": "getRowIterator", "fn": sub () { tb.getRowIterator(fs_nowait); }},
+                )) {
+                    assertFalse(b.currentThreadInTransaction(), call.label + "(forshare): not in tx before");
+                    bool got_fs_err = False;
+                    try {
+                        call.fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s: %s", call.label, ex.err, ex.desc));
+                        got_fs_err = True;
+                    }
+                    assertTrue(got_fs_err, call.label + "(forshare: True) conflicts with FOR UPDATE");
+                    assertFalse(b.currentThreadInTransaction(),
+                        "failed " + call.label + "(forshare: True) rolled back implicit transaction");
+
+                    b.beginTransaction();
+                    bool got_fs_caller_err = False;
+                    try {
+                        call.fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s: %s", call.label, ex.err, ex.desc));
+                        got_fs_caller_err = True;
+                    }
+                    assertTrue(got_fs_caller_err,
+                        call.label + "(forshare: True) in caller tx conflicts with FOR UPDATE");
+                    assertTrue(b.currentThreadInTransaction(),
+                        "failed " + call.label + "(forshare: True) preserves caller-owned transaction");
+                    b.rollback();
+                }
             }
-            noexec.close();
+            fu_stmt.close();
             a.rollback();
+
+            # getStatementNoExec and getStatementNoExecWithInfo prepare without executing or acquiring any row lock
+            foreach string lock_opt in ("forshare", "forupdate") {
+                AbstractSQLStatement noexec_nobind = ta.getStatementNoExec({lock_opt: True});
+                assertFalse(a.currentThreadInTransaction(),
+                    "getStatementNoExec(" + lock_opt + ") without binds does not start transaction");
+                noexec_nobind.close();
+
+                hash<SqlResultInfo> noexec_info_nobind = ta.getStatementNoExecWithInfo({lock_opt: True});
+                assertFalse(a.currentThreadInTransaction(),
+                    "getStatementNoExecWithInfo(" + lock_opt + ") without binds does not start transaction");
+                noexec_info_nobind.result.close();
+
+                AbstractSQLStatement noexec = ta.getStatementNoExec({"where": {"id": LockedRow}, lock_opt: True});
+                if (tb.supportsLockWait("nowait")) {
+                    assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                        "lock_wait": "nowait"}).val.toInt(),
+                        "getStatementNoExec(" + lock_opt + ") does not lock the row");
+                    b.rollback();
+                }
+                noexec.close();
+                a.rollback();
+
+                hash<SqlResultInfo> noexec_info = ta.getStatementNoExecWithInfo(
+                    {"where": {"id": LockedRow}, lock_opt: True});
+                if (tb.supportsLockWait("nowait")) {
+                    assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                        "lock_wait": "nowait"}).val.toInt(),
+                        "getStatementNoExecWithInfo(" + lock_opt + ") does not lock the row");
+                    b.rollback();
+                }
+                noexec_info.result.close();
+                a.rollback();
+            }
         }
     }
 
