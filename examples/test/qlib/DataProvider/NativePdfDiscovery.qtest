@@ -49,10 +49,19 @@ class NativePdfDiscoveryTest inherits QUnit::Test {
         }
         assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
             "ProviderIndexUtil index dir restored after createDataProviderIndex");
+        string mode_path = dir + "/exec-mode.txt";
         int rc;
-        string out = backquote(quote(TestInterpreter::qore_interpreter()) + " "
+        string out = backquote("QORE_TEST_EXEC_MODE_FILE=" + quote(mode_path) + " "
+            + quote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
             + quote(get_script_dir() + "/pdf-discovery/read-index.q") + " " + quote(dir) + " 2>&1", \rc);
         assertEq(0, rc, out);
+        assertTrue(is_file(mode_path), "child read-index process must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         hash<auto> indexed = parse_json(out);
 %ifdef NoPdf
         assertNothing(factory);

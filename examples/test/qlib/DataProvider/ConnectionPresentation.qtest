@@ -199,18 +199,32 @@ class ConnectionPresentationTest inherits QUnit::Test {
         string output = make_tmp_dir("connection-presentation-cli-");
         on_exit remove_tree(output);
         string root = get_script_dir() + "/../../../..";
+        string mode_path = output + "/exec-mode.txt";
         string module_path = get_script_dir() + PathSep + root + "/qlib" + PathSep
             + (ENV.QORE_MODULE_DIR ?? "");
-        string command = "QORE_MODULE_DIR=" + shellQuote(module_path) + " " + shellQuote(TestInterpreter::qore_interpreter())
-            + " " + shellQuote(root + "/bin/qore-data-provider-i18n")
+        string command = "QORE_MODULE_DIR=" + shellQuote(module_path)
+            + " QORE_TEST_EXEC_MODE_FILE=" + shellQuote(mode_path) + " "
+            + shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
+            + shellQuote(root + "/bin/qore-data-provider-i18n")
             + " -C -m ConnectionPresentationFixture --owner ConnectionPresentationFixture -o " + shellQuote(output);
         assertEq(0, runQuiet(command));
+        assertChildExecMode(mode_path);
         string domain = ConnectionPresentation::domain("ConnectionPresentationFixture");
         hash<auto> catalog = I18n::load_native_catalog(output + DirSep + domain + DirSep + "root.json");
         hash<auto> messages = catalog.locales.root.messages;
         assertEq(7, messages.size());
         assertTrue(inlist("Configure your account", map $1.source, messages.values()));
         assertFalse(is_dir(output + DirSep + ConnectionPresentation::domain("ConnectionProvider")));
+    }
+
+    private assertChildExecMode(string mode_path) {
+        assertTrue(is_file(mode_path), "child process must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
     }
 
     private string shellQuote(string value) {
@@ -221,7 +235,9 @@ class ConnectionPresentationTest inherits QUnit::Test {
         string output = make_tmp_dir("connection-presentation-empty-");
         on_exit remove_tree(output);
         string root = get_script_dir() + "/../../../..";
-        string command = shellQuote(TestInterpreter::qore_interpreter()) + " " + shellQuote(root + "/bin/qore-data-provider-i18n")
+        string command = shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
+            + shellQuote(root + "/bin/qore-data-provider-i18n")
             + " -C --update-source-tree -o " + shellQuote(output) + " > " + shellQuote(output + "/result.log") + " 2>&1";
         assertEq(1, system(command));
         assertTrue(ReadOnlyFile::readTextFile(output + "/result.log").find("no provider owner modules were discovered") >= 0);
@@ -232,6 +248,7 @@ class ConnectionPresentationTest inherits QUnit::Test {
         on_exit remove_tree(output);
         string owner = "UnpreparedConnectionFixture";
         string dir = output + "/qlib/" + owner;
+        string mode_path = output + "/exec-mode.txt";
         mkdir_ex(dir, 0755, True);
         File entry();
         entry.open2(dir + "/" + owner + ".qm", O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -242,16 +259,23 @@ class ConnectionPresentationTest inherits QUnit::Test {
         File impl();
         impl.open2(dir + "/UnpreparedConnection.qc", O_WRONLY | O_CREAT | O_EXCL, 0600);
         impl.write("public namespace " + owner + " { public class UnpreparedConnection inherits HttpConnection { "
-            "static register() { ConnectionSchemeCache::registerScheme(\"unprepared-fixture\", "
+            "static register() { if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) { File f(); "
+            "f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644); "
+            "f.write(string(int((new Program(PO_MODERN)).getExecMode()))); f.close(); } "
+            "ConnectionSchemeCache::registerScheme(\"unprepared-fixture\", "
             "<ConnectionSchemeInfo>{\"cls\": Class::forName(\"UnpreparedConnection\"), "
             "\"schemes\": {\"unprepared-fixture\": True}, \"display_name\": \"Unprepared\"}); } } }\n");
         impl.close();
         string root = get_script_dir() + "/../../../..";
         string module_path = output + "/qlib" + PathSep + root + "/qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? "");
-        string command = "QORE_MODULE_DIR=" + shellQuote(module_path) + " " + shellQuote(TestInterpreter::qore_interpreter())
-            + " " + shellQuote(root + "/bin/qore-data-provider-i18n")
+        string command = "QORE_MODULE_DIR=" + shellQuote(module_path)
+            + " QORE_TEST_EXEC_MODE_FILE=" + shellQuote(mode_path) + " "
+            + shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
+            + shellQuote(root + "/bin/qore-data-provider-i18n")
             + " -C --update-source-tree -o " + shellQuote(output) + " > " + shellQuote(output + "/result.log") + " 2>&1";
         assertEq(1, system(command));
+        assertChildExecMode(mode_path);
         assertTrue(ReadOnlyFile::readTextFile(output + "/result.log").find("no source presentation identity") >= 0);
         assertFalse(is_dir(dir + "/i18n"));
     }
@@ -271,8 +295,10 @@ class ConnectionPresentationTest inherits QUnit::Test {
         entry.close();
         string root = get_script_dir() + "/../../../..";
         string module_path = output + "/qlib" + PathSep + root + "/qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? "");
-        string command = "QORE_MODULE_DIR=" + shellQuote(module_path) + " " + shellQuote(TestInterpreter::qore_interpreter())
-            + " " + shellQuote(root + "/bin/qore-data-provider-i18n")
+        string command = "QORE_MODULE_DIR=" + shellQuote(module_path) + " "
+            + shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
+            + shellQuote(root + "/bin/qore-data-provider-i18n")
             + " -C --update-source-tree -o " + shellQuote(output) + " > " + shellQuote(output + "/result.log") + " 2>&1";
         assertEq(1, system(command));
         assertTrue(ReadOnlyFile::readTextFile(output + "/result.log").find("I18N-CATALOG-ERROR") >= 0);

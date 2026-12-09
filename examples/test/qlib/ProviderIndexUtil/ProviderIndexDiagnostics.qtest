@@ -959,14 +959,24 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
         }
         string index_dir = tmp.path + "/index";
         mkdir(index_dir);
+        string mode_path = tmp.path + "/exec-mode.txt";
         string script = normalize_dir(get_script_dir()) + "/" + FixtureDir + "/fallback-child.qr";
         string env = sprintf("QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS=%s QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE=%s "
-            "QORE_PROVIDER_INDEX_DIR=%s ", shellQuote(module_dir), shellQuote(registration_module),
-            shellQuote(fixture_module), shellQuote(index_dir));
+            "QORE_PROVIDER_INDEX_DIR=%s QORE_TEST_EXEC_MODE_FILE=%s ", shellQuote(module_dir),
+            shellQuote(registration_module), shellQuote(fixture_module), shellQuote(index_dir),
+            shellQuote(mode_path));
         int rc;
-        string out = backquote(env + shellQuote(interpreter) + " -b " + shellQuote(script) + " " + shellQuote(index_dir)
+        string out = backquote(env + shellQuote(interpreter) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)) + " "
+            + shellQuote(script) + " " + shellQuote(index_dir)
             + " 2>" + shellQuote(tmp.path + "/stderr"), \rc);
         assertEq(0, rc, out);
+        assertTrue(is_file(mode_path), "fallback child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("fallback child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         list<string> lines = out.split("\n");
         # the module has no MessagePack support, workers were requested, and the index was built anyway
         assertEq("MSGPACK:False", lines[0], out);

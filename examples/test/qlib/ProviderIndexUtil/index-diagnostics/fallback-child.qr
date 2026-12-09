@@ -25,3 +25,9 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
 }
 printf("TOTAL:%d\n", inspection.diagnostics.total);
 printf("RESULT-TOTAL:%d\n", inspection.result.diagnostics.total);
+if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+    File f();
+    f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    f.write(string(int((new Program(get_parse_options())).getExecMode())));
+    f.close();
+}
