@@ -4528,13 +4528,15 @@ hash<auto> ans = rest.del("/orders/1");
         non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startPollCustomGetToken() {
+        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
+        # operation starts; the non-blocking request does not wait for another thread's token request; the lock is
+        # taken before the request is prepared, so that it is not serialized with the temporary settings (such as the
+        # serialization) of another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
-        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
-        # operation starts; the non-blocking request does not wait for another thread's token request
-        int max_redirects = enterNonBlockingTokenRequest();
-        on_exit exitTokenRequest(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 

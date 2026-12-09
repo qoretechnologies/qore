@@ -68,6 +68,10 @@ public hashdecl HttpClientRequestPollOptions {
     *int max_connect_retries;
 
     #! The maximum number of redirects to follow; the \c max_redirects option of the connection manager if not set
+    /** It can only lower the manager's limit: a value above the manager's \c max_redirects option is taken as that
+        option, and a negative value is refused (see @ref HttpClientConnectionManager::getRequestMaxRedirects()
+        "HttpClientConnectionManager::getRequestMaxRedirects()"; qore#9035)
+    */
     *int max_redirects;
 
     #! If @ref True, redirect responses are returned instead of followed; the \c redirect_passthru option of the
@@ -279,11 +283,19 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field frames the message or is specific to the connection
         (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option is negative
     */
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
+        # redirect follower is created (getFollower()), so that a value that a subclass changes in the options after
+        # construction is capped too; a subclass that overrides getFollower() makes its own follower, as the cap is a
+        # bound for callers of the operation, not a privilege boundary against its subclasses (qore#9035)
+        if (exists self.opts.max_redirects) {
+            mgr.getRequestMaxRedirects(self.opts.max_redirects);
+        }
         check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
@@ -623,7 +635,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 sh = sh ? sh + opts.sensitive_headers : opts.sensitive_headers;
             }
             rf = new HttpRedirectFollower(url, path, method, headers, body,
-                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru(), sh);
+                mgr.getRequestMaxRedirects(opts.max_redirects), opts.redirect_passthru ?? mgr.getRedirectPassthru(),
+                sh);
             # the URLs in its errors are given with their sensitive query values masked
             rf.setDiagnosticMask(\http_client_diagnostic_target());
         }

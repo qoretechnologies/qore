@@ -202,6 +202,91 @@ class NestedStartClient inherits RestClient::RestClient {
     }
 }
 
+#! A custom token endpoint that records each request and holds the first one until it is released
+class HoldingTokenEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+        #! "B in server" when the first request has arrived
+        Queue events();
+        #! releases the first request
+        Queue release();
+        #! the requests: list of {"content_type", "body"}
+        list<hash<auto>> requests = ();
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("hold", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("all", self);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        bool first;
+        {
+            AutoLock al(m);
+            first = !requests;
+            requests += {"content_type": hdr."content-type", "body": body.typeCode() == NT_BINARY ? body.toString()
+                : (body ?? "")};
+        }
+        if (first) {
+            events.push("B in server");
+            release.get();
+        }
+        return makeResponse(200, "tok", {"Content-Type": MimeTypeText});
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+}
+
+#! A client whose non-blocking token start of thread A is held just before it takes the token request lock
+class HeldStartClient inherits RestClient::RestClient {
+    public {
+        Queue events();
+        Queue release_a();
+    }
+
+    private {
+        Mutex m();
+        hash<string, string> roles = {};
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    setRole(string role) {
+        AutoLock al(m);
+        roles{gettid()} = role;
+    }
+
+    private int enterNonBlockingTokenRequest() {
+        bool a;
+        {
+            AutoLock al(m);
+            a = roles{gettid()} == "A";
+        }
+        if (a) {
+            events.push("A at lock");
+            release_a.get();
+        }
+        return RestClient::enterNonBlockingTokenRequest();
+    }
+}
+
 class TokenRequestRedirectTest inherits QUnit::Test {
     private {
         #! the redirect target, which must never get a token request
@@ -231,6 +316,8 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("a non-blocking token request started inside a token request of the same thread",
             \nestedStartTest());
         addTestCase("a connection's ping uses a client of its own", \pingClientTest());
+        addTestCase("a non-blocking custom token start takes the lock before it prepares the request",
+            \customStartLockTest());
         set_return_value(main());
     }
 
@@ -568,6 +655,9 @@ class TokenRequestRedirectTest inherits QUnit::Test {
                 new RestClientIo({"url": redirect.url, "request_max_redirects": bad});
             }, NOTHING, sprintf("request_max_redirects %y", bad));
         }
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "got -1", sub () {
+            new RestClientIo({"url": redirect.url, "request_max_redirects": -1});
+        }, NOTHING, "the error gives the negative value");
         assertEq(2, new RestClientIo({"url": redirect.url, "request_max_redirects": 2}).getRequestMaxRedirects());
     }
 
@@ -692,5 +782,57 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         object first = conn.getPollImpl();
         object second = conn.getPollImpl();
         assertTrue(first != second, "each ping has a client of its own");
+    }
+
+    customStartLockTest() {
+        # thread B's synchronous custom token request (body-plain, which uses the "text" serialization while it runs)
+        # is held in the server; thread A starts a non-blocking custom token request on the same client and is held
+        # just before it takes the token request lock; B ends, then A takes the lock: A's request must be prepared
+        # with the client's own serialization, not with B's temporary one (qore#9035)
+        HoldingTokenEndpoint ep();
+        HeldStartClient rc({
+            "url": ep.url,
+            "data": "json",
+            "username": "user",
+            "password": "user-password",
+            "oauth2_grant_type": "none",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_location": "body-plain",
+            "custom_token_method": "POST",
+            "custom_token_path": "/auth/token",
+        });
+        Counter done_b(1);
+        background sub () {
+            on_exit done_b.dec();
+            rc.setRole("B");
+            try {
+                rc.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit ep.release.push(True);
+        assertEq("B in server", ep.events.get(EventTimeout));
+        Counter done_a(1);
+        background sub () {
+            on_exit done_a.dec();
+            rc.setRole("A");
+            try {
+                runPoll(rc.startPollCustomGetToken());
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        # the threads are released on any exit, so that a failed check below never leaves one waiting
+        on_exit rc.release_a.push(True);
+        assertEq("A at lock", rc.events.get(EventTimeout));
+        ep.release.push(True);
+        # the waits are bounded, so that a thread that does not end fails the test instead of hanging it
+        assertEq(0, done_b.waitForZero(EventTimeout), "thread B ends");
+        rc.release_a.push(True);
+        assertEq(0, done_a.waitForZero(EventTimeout), "thread A ends");
+        list<hash<auto>> reqs = ep.getRequests();
+        assertEq(2, reqs.size(), "both token requests reached the endpoint");
+        assertRegex("json", reqs[1].content_type ?? "", "A's request has the client's own serialization");
+        assertEq({"username": "user", "password": "user-password"}, parse_json(reqs[1].body),
+            "A's request body is the client's JSON");
     }
 }
