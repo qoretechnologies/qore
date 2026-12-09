@@ -246,38 +246,13 @@ sub checkEndpointAccess(string endpoint) {
         ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
 }
 
-#! Returns the TLS options of a token request (\c tls) and the parts of its cache key that they give (\c key)
-/** An endpoint reached with plain HTTP takes no TLS options.  One reached over \c https, which is also one without a
-    scheme, takes the options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of
-    \a trust, with verification turned on also when the process-wide TLS verification mode is
-    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", so that a token cached as verified was fetched verified whatever
-    the mode is later.  The key parts name whether the request is verified and its trust options, so that a token
-    fetched without verification, or verified with other trust, is never served to a caller that requires
-    verification or trusts other certificates (qore#9028); a pin only turns verification on, and a client
-    certificate and a proxy are never used by a token request.
+#! Returns the TLS options of a token request and the parts of its cache key that they give
+/** See @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()" (qore#9028); the scheme is
+    the one that the request is made with, also for an endpoint without a scheme
 */
-hash<auto> sub credentialRequestTls(string endpoint, *hash<auto> trust) {
-    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() == "http") {
-        return {"key": ("plain",)};
-    }
-    hash<auto!> tls = RestClient::rest_credential_tls_options(trust) ?? {};
-    if (!tls.ssl_verify_cert && get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
-        tls.ssl_verify_cert = True;
-    }
-    list<string> key = (tls.ssl_verify_cert ? "verified" : "unverified",);
-    foreach string opt in (RestClient::ServiceTlsTrustOptions) {
-        auto v = tls{opt};
-        if (!exists v) {
-            key += "";
-        } else if (v instanceof SSLTrustStore) {
-            key += "store:" + v.getId();
-        } else if (v.typeCode() == NT_STRING) {
-            key += "value:" + v;
-        } else {
-            throw "AZURE-AUTH-ERROR", sprintf("TLS trust option %y has an unsupported type %s", opt, v.type());
-        }
-    }
-    return {"tls": tls, "key": key};
+hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpoint, *hash<auto> trust) {
+    return RestClient::rest_credential_request_tls(
+        HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)), trust, "AZURE-AUTH-ERROR");
 }
 
 #! Fetches an Entra access token via the client-credentials OAuth2 grant

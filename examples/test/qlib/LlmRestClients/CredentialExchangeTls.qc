@@ -235,6 +235,7 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         self.part = part;
 
         addPartCase(1, "the options of a credential exchange", \optionsTest());
+        addPartCase(1, "the TLS options and cache key parts of a credential request", \credentialRequestTlsTest());
         addPartCase(1, "the direct Azure OpenAI client", \azureClientTest());
         addPartCase(1, "the IAM client of the signed-URL provider", \signedUrlTest());
         addPartCase(1, "the IAM client of a signed-URL provider with a given credential context",
@@ -359,6 +360,37 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         assertEq(NOTHING, RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE,
             "accept_all_certs": True, "ssl_cert_data": TestCertificates::CertPem,
             "ssl_key_data": TestCertificates::KeyPem}));
+    }
+
+    credentialRequestTlsTest() {
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        # plain HTTP: no TLS options, one key part, whatever the client's TLS options are
+        assertEq(<RestCredentialRequestTls>{"key": ("plain",)},
+            rest_credential_request_tls("http", {"ssl_verify_cert": True, "ssl_ca_file": "/ca.pem"}, "ERR"));
+        # https: the options of rest_credential_tls_options() and the parts that name them
+        assertEq(<RestCredentialRequestTls>{"tls": {}, "key": ("unverified", "", "", "")},
+            rest_credential_request_tls("https", NOTHING, "ERR"));
+        assertEq(<RestCredentialRequestTls>{"tls": {"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True},
+            "key": ("verified", "", "value:/ca.pem", "")},
+            rest_credential_request_tls("HTTPS", {"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, "ERR"));
+        # a pin only turns verification on; an opt-out and a client certificate are not taken
+        SSLCertificate pin(TestCertificates::CertPem);
+        assertEq(("verified", "", "", ""), rest_credential_request_tls("https", {"ssl_pinned_cert": pin,
+            "ssl_cert_data": TestCertificates::CertPem}, "ERR").key);
+        assertEq(("unverified", "", "", ""), rest_credential_request_tls("https", {"ssl_verify_cert": False,
+            "accept_all_certs": True}, "ERR").key);
+        # a trust store by its identity
+        SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
+        assertEq(("unverified", "store:" + store.getId(), "", ""),
+            rest_credential_request_tls("https", {"ssl_trust_store": store}, "ERR").key);
+        # the Strict process-wide mode turns verification on in the options and the key
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertEq(<RestCredentialRequestTls>{"tls": {"ssl_verify_cert": True}, "key": ("verified", "", "", "")},
+            rest_credential_request_tls("https", NOTHING, "ERR"));
+        # a trust option of another type raises the caller's error
+        assertThrows("ERR", "unsupported type", \rest_credential_request_tls(), ("https", {"ssl_ca_file": 1}, "ERR"));
     }
 
     azureClientTest() {
