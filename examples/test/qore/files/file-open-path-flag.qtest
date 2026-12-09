@@ -51,6 +51,7 @@ string sub open_unnamed(string dir, int flags) {
 
     constructor() : QUnit::Test("File open flags with O_PATH", "1.0", \ARGV) {
         addTestCase("the policy checks the access mode of flags with O_PATH", \pathPolicyTest());
+        addTestCase("the policy refuses the access mode 3 (O_WRONLY|O_RDWR)", \accessMode3Test());
         addTestCase("the flags of an unnamed file are the access mode only", \unnamedFlagsTest());
         addTestCase("O_ACCMODE", \accmodeTest());
         set_return_value(main());
@@ -107,6 +108,50 @@ string sub open_unnamed(string dir, int flags) {
             "allowed path with O_PATH");
         assertNeq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fr, O_RDONLY | O_PATH_LINUX),
             "read-only path with O_PATH for reading");
+    }
+
+    accessMode3Test() {
+        # the access mode 3 is not one of the three: the system gives a descriptor with neither read nor write access,
+        # which was classified as needing no access (on every platform), so a path under any rule opened with it
+        string wo = dir + DirSep + "m3-write-only";
+        string ro = dir + DirSep + "m3-read-only";
+        string all = dir + DirSep + "m3-all";
+        string denied = dir + DirSep + "m3-denied";
+        map mkdir($1), (wo, ro, all, denied);
+        list<string> files = map $1 + DirSep + "f", (wo, ro, all, denied);
+        map (new File()).open2($1, O_CREAT | O_WRONLY), files;
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(wo, QSEC_WRITE);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        manager.addFilesystemAllowedPath(all, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        int mode3 = O_WRONLY | O_RDWR;
+        # the access needed is the one of both directions: a rule of one direction does not allow it
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", wo + DirSep + "f", mode3),
+            "write-only rule");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", ro + DirSep + "f", mode3),
+            "read-only rule");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", denied + DirSep + "f", mode3),
+            "no rule");
+        # a rule of both is not enough either: the open is refused, as a file is not opened with the mode under a
+        # policy
+        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", all + DirSep + "f", mode3),
+            "rule for both directions");
+        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", all + DirSep + "f", mode3 | O_TRUNC),
+            "rule for both directions with O_TRUNC");
+        assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_RDWR), "the access mode O_RDWR");
+        assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_RDONLY), "the access mode O_RDONLY");
+        assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_WRONLY), "the access mode O_WRONLY");
+
+        # the nothing is created or truncated by a refused open
+        string created = all + DirSep + "created";
+        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", created, mode3 | O_CREAT), "O_CREAT");
+        assertFalse(is_file(created), "nothing is created");
     }
 
     unnamedFlagsTest() {

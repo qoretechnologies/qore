@@ -9145,7 +9145,9 @@ int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, 
             return -1;
         }
         acc &= QORE_OPEN_ACCESS_MODE;
-        if (((amode & R_OK) && acc == O_WRONLY) || ((amode & W_OK) && acc == O_RDONLY)) {
+        // a descriptor of the access mode 3 (O_WRONLY|O_RDWR) can neither be read nor written
+        if (((amode & R_OK) && acc != O_RDONLY && acc != O_RDWR)
+            || ((amode & W_OK) && acc != O_WRONLY && acc != O_RDWR)) {
             errno = EACCES;
             return -1;
         }
