@@ -272,14 +272,15 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
 
     #! A connection whose streams are all reserved is not given to a poll operation, whose acquireStream() would not use it
     /** The operation would otherwise be given it again on every step until its deadline, as its acquireStream() refuses
-        to wait for a new connection in its continuePoll()
+        to wait for a new connection in its continuePoll(); the streams of a connection are limited with the
+        \c max_streams_per_connection option
     */
     fullConnectionTest() {
         if (!checkPrerequisites()) {
             return;
         }
         RaceLog log();
-        HttpClientConnectionManager mgr = getManager(log);
+        HttpClientConnectionManager mgr = getManager(log, 0, 2);
         on_exit mgr.closeAll();
 
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the first connection");
@@ -295,12 +296,12 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             }
         }
         while (conn.tryReserveStream()) {
-            if (++reserved > 100000) {
+            if (++reserved > 2) {
                 fail("the connection's streams are not limited");
                 return;
             }
         }
-        assertGt(0, reserved);
+        assertEq(2, reserved, "both streams of the connection are reserved");
 
         hash<auto> resp = runOnWorkers(mgr, url, 30s);
         assertEq(200, resp.status_code);
@@ -347,13 +348,14 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         return op.getOutput();
     }
 
-    private HttpClientConnectionManager getManager(Logger log, int max_connections = 0) {
+    private HttpClientConnectionManager getManager(Logger log, int max_connections = 0, int max_streams = 0) {
         return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
             "ssl_ca_file": pki.ca_file,
             "logger": log,
             "connect_timeout": 10s,
             "request_timeout": 120s,
             "max_connections_per_host": max_connections,
+            "max_streams_per_connection": max_streams,
         });
     }
 
