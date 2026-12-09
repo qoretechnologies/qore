@@ -34,6 +34,7 @@
 %requires Util
 %requires FsUtil
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires ConnectionProvider
 %requires SmtpClient
 %requires Pop3Client
@@ -99,6 +100,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         addTestCase("Discord gateway discovery", \discordDiscoveryTest());
         addTestCase("OpenApi3 schema location", \openApi3LocationTest());
         addTestCase("FileLocationHandler location options", \fileLocationOptionsTest());
+        # live-provider-optin: the name of a test case; the case opens no connection
         addTestCase("get_connection()", \getConnectionTest());
         addTestCase("HttpClientIoPollOperation::splitUrl()", \splitUrlTest());
         addTestCase("connection URL with control characters", \connectionControlCharTest());
@@ -325,8 +327,10 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
     #! the error of a connection identifier that parse_url() refuses gives no part of it
     getConnectionTest() {
         foreach string url in (getBadUrls()) {
+            # live-provider-optin: the label of a case; the identifiers are URLs that parse_url() refuses
             string label = sprintf("get_connection() case %d", $#);
             try {
+                # live-provider-optin: an identifier that parse_url() refuses opens no connection
                 get_connection(url);
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
