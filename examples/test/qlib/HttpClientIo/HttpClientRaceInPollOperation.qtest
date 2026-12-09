@@ -263,6 +263,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
         addTestCase("a connection that getConnection() evicts does not count against the limit", \evictedLimitTest());
         addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
+        addTestCase("an async acquisition finds the winner of a race that another one pooled after its scan",
+            \concurrentRaceTest());
         addTestCase("a request with a body limit in a poll operation does not wait for another one",
             \bodyLimitRequestTest());
         addTestCase("the winner of an async race that finds the pool full is closed, and the caller gets the pooled "
@@ -817,6 +819,75 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(200, op_resp.status_code, "the poll operation");
         assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
             "the pool holds the synchronous request's connection only");
+    }
+
+    #! An async acquisition for an origin with a race finds the winner that another one pooled after its scan
+    /** The first acquisition is held after its scan of the pool; the second one, made with a poll operation, races and
+        pools the winner.  The first one then scans the pool again in the serialized section before it starts a race,
+        and gets the winner; without the rescan, as the pool has no limit, it starts a second race and makes a second
+        connection (qore#8896)
+    */
+    concurrentRaceTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        Counter scanned(1);
+        Counter go(1);
+        Counter done(1);
+        int held_tid;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point == "scanned" && gettid() == held_tid) {
+                scanned.dec();
+                go.waitForZero(120s);
+            }
+        });
+        on_exit setAsyncRaceStepHook();
+        *HttpClientConnection held_conn;
+        *EventNotifier held_notifier;
+        *hash<ExceptionInfo> held_ex;
+        background sub () {
+            on_exit done.dec();
+            held_tid = gettid();
+            try {
+                held_notifier = mgr.acquireConnectionAsync(url, \held_conn);
+            } catch (hash<ExceptionInfo> ex) {
+                held_ex = ex;
+            }
+        }();
+        bool released;
+        code release = sub () {
+            if (!released) {
+                released = True;
+                go.dec();
+                done.waitForZero();
+            }
+        };
+        on_exit release();
+        if (scanned.waitForZero(60s)) {
+            fail("the first acquisition did not reach the scanned point");
+            return;
+        }
+
+        # the second acquisition races and pools the winner
+        assertEq(200, runOnWorkers(mgr, url, 60s).status_code, "the request of the poll operation");
+        list<int> ids = map $1.connection_id, mgr.getConnectionInfo(url);
+        assertEq(1, ids.size(), "the winner of the race is pooled");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one race");
+
+        # whichever protocol won, the first acquisition decides for a race, as after an HTTP/3 winner (a protocol
+        # cached otherwise takes the path of a single connection)
+        mgr.setCachedProtocol(url, "h3");
+        release();
+        assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
+        assertEq(NOTHING, held_notifier, "the first acquisition got a ready connection");
+        assertEq(ids[0], held_conn ? held_conn.getConnectionId() : -1, "the first acquisition got the pooled winner");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "no second race");
+        assertEq(ids, (map $1.connection_id, mgr.getConnectionInfo(url)), "one connection");
     }
 
     #! A request() with its own max_response_body_size made in a poll operation does not wait for another one
