@@ -1470,6 +1470,12 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
+    @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
+    A connection or data provider option given a string that is not valid in its encoding raises
+    \c CONNECTION-OPTION-ERROR or \c OPTION-VALUE-ERROR, which describes the string without its value (see
+    @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"), instead
+    of \c ENCODING-CONVERSION-ERROR (UTF-16) or an error with its invalid bytes (UTF-8) (issue #9006).
+
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
