@@ -63,7 +63,8 @@ class FailingGetConnWsHandler inherits WebSocketHandler::WebSocketHandler {
 
 #! WebSocketHandler whose handleRequest() returns 204 with Content-Length so
 #! submitHttp2/QuicConnectResponse() throws before any HEADERS frame is sent, causing the
-#! extended-CONNECT catch to reset the stream with no response
+#! extended-CONNECT catch to reset the stream with no response.
+#! Also provides the first coverage of the server's pre-header extended-CONNECT reset branch.
 class EarlyResetWsHandler inherits WebSocketHandler::WebSocketHandler {
     public {
         Queue req_hit();
@@ -271,26 +272,33 @@ class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
         }
     }
 
+    #! Verifies WebSocketClient preserves the stream's reset error when the server resets before sending headers;
+    #! also provides the first coverage of the server's pre-header extended-CONNECT reset branch.
     testWsEarlyResetBeforeResponseDiagnostic() {
-        Logger logger("ws-9090-early-reset", LoggerLevel::getLevelError());
-        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
-        on_exit hs.stop();
-        EarlyResetWsHandler handler(logger);
-        hs.setDefaultHandler("ws", handler);
-        int port = hs.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            "enable_h3": True,
-        }).port;
-        hs.waitForAsyncIo();
-
         foreach hash<auto> tc in ((
-            {"proto": "h2", "opts": {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}},
-            {"proto": "h3", "opts": {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}},
+            {"proto": "h2", "err": "HTTP2-ERROR"},
+            {"proto": "h3", "err": "QUIC-HTTP3-ERROR"},
         )) {
-            WebSocketClient wsc(sub (*data msg) {}, tc.opts + {"ssl_verify_cert": False, "logger": logger});
+            WsLogCaptureAppender appender();
+            Logger logger("ws-9090-early-reset-" + tc.proto, LoggerLevel::getLevelError());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            EarlyResetWsHandler handler(logger);
+            hs.setDefaultHandler("ws", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": (tc.proto == "h3"),
+            }).port;
+            hs.waitForAsyncIo();
+
+            hash<auto> opts = tc.proto == "h3"
+                ? {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}
+                : {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"};
+            WebSocketClient wsc(sub (*data msg) {}, opts + {"ssl_verify_cert": False, "logger": logger});
             on_exit try { wsc.disconnect(); } catch () {}
             *hash<ExceptionInfo> got_ex;
             try {
@@ -299,11 +307,17 @@ class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
                 got_ex = ex;
             }
             string hit_cid = handler.req_hit.get(Timeout);
+            hs.stop();
             assertRegex("^[0-9]+:[0-9]+$", hit_cid, tc.proto + " early reset: server handled CONNECT stream");
+            assertTrue(appender.hasMessage("content-length of '5'"),
+                tc.proto + " early reset: server log confirms CONNECT response submit threw on Content-Length");
+            assertTrue(appender.hasMessage(tc.err),
+                tc.proto + " early reset: server log confirms exact submit error " + tc.err);
             assertTrue(exists got_ex, tc.proto + " early reset: connect() raised error");
             assertEq("WEBSOCKET-ERROR", got_ex.err, tc.proto + " early reset: exact error code");
-            assertRegex("reset or closed the stream before sending a response to our WebSocket CONNECT request",
-                got_ex.desc, tc.proto + " early reset: accurate pre-response reset diagnostic");
+            assertRegex("reset or closed the stream before sending a response to our WebSocket CONNECT request "
+                "\\([A-Z0-9_-]+: .+\\)", got_ex.desc,
+                tc.proto + " early reset: diagnostic preserves underlying stream reset error");
             assertFalse(got_ex.desc.find("returned status code '0'") >= 0,
                 tc.proto + " early reset: misleading status code '0' text absent");
         }
