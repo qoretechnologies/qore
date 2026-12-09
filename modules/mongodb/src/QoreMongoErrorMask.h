@@ -39,6 +39,9 @@
 //! The text that replaces a masked value in an error description
 #define QORE_MONGO_MASK "***"
 
+//! The length of the longest error text of the driver: a longer text is cut to it (\c bson_error_t::message)
+constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
+
 //! Masks the values of a client's URI in the error texts of the MongoDB C driver
 /** The driver's error texts can contain values of the URI that the client was created with, credentials among them;
     every error text that the module passes on is masked with the URI's mask first.
@@ -46,7 +49,15 @@
     The credentials of a URI are the password of its user information and the values of the options that carry
     credentials (\c tlsCertificateKeyFilePassword and its deprecated name \c sslClientCertificateKeyPassword, and
     \c authMechanismProperties, whose properties can be tokens); each of them is replaced wherever it occurs in the
-    text, as given in the URI and percent-decoded, ignoring ASCII case.
+    text, as given in the URI, percent-decoded and escaped as in a JSON string, ignoring ASCII case.  The driver cuts
+    its error texts to \c QORE_MONGO_ERROR_TEXT_MAX bytes, which can leave the start of a credential at the end of
+    the text, and its structured log shortens texts to a length that can be configured and marks them with a final
+    \c "...": the end of a text of that length or longer (a log message that contains such a text) and the end of a
+    text before a final \c "..." are replaced too, as long as the longest credential (rounded up), whatever they are,
+    so that a text that ends with a guess cannot be used to check it.  The values of the \c authMechanismProperties
+    properties that never carry secrets (\c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
+    \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE) are not credentials; the values of all other
+    properties are.  User names are not credentials.
 
     An error of the parsing of the URI is masked further, as a URI that the driver cannot parse can have a
     credential anywhere: the URI's other values (its scheme, its user information and the values of all its options)
@@ -78,6 +89,19 @@ public:
     /** @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL std::string mask(const char* text, bool uri_parse = false) const;
+
+    //! Marks the credentials in a text
+    /** @param text_lc the text in lower case
+        @param covered a flag for each byte of the text, set for each byte of a credential
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL void coverCredentials(const std::string& text_lc, std::vector<bool>& covered) const;
+
+    //! Returns the text with each run of marked bytes replaced by \c QORE_MONGO_MASK
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static std::string applyCover(const std::string& text, const std::vector<bool>& covered);
 
     //! Raises an exception with the masked description of a driver error
     DLLLOCAL void raise(ExceptionSink* xsink, const char* err, const char* what, const bson_error_t& error,
@@ -112,6 +136,14 @@ typedef std::shared_ptr<const QoreMongoErrorMask> qore_mongo_error_mask_t;
 /** @throw std::bad_alloc if memory cannot be allocated
 */
 DLLLOCAL void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask);
+
+//! Returns a log message of the driver masked with the credentials of every client that exists
+/** The credentials of all clients are marked in the text before any is replaced, so that a credential that contains
+    another client's is replaced whole.
+
+    @throw std::bad_alloc if memory cannot be allocated
+*/
+DLLLOCAL std::string qore_mongo_mask_log_message(const std::string& message);
 
 //! Returns a log message of the driver masked with the credentials of every client that exists
 /** @throw std::bad_alloc if memory cannot be allocated

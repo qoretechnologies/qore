@@ -32,6 +32,9 @@
 
 #include <mongoc/mongoc.h>
 
+#include <memory>
+#include <new>
+
 #include "QoreMongoErrorMask.h"
 #include "QoreMongoStream.h"
 #include "bson_conversion.h"
@@ -47,56 +50,11 @@ class QoreMongoClient : public AbstractPrivateData {
 public:
     //! Create a MongoDB client from a URI string
     DLLLOCAL QoreMongoClient(const char* uri_string, ExceptionSink* xsink) {
-        bson_error_t error;
-        uri = mongoc_uri_new_with_error(uri_string, &error);
-        // the driver's error texts can contain the URI's values, credentials among them: every text passed on is
-        // masked with the URI's mask (qoretechnologies/qore#8944)
-        mask = std::make_shared<const QoreMongoErrorMask>(uri_string, uri);
-        qore_mongo_register_error_mask(mask);
-        if (!uri) {
-            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI", error, true);
-            return;
-        }
-        // libmongoc reads the TLS files the URI names when the client is created, on behalf of the calling program,
-        // so its sandbox must allow them
-        if (qore_mongo_check_uri_tls_files(uri, xsink)) {
-            mongoc_uri_destroy(uri);
-            uri = nullptr;
-            return;
-        }
-        // the authentication mechanisms that make the driver connect by itself are refused to sandboxed code when
-        // the client is created, before any connection (qoretechnologies/qore#6911)
-        if (creation.isSandboxed()) {
-            const char* reason = qore_mongo_driver_connection_reason(uri);
-            if (!reason) {
-                // GSSAPI is allowed only with an unrestricted network policy (qoretechnologies/qore#6912)
-                QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-                ExceptionSink gss_xsink;
-                reason = qore_mongo_gssapi_reason(uri, smh.get(), &gss_xsink);
-                gss_xsink.clear();
-            }
-            if (reason) {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "the sandbox of the calling program does not allow "
-                    "%s: its connections cannot be checked against the sandbox's network policy", reason);
-                mongoc_uri_destroy(uri);
-                uri = nullptr;
-                return;
-            }
-        }
-        client = mongoc_client_new_from_uri(uri);
-        if (!client) {
-            mongoc_uri_destroy(uri);
-            uri = nullptr;
-            xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to create MongoDB client");
-            return;
-        }
-        // Set up interruptible streams for sandbox support
-        qore_mongo_setup_interruptible_streams(client, &creation);
-        // Set the application name, but only when the URI does not already carry one: libmongoc
-        // refuses to set it twice and logs an ERROR for the attempt, and the name in the URI is the
-        // user's own - Atlas reports it in the cluster's monitoring, so it must not be overwritten
-        if (!mongoc_uri_get_option_as_utf8(uri, MONGOC_URI_APPNAME, nullptr)) {
-            mongoc_client_set_appname(client, "qore-mongodb");
+        try {
+            init(uri_string, xsink);
+        } catch (std::bad_alloc&) {
+            // the guards of init() freed what it had created
+            xsink->outOfMemory();
         }
     }
 
@@ -178,6 +136,86 @@ public:
     }
 
 private:
+    //! frees a parsed URI
+    struct UriDeleter {
+        void operator()(mongoc_uri_t* u) const {
+            mongoc_uri_destroy(u);
+        }
+    };
+
+    //! frees a client
+    struct ClientDeleter {
+        void operator()(mongoc_client_t* c) const {
+            mongoc_client_destroy(c);
+        }
+    };
+
+    //! creates the client; the URI and the client are kept only if every step succeeds
+    /** @throw std::bad_alloc if memory cannot be allocated; nothing is leaked then
+    */
+    DLLLOCAL void init(const char* uri_string, ExceptionSink* xsink) {
+        // the driver's error texts and log messages can contain the URI's values, credentials among them: every text
+        // passed on is masked with the URI's mask (qoretechnologies/qore#8944).  A mask of the URI as given is
+        // registered before the driver parses it, so that the credentials in the warnings it logs while it parses are
+        // masked too; the warnings can also give other values of the URI (such as an unsupported option value),
+        // which are not credentials and are not masked in log messages
+        mask = std::make_shared<const QoreMongoErrorMask>(uri_string, nullptr);
+        qore_mongo_register_error_mask(mask);
+        bson_error_t error;
+        std::unique_ptr<mongoc_uri_t, UriDeleter> new_uri(mongoc_uri_new_with_error(uri_string, &error));
+        if (!new_uri) {
+            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI", error, true);
+            return;
+        }
+        // the mask of the parsed URI, which has the values that the driver decoded, replaces the first one
+        qore_mongo_error_mask_t parsed_mask = std::make_shared<const QoreMongoErrorMask>(uri_string, new_uri.get());
+        qore_mongo_register_error_mask(parsed_mask);
+        mask = parsed_mask;
+        // libmongoc reads the TLS files the URI names when the client is created, on behalf of the calling program,
+        // so its sandbox must allow them
+        if (qore_mongo_check_uri_tls_files(new_uri.get(), xsink)) {
+            return;
+        }
+        // the authentication mechanisms that make the driver connect by itself are refused to sandboxed code when
+        // the client is created, before any connection (qoretechnologies/qore#6911)
+        if (creation.isSandboxed()) {
+            const char* reason = qore_mongo_driver_connection_reason(new_uri.get());
+            if (!reason) {
+                // GSSAPI is allowed only with an unrestricted network policy (qoretechnologies/qore#6912)
+                QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+                ExceptionSink gss_xsink;
+                reason = qore_mongo_gssapi_reason(new_uri.get(), smh.get(), &gss_xsink);
+                gss_xsink.clear();
+            }
+            if (reason) {
+                xsink->raiseException("NETWORK-ACCESS-DENIED", "the sandbox of the calling program does not allow "
+                    "%s: its connections cannot be checked against the sandbox's network policy", reason);
+                return;
+            }
+        }
+        std::unique_ptr<mongoc_client_t, ClientDeleter> new_client(mongoc_client_new_from_uri(new_uri.get()));
+        if (!new_client) {
+            xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to create MongoDB client");
+            return;
+        }
+        // the driver's structured log is masked as its other log messages are (qoretechnologies/qore#8944)
+        if (!qore_mongo_set_structured_log_handler(new_client.get())) {
+            xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to create MongoDB client: its log could not be "
+                "set up");
+            return;
+        }
+        // Set up interruptible streams for sandbox support
+        qore_mongo_setup_interruptible_streams(new_client.get(), &creation);
+        // Set the application name, but only when the URI does not already carry one: libmongoc
+        // refuses to set it twice and logs an ERROR for the attempt, and the name in the URI is the
+        // user's own - Atlas reports it in the cluster's monitoring, so it must not be overwritten
+        if (!mongoc_uri_get_option_as_utf8(new_uri.get(), MONGOC_URI_APPNAME, nullptr)) {
+            mongoc_client_set_appname(new_client.get(), "qore-mongodb");
+        }
+        uri = new_uri.release();
+        client = new_client.release();
+    }
+
     //! the sandbox of the code that created the client, which governs each of its connections as well as the
     //! sandbox of the code that uses it (qoretechnologies/qore#6911)
     QoreSandboxCapture creation;

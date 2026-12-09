@@ -25,13 +25,20 @@ void require(bool condition, const std::string& message) {
     }
 }
 
-// a value that occurs in no text of the driver
+// a value that occurs in no text of the driver: random letters and digits with a '~' at least every third character,
+// so that each part of five or more characters has a '~', which no text of the driver has; a part of it found in a
+// text is therefore a part of the value (see containsPart())
 std::string makeSentinel() {
+    static const char chars[] = "abcdefghijklmnopqrstuvwxyz0123456789";
     std::random_device rd;
     std::mt19937_64 gen(rd());
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "Snt%016llx", static_cast<unsigned long long>(gen()));
-    return buf;
+    std::string rv = "Sn";
+    for (int i = 0; i < 8; ++i) {
+        rv += '~';
+        rv += chars[gen() % (sizeof(chars) - 1)];
+        rv += chars[gen() % (sizeof(chars) - 1)];
+    }
+    return rv;
 }
 
 const std::string sentinel = makeSentinel();
@@ -45,6 +52,38 @@ bool containsNoCase(const std::string& text, const std::string& value) {
         c = qore_tolower(static_cast<unsigned char>(c));
     }
     return t.find(v) != std::string::npos;
+}
+
+// true if the text contains any part of the value of \a min or more characters, ignoring ASCII case
+bool containsPart(const std::string& text, const std::string& value, size_t min = 5) {
+    std::string t(text), v(value);
+    for (char& c : t) {
+        c = qore_tolower(static_cast<unsigned char>(c));
+    }
+    for (char& c : v) {
+        c = qore_tolower(static_cast<unsigned char>(c));
+    }
+    for (size_t start = 0; start + min <= v.size(); ++start) {
+        if (t.find(v.substr(start, min)) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// true if the text ends with a start of the value (of at least one character), ignoring ASCII case
+bool endsWithStart(const std::string& text, const std::string& value) {
+    for (size_t len = std::min(value.size(), text.size()); len; --len) {
+        size_t i = 0;
+        while (i < len && qore_tolower(static_cast<unsigned char>(text[text.size() - len + i]))
+                == qore_tolower(static_cast<unsigned char>(value[i]))) {
+            ++i;
+        }
+        if (i == len) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // replaces each occurrence of the sentinel with "<S>", ignoring ASCII case
@@ -225,10 +264,16 @@ void runtimeErrors() {
     desc = describe(mask3, "x", makeError("No suitable servers found"), false);
     require(desc == "x: No suitable servers found (domain 1, code 2)", "unexpected description: " + desc);
 
-    // a text the length of the buffer
+    // a text the length of the buffer can have been cut: its end is masked, as long as the longest credential
+    // rounded up to 64 characters (the credentials of mask3 are shorter)
     std::string long_text(sizeof(bson_error_t::message) - 1, 'a');
     desc = describe(mask3, "x", makeError(long_text), false);
-    require(desc == "x: " + long_text + " (domain 1, code 2)", "unexpected long description");
+    require(desc == "x: " + long_text.substr(0, long_text.size() - 64) + "*** (domain 1, code 2)",
+        "unexpected long description: " + desc);
+    // a shorter text is not cut
+    long_text.pop_back();
+    desc = describe(mask3, "x", makeError(long_text), false);
+    require(desc == "x: " + long_text + " (domain 1, code 2)", "unexpected description of a text that is not cut");
 }
 
 // the driver's log messages are masked with the credentials of every client that exists
@@ -260,6 +305,158 @@ void logMessages() {
     require(masked.empty(), "a missing log message is not empty");
 }
 
+// a credential that the driver's cut leaves partly at the end of a text of the longest length is masked: the text is
+// swept across the cut, so that each start of the credential ends the text once (qoretechnologies/qore#8944)
+void cutCredentials() {
+    std::string key = sentinel + "k";
+    std::string str = "mongodb://host/?tlsCertificateKeyFilePassword=" + key;
+    Uri uri(str);
+    require(uri.uri != nullptr, std::string("the URI does not parse: ") + uri.error.message);
+    QoreMongoErrorMask mask(str.c_str(), uri.uri);
+    const std::string prefix = "server says [";
+    unsigned cut = 0;
+    for (size_t n = QORE_MONGO_ERROR_TEXT_MAX - prefix.size() - key.size() - 2;
+            n <= QORE_MONGO_ERROR_TEXT_MAX - prefix.size(); ++n) {
+        // the error text as the driver gives it: cut to the length of its buffer
+        bson_error_t error = makeError(prefix + std::string(n, 'e') + key + "]");
+        std::string text(error.message);
+        std::string desc = describe(mask, "ping failed", error, false);
+        std::string label = "cut after " + std::to_string(n) + " characters";
+        // the masked text: between the operation and the domain
+        size_t end = desc.rfind(" (domain ");
+        require(end != std::string::npos, label + ": no domain");
+        std::string masked = desc.substr(sizeof("ping failed: ") - 1, end - (sizeof("ping failed: ") - 1));
+        require(!endsWithStart(masked, key), label + ": the text ends with the start of the credential");
+        require(!containsPart(masked, key), label + ": the text has a part of the credential");
+        if (text.size() == QORE_MONGO_ERROR_TEXT_MAX) {
+            ++cut;
+            require(masked.size() >= 3 && masked.compare(masked.size() - 3, 3, QORE_MONGO_MASK) == 0,
+                label + ": the end of a cut text is not replaced: " + withoutSentinel(masked));
+        }
+    }
+    require(cut >= key.size() - 1, "too few texts were cut: " + std::to_string(cut));
+
+    // the end of a cut text is masked whatever it is: a text that ends with the start of the credential gives the
+    // same result as one that ends with other characters, so that a guess at the end of a text cannot be checked
+    for (size_t k = 1; k < key.size(); ++k) {
+        std::string pad(QORE_MONGO_ERROR_TEXT_MAX - k, 'e');
+        std::string with_start = pad + key.substr(0, k);
+        std::string with_other = pad + std::string(k, key[0] == 'z' ? 'y' : 'z');
+        std::string label = "a cut text that ends with " + std::to_string(k) + " characters";
+        std::string masked = mask.mask(with_start.c_str());
+        require(masked == mask.mask(with_other.c_str()), label + " of the credential is masked differently: "
+            + withoutSentinel(masked));
+        require(!containsPart(masked, key), label + ": a part of the credential remains");
+        // the guess is checked against the start with one more character
+        std::string guess = pad.substr(1) + key.substr(0, k) + (key[k] == 'z' ? 'y' : 'z');
+        require(mask.mask(guess.c_str()) == mask.mask((pad.substr(1) + key.substr(0, k + 1)).c_str()),
+            label + ": a right and a wrong guess are masked differently");
+    }
+
+    // a text that was shortened and marked with "...", which the structured log does at any length (its
+    // MONGODB_LOG_MAX_DOCUMENT_LENGTH): the end before the "..." is masked
+    for (size_t k = 1; k < key.size(); ++k) {
+        std::string label = "a shortened text that ends with " + std::to_string(k) + " characters of the credential";
+        for (size_t pad : {size_t(0), size_t(40), size_t(200), size_t(QORE_MONGO_ERROR_TEXT_MAX)}) {
+            std::string log = "{ \"note\" : \"" + std::string(pad, '#') + key.substr(0, k) + "...";
+            std::string masked = mask.mask(log.c_str());
+            // a text of the length of a cut text has its end masked with the "..."
+            bool cut_end = log.size() >= QORE_MONGO_ERROR_TEXT_MAX;
+            require(cut_end
+                    ? masked.size() >= 3 && masked.compare(masked.size() - 3, 3, QORE_MONGO_MASK) == 0
+                    : masked.size() >= 6 && masked.compare(masked.size() - 6, 6, QORE_MONGO_MASK "...") == 0,
+                label + " after " + std::to_string(pad) + ": the end is not replaced: " + withoutSentinel(masked));
+            require(!containsPart(masked, key), label + ": a part of the credential remains");
+        }
+    }
+    std::string masked;
+
+    // a shorter text can have no cut credential: its end is not masked
+    std::string short_text = "x " + key.substr(0, 4);
+    masked = mask.mask(short_text.c_str());
+    require(masked == short_text, "the end of a short text is masked: " + withoutSentinel(masked));
+
+    // a client without credentials masks no end of a cut text
+    std::string plain_str = "mongodb://user@host/?appname=x";
+    Uri plain_uri(plain_str);
+    require(plain_uri.uri != nullptr, std::string("the URI does not parse: ") + plain_uri.error.message);
+    QoreMongoErrorMask plain_mask(plain_str.c_str(), plain_uri.uri);
+    std::string long_text(QORE_MONGO_ERROR_TEXT_MAX, 'e');
+    require(plain_mask.mask(long_text.c_str()) == long_text, "a cut text is masked without credentials");
+    require(plain_mask.mask("a b...") == std::string("a b..."), "a shortened text is masked without credentials");
+}
+
+// the masks of all clients are applied to a log message at once: a credential that contains another client's is
+// masked whole (qoretechnologies/qore#8944)
+void nestedCredentials() {
+    std::string a = sentinel + "a";
+    std::string b = "pre" + a + "post~x9~";
+    std::string str_a = "mongodb://u:" + a + "@host/";
+    std::string str_b = "mongodb://host/?tlsCertificateKeyFilePassword=" + b;
+    Uri uri_a(str_a), uri_b(str_b);
+    require(uri_a.uri && uri_b.uri, "the URIs do not parse");
+    qore_mongo_error_mask_t mask_a = std::make_shared<const QoreMongoErrorMask>(str_a.c_str(), uri_a.uri);
+    qore_mongo_error_mask_t mask_b = std::make_shared<const QoreMongoErrorMask>(str_b.c_str(), uri_b.uri);
+    qore_mongo_register_error_mask(mask_a);
+    qore_mongo_register_error_mask(mask_b);
+    std::string message = "Couldn't send \"endSessions\": server says [" + b + "]";
+    std::string masked = qore_mongo_mask_log_message(message.c_str());
+    require(masked == "Couldn't send \"endSessions\": server says [***]",
+        "a nested credential is not masked whole: " + withoutSentinel(masked));
+    require(!containsPart(masked, b), "the log message has a part of the outer credential");
+}
+
+// a credential is masked also as escaped in a JSON string, as the driver's structured log gives commands and replies
+void jsonEscapedCredentials() {
+    std::string key = sentinel + "q";
+    // the password has a quote and a backslash: %22 and %5C
+    std::string str = "mongodb://host/?tlsCertificateKeyFilePassword=" + key + "%22%5Cz";
+    Uri uri(str);
+    require(uri.uri != nullptr, std::string("the URI does not parse: ") + uri.error.message);
+    QoreMongoErrorMask mask(str.c_str(), uri.uri);
+    std::string text = "{\"errmsg\": \"[" + key + "\\\"\\\\z]\"}";
+    std::string masked = mask.mask(text.c_str());
+    require(masked == "{\"errmsg\": \"[***]\"}", "the JSON-escaped credential is not masked: "
+        + withoutSentinel(masked));
+}
+
+// the values of the authMechanismProperties properties that are never secrets are not masked; the others are, in the
+// mask of the parsed URI and in that of the URI as given
+void mechanismProperties() {
+    // public properties: the driver accepts them for GSSAPI
+    std::string str = "mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:visiblesvc,"
+        "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:visiblerealm";
+    Uri uri(str);
+    require(uri.uri != nullptr, std::string("the GSSAPI URI does not parse: ") + uri.error.message);
+    std::string text = "service visiblesvc canonicalize true realm visiblerealm";
+    for (const mongoc_uri_t* parsed : {static_cast<const mongoc_uri_t*>(uri.uri),
+            static_cast<const mongoc_uri_t*>(nullptr)}) {
+        QoreMongoErrorMask mask(str.c_str(), parsed);
+        std::string masked = mask.mask(text.c_str());
+        require(masked == text, std::string("a public mechanism property is masked (")
+            + (parsed ? "parsed" : "as given") + "): " + masked);
+    }
+
+    // a secret property: the session token of MONGODB-AWS, and a property that the module does not know
+    std::string token = sentinel + "t";
+    std::string other = sentinel + "o";
+    str = "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:" + token;
+    Uri aws(str);
+    require(aws.uri != nullptr, std::string("the MONGODB-AWS URI does not parse: ") + aws.error.message);
+    text = "token " + token;
+    for (const mongoc_uri_t* parsed : {static_cast<const mongoc_uri_t*>(aws.uri),
+            static_cast<const mongoc_uri_t*>(nullptr)}) {
+        QoreMongoErrorMask mask(str.c_str(), parsed);
+        std::string masked = mask.mask(text.c_str());
+        require(masked == "token ***", std::string("the session token is not masked (")
+            + (parsed ? "parsed" : "as given") + "): " + withoutSentinel(masked));
+    }
+    str = "mongodb://u@host/?authMechanismProperties=UNKNOWN_PROP:" + other;
+    QoreMongoErrorMask mask(str.c_str(), nullptr);
+    std::string masked = mask.mask(("other " + other).c_str());
+    require(masked == "other ***", "an unknown property is not masked: " + withoutSentinel(masked));
+}
+
 // with no mask, only the domain and code are given
 void noMask() {
     QoreStringNode* desc = qore_mongo_error_desc(nullptr, "cursor error", makeError(sentinel, 3, 4));
@@ -280,6 +477,10 @@ int main() {
         runtimeErrors();
         noMask();
         logMessages();
+        cutCredentials();
+        nestedCredentials();
+        jsonEscapedCredentials();
+        mechanismProperties();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL after %u checks: %s\n", checks, error.what());
         status = 1;

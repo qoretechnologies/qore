@@ -29,6 +29,8 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
+#include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -42,6 +44,21 @@ constexpr const char* credential_options[] = {
 };
 
 constexpr const char* mechanism_properties_option = "authmechanismproperties";
+
+// the authMechanismProperties properties whose values are never secrets, in lower case: names of services, realms and
+// hosts, flags and the names of environments and resources; the values of all others are credentials
+constexpr const char* public_mechanism_properties[] = {
+    "service_name",
+    "service_realm",
+    "service_host",
+    "canonicalize_host_name",
+    "environment",
+    "token_resource",
+};
+
+// the text that the driver appends to a text it shortened
+constexpr const char shortened_marker[] = "...";
+constexpr size_t shortened_marker_len = sizeof(shortened_marker) - 1;
 
 char lower(char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
@@ -83,6 +100,33 @@ std::string percentDecode(const std::string& str) {
     return rv;
 }
 
+// returns the value escaped as in a JSON string
+std::string jsonEscape(const std::string& str) {
+    std::string rv;
+    rv.reserve(str.size());
+    for (char c : str) {
+        switch (c) {
+            case '"': rv += "\\\""; break;
+            case '\\': rv += "\\\\"; break;
+            case '\b': rv += "\\b"; break;
+            case '\f': rv += "\\f"; break;
+            case '\n': rv += "\\n"; break;
+            case '\r': rv += "\\r"; break;
+            case '\t': rv += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+                    rv += buf;
+                } else {
+                    rv += c;
+                }
+                break;
+        }
+    }
+    return rv;
+}
+
 // marks each occurrence of the value in the text, ignoring ASCII case
 void cover(const std::string& text_lc, const std::string& value, std::vector<bool>& covered) {
     if (value.empty() || value.size() > text_lc.size()) {
@@ -92,6 +136,23 @@ void cover(const std::string& text_lc, const std::string& value, std::vector<boo
     for (size_t pos = text_lc.find(value_lc); pos != std::string::npos; pos = text_lc.find(value_lc, pos + 1)) {
         std::fill(covered.begin() + pos, covered.begin() + pos + value_lc.size(), true);
     }
+}
+
+// the granularity of the part before a cut that is masked: the length of the longest credential rounded up to it, so
+// that the masked part gives little of that length away
+constexpr size_t cut_cover_granularity = 64;
+
+// marks the part of the text that ends at \a end and that can hold the start of a credential that the driver cut
+// there: as long as the longest credential (rounded up), whatever the text is, so that the result does not tell
+// whether the text ends with the start of a credential, which would let a text that ends with a guess be checked
+// character by character
+void coverCut(size_t end, size_t longest, std::vector<bool>& covered) {
+    if (!longest) {
+        return;
+    }
+    size_t len = std::min(end, (longest + cut_cover_granularity - 1) / cut_cover_granularity
+        * cut_cover_granularity);
+    std::fill(covered.begin() + (end - len), covered.begin() + end, true);
 }
 
 void coverRange(size_t start, size_t end, std::vector<bool>& covered) {
@@ -108,6 +169,16 @@ std::vector<std::weak_ptr<const QoreMongoErrorMask>>& mask_registry = mask_regis
 bool isCredentialOption(const std::string& name_lc) {
     for (const char* option : credential_options) {
         if (name_lc == option) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isPublicMechanismProperty(const std::string& name) {
+    std::string name_lc = lowerCase(name);
+    for (const char* prop : public_mechanism_properties) {
+        if (name_lc == prop) {
             return true;
         }
     }
@@ -188,7 +259,8 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
                                 }
                                 std::string prop = props.substr(pstart, pend - pstart);
                                 size_t colon = prop.find(':');
-                                if (colon != std::string::npos) {
+                                if (colon != std::string::npos
+                                        && !isPublicMechanismProperty(prop.substr(0, colon))) {
                                     add(secrets, prop.substr(colon + 1));
                                 }
                                 pstart = pend + 1;
@@ -217,7 +289,7 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
             bson_iter_t iter;
             if (bson_iter_init(&iter, &props)) {
                 while (bson_iter_next(&iter)) {
-                    if (BSON_ITER_HOLDS_UTF8(&iter)) {
+                    if (BSON_ITER_HOLDS_UTF8(&iter) && !isPublicMechanismProperty(bson_iter_key(&iter))) {
                         uint32_t len = 0;
                         const char* value = bson_iter_utf8(&iter, &len);
                         add(secrets, std::string(value, len));
@@ -230,11 +302,53 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
 }
 
 void QoreMongoErrorMask::add(std::vector<std::string>& list, const std::string& value) {
-    for (const std::string& v : {value, percentDecode(value)}) {
+    std::string decoded = percentDecode(value);
+    // escaped as in a JSON string: the driver's structured log gives commands and replies as JSON text
+    for (const std::string& v : {value, decoded, jsonEscape(value), jsonEscape(decoded)}) {
         if (!v.empty() && std::find(list.begin(), list.end(), v) == list.end()) {
             list.push_back(v);
         }
     }
+}
+
+void QoreMongoErrorMask::coverCredentials(const std::string& text_lc, std::vector<bool>& covered) const {
+    assert(covered.size() == text_lc.size());
+    for (const std::string& secret : secrets) {
+        cover(text_lc, secret, covered);
+    }
+    // a text that the driver can have cut can end with the start of a credential: a text of the length of the
+    // driver's error buffer (or longer, as a log message that contains a cut text), and the end of a text before the
+    // "..." that marks a text that was shortened, which the structured log does at any length that it is configured
+    // with (MONGODB_LOG_MAX_DOCUMENT_LENGTH; qoretechnologies/qore#8944)
+    size_t longest = 0;
+    for (const std::string& secret : secrets) {
+        longest = std::max(longest, secret.size());
+    }
+    size_t end = text_lc.size();
+    if (end >= QORE_MONGO_ERROR_TEXT_MAX) {
+        coverCut(end, longest, covered);
+    }
+    if (end >= shortened_marker_len && !text_lc.compare(end - shortened_marker_len, shortened_marker_len,
+            shortened_marker)) {
+        coverCut(end - shortened_marker_len, longest, covered);
+    }
+}
+
+std::string QoreMongoErrorMask::applyCover(const std::string& str, const std::vector<bool>& covered) {
+    assert(covered.size() == str.size());
+    std::string rv;
+    rv.reserve(str.size());
+    for (size_t i = 0; i < str.size(); ++i) {
+        if (!covered[i]) {
+            rv += str[i];
+            continue;
+        }
+        rv += QORE_MONGO_MASK;
+        while (i + 1 < str.size() && covered[i + 1]) {
+            ++i;
+        }
+    }
+    return rv;
 }
 
 bool QoreMongoErrorMask::inUri(const std::string& text) const {
@@ -251,9 +365,7 @@ std::string QoreMongoErrorMask::mask(const char* text, bool uri_parse) const {
     std::string str_lc = lowerCase(str);
     std::vector<bool> covered(str.size(), false);
 
-    for (const std::string& secret : secrets) {
-        cover(str_lc, secret, covered);
-    }
+    coverCredentials(str_lc, covered);
 
     if (uri_parse) {
         for (const std::string& value : uri_values) {
@@ -283,19 +395,7 @@ std::string QoreMongoErrorMask::mask(const char* text, bool uri_parse) const {
         }
     }
 
-    std::string rv;
-    rv.reserve(str.size());
-    for (size_t i = 0; i < str.size(); ++i) {
-        if (!covered[i]) {
-            rv += str[i];
-            continue;
-        }
-        rv += QORE_MONGO_MASK;
-        while (i + 1 < str.size() && covered[i + 1]) {
-            ++i;
-        }
-    }
-    return rv;
+    return applyCover(str, covered);
 }
 
 QoreStringNode* QoreMongoErrorMask::describe(const char* what, const bson_error_t& error, bool uri_parse) const {
@@ -326,13 +426,22 @@ void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask) {
     mask_registry.push_back(mask);
 }
 
-std::string qore_mongo_mask_log_message(const char* message) {
-    std::string rv(message ? message : "");
-    std::lock_guard<std::mutex> lock(mask_registry_lock);
-    for (const std::weak_ptr<const QoreMongoErrorMask>& m : mask_registry) {
-        if (qore_mongo_error_mask_t mask = m.lock()) {
-            rv = mask->mask(rv.c_str());
+std::string qore_mongo_mask_log_message(const std::string& message) {
+    std::string message_lc = lowerCase(message);
+    // the credentials of every client are marked in the text before any is replaced, so that one client's credential
+    // cannot split another's that contains it
+    std::vector<bool> covered(message.size(), false);
+    {
+        std::lock_guard<std::mutex> lock(mask_registry_lock);
+        for (const std::weak_ptr<const QoreMongoErrorMask>& m : mask_registry) {
+            if (qore_mongo_error_mask_t mask = m.lock()) {
+                mask->coverCredentials(message_lc, covered);
+            }
         }
     }
-    return rv;
+    return QoreMongoErrorMask::applyCover(message, covered);
+}
+
+std::string qore_mongo_mask_log_message(const char* message) {
+    return qore_mongo_mask_log_message(std::string(message ? message : ""));
 }
