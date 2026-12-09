@@ -799,28 +799,48 @@ walk reaches first in a `Queue`'s contents is visited again, and its objects mar
 them (an object member, a hash, a list, a closure or call reference), so the order of the edges does not decide
 what is marked; each node is walked at most twice, and every value that the walk reaches, a node reached again
 included, counts toward the value bound of the walk (`QoreDetachedValueCheck::MaxSteps`), and every node toward
-its node bound (`MaxNodes`, 1M).  `MaxSteps` (16M values, scalars included) is an absolute bound of the work of every
-walk (registration checks, the read on demand of a pending object, publication walks, the check of the value of a
-lazy build), independent of the limits of the calling code's sandbox; the walk's checkpoint, every 4096 values,
-applies it together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs
-nothing per value: code that no sandbox limits still cannot drive a walk without bound, and a walk that no limit of
-the caller would stop still ends.  16M is 16 times the largest walk of a real graph, the eager action set of a large
-REST schema (1,000,667 values, of which 118,340 graph nodes); reaching it refuses the value.  Each bound of a walk
-(the depth, 256 levels; the nodes; the values) refuses a value with an error of its own, which names the bound, its
-value and the walk that reached it (`qore_walk_bound_desc()`: rc 10 of the registration decision, the marker's
-`QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES` and `QRMR_TOO_MANY_VALUES`).  A stop at a checkpoint refuses the value before anything is
-registered: it is not a C++ exception in the walk, the decision returns the stopped code, and every caller raises it
-before it changes any state.
+its node bound (`MaxNodes`, 1M).  `MaxSteps` (16M values, scalars included) is an absolute bound of the work of a
+walk, independent of the limits of the calling code's sandbox; the walk's checkpoint, every 4096 values, applies it
+together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs nothing per
+value.  16M is 16 times the largest walk of a real graph, the eager action set of a large REST schema (1,000,667
+values, of which 118,340 graph nodes).  The walks and their bounds:
+
+- the walks of `QoreDetachedValueCheck` (the check of a governed registration, its walk after the marks included; a
+  publication, of host or governed code; the check of the value of a lazy build; the check of the contents of the
+  queues that a checked marking walk reads, which shares the counts of that walk): the depth bound (256 levels), the
+  node bound `MaxNodes`, the value bound `MaxSteps` and the checkpoint;
+- the walks of `QoreRegisteredGraphMarker` (below), checked (the read on demand of a pending object for governed
+  code) or not (a registration, a store in a registered object and the hand-out of a value of a registered object):
+  the value bound `MaxSteps` and the checkpoint, and for a checked walk the node bound `MaxNodes` too; it keeps a work
+  list rather than recursing, so it has no depth bound;
+- the checks of a change of a registered object by governed code (`QoreRegisteredValueCheck`,
+  `QoreRegisteredHeldCollector`): their own bound of 1M values and the depth bound (256 levels), with the checkpoint
+  (every caller passes a sink);
+- the shallow checks of one object or call reference (`hostSkipsBoundObject()`, `passesRegistrationTest()`,
+  `qore_registered_object_is_detached()`) visit a few values and reach no checkpoint.
+
+So no walk is left with only the checkpoint, and code that no sandbox limits cannot drive a walk past 16M values.
+Each bound refuses a value with an error of its own, which names the bound, its value and the walk that reached it
+(`qore_walk_bound_desc()`: rc 10 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES`
+and `QRMR_TOO_MANY_VALUES`).  A stop at a checkpoint refuses the value: it is not a C++ exception in the walk, the
+decision returns the stopped code, and every caller raises it; nothing is registered.  A stop of the first walk of a
+governed registration comes before any mark; a stop of its walk after the marks leaves the objects that the first
+walk marked pending (fails closed), and the next walk that reaches them reads them.
 
 A registration of code that no sandbox governs marks its graph with `QoreRegisteredGraphMarker`, which does not walk
 a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  Every
 walk of the marker, also one of code that no sandbox governs (a registration, a store in a registered object, the
 hand-out of a value of a registered object such as `LazySharedValue::get()`), has the value bound `MaxSteps` at its
 checkpoint, every 4096 values: such an operation on a value that holds more than 16M values (scalars included) is
-refused with `SANDBOX-REGISTRATION-ERROR` (qore#6947).  The largest walk of the marker in the tests of the tree is the
-mark of the eager action set of a large REST schema by its publication (1,029,730 values), about a sixteenth of the
-bound; the walks of the host's registrations, stores and hand-outs there are far smaller.  A mark
-set by a check whose registration then fails for another reason stays set (fails closed).
+refused with `SANDBOX-REGISTRATION-ERROR` (qore#6947).  The largest walk of the marker for a real graph in the tests
+of the tree is the mark of the eager action set of a large REST schema by its publication (1,029,730 values), about a
+sixteenth of the bound; the largest of a value made to be large is a store of 450,000 objects (1,350,007 values), and
+the registrations, stores and hand-outs of the modules' graphs are far smaller.  An object that a walk
+marked and read completely is done, and a later walk does not read it again; lists and hashes carry no mark, so a
+walk reads every list and hash that it reaches each time: the hand-out of a value of a registered object walks the
+lists and hashes of that value at each call (each `get()` of a registered `LazySharedValue` or `LazySharedMap`), at a
+cost linear in their size, within the value bound.  A mark set by a check whose registration then fails for another
+reason stays set (fails closed).
 
 The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
 restricted one of shared objects (qore#7879):
