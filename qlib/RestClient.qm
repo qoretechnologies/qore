@@ -673,7 +673,8 @@ public class RestDiagnostics {
 
         @return a hash with each name in lower case as a key
 
-        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character, which no
+        header name has (as with @ref Qore::HTTPClient::addSensitiveHeaders() "HTTPClient::addSensitiveHeaders()")
 
         @since RestClient 2.7
     */
@@ -683,6 +684,11 @@ public class RestDiagnostics {
             if (name.typeCode() != NT_STRING || !name.val()) {
                 throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got %y",
                     name);
+            }
+            # a header name never contains a control character such as CR or LF (RFC 9110 section 5.1); every
+            # declaration of a client is checked here, before anything is declared
+            if (name =~ /[[:cntrl:]]/) {
+                throw "SENSITIVE-HEADER-ERROR", "a sensitive header name must not contain control characters";
             }
             rv{name.lwr()} = True;
         }
@@ -3277,7 +3283,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         @param names the header names; matched without regard to case
 
-        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character; no name is
+        declared then
 
         @note the \c sensitive_headers constructor option declares sensitive headers when the client is created
 
@@ -3287,10 +3294,12 @@ rest.addSensitiveHeaders("Qorus-Token");
     */
     addSensitiveHeaders(softlist<auto> names) {
         hash<string, bool> normalized = RestDiagnostics::normalizeHeaderNames(names);
-        sensitive_headers += normalized;
+        # the names are declared with the HTTP client first, so that a name that it rejects is not declared here
+        # either (and so not returned by getConstructorOptions())
         if (normalized) {
             HTTPClient::addSensitiveHeaders(keys normalized);
         }
+        sensitive_headers += normalized;
     }
 
     #! Returns the names of the headers declared sensitive for this client

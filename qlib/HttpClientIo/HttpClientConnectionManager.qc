@@ -773,6 +773,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
         \c FILESYSTEM and CA certificate locations are given (qore#6981)
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is empty or contains a control
+        character
     */
     constructor(*hash<HttpClientConnectionManagerOptions> opts) {
         HttpClientConnectionManager::checkCreator(opts);
@@ -828,6 +830,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         log_masker_key = get_random_bytes(16).toHex();
         log_masker = new HttpClientLogMasker(log_masker_key);
         self.opts = opts ?? <HttpClientConnectionManagerOptions>{};
+        # the declared names are checked as with addSensitiveHeaders()
+        foreach string h in (self.opts.sensitive_headers) {
+            HttpClientConnectionManager::checkSensitiveHeaderName(h);
+        }
         # a trust store verifies server certificates: it implies verification unless a verification mode is given, so
         # that it is not ignored (qoretechnologies/qore#7248)
         if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
@@ -8028,14 +8034,7 @@ printf("%d connection(s) migrated\n", migrated);
     addSensitiveHeaders(softlist<auto> names) {
         hash<string, bool> add = {};
         foreach auto h in (names) {
-            if (h.typeCode() != NT_STRING || !h.val()) {
-                throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got "
-                    "type %y", h.type());
-            }
-            # a header name never contains a control character such as CR or LF (RFC 9110 section 5.1)
-            if (h =~ /[[:cntrl:]]/) {
-                throw "SENSITIVE-HEADER-ERROR", "a sensitive header name must not contain control characters";
-            }
+            HttpClientConnectionManager::checkSensitiveHeaderName(h);
             string lh = h.lwr();
             if (lh != "proxy-authorization") {
                 add{lh} = True;
@@ -8054,6 +8053,20 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # a new list is assigned in one step, so a request that reads the names sees the old or the new list
         opts.sensitive_headers = keys (cur + add);
+    }
+
+    #! Checks a sensitive header name of the \c sensitive_headers option or of @ref addSensitiveHeaders()
+    /** @throw SENSITIVE-HEADER-ERROR the name is not a non-empty string, or it contains a control character
+    */
+    private:internal static checkSensitiveHeaderName(auto h) {
+        if (h.typeCode() != NT_STRING || !h.val()) {
+            throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got type %y",
+                h.type());
+        }
+        # a header name never contains a control character such as CR or LF (RFC 9110 section 5.1)
+        if (h =~ /[[:cntrl:]]/) {
+            throw "SENSITIVE-HEADER-ERROR", "a sensitive header name must not contain control characters";
+        }
     }
 
     #! Returns a redirect follower for a request with the redirect options of this manager

@@ -110,6 +110,8 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
         const Declared = "X-Declared";
         #! the lower-case name of the declared header
         const DeclaredLwr = "x-declared";
+        #! a header name with a control character
+        const BadName = "X-Tab\tName";
 
         #! the headers of each request
         const RequestHeaders = {
@@ -137,6 +139,11 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
         }
         addTestCase("manager declarations", \managerDeclarationTest());
         addTestCase("shared manager keeps a late declaration scoped to the client", \sharedScopeTest());
+        addTestCase("manager option rejects control characters", \ctrlManagerOptionTest());
+        addTestCase("RestClient option rejects control characters", \ctrlRestClientOptionTest());
+        addTestCase("RestClientIo option rejects control characters", \ctrlRestClientIoOptionTest());
+        addTestCase("RestClientIo on a shared manager rejects control characters", \ctrlSharedDeclarationTest());
+        addTestCase("RestClient rejected declaration changes nothing", \ctrlRestClientDeclarationTest());
         set_return_value(main());
     }
 
@@ -260,6 +267,64 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
                 },
             },
         );
+    }
+
+    #! The \c sensitive_headers option of a manager rejects a name with a control character
+    ctrlManagerOptionTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "sensitive_headers": ("X-Ok", BadName),
+            });
+        });
+    }
+
+    #! The \c sensitive_headers option of a RestClient rejects a name with a control character
+    ctrlRestClientOptionTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            RestClient::RestClient c({"url": url_a, "data": "json", "sensitive_headers": BadName});
+        });
+    }
+
+    #! The \c sensitive_headers option of a RestClientIo rejects a name with a control character
+    ctrlRestClientIoOptionTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            RestClientIo::RestClientIo c({"url": url_a, "data": "json", "sensitive_headers": ("X-Ok", BadName)});
+        });
+    }
+
+    #! A RestClientIo client on a shared manager rejects a name with a control character and declares nothing
+    ctrlSharedDeclarationTest() {
+        HttpClientIo::HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo c({"url": url_a, "data": "json", "headers": RequestHeaders}, mgr);
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \c.addSensitiveHeaders(),
+            ((Declared, "X-Bad\r\nX-Injected"),));
+        assertEq((), c.getSensitiveHeaders() ?? ());
+        assertNothing(c.getConstructorOptions().sensitive_headers);
+        assertNothing(mgr.getSensitiveHeaders());
+    }
+
+    #! A rejected declaration of a RestClient leaves it unchanged, and a client created from its options then builds
+    #! and strips the names that were declared
+    ctrlRestClientDeclarationTest() {
+        RestClient::RestClient src({"url": url_a, "data": "json", "headers": RequestHeaders});
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \src.addSensitiveHeaders(),
+            ((Declared, BadName),));
+        assertEq((), src.getSensitiveHeaders() ?? ());
+        assertNothing(src.getConstructorOptions().sensitive_headers);
+        src.addSensitiveHeaders(Declared);
+        assertEq((DeclaredLwr,), src.getSensitiveHeaders());
+        RestClient::RestClient derived(src.getConstructorOptions());
+        peer_a.clear();
+        peer_b.clear();
+        derived.doRequest("POST", "/xo307", {"a": 1});
+        list<hash<auto>> a = peer_a.getRequests();
+        list<hash<auto>> b = peer_b.getRequests();
+        assertEq(1, a.size());
+        assertEq(1, b.size());
+        assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, "derived: A");
+        assertNothing(b[0].headers{DeclaredLwr}, "derived: B");
+        assertEq("keep", b[0].headers."x-other", "derived: B control header");
     }
 
     #! A late declaration of a client applies only to the requests of that client on a shared manager
