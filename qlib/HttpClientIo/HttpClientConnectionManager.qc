@@ -4487,28 +4487,9 @@ printf("%d connection(s) migrated\n", migrated);
                     if (shutdown) {
                         throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                     }
-                    if (pool.hasKey(key)) {
-                        foreach HttpClientConnection conn in (pool{key}) {
-                            # the connections evicted at checkout; acquireConnectionAsyncIntern() evicts and counts
-                            # the same ones (qore#8896)
-                            if (isDeadAtCheckout(conn)) {
-                                push dead_conns, conn;
-                                continue;
-                            }
-                            # a draining connection is not reused, and a connection leased for a persistent session
-                            # is the session's: it is neither reused nor evicted here (#6194)
-                            if (conn.isDraining() || conn.isLeased()) {
-                                continue;
-                            }
-                            # skip connections exclusively leased for a persistent session:
-                            # only their owning thread (via the pin above) may use them; a connection is
-                            # handed only to code whose network sandbox allows it
-                            if (!live_conn && !conn.isLeased() && conn.sandboxAllowsUse()
-                                && conn.tryReserveStream()) {
-                                live_conn = conn;
-                            }
-                        }
-                    }
+                    # the decision that acquireConnectionAsync() makes too, so that a poll operation is never given a
+                    # connection that this scan does not use (qore#8896); a stream of the connection is reserved
+                    live_conn = pickPooledConnectionLocked(key, \dead_conns, True);
                 }
                 # Evict dead connections outside the read lock (evictConnections
                 # acquires a write lock — doing it under the read lock would deadlock)
@@ -6109,25 +6090,55 @@ printf("%d connection(s) migrated\n", migrated);
         return rv;
     }
 
-    #! Internal: returns True if getConnection() evicts the connection at checkout
-    /** That is, a connection that is closed or draining without streams (@ref isConnectionEvictableAtCheckout()),
-        or, if it is neither draining nor leased, one whose operation failed or whose socket is closed, or that is
-        idle or older than the \c idle_timeout or \c max_age options allow (@ref isConnectionAlive()).  Shared by
-        getConnection() and acquireConnectionAsyncIntern(), so that both evict the same connections and count the
-        same ones against \c max_connections_per_host (qore#8896).
+    #! Internal: picks the pooled connection of a key that a request can use: the one decision of getConnection() and acquireConnectionAsync()
+    /** The synchronous scan of getConnection() and the async scans of acquireConnectionAsync() (see
+        @ref findAsyncReusableLocked()) share this decision, so that the connection that an async caller is given is
+        one that its acquireStream() uses: a poll operation that is given a connection that acquireStream() refuses
+        is given it again on every step until its deadline, as acquireStream() raises \c HTTPCLIENT-NOT-READY rather
+        than wait in a continuePoll() (qore#8896).
 
-        @param conn the connection
+        A connection that getConnection() evicts at checkout (closed, draining without streams, see
+        @ref isConnectionEvictableAtCheckout(); or, if it is neither draining nor leased, failed, with a closed socket,
+        idle-expired or past \c max_age, see @ref isConnectionAlive()) is added to \a dead_conns, also after the
+        connection returned was found, so that the caller evicts all of them; a draining connection takes no new
+        request, a connection leased for a persistent session is the session's (#6194; the pinned connection is
+        handled by the callers before the scan), and a connection is handed only to code whose network sandbox allows
+        it.  Of the others, the first with a free stream is returned.
 
-        @return @ref True if the connection is evicted at checkout
+        @param key the pool key
+        @param dead_conns the connections that getConnection() evicts at checkout, added to; the caller evicts them
+        once it has released the pool's lock (see @ref evictConnections())
+        @param reserve @ref True to reserve a stream of the connection returned (@ref HttpClientConnection::tryReserveStream()),
+        as a synchronous request does; @ref False for a pure query (@ref HttpClientConnection::hasFreeStream()), as an
+        async caller holds no StreamHandle
+
+        @return the connection, or @ref nothing if the pool holds none that a request can use
+
+        @note Caller holds pool_lock (read or write).
     */
-    private bool isDeadAtCheckout(HttpClientConnection conn) {
-        if (isConnectionEvictableAtCheckout(conn)) {
-            return True;
+    private *HttpClientConnection pickPooledConnectionLocked(string key,
+            reference<list<HttpClientConnection>> dead_conns, bool reserve) {
+        *HttpClientConnection found;
+        foreach HttpClientConnection conn in (pool{key}) {
+            if (isConnectionEvictableAtCheckout(conn)) {
+                push dead_conns, conn;
+                continue;
+            }
+            if (conn.isDraining() || conn.isLeased()) {
+                continue;
+            }
+            if (!isConnectionAlive(conn)) {
+                push dead_conns, conn;
+                continue;
+            }
+            if (found || !conn.sandboxAllowsUse()) {
+                continue;
+            }
+            if (reserve ? conn.tryReserveStream() : conn.hasFreeStream()) {
+                found = conn;
+            }
         }
-        if (conn.isDraining() || conn.isLeased()) {
-            return False;
-        }
-        return !isConnectionAlive(conn);
+        return found;
     }
 
     #! Cancels and tears down any in-flight async happy-eyeballs race for a URL
@@ -6404,19 +6415,18 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: returns a pooled connection that an async caller can use, if any (qore#8964)
-    /** The connection is open, neither draining nor dead (see @ref isConnectionAlive()), and the network sandbox of
-        the caller allows its use.  The pinned connection of a persistent session to the key (see @ref pinConnection())
-        is preferred to every other connection of the pool, as getConnection() uses it before it scans the pool.  Any
-        other connection leased for a persistent session belongs to its session (#6194): it is not used, and it is never
-        reported dead, so that the caller does not evict it.  No stream is reserved: the async caller holds no
-        StreamHandle.
+    /** The pinned connection of a persistent session to the key (see @ref pinConnection()) is preferred to every other
+        connection of the pool if it is open, neither draining nor dead (see @ref isConnectionAlive()) and the network
+        sandbox of the caller allows its use, as getConnection() uses it before it scans the pool.  Otherwise the
+        connection is chosen as getConnection() chooses it (@ref pickPooledConnectionLocked(), qore#8896), without a
+        stream reserved: the async caller holds no StreamHandle.
 
         @param key the pool key
         @param pinned the pinned connection of a persistent session, if any (see @ref getPinnedConnection(), read by
         acquireConnectionAsyncIntern() before it takes any lock, so that pin_lock is never taken with another lock
         held; a pin set or cleared since then applies from the next call)
-        @param dead_conns the dead connections that the scan found before the connection returned, which the caller
-        evicts once it has released the pool's lock (see @ref evictConnections())
+        @param dead_conns the connections that getConnection() evicts at checkout, which the caller evicts once it has
+        released the pool's lock (see @ref evictConnections())
 
         @return the connection, or @ref nothing if the pool holds none that the caller can use
 
@@ -6429,34 +6439,7 @@ printf("%d connection(s) migrated\n", migrated);
                 && isConnectionAlive(pinned) && pinned.sandboxAllowsUse()) {
             return pinned;
         }
-        if (!pool.hasKey(key)) {
-            return;
-        }
-        foreach HttpClientConnection conn in (pool{key}) {
-            # the connections that getConnection() evicts at checkout (closed, draining without streams, or dead,
-            # idle-expired or past max_age) are reported, so that the caller evicts them as getConnection() does
-            # (qore#8896)
-            if (isDeadAtCheckout(conn)) {
-                push dead_conns, conn;
-                continue;
-            }
-            # a draining connection takes no new request, and a connection leased for a session is the session's (the
-            # pinned one was checked above), and is never evicted here
-            if (conn.isDraining() || conn.isLeased()) {
-                continue;
-            }
-            # a connection is handed only to code whose network sandbox allows it
-            if (!conn.sandboxAllowsUse()) {
-                continue;
-            }
-            # a connection without a free stream is not given either: the caller's acquireStream() would not use it,
-            # and a poll operation would be given it again on every step (qore#8896); a pure query, as the scan can
-            # run under the pool's read lock, where synchronous requests reserve streams
-            if (!conn.hasFreeStream()) {
-                continue;
-            }
-            return conn;
-        }
+        return pickPooledConnectionLocked(key, \dead_conns, False);
     }
 
     #! Internal: gives an async caller a pooled connection of a full pool (qore#8964)
