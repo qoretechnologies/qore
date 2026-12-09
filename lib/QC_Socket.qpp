@@ -7308,7 +7308,7 @@ controller.wakeSocket(sock);
 
     @since %Qore 3.0
 */
-nothing Socket::drainHttpConnection(bool idle = False) [flags=CONSTANT] {
+nothing Socket::drainHttpConnection(bool idle = False) {
     std::atomic<int>& draining = my_socket_priv::getPriv(*s)->http_draining;
     int level = idle ? 2 : 1;
     int cur = draining.load(std::memory_order_acquire);

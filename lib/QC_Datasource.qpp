@@ -1572,7 +1572,7 @@ list<*string> names = result.getColumn("name");
 
     @since %Qore 3.0
  */
-ColumnarResult Datasource::selectColumnar(string sql, ...) [flags=RET_VALUE_ONLY] {
+ColumnarResult Datasource::selectColumnar(string sql, ...) {
     ReferenceHolder<QoreListNode> argl((args->size() > 1 ? args->copyListFrom(1) : 0), xsink);
     if (*xsink) {
         return QoreValue();
@@ -1758,7 +1758,7 @@ auto Datasource::vselectTyped(string sql, *softlist<auto> arguments) [flags=NAME
 
     @since %Qore 3.0
  */
-ColumnarResult Datasource::vselectColumnar(string sql, *softlist<auto> arguments) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+ColumnarResult Datasource::vselectColumnar(string sql, *softlist<auto> arguments) [flags=NAMED_ARGS] {
     return qore_columnar_result_to_object(ds->selectColumnar(sql, arguments, xsink), xsink);
 }
 
