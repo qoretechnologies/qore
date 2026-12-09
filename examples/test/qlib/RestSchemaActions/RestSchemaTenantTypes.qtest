@@ -892,7 +892,7 @@ string sub read_cache_member(object so, string name) {
     }
 
     #! a tenant's build in a schema that it owns writes the fields and types that it builds into the caches of the
-    #! schema until it ends; another caller's cache read (getCachedField(), as getCachedDataType()) waits for the
+    #! schema until it ends; another caller's cache read (getCachedDataType(), getCachedField()) waits for the
     #! schema's type build lock, which the build holds, and never reads them (qore#8966).  The tenant's build is held
     #! where it reads the cache of a schema object of a schema that trusted code shares, whose type build lock the test
     #! holds, after it has cached the field of the property before it; the waits are observed with dbg_lock_wait_arm()
@@ -911,14 +911,15 @@ string sub read_cache_member(object so, string name) {
         OpenApi3::SchemaObject hso = h.getSchemaObjectAt("#/components/schemas/Thing");
         AbstractDataProviderType ht = hso.getDataType();
         checkTenantOwned(ht, False, "trusted build of the shared schema object");
-        # the tenant's own schema: the hash type of "first" is built before "thing", which is the shared schema
-        # object
+        # the tenant's own schema: the hash type of "first", a reference, is built and cached before "thing", which
+        # is the shared schema object
         object wrap = pgms.d.callFunction("new_schema", make_json({
             "openapi": "3.0.3",
             "info": {"title": "Wrappers", "version": "1"},
             "components": {"schemas": {
+                "First": {"type": "object", "properties": {"a": {"type": "string"}}},
                 "Wrapper": {"type": "object", "properties": {
-                    "first": {"type": "object", "properties": {"a": {"type": "string"}}},
+                    "first": {"$ref": "#/components/schemas/First"},
                 }},
             }},
             "paths": {},
@@ -947,13 +948,17 @@ string sub read_cache_member(object so, string name) {
         call_function("dbg_lock_wait_arm", shared_lock, build_tid);
         build_start.dec();
         call_function("dbg_lock_wait_wait", 60000);
-        # the tenant's build waits for the shared schema in its build, with the field of "first", which has the
-        # tenant's hash type, in the cache of the schema object
+        # the tenant's build waits for the shared schema in its build, with the tenant's type of "first" and its
+        # field in the caches of the schema object
         *hash<auto> fields = getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject", "fieldmap");
         *AbstractDataField in_build = fields.first.N ?? fields.first.Y;
         string rkey = exists fields.first.N ? "N" : "Y";
         assertTrue(exists in_build && field_tenant_owned(in_build) && tenant_owned(in_build.getType()),
             "the tenant's build in progress has its field of the property in the cache");
+        *AbstractDataProviderType type_in_build = getPrivateMember(name_so,
+            "RestSchemaValidator::AbstractRestSchemaObject", "orNothingDataType");
+        assertTrue(exists type_in_build && tenant_owned(type_in_build),
+            "the tenant's build in progress has its type of the property in the cache");
         # another caller reads the cache: it waits for the build to end
         Queue reads();
         Counter read_start(1);
@@ -962,6 +967,7 @@ string sub read_cache_member(object so, string name) {
             on_exit done.dec();
             read_start.waitForZero();
             try {
+                reads.push(name_so.getCachedDataType(False));
                 reads.push(name_so.getCachedField(False, "first", rkey));
             } catch (hash<ExceptionInfo> ex) {
                 reads.push(ex.err);
@@ -977,10 +983,15 @@ string sub read_cache_member(object so, string name) {
         # it: the build fails closed there, after it has written the field of "first"
         assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's build fails closed at the shared property");
         auto read = reads.get();
-        assertFalse(read.typeCode() == NT_STRING, "the read succeeds: " + read);
+        assertFalse(read.typeCode() == NT_STRING, "the type read succeeds: " + read);
+        assertFalse(exists read && tenant_owned(read), "the other caller reads no type of the tenant's build");
+        read = reads.get();
+        assertFalse(read.typeCode() == NT_STRING, "the field read succeeds: " + read);
         assertFalse(exists read && field_tenant_owned(read), "the other caller reads no field of the tenant's build");
         assertFalse(exists getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject",
-            "fieldmap").first{rkey}, "the tenant's build undid its write");
+            "fieldmap").first{rkey}, "the tenant's build undid its field write");
+        assertFalse(exists getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject",
+            "orNothingDataType"), "the tenant's build undid its type write");
     }
 
     nestedGraftTest() {
