@@ -11,6 +11,12 @@
 %requires MysqlSqlUtil
 %requires OracleSqlUtilBase
 
+# MysqlDatabase's constructor opens a datasource of the mysql DBI driver (MysqlSqlUtil.qm, ds.newDatasource()); the
+# case that constructs one is skipped where the driver is not installed
+%try-module mysql
+%define NoMysql
+%endtry
+
 %exec-class SqlUtilErrorArgShapesTest
 
 #! the argument of a database exception that is a hashdecl instance without the "alterr" and "alterr_code" members,
@@ -226,6 +232,9 @@ class SqlUtilErrorArgShapesTest inherits QUnit::Test {
     }
 
     mysqlSequenceRefusal() {
+%ifdef NoMysql
+        testSkip("the mysql DBI driver is not available: the MySQL database object opens a datasource of it");
+%endif
         ErrorDatasource myds("mysql", 80400);
         ProbeMysqlDatabase db(myds);
         # the statement that creates the sequence function (the default name of the emulation)
