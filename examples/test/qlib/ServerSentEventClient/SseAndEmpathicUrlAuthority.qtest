@@ -7,10 +7,25 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires RestClientIo
 %requires ServerSentEventClient
 %requires EmpathicBuildingDataProvider
 
 %exec-class SseAndEmpathicUrlAuthorityTest
+
+#! Subclass exposing the underlying RestClientIo URL and default headers to verify userinfo stripping
+class InspectableSseClientIo inherits ServerSentEventClientIo {
+    constructor(hash<auto> opts) : ServerSentEventClientIo(opts) {
+    }
+
+    string getRestUrl() {
+        return rest.getUrl();
+    }
+
+    *hash<auto> getRestDefaultHeaders() {
+        return rest.getDefaultHeaders();
+    }
+}
 
 class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
     public {
@@ -28,8 +43,10 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
     constructor() : Test("SseAndEmpathicUrlAuthorityTest", "1.0", \ARGV) {
         addTestCase("ServerSentEventClientIo refuses ambiguous URLs with token/Authorization without connecting",
             \testSseClientRefusesAmbiguousUrls());
-        addTestCase("ServerSentEventClientIo strips valid userinfo including @ without altering host",
-            \testSseClientStripsValidUserInfo());
+        addTestCase("ServerSentEventClientIo strips valid userinfo on the wire (kills M1/M2)",
+            \testSseClientStripsValidUserInfoOnWire());
+        addTestCase("RestClientIo::stripUrlUserInfo() fails closed on mismatched parsed userinfo (kills M7)",
+            \testStripUrlUserInfoFailClosed());
         addTestCase("EmpathicBuildingRestClientIo refuses ambiguous URLs without connecting",
             \testEmpathicBuildingRefusesAmbiguousUrls());
         addTestCase("EmpathicBuildingRestClientIo::getOptions() strips valid userinfo without altering host",
@@ -78,17 +95,97 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
         }
     }
 
-    testSseClientStripsValidUserInfo() {
-        # Valid URLs with userinfo (including '@' inside username/password) and '@' in path without ':'
-        foreach string url in (
-            "http://u:p@127.0.0.1:1/events",
-            "http://u@x:p@ss@127.0.0.1:1/events/a@b",
-            "http://127.0.0.1:1/events/a@b",
-            "http://u:p@[::1]:1/events",
-        ) {
-            ServerSentEventClientIo c({"url": url, "token": "test-bearer-token"});
-            assertEq(url, c.getUrl(), "constructed cleanly: " + url);
+    #! Connects ServerSentEventClientIo to a local listener and asserts the wire request & stripped RestClientIo URL
+    testSseClientStripsValidUserInfoOnWire() {
+        list<hash<auto>> cases = (
+            {
+                "name": "basic userinfo with bearer token",
+                "fmt": "http://u:p@127.0.0.1:%d/events",
+                "opts": {"token": "test-bearer-token"},
+                "expect_auth": "Bearer test-bearer-token",
+                "expect_path": "/events",
+            },
+            {
+                "name": "userinfo containing @ with bearer token",
+                "fmt": "http://u@x:p@ss@127.0.0.1:%d/events/a@b",
+                "opts": {"token": "test-bearer-token"},
+                "expect_auth": "Bearer test-bearer-token",
+                "expect_path": "/events/a@b",
+            },
+            {
+                "name": "basic userinfo without token",
+                "fmt": "http://u:p@127.0.0.1:%d/events",
+                "opts": {},
+                "expect_auth": "Basic " + ("u:p").toBase64(),
+                "expect_path": "/events",
+            },
+            {
+                "name": "userinfo with @ without token",
+                "fmt": "http://u@x:p@ss@127.0.0.1:%d/events",
+                "opts": {},
+                "expect_auth": "Basic " + ("u@x:p@ss").toBase64(),
+                "expect_path": "/events",
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            Socket listener = getListener();
+            on_exit listener.close();
+            int port = listener.getSocketInfo().port;
+            string url = sprintf(tc.fmt, port);
+
+            Queue received();
+            Counter srv_done(1);
+            background sub () {
+                on_exit srv_done.dec();
+                try {
+                    *Socket s = listener.accept(10s);
+                    if (s) {
+                        on_exit s.close();
+                        hash<auto> hdr = s.readHTTPHeader(10s);
+                        received.push(hdr);
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                            "data: ok\n\n");
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    received.push({"error": ex});
+                }
+            }();
+
+            hash<auto> opts = {"url": url, "connect_timeout": 10s, "timeout": 10s, "reconnect": False} + tc.opts;
+            InspectableSseClientIo c(opts);
+            on_exit c.disconnect();
+            # Verify the underlying RestClientIo received the stripped URL with no Basic auth from URL userinfo
+            assertEq(sprintf("http://127.0.0.1:%d%s", port, tc.expect_path),
+                c.getRestUrl(), tc.name + ": RestClientIo URL has userinfo stripped");
+            assertFalse(exists c.getRestDefaultHeaders().Authorization,
+                tc.name + ": RestClientIo has no Authorization default header from URL userinfo");
+
+            c.connect();
+            hash<auto> hdr = received.get(10s);
+            assertFalse(exists hdr.error, tc.name + ": server accepted without error");
+            assertEq("GET", hdr.method, tc.name + ": HTTP method");
+            assertEq(tc.expect_path, hdr.path, tc.name + ": request target");
+            assertEq(sprintf("127.0.0.1:%d", port), hdr.host, tc.name + ": Host header");
+            assertEq(tc.expect_auth, hdr.authorization, tc.name + ": Authorization header");
+            c.disconnect();
+            assertEq(0, srv_done.waitForZero(10s), tc.name + ": server thread exited");
         }
+    }
+
+    testStripUrlUserInfoFailClosed() {
+        # Normal valid stripping via shared RestClientIo::stripUrlUserInfo()
+        assertEq("http://127.0.0.1:8080/api",
+            RestClientIo::RestClientIo::stripUrlUserInfo("http://u:p@127.0.0.1:8080/api"));
+        assertEq("http://127.0.0.1:8080/api?q=a@b",
+            RestClientIo::RestClientIo::stripUrlUserInfo("http://u@x:p@ss@127.0.0.1:8080/api?q=a@b"));
+        assertEq("http://[::1]:8080/api",
+            RestClientIo::RestClientIo::stripUrlUserInfo("http://u:p@[::1]:8080/api"));
+
+        # Mismatched parsed UrlInfo must fail closed with PARSE-URL-ERROR (kills M7)
+        assertThrows("PARSE-URL-ERROR", "user information does not match",
+            \RestClientIo::RestClientIo::stripUrlUserInfo(),
+            ("http://example.com/api", <UrlInfo>{"username": "other", "password": "pw", "host": "example.com"}));
     }
 
     testEmpathicBuildingRefusesAmbiguousUrls() {
