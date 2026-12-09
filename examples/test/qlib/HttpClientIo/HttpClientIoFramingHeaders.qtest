@@ -512,6 +512,14 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                     "not an HTTP token");
             }
         }
+        # over HTTP/2 and HTTP/3 a name is an ASCII token (RFC 9113 section 8.2.1, RFC 9114 section 4.2): a character
+        # that is not ASCII could be folded to another field by a peer (ex: U+017F, "long s", to "S")
+        foreach hash<auto> hdr in ({"x-\u00e9": "1"}, {"ho\u017ft": "x"}, {"Tran\u017ffer-Encoding": "chunked"},
+                {"X-\u00e9SECRET": "1"}) {
+            foreach list<auto> call in (getBelowClientCalls(hdr, True)) {
+                assertRefusedCall(call[1], call[0] + " non-ASCII name", "not an HTTP token");
+            }
+        }
         # a pseudo-header field is allowed only where it is valid: one that a request cannot have is refused over
         # HTTP/2 and HTTP/3 (over HTTP/1.1 it is not sent)
         foreach hash<auto> hdr in ({":SECRET": "1"}, {":status": "200"}) {

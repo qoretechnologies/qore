@@ -2870,17 +2870,17 @@ DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* v
 DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size_t name_len, const QoreEncoding* enc);
 
 //! checks the name of an HTTP header field to be sent
-/** The name must be an HTTP token (RFC 9110 section 5.6.2), but for bytes of characters that are not ASCII, which
-    HTTP/1.1 has accepted in a name (qore#9022) and which are checked as text: a separator, white space, \c ":" or a
-    control character is refused; a pseudo-header field name (\c ":authority",
-    \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok (the fields of an
-    HTTP/2 or HTTP/3 request).  No character of the name is given in the exception, only its length and the offset of
-    its first byte that is not allowed.
+/** The name must be an ASCII HTTP token (RFC 9110 section 5.6.2; RFC 9113 section 8.2.1 and RFC 9114 section 4.2
+    for HTTP/2 and HTTP/3, whose sessions send it in lower case); with \a non_ascii_ok (HTTP/1.1), bytes of
+    characters that are not ASCII are accepted too (qore#9022) and checked as text.  A pseudo-header field name
+    (\c ":authority", \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok
+    (the fields of an HTTP/2 or HTTP/3 request).  No character of the name is given in the exception, only its length
+    and the offset of its first byte that is not allowed.
 
     @return 0 if the name can be sent, -1 if not and an exception was raised
 */
-DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
-        ExceptionSink* xsink);
+DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, bool non_ascii_ok,
+        const char* err, ExceptionSink* xsink);
 
 //! checks the fields of an HTTP/2 or HTTP/3 header block to be submitted, with q_check_http_field()
 /** Every request, response and push promise that Http2Session and QuicSession submit is checked here, whichever API

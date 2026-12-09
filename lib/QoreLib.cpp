@@ -2955,7 +2955,7 @@ static int q_check_http_utf8(const char* str, size_t len, const char* what, cons
     return q_check_http_string(text, what, what_plural, err, secret, xsink);
 }
 
-int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
+int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, bool non_ascii_ok, const char* err,
         ExceptionSink* xsink) {
     assert(name || !name_len);
     assert(err);
@@ -2980,9 +2980,11 @@ int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, c
     }
     // a name with a separator, white space, ':' or a control character (which an HTTP token, RFC 9110 section 5.6.2,
     // does not have) could end the field and start another one, or be read as another field by a server that trims
-    // or maps characters (ex: "Host " as Host); a character that is not ASCII is accepted, as HTTP/1.1 has accepted it
-    // (qore#9022), and is checked as text with the value
-    size_t end = q_http_name_end(name, name_len);
+    // or maps characters (ex: "Host " as Host); over HTTP/2 and HTTP/3 a name is an ASCII token (RFC 9113 section
+    // 8.2.1, RFC 9114 section 4.2), as a character that is not ASCII could be folded to another field by a peer
+    // (ex: "ho\u017ft" to "HOST"); over HTTP/1.1 (non_ascii_ok) a character that is not ASCII is accepted, as HTTP/1.1
+    // has accepted it (qore#9022), and is checked as text with the value
+    size_t end = non_ascii_ok ? q_http_name_end(name, name_len) : q_http_token_end(name, name_len);
     if (!name_len || end != name_len) {
         xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
             "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
@@ -3001,7 +3003,7 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     assert(err);
     assert(xsink);
     // a name is a token, which has no control or NEL character, or a pseudo-header field that is valid here
-    if (q_check_http_field_name(name, name_len, request, err, xsink)) {
+    if (q_check_http_field_name(name, name_len, request, false, err, xsink)) {
         return -1;
     }
     // the label of the value is made only for a value that the single pass does not accept
