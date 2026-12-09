@@ -41,6 +41,10 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
         addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
         addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget denies", \tzBudgetDeniedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
+        addTestCase("TimeZone: code without filesystem access in a sandbox with a time zone budget",
+            \tzBudgetNoFilesystemTest());
         addTestCase("Socket: a missing UNIX socket", \socketMissingTest());
         addTestCase("Socket: a UNIX socket path that is too long", \socketTooLongTest());
         addTestCase("Socket: a UNIX socket in a missing directory", \socketBindTest());
@@ -160,6 +164,40 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
         assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
             "zone regions only", ex.desc);
+    }
+
+    #! returns a Program whose code a sandbox governs that grants a budget for time zones loaded from paths
+    private Program getTzBudgetProgram(int po = PO_NEW_STYLE) {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setTimeZonePathLimits(4, 1024 * 1024);
+        return getTzProgram(po, sm);
+    }
+
+    #! a file that the sandbox's code cannot open is refused as a path that the policy denies
+    tzBudgetDeniedTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("FILESYSTEM-ACCESS-DENIED", "tz-budget-missing-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-missing-caf")); }, "TimeZone(budget, missing)");
+        assertEq("access to time zone path '" + dir + "/tz-budget-missing-caf\\xe9' is not permitted by the "
+            "security policy", ex.desc);
+    }
+
+    #! a path with a "." component is refused for sandboxed code with a budget
+    tzBudgetPathTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "'" + dir + "/./tz-dot-caf\\xe9'",
+            sub () { p.callFunction("t", bad(dir + "/./tz-dot-caf")); }, "TimeZone(budget, dot component)");
+        assertTrue(ex.desc =~ /code that a sandbox governs can load only an absolute path/, ex.desc);
+    }
+
+    #! PO_NO_FILESYSTEM refuses a path also where a sandbox grants a budget
+    tzBudgetNoFilesystemTest() {
+        Program p = getTzBudgetProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-budget-nofs-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-nofs-caf")); }, "TimeZone(budget, PO_NO_FILESYSTEM)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-budget-nofs-caf\\xe9' when sandboxing "
+            "restriction PO_NO_FILESYSTEM is set", ex.desc);
     }
 
     tzSandboxedTest() {
