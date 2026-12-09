@@ -467,6 +467,11 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     #! Returns True if a request could reserve a stream of the connection now (advisory, no side effects; qore#8896)
     /** As @ref tryReserveStream() decides, without a reservation: a connection that restricted code took out of the
         pool has none, otherwise see @ref canAcceptStream()
+
+        @note The connection manager's pool scan skips a leased connection before it calls this method, and a
+        connection that restricted code took is leased; but it is leased after it is taken (markTakenLocked() runs
+        under \c lock, setLeased() once \c lock is released), and a scan in between finds it taken and not leased:
+        the check of the taker refuses it then, as @ref tryReserveStream() does
     */
     bool hasFreeStream() {
         {
