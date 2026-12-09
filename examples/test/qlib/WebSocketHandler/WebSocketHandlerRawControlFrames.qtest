@@ -241,6 +241,8 @@ public class WebSocketHandlerRawControlFramesTest inherits QUnit::Test {
         if (mode == "throw") {
             list<string> errs = error_appender.waitForErrors(1);
             assertEq(1, errs.size(), sprintf("gotRawMessage() exception logged once: %y", errs));
+            assertRegex("gotRawMessage\\(\\) error:", errs[0],
+                "error log comes from gotRawMessage() control-frame helper");
             assertRegex(ControlError, errs[0], "error log contains thrown error code");
         } else {
             assertEq((), error_appender.getErrors(), "no error logged in mode " + mode);

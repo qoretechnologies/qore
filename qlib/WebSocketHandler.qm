@@ -141,7 +141,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
     @section websockethandler_v2_8 Version 2.8
     - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
-      ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3; for control
+      ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3 (including the
+      client's close answer when the server initiates the close via @ref WebSocketHandler::WebSocketConnection::stop()
+      "WebSocketConnection::stop()", where 2.x stopped reading after sending its close frame); for control
       frames, the frame is handled first (the automatic pong is already sent in C++ and the close response is already
       queued), the return value is ignored (so @ref WSC_Continue does not skip the automatic pong or the close and
       @ref WSC_Break does not close the connection for a ping or pong), and any exception other than
@@ -1154,9 +1156,10 @@ public class WebSocketConnection {
         @ref WebSocketUtil::WSOP_Close "WSOP_Close"), the frame is handled before this method is called (the automatic
         pong for a ping is already sent in C++, and the close response for a close frame is already queued), so the
         return value is ignored and cannot suppress the automatic pong or the close, nor close the connection for a
-        ping or pong. If the callback throws \c OBJECT-ALREADY-DELETED, dispatch stops (for a close frame, connection
-        teardown still completes). For other exceptions, the handler logs the error, drops the data message if
-        applicable, and continues with the next frame.
+        ping or pong. When the server initiates the close (for example via @ref stop()), this method also receives
+        the client's close answer frame. If the callback throws \c OBJECT-ALREADY-DELETED, dispatch stops (for a
+        close frame, connection teardown still completes). For other exceptions, the handler logs the error, drops
+        the data message if applicable, and continues with the next frame.
 
         @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
