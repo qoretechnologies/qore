@@ -9220,8 +9220,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
             bool close_cb_registered = False;
+            *HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
             try {
-                HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
                 if (server_header) {
                     # the server makes the stream's poll operation from the connection's socket and keeps it: the
                     # handler, its connection and its event source get the socket of the request and a stream that
@@ -9291,7 +9291,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     cx.id, cx.handler_name, ex.err, ex.desc);
                 logViaHandlerIfPossible(handler, cx.id, sprintf("error setting up the event stream: %s: %s", ex.err,
                     ex.desc));
-                if (!close_cb_registered) {
+                if (close_cb_registered) {
+                    # when server_header is set, async_response_out is replaced below so the controller never
+                    # receives poll_op; take and run its close callback here (one-shot)
+                    if (server_header && poll_op) {
+                        *code<nothing()> end_cb = poll_op.takeCloseCallback();
+                        if (end_cb) {
+                            try {
+                                end_cb();
+                            } catch (hash<ExceptionInfo> ex1) {
+                                logErrorToListener(listener,
+                                    "cid %d: error closing SSE connection %y of handler %y: %s",
+                                    cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                            }
+                        }
+                    }
+                } else {
                     deregisterSseConnection(listener, handler, cx, cid);
                 }
                 # the server sent the stream's header: the connection, which serves no other request, is closed
