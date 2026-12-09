@@ -2081,24 +2081,22 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Strips user information from a URL using parsed components so authority boundaries are preserved
-        /** Validates the URL with @ref Qore::parse_url() "parse_url()" (or uses the caller's parsed
-            @ref Qore::UrlInfo "UrlInfo") and removes the parsed user information prefix before the authority host.
-            Fails closed with \c PARSE-URL-ERROR if the URL cannot be parsed or if the parsed user information does
-            not match the URL's authority prefix.
+        /** Parses the URL with @ref Qore::parse_url() "parse_url()" and removes the parsed user information prefix
+            before the authority host.  Fails closed with \c PARSE-URL-ERROR if the URL cannot be parsed or if the
+            parsed user information does not match the URL's authority prefix, or \c INVALID-ENCODING if the URL
+            contains invalid UTF-8 bytes.
 
             @param raw_url the URL to strip
-            @param url_info optional pre-parsed @ref Qore::UrlInfo "UrlInfo" from @ref Qore::parse_url() "parse_url()"
 
             @return the URL without user information
 
             @throw PARSE-URL-ERROR the URL cannot be parsed or its user information prefix does not match
+            @throw INVALID-ENCODING the URL contains invalid UTF-8 bytes
 
-            @since RestClientIo 1.1
+            @since RestClientIo 1.0
         */
-        static string stripUrlUserInfo(string raw_url, *hash<UrlInfo> url_info) {
-            if (!url_info) {
-                url_info = parse_url(raw_url);
-            }
+        static string stripUrlUserInfo(string raw_url) {
+            hash<UrlInfo> url_info = parse_url(raw_url);
             if (!exists url_info.username && !exists url_info.password) {
                 return raw_url;
             }
