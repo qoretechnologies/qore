@@ -74,11 +74,22 @@ class RaceLog inherits Logger {
     }
 }
 
-#! Tells whether an "auto" connection to an https URL runs a happy-eyeballs race
+#! A connection manager whose protocol cache a test can set
 class RaceManager inherits HttpClientConnectionManager {
+    constructor(*hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
     #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
     bool http3Available() {
         return canUseHttp3();
+    }
+
+    #! Sets the protocol cached for the origin of a URL, as a race that the protocol won sets it
+    /** With \c "h3", a new connection of the \c "auto" protocol is made with a happy-eyeballs race
+    */
+    setCachedProtocol(string url, string protocol) {
+        AutoWriteLock al(pool_lock);
+        cacheProtocol(getPoolKey(parseRequestUrl(url)), protocol);
     }
 }
 
@@ -96,6 +107,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         HttpServer server;
         #! a TLS endpoint that answers every request
         string url;
+        #! a plain HTTP endpoint that answers every request (HTTP/1.1: one connection without a race)
+        string plain_url;
         #! the TID of the main thread
         int main_tid = gettid();
     }
@@ -106,6 +119,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
         addTestCase("the connection limit applies to a poll operation", \connectionLimitTest());
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
+        addTestCase("a connection that getConnection() evicts does not count against the limit", \evictedLimitTest());
+        addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
         set_return_value(main());
     }
 
@@ -117,6 +132,10 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         pki = new ServiceTlsPki(tmp.path);
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         server.setDefaultHandler("ok", new OkHandler());
+        plain_url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
         url = sprintf("https://localhost:%d", add_loopback_listeners(server, {
             "cert": new SSLCertificate(pki.localhost_cert),
             "key": new SSLPrivateKey(pki.localhost_key),
@@ -131,6 +150,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             setBeforeAcquireHook();
             setCreationClaimedHook();
+            setAsyncRaceStepHook();
         }
     }
 
@@ -280,10 +300,14 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             return;
         }
         RaceLog log();
-        HttpClientConnectionManager mgr = getManager(log, 0, 2);
+        RaceManager mgr = getManager(log, 0, 2);
         on_exit mgr.closeAll();
 
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the first connection");
+        # whichever protocol won the first race, a new connection is made with a race, as after an HTTP/3 winner: the
+        # acquireStream() of a poll operation then cannot make one, and an operation that is given the full connection
+        # again on every step loops until its deadline
+        mgr.setCachedProtocol(url, "h3");
         *HttpClientConnection conn;
         assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
         assertTrue(conn.isReady());
@@ -307,6 +331,105 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(200, resp.status_code);
         assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
             "the operation made a connection of its own");
+    }
+
+    #! The connections that getConnection() evicts at checkout do not count against max_connections_per_host
+    /** Before, acquireConnectionAsync() counted every connection that was not closed, so a draining connection
+        without streams, or one older than the \c max_age option, made it raise \c HTTPCLIENT-CAPACITY-ERROR where a
+        synchronous request evicts it and makes a new connection
+    */
+    evictedLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        {
+            # a draining connection without streams
+            RaceLog log();
+            RaceManager mgr = getManager(log, 1);
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+            *HttpClientConnection conn;
+            assertEq(NOTHING, mgr.acquireConnectionAsync(plain_url, \conn), "the pooled connection is ready");
+            conn.setDraining();
+            *HttpClientConnection conn2;
+            *EventNotifier n = mgr.acquireConnectionAsync(plain_url, \conn2);
+            assertTrue(exists conn2, "a connection was given");
+            assertNeq(conn.getConnectionId(), conn2.getConnectionId(), "a new connection was made");
+            assertEq(1, mgr.getConnectionInfo(plain_url).size(), "the draining connection was evicted");
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+        }
+        {
+            # a connection older than max_age (1 ms: its connect and its request took longer)
+            RaceLog log();
+            RaceManager mgr(<HttpClientConnectionManagerOptions>{
+                "logger": log,
+                "max_connections_per_host": 1,
+                "max_age": 1ms,
+            });
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+            *HttpClientConnection conn;
+            *EventNotifier n = mgr.acquireConnectionAsync(plain_url, \conn);
+            assertTrue(exists conn, "a connection was given");
+        }
+    }
+
+    #! Two acquisitions that both found no connection make one connection at a limit of one
+    /** The first is held after its scan of the pool (the test hook's \c "scanned" point) while the second makes and
+        pools the connection; the first then gets the same connection.  Before, it checked the limit against its scan
+        and made a second connection
+    */
+    concurrentLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        Counter scanned(1);
+        Counter go(1);
+        Counter done(1);
+        int held_tid;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point == "scanned" && gettid() == held_tid) {
+                scanned.dec();
+                go.waitForZero(120s);
+            }
+        });
+        on_exit setAsyncRaceStepHook();
+        *HttpClientConnection held_conn;
+        *hash<ExceptionInfo> held_ex;
+        background sub () {
+            on_exit done.dec();
+            held_tid = gettid();
+            try {
+                mgr.acquireConnectionAsync(plain_url, \held_conn);
+            } catch (hash<ExceptionInfo> ex) {
+                held_ex = ex;
+            }
+        }();
+        bool released;
+        code release = sub () {
+            if (!released) {
+                released = True;
+                go.dec();
+                done.waitForZero();
+            }
+        };
+        on_exit release();
+        if (scanned.waitForZero(60s)) {
+            fail("the first acquisition did not reach the scanned point");
+            return;
+        }
+
+        *HttpClientConnection conn;
+        mgr.acquireConnectionAsync(plain_url, \conn);
+        assertTrue(exists conn, "the second acquisition made a connection");
+        release();
+        assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
+        assertEq(conn.getConnectionId(), held_conn.getConnectionId(), "both got the same connection");
+        assertEq(1, mgr.getConnectionInfo(plain_url).size(), "one connection");
     }
 
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
@@ -348,8 +471,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         return op.getOutput();
     }
 
-    private HttpClientConnectionManager getManager(Logger log, int max_connections = 0, int max_streams = 0) {
-        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+    private RaceManager getManager(Logger log, int max_connections = 0, int max_streams = 0) {
+        return new RaceManager(<HttpClientConnectionManagerOptions>{
             "ssl_ca_file": pki.ca_file,
             "logger": log,
             "connect_timeout": 10s,
@@ -379,6 +502,10 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
 
     private static setBeforeAcquireHook(*code hook) {
         call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+    }
+
+    private static setAsyncRaceStepHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
     }
 
     private static setCreationClaimedHook(*code hook) {
