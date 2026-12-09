@@ -2536,7 +2536,10 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     request (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); a string value is sent as UTF-8 text
     (a string in another encoding is converted to UTF-8), and a value that cannot be converted, or that is not valid
     UTF-8, is refused.  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in
-    earlier versions.  A trailer section, over HTTP/1.1
+    earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
+    operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
+    sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
+    @ref Qore::format_date() "format_date()" and an HTTP-date format) to send it.  A trailer section, over HTTP/1.1
     (ex: sendHTTPChunkedBodyTrailer() or a trailer callback) as over HTTP/2 and HTTP/3, cannot have a field whose
     name is not a token, or a field that frames or routes the message, is specific to the connection, or is
     processed before the content (RFC 9110 section 6.5.1: ex: \c Content-Length, \c Host, \c Authorization,
