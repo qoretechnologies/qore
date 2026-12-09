@@ -1472,10 +1472,28 @@ private:
         std::unordered_set<const llvm::BasicBlock*> all;
         //! the blocks reachable from the entry without those edges
         std::unordered_set<const llvm::BasicBlock*> main;
+        //! the blocks that the size reference mode creates for those checks only (ref_only_check_blocks), which the
+        //! lowered code does not have: those whose every predecessor edge is the exception edge of such a check or
+        //! an edge from another such block (the edge blocks of the exception edges, their release chains, the
+        //! blocks of finalizeOrderedErrorReturnEdges()); a block that the lowered code also creates, such as the
+        //! handler of a try block whose only checks are such checks, is not one, even if only such edges reach it:
+        //! the lowered code has it without predecessors
+        std::unordered_set<const llvm::BasicBlock*> own;
     };
     //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
     //! returns false
     bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
+    //! true if \a bb is a block that the size reference mode creates for the checks of \a reach only (see
+    //! RefOnlyExceptionReach::own), which the lowered code does not have
+    static bool isRefOwnBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
+        return reach.own.count(bb) > 0;
+    }
+    //! Calls \a fn with each successor of \a bb in the flow of the lowered code given \a reach (see
+    //! getRefOnlyExceptionReach(); every successor without it): none for a block that only the size reference mode
+    //! has (isRefOwnBlock()), and not the exception edge of a check of \a reach; a block of the lowered code that only
+    //! such edges reach is then one without predecessors, as in the lowered code
+    template <typename F>
+    static void forEachLoweredSuccessor(const RefOnlyExceptionReach* reach, const llvm::BasicBlock* bb, F&& fn);
     //! true if \a bb is reachable from the entry only through the exception edges of the checks of \a reach: a block
     //! that the lowered code does not have (a block that cannot be reached at all is not one)
     static bool isRefOnlyBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
@@ -1529,6 +1547,16 @@ private:
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
     bool ref_only_exception_check = false;
+    //! in size_reference_mode: the blocks created while the exception checks of ref_only_exception_checks are
+    //! emitted, and those that finalizeOrderedErrorReturnEdges() adds to a function with such checks: the candidates
+    //! of RefOnlyExceptionReach::own (qore#8143)
+    std::vector<llvm::WeakVH> ref_only_check_blocks;
+    //! adds the blocks of \a llvm_func after \a last to ref_only_check_blocks
+    void addRefOnlyCheckBlocks(llvm::Function* llvm_func, llvm::BasicBlock* last) {
+        for (auto it = std::next(last->getIterator()); it != llvm_func->end(); ++it) {
+            ref_only_check_blocks.emplace_back(&*it);
+        }
+    }
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {
