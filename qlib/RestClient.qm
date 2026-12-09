@@ -2185,7 +2185,9 @@ public final class SealedOAuth2Credentials {
         @return the deserialized response body
 
         @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
-        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret
+        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret; the token URL
+        is given with its password and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
     hash<auto> requestToken(hash<auto> form, *string proxy) {
         hash<auto> info;
@@ -2195,7 +2197,7 @@ public final class SealedOAuth2Credentials {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
             if (body.typeCode() != NT_HASH || !body.access_token.val()) {
                 throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
-                    get_masked_url(token_url));
+                    getDiagnosticTokenUrl());
             }
             return SealedOAuth2Credentials::getTokenFields(body);
         } catch (hash<ExceptionInfo> ex) {
@@ -2263,9 +2265,15 @@ public final class SealedOAuth2Credentials {
         return new RestClient(opts, True);
     }
 
+    #! Returns the token URL for an error message, with its password and the values of its sensitive query parameters
+    #! masked: a token endpoint can take a key in its query
+    private:internal string getDiagnosticTokenUrl() {
+        return mask_sensitive_url_query_values(get_masked_url(token_url));
+    }
+
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
     private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
-        string rv = sprintf("the OAuth2 token request to %y failed", get_masked_url(token_url));
+        string rv = sprintf("the OAuth2 token request to %y failed", getDiagnosticTokenUrl());
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
         }

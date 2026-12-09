@@ -1833,9 +1833,9 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
 
     @par HTTPClient Errors Mask Query Values
-    The redirect errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that is not encoded
-    give the URLs and request targets with the value of every query and fragment parameter replaced by
-    \c "<masked>", as a query can carry credentials
+    The redirect and request URL errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that
+    is not encoded give the URLs and request targets with the value of every query and fragment parameter, or a
+    parameter without \c "=" as a whole, replaced by \c "<masked>", as a query can carry credentials
     (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
 
     @par Token Requests of the REST Clients Do Not Follow Redirects
