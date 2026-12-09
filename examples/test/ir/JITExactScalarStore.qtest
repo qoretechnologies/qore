@@ -49,6 +49,9 @@ class JITExactScalarStoreTest inherits QUnit::Test {
 
         #! the runtime helpers of the coercion of a store
         const CoercionHelpers = ("qore_rt_coerce_value", "qore_rt_take_store_value");
+
+        #! the shapes of try blocks of testSizeReferenceGateDecisions() (see getTryCode())
+        const TryShapes = ("try-only-exact", "try-rethrow", "try-args");
     }
 
     private {
@@ -82,6 +85,12 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             hash<auto> table_spec = spec;
             addTestCase(sprintf("the size reference mode makes the %s decisions of the lowered code: %s",
                 table_spec.kind, table_spec.label), sub () { testSizeReferenceCleanupTableDecisions(table_spec); });
+        }
+        foreach string kind in (TryShapes) {
+            string try_kind = kind;
+            addTestCase(sprintf("the size reference mode gates the exit cleanup calls of the lowered code: %s %s",
+                try_kind, try_kind == "try-args" ? "at top level" : "in a sub"),
+                sub () { testSizeReferenceGateDecisions(try_kind); });
         }
         set_return_value(main());
     }
@@ -364,8 +373,11 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         budget can differ by design where the lowered code takes the cleanup table and the size reference mode does
         not (which the lowering records as SizeReductions::table_exits): the inline, split and narrowed releases of the
         temporary exit cleanup lines, and the cleanup table lines of the locals and iterators, which this case does
-        not compare; the shapes here have the same lines. With one budget for both modes, every line is the same
-        (testSizeReferenceCleanupTableDecisions())
+        not compare; the shapes here have the same lines. With one budget for both modes, every temp-exit-cleanup,
+        cleanup-frame and cleanup table line is the same (testSizeReferenceCleanupTableDecisions(),
+        testSizeReferenceGateDecisions()), but for the inline and split releases of the temporaries that the exit PHI
+        operand budget of the lowered code (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS) cuts, which the size reference mode
+        leaves out by design; the empty-slot-release lines, which no case here compares, can differ
     */
     testSizeReferenceExitDecisions() {
         foreach hash<auto> spec in ((
@@ -446,10 +458,108 @@ class JITExactScalarStoreTest inherits QUnit::Test {
                 ++table;
             } else {
                 ++inlined;
+                # the inline form counts the PHI operands of the edges of the checks that only the size reference
+                # mode makes in that mode
+                string inline_kind = regex_subst(spec.kind, "^array-", "inline-");
+                assertTrue(exists low{"phi-extra " + inline_kind}, sprintf("%s: %s: the size reference mode counts "
+                    "the PHI operands of the edges of its own checks", label, inline_kind));
             }
         }
         assertTrue(table > 0 && inlined > 0, sprintf("%s: the budgets %y have both forms of %s (table: %d, "
             "inline: %d)", spec.label, spec.budgets, spec.kind, table, inlined));
+    }
+
+    #! the size reference mode gates the exit cleanup calls of the lowered code (qore#8143)
+    /** The calls that release the temporaries at the exits are removed, narrowed to the entries that may hold a
+        value, or flagged after a forward data flow over the CFG (QoreIRToLLVM::gateExitCleanupCalls()), which in the
+        size reference mode does not follow the exception edges of the checks of the coercions that only that mode
+        makes. Following them, more temporaries could hold a value at the calls in a sub whose try blocks have such
+        checks: the size reference mode narrowed 7 calls of try-only-exact (float, 10 converted and 20 exact stores)
+        and the lowered code 9, and 6 and 7 of try-rethrow.  The blocks that only those edges reach are not followed
+        either, as the lowered code has none of them: the edge block of such a check, which stores the selector of
+        the chain that releases the arguments of a call at the exception (QoreIRToLLVM::getExceptionEdgeTarget()),
+        made the slots set before the chain hold no value on every path, and the size reference mode flagged 6 calls
+        of try-args (float, 1 converted and 1 exact store) and the lowered code 3.  With one PHI operand budget for
+        both modes, and the exit PHI operand budget of the temporaries off, every line of both modes is the same
+    */
+    testSizeReferenceGateDecisions(string kind) {
+        int gated = 0;
+        list<hash<auto>> specs = kind == "try-args"
+            ? ({"local": "float", "n": 1, "k": 1}, {"local": "number", "n": 1, "k": 1},
+                {"local": "float", "n": 3, "k": 3}, {"local": "number", "n": 3, "k": 3})
+            : ({"local": "float", "n": 10, "k": 20}, {"local": "number", "n": 2, "k": 40},
+                {"local": "float", "n": 5, "k": 5});
+        foreach hash<auto> spec in (specs) {
+            string code = getTryCode(kind, spec.local, spec.n, spec.k);
+            string expected = getAstOutput(code);
+            foreach int budget in ((16, 256)) {
+                string label = sprintf("%s %s n=%d k=%d budget %d", kind, spec.local, spec.n, spec.k, budget);
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0"
+                    + " QORE_JIT_CLEANUP_PHI_BUDGET=" + budget);
+                assertEq(expected, r.stdout, label + ": output");
+                hash<string, string> low = checkSameDecisions(r.stderr, label, True, True);
+                if ((low{kind == "try-args" ? "top" : "t"} ?? "") =~ / gated=1 /) {
+                    ++gated;
+                }
+            }
+        }
+        # the premise: the calls of the sub (of the top-level code for try-args) are gated in some of the runs
+        assertTrue(gated > 0, sprintf("%s: the exit cleanup calls are gated in %d runs", kind, gated));
+    }
+
+    #! returns a script (of a sub but for \c try-args) with \a n int stores to locals of type \a local_type and \a k
+    #! exact int stores, in a try block of shape \a kind: \c try-only-exact (the converted stores before a try block
+    #! of the exact stores, whose handler returns) or \c try-rethrow (all stores in a try block whose handler
+    #! rethrows); \c try-args is top-level code whose stores are arguments of calls with a temporary argument, in a
+    #! try block whose handler rethrows
+    private static string getTryCode(string kind, string local_type, int n, int k) {
+        if (kind == "try-args") {
+            string code = "%modern\nint x = 3;\n";
+            for (int i = 0; i < k; ++i) {
+                code += sprintf("int e%d;\n", i);
+            }
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("%s y%d;\n", local_type, i);
+            }
+            code += "string s = \"ab\" + x;\ntry {\n";
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("printf(\"%%s %%y\\n\", s + \"c%d\", y%d = x);\n", i, i);
+            }
+            for (int i = 0; i < k; ++i) {
+                code += sprintf("printf(\"%%s %%y\\n\", s + \"d%d\", e%d = x);\n", i, i);
+            }
+            code += "} catch (hash<ExceptionInfo> ex) {\nrethrow;\n}\n";
+            return code + sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        }
+        string body = "";
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("int e%d;\n", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        string converted = "";
+        for (int i = 0; i < n; ++i) {
+            converted += sprintf("y%d = x;\n", i);
+        }
+        string exact = "";
+        for (int i = 0; i < k; ++i) {
+            exact += sprintf("e%d = x;\n", i);
+        }
+        string handler = "printf(\"err %s\\n\", ex.err);\nreturn;\n";
+        switch (kind) {
+            case "try-only-exact":
+                body += converted + "try {\n" + exact + "} catch (hash<ExceptionInfo> ex) {\n" + handler + "}\n";
+                break;
+            case "try-rethrow":
+                body += "try {\n" + converted + exact + "} catch (hash<ExceptionInfo> ex) {\nrethrow;\n}\n";
+                break;
+            default:
+                throw "TRY-SHAPE-ERROR", kind;
+        }
+        body += sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        return sprintf("%%modern\nsub t(int x) {\n%s}\nt(3);\n", body);
     }
 
     #! the shapes and PHI operand budgets of testSizeReferenceCleanupTableDecisions(): the first budget of each is
@@ -474,15 +584,25 @@ class JITExactScalarStoreTest inherits QUnit::Test {
     #! functions (\c array-exit-cleanup, \c array-iterator-cleanup)
     private hash<string, string> checkSameDecisions(string stats, string label, bool frame, bool tables = False) {
         hash<string, hash<string, string>> lines = {"low": {}, "ref": {}};
+        # the inline forms: the entries, the edges that decide the form and the PHI operands added for the JIT's
+        # size budget
+        hash<string, hash<string, list<int>>> phi = {"low": {}, "ref": {}};
         hash<string, bool> ref_fns = {};
         foreach string line in (stats.split("\n")) {
             *list<*string> m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: "
-                "(array-exit-cleanup|array-iterator-cleanup) (.*) function=([^ ]+)$");
+                "((?:array|inline)-(?:exit|iterator)-cleanup) (.*) function=([^ ]+)$");
             if (m) {
                 if (m[0]) {
                     ref_fns{m[3]} = True;
                 }
-                lines{m[0] ? "ref" : "low"}{m[1] + " " + m[3]} = m[2];
+                string rest = m[2];
+                *list<*string> p = rest.regexExtract("^((?:slots|iterators)=([0-9]+) (?:exit-edges|exits)=([0-9]+)) "
+                    "phi-inputs=([0-9]+)$");
+                if (p) {
+                    rest = p[0];
+                    phi{m[0] ? "ref" : "low"}{m[1] + " " + m[3]} = (p[1].toInt(), p[2].toInt(), p[3].toInt());
+                }
+                lines{m[0] ? "ref" : "low"}{m[1] + " " + m[3]} = rest;
                 continue;
             }
             m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: (temp-exit-cleanup|cleanup-frame) "
@@ -508,20 +628,34 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         }
         assertTrue(lines.ref.size() > 0, label + ": the size reference mode lowered the code again");
         foreach string key in (keys lines.ref) {
-            if (key =~ /^array-/) {
+            if (key =~ /^(array|inline)-/) {
                 continue;
             }
             assertEq(lines.low{key}, lines.ref{key}, sprintf("%s: %s", label, key));
         }
         hash<string, string> rv = {};
         if (tables) {
-            # a table in either mode only: the line is missing in the other
+            # a table or an inline form in either mode only: the line is missing in the other
             foreach string fn in (keys ref_fns) {
-                foreach string kind in ("array-exit-cleanup", "array-iterator-cleanup") {
+                foreach string kind in ("array-exit-cleanup", "array-iterator-cleanup", "inline-exit-cleanup",
+                        "inline-iterator-cleanup") {
                     string key = kind + " " + fn;
                     assertEq(lines.low{key}, lines.ref{key}, sprintf("%s: %s", label, key));
                     if (exists lines.low{key}) {
                         rv{kind} = lines.low{key};
+                    }
+                    # the PHI operands of an inline form: one per entry and edge, those of the edges of the lowered
+                    # code there, and in the size reference mode of every edge of its own code, those of its own
+                    # checks included
+                    if (*list<int> l = phi.low{key}) {
+                        assertEq(l[0] * l[1], l[2], sprintf("%s: %s: PHI operands of the lowered code", label, key));
+                    }
+                    if (*list<int> l = phi.ref{key}) {
+                        assertTrue(l[2] >= l[0] * l[1], sprintf("%s: %s: PHI operands of the size reference mode (%d, "
+                            "%d entries x %d edges)", label, key, l[2], l[0], l[1]));
+                        if (l[2] > l[0] * l[1]) {
+                            rv{"phi-extra " + kind} = sprintf("%d > %d x %d", l[2], l[0], l[1]);
+                        }
                     }
                 }
             }
@@ -529,6 +663,9 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         foreach hash<auto> i in (lines.low.pairIterator()) {
             if (i.key =~ /^temp-exit-cleanup t@/) {
                 rv.t = i.value;
+            } else if (i.key =~ /^temp-exit-cleanup _toplevel@/ && (!exists rv.top || i.value =~ / gated=1 /)) {
+                # the top-level code: a gated function of it, if any
+                rv.top = i.value;
             }
         }
         return rv;
