@@ -2921,6 +2921,11 @@ static void q_http_value_label(QoreString& what, const char* name, size_t name_l
         what.concat("the value of an HTTP header with an empty name");
         return;
     }
+    // a name of only ':' has no byte after the colon, so no offset is given
+    if (name_len == start) {
+        what.concat("the value of an HTTP header whose name is a colon with no name after it (1 byte)");
+        return;
+    }
     what.sprintf("the value of an HTTP header whose name is not an HTTP token (%zu bytes, first byte that is not "
         "allowed at offset %zu)", name_len, end);
 }

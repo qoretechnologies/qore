@@ -219,6 +219,10 @@ class CrLfInjectionTest inherits QUnit::Test {
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
+        # a value under a name that is only a colon is labeled without an offset, which such a name does not have
+        assertThrows("SOCKET-SEND-ERROR", "^the value of an HTTP header whose name is a colon with no name after it "
+            "\\(1 byte\\) contains a control character;", \client.sendHTTPMessage(),
+            ("GET", "/", "1.1", {":": "a\r\nb"}, ""));
         # another control character than horizontal tab
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-B' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-B": "a\x01b"}, ""));
