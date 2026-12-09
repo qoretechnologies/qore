@@ -5903,8 +5903,9 @@ printf("%d connection(s) migrated\n", migrated);
         (@ref requestAsync()) does not need this method
         @throw HTTPCLIENT-URL-ERROR the URL is invalid
         @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
-        @throw HTTPCLIENT-CAPACITY-ERROR the protocol of the origin is set (no race), the pool of the origin holds
-        \c max_connections_per_host open connections, and none of them can take a request (qore#8964)
+        @throw HTTPCLIENT-CAPACITY-ERROR the pool of the origin holds \c max_connections_per_host open connections, and
+        none of them can take a request (qore#8964); checked before a connection is created, also before a race
+        (qore#8896)
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/2 or HTTP/1.1 was refused and no other protocol
         connected either (identical to the synchronous race), when the first step ends the race or \a conn_out is a
         candidate of a race that failed
@@ -5913,6 +5914,9 @@ printf("%d connection(s) migrated\n", migrated);
         above
         @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, or the race was abandoned or a step of the manager
         failed, as above
+
+        @note A pooled connection is given only if the caller's @ref acquireStream() can use it: not one leased for a
+        session (unless it is the pinned one) and not one without a free stream (qore#8896)
 
         @note Winner / error / cache semantics are identical to the synchronous
         race (both paths share @ref hePickReady() / @ref heCommitWinner() /
@@ -6065,6 +6069,7 @@ printf("%d connection(s) migrated\n", migrated);
             on_error defer_thread_cancel(\abandonAsyncRaceLocked(), key);
 
             string protocol;
+            *HttpClientConnection found;
             {
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
@@ -6072,6 +6077,19 @@ printf("%d connection(s) migrated\n", migrated);
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
                 protocol = resolveProtocol(url_info, key);
+                # a race is not started for a full pool, as a connection is not created for one in
+                # startSingleConnectionAsync(): the caller gets the pooled connection that can take a request or the
+                # error of a full pool, as a synchronous request would; a race whose winner the full pool refuses would
+                # be started again on every step of a poll operation until its deadline (qore#8896)
+                if (protocol == "happy-eyeballs") {
+                    # a dead connection that the fast path did not see is left to the next scan
+                    list<HttpClientConnection> dead_conns = ();
+                    found = findAsyncReusableLocked(key, pinned, \dead_conns) ?? takeAtLimitForAsyncLocked(key);
+                }
+            }
+            if (found) {
+                conn_out = found;
+                return getAsyncReadyNotifier(found);
             }
 
             if (protocol != "happy-eyeballs") {
@@ -6405,6 +6423,12 @@ printf("%d connection(s) migrated\n", migrated);
             }
             # a connection is handed only to code whose network sandbox allows it
             if (!conn.sandboxAllowsUse()) {
+                continue;
+            }
+            # a connection without a free stream is not given either: the caller's acquireStream() would not use it,
+            # and a poll operation would be given it again on every step (qore#8896); a pure query, as the scan can
+            # run under the pool's read lock, where synchronous requests reserve streams
+            if (!conn.hasFreeStream()) {
                 continue;
             }
             return conn;

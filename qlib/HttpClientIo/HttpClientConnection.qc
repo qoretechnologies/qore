@@ -464,6 +464,20 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
                     < max_concurrent_streams);
     }
 
+    #! Returns True if a request could reserve a stream of the connection now (advisory, no side effects; qore#8896)
+    /** As @ref tryReserveStream() decides, without a reservation: a connection that restricted code took out of the
+        pool has none, otherwise see @ref canAcceptStream()
+    */
+    bool hasFreeStream() {
+        {
+            AutoLock al(lock);
+            if (exists taker_pgm_id) {
+                return False;
+            }
+        }
+        return canAcceptStream();
+    }
+
     #! Atomically checks capacity and reserves a stream slot
     /** Returns True if a reservation was made, False if the connection is at
         capacity or not in a usable state.
