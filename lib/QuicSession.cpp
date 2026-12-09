@@ -6295,6 +6295,19 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
                 snprintf(buf, sizeof buf, "application error 0x%llx", code);
             }
             break;
+        // the other types are set by ngtcp2 for a close that sends no CONNECTION_CLOSE frame
+        case NGTCP2_CCERR_TYPE_VERSION_NEGOTIATION:
+            snprintf(buf, sizeof buf, "version negotiation (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_IDLE_CLOSE:
+            snprintf(buf, sizeof buf, "idle close (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_DROP_CONN:
+            snprintf(buf, sizeof buf, "connection dropped (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_RETRY:
+            snprintf(buf, sizeof buf, "retry (error code 0x%llx)", code);
+            break;
         default:
             snprintf(buf, sizeof buf, "close type %d, error code 0x%llx", static_cast<int>(ccerr.type), code);
             break;

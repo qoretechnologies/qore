@@ -1160,7 +1160,9 @@ public:
     DLLLOCAL std::string describeCloseError() const;
 
     //! Describes a connection close error, for the text of an error (qore#8896)
-    /** Gives the kind of the error and its code, with the name of a QUIC transport or HTTP/3 error code, the TLS
+    /** Gives the kind of the error (transport, application, or the ngtcp2 types of a close without a CONNECTION_CLOSE
+        frame: version negotiation, idle close, connection dropped, retry) and its code, with the name of a QUIC
+        transport or HTTP/3 error code, the TLS
         alert of a QUIC \c CRYPTO_ERROR (such as \c certificate \c required when the server refuses the connection
         without a client certificate), and the reason phrase of the peer, if any, quoted, with each character that is
         not printable ASCII (and each quote and backslash) replaced by \c ?, and cut to 256 bytes

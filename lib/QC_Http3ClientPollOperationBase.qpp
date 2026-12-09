@@ -383,12 +383,19 @@ QoreHashNode* Http3ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         return poll_info;
     }
 
-    // Inner returned nullptr but not in "reading" state = error
-    setError("HTTP3-CONNECT-ERROR",
-        inner_state
-            ? (std::string("QUIC connection failed (state: ") + inner_state + ")").c_str()
-            : "QUIC connection failed",
-        xsink);
+    // Inner returned nullptr but not in "reading" state = error; a connection that the peer closed after the handshake,
+    // before HTTP/3 was set up (a server that refuses the client certificate, for example), gives the peer's close
+    // error (qore#8896)
+    std::string desc = inner_state
+        ? std::string("QUIC connection failed (state: ") + inner_state + ")"
+        : std::string("QUIC connection failed");
+    {
+        auto session = inner_op->getSession();
+        if (session && session->getCloseReason() == QuicSession::CloseReason::PeerClose) {
+            desc += ": closed by peer: " + session->describeCloseError();
+        }
+    }
+    setError("HTTP3-CONNECT-ERROR", desc.c_str(), xsink);
     cleanupPendingState();
     return nullptr;
 }
