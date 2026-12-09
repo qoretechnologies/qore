@@ -8584,6 +8584,11 @@ const qore_class_private* runtime_get_class() {
     return (thread_data.get())->current_class;
 }
 
+const qore_class_private* runtime_get_class_if_any() {
+    ThreadData* td = thread_data.get();
+    return td ? td->current_class : nullptr;
+}
+
 const qore_class_private* runtime_get_caller_class() {
     return (thread_data.get())->caller_class;
 }

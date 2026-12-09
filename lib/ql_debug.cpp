@@ -36947,6 +36947,308 @@ static QoreValue f_dbg_run_method_cache_lifetime_tests(const QoreListNode* param
     return make_unit_test_result(c, xsink);
 }
 
+//! Tests that QoreClass and namespace lookups on a foreign thread (no thread data) never crash (qore#8995)
+/** A foreign thread created outside Qore (for example by a native library callback) has no ThreadData
+    (!is_valid_qore_thread()).  QoreClass::findStaticMethod(), QoreClass::findMethod(),
+    QoreClass::isPublicOrPrivateMember(), qore_class_private::runtimeHasCallableMethod(),
+    qore_class_private::runtimeFindCallableStaticMethod(), qore_class_private::runtimeCheckCompatibleClass(),
+    and QoreNamespace::findLocalClass() must work without dereferencing null thread data or aborting in
+    ::getProgram().
+*/
+static void ut_class_lookup_on_foreign_thread(UnitTestCounters& c) {
+    static const char* src = R"QORE(
+%modern
+namespace Ns {
+    class PrivBase {
+        public int pubBase() { return 1; }
+        public static int pubBaseStatic() { return 2; }
+    }
+    class Base {
+        public {
+            int base_pub = 1;
+        }
+        private {
+            int base_priv = 2;
+        }
+        public int inheritedPub() { return 10; }
+        public static int inheritedPubStatic() { return 11; }
+        private int inheritedPriv() { return 12; }
+        private static int inheritedPrivStatic() { return 13; }
+    }
+    class Sub inherits Base, private PrivBase {
+        public {
+            int pub_mem = 100;
+        }
+        private {
+            int priv_mem = 200;
+        }
+        private:internal {
+            int int_mem = 300;
+        }
+        public int pubMethod() { return 1; }
+        private int privMethod() { return 2; }
+        private:internal int intMethod() { return 3; }
+        public static int pubStatic() { return 4; }
+        private static int privStatic() { return 5; }
+        private:internal static int intStatic() { return 6; }
+    }
+    class ColdSub {
+        public int pubMethod() { return 7; }
+        public static int pubStatic() { return 8; }
+    }
+}
+)QORE";
+
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(PO_NEW_STYLE);
+    pgm->parse(src, "ut_class_lookup_on_foreign_thread", &xsink);
+    UT_ASSERT(c, !xsink, "foreign-thread lookup test Program parsed cleanly");
+    if (xsink) {
+        xsink.clear();
+        pgm->waitForTerminationAndDeref(&xsink);
+        return;
+    }
+
+    const QoreClass* sub_cls = pgm->findClass("Ns::Sub", &xsink);
+    const QoreClass* cold_cls = pgm->findClass("Ns::ColdSub", &xsink);
+    const QoreClass* priv_base_cls = pgm->findClass("Ns::PrivBase", &xsink);
+    const QoreNamespace* ns = pgm->findNamespace(QoreString("Ns"));
+    UT_ASSERT(c, !xsink && sub_cls && cold_cls && priv_base_cls && ns,
+        "foreign-thread lookup test classes and namespace found");
+    if (xsink || !sub_cls || !cold_cls || !priv_base_cls || !ns) {
+        xsink.clear();
+        pgm->waitForTerminationAndDeref(&xsink);
+        return;
+    }
+
+    // Warm Ns::Sub's cached namespace owner (ns_pgm) on the Qore thread so enterNamespace() takes the fast path
+    // (isEnteredProgram()) when called from the foreign thread; leave Ns::ColdSub cold.
+    UT_ASSERT(c, sub_cls->getProgram() == pgm, "warm class caches its owning Program");
+
+    // Baseline Qore-thread lookups outside the class hierarchy for parity comparison
+    ClassAccess qt_pub_static_acc = Internal;
+    const QoreMethod* qt_pub_static = sub_cls->findStaticMethod("pubStatic", qt_pub_static_acc);
+    ClassAccess qt_priv_static_acc = Public;
+    const QoreMethod* qt_priv_static = sub_cls->findStaticMethod("privStatic", qt_priv_static_acc);
+    ClassAccess qt_int_static_acc = Public;
+    const QoreMethod* qt_int_static = sub_cls->findStaticMethod("intStatic", qt_int_static_acc);
+    ClassAccess qt_pub_method_acc = Internal;
+    const QoreMethod* qt_pub_method = sub_cls->findMethod("pubMethod", qt_pub_method_acc);
+    ClassAccess qt_priv_method_acc = Public;
+    const QoreMethod* qt_priv_method = sub_cls->findMethod("privMethod", qt_priv_method_acc);
+    ClassAccess qt_int_method_acc = Public;
+    const QoreMethod* qt_int_method = sub_cls->findMethod("intMethod", qt_int_method_acc);
+
+    struct ForeignResults {
+        bool not_qore_thread = false;
+        // Warm user-Program class (Ns::Sub)
+        const QoreMethod* warm_static_1arg = nullptr;
+        const QoreMethod* warm_static_pub = nullptr;
+        ClassAccess warm_static_pub_acc = Internal;
+        const QoreMethod* warm_static_priv = nullptr;
+        ClassAccess warm_static_priv_acc = Public;
+        const QoreMethod* warm_static_int = nullptr;
+        const QoreMethod* warm_static_inh_pub = nullptr;
+        ClassAccess warm_static_inh_pub_acc = Internal;
+        const QoreMethod* warm_static_inh_priv = nullptr;
+        ClassAccess warm_static_inh_priv_acc = Public;
+        const QoreMethod* warm_static_missing = nullptr;
+        const QoreMethod* warm_method_1arg = nullptr;
+        const QoreMethod* warm_method_pub = nullptr;
+        ClassAccess warm_method_pub_acc = Internal;
+        const QoreMethod* warm_method_priv = nullptr;
+        ClassAccess warm_method_priv_acc = Public;
+        const QoreMethod* warm_method_int = nullptr;
+        const QoreMethod* warm_method_inh_pub = nullptr;
+        ClassAccess warm_method_inh_pub_acc = Internal;
+        const QoreMethod* warm_method_inh_priv = nullptr;
+        ClassAccess warm_method_inh_priv_acc = Public;
+        const QoreMethod* warm_method_missing = nullptr;
+        bool mem_pub_found = false;
+        bool mem_pub_priv = true;
+        bool mem_priv_found = false;
+        bool mem_priv_priv = false;
+        bool mem_missing_found = true;
+        bool has_pub_method = false;
+        bool has_pub_static = false;
+        bool has_priv_method = true;
+        bool has_priv_static = true;
+        bool has_int_method = true;
+        bool has_missing_method = true;
+        const QoreMethod* callable_static_pub = nullptr;
+        bool callable_static_exc = true;
+        qore_type_result_e priv_base_compat = QTI_IDENT;
+        const QoreNamespace* sub_ns = nullptr;
+        std::string sub_ns_path;
+        QoreProgram* sub_pgm = nullptr;
+        const QoreClass* ns_find_sub = nullptr;
+        // Cold user-Program class (Ns::ColdSub)
+        const QoreMethod* cold_static_pub = nullptr;
+        ClassAccess cold_static_pub_acc = Internal;
+        const QoreMethod* cold_method_pub = nullptr;
+        ClassAccess cold_method_pub_acc = Internal;
+        bool cold_has_pub_static = false;
+        // Builtin/system class (QC_PROGRAM)
+        const QoreMethod* sys_static_pub = nullptr;
+        ClassAccess sys_static_pub_acc = Internal;
+        const QoreMethod* sys_method_pub = nullptr;
+        ClassAccess sys_method_pub_acc = Internal;
+        bool sys_has_static = false;
+        bool sys_has_method = false;
+        bool completed = false;
+    } res;
+
+    std::thread foreign([&]() {
+        res.not_qore_thread = !is_valid_qore_thread();
+
+        // Warm user-Program class (ns_pgm cached)
+        res.warm_static_1arg = sub_cls->findStaticMethod("pubStatic");
+        res.warm_static_pub = sub_cls->findStaticMethod("pubStatic", res.warm_static_pub_acc);
+        res.warm_static_priv = sub_cls->findStaticMethod("privStatic", res.warm_static_priv_acc);
+        ClassAccess tmp_acc = Public;
+        res.warm_static_int = sub_cls->findStaticMethod("intStatic", tmp_acc);
+        res.warm_static_inh_pub = sub_cls->findStaticMethod("inheritedPubStatic", res.warm_static_inh_pub_acc);
+        res.warm_static_inh_priv = sub_cls->findStaticMethod("inheritedPrivStatic", res.warm_static_inh_priv_acc);
+        res.warm_static_missing = sub_cls->findStaticMethod("missingStatic", tmp_acc);
+
+        res.warm_method_1arg = sub_cls->findMethod("pubMethod");
+        res.warm_method_pub = sub_cls->findMethod("pubMethod", res.warm_method_pub_acc);
+        res.warm_method_priv = sub_cls->findMethod("privMethod", res.warm_method_priv_acc);
+        res.warm_method_int = sub_cls->findMethod("intMethod", tmp_acc);
+        res.warm_method_inh_pub = sub_cls->findMethod("inheritedPub", res.warm_method_inh_pub_acc);
+        res.warm_method_inh_priv = sub_cls->findMethod("inheritedPriv", res.warm_method_inh_priv_acc);
+        res.warm_method_missing = sub_cls->findMethod("missingMethod", tmp_acc);
+
+        res.mem_pub_found = sub_cls->isPublicOrPrivateMember("pub_mem", res.mem_pub_priv);
+        res.mem_priv_found = sub_cls->isPublicOrPrivateMember("priv_mem", res.mem_priv_priv);
+        bool unused_priv = false;
+        res.mem_missing_found = sub_cls->isPublicOrPrivateMember("missing_mem", unused_priv);
+
+        res.has_pub_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "pubMethod");
+        res.has_pub_static = qore_class_private::runtimeHasCallableMethod(*sub_cls, "pubStatic");
+        res.has_priv_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "privMethod");
+        res.has_priv_static = qore_class_private::runtimeHasCallableMethod(*sub_cls, "privStatic");
+        res.has_int_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "intMethod");
+        res.has_missing_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "missingMethod");
+
+        ExceptionSink fxsink;
+        res.callable_static_pub = qore_class_private::get(*sub_cls)->runtimeFindCallableStaticMethod(
+            "pubStatic", nullptr, &fxsink);
+        res.callable_static_exc = static_cast<bool>(fxsink);
+        if (fxsink) {
+            fxsink.clear();
+        }
+
+        res.priv_base_compat = qore_class_private::get(*priv_base_cls)->runtimeCheckCompatibleClass(
+            *qore_class_private::get(*sub_cls));
+
+        res.sub_ns = sub_cls->getNamespace();
+        res.sub_ns_path = sub_cls->getNamespacePath();
+        res.sub_pgm = sub_cls->getProgram();
+        res.ns_find_sub = ns->findLocalClass("Sub");
+
+        // Cold user-Program class (ns_pgm not cached)
+        res.cold_static_pub = cold_cls->findStaticMethod("pubStatic", res.cold_static_pub_acc);
+        res.cold_method_pub = cold_cls->findMethod("pubMethod", res.cold_method_pub_acc);
+        res.cold_has_pub_static = qore_class_private::runtimeHasCallableMethod(*cold_cls, "pubStatic");
+
+        // Builtin/system class (static system namespace)
+        res.sys_static_pub = QC_PROGRAM->findStaticMethod("getCapabilityMask", res.sys_static_pub_acc);
+        res.sys_method_pub = QC_PROGRAM->findMethod("getParseOptions", res.sys_method_pub_acc);
+        res.sys_has_static = qore_class_private::runtimeHasCallableMethod(*QC_PROGRAM, "getCapabilityMask");
+        res.sys_has_method = qore_class_private::runtimeHasCallableMethod(*QC_PROGRAM, "getParseOptions");
+
+        res.completed = true;
+    });
+    foreign.join();
+
+    UT_ASSERT(c, res.completed, "foreign thread completed all lookups without crashing");
+    UT_ASSERT(c, res.not_qore_thread, "thread ran without Qore thread data (!is_valid_qore_thread())");
+
+    // Warm user-Program class assertions and parity with Qore-thread outside-class lookups
+    UT_ASSERT(c, res.warm_static_1arg && res.warm_static_1arg == qt_pub_static,
+        "warm findStaticMethod(name) matches Qore thread");
+    UT_ASSERT(c, res.warm_static_pub == qt_pub_static && res.warm_static_pub_acc == Public
+        && res.warm_static_pub_acc == qt_pub_static_acc,
+        "warm findStaticMethod(pubStatic, access) returns Public");
+    UT_ASSERT(c, res.warm_static_priv == qt_priv_static && res.warm_static_priv_acc == Private
+        && res.warm_static_priv_acc == qt_priv_static_acc,
+        "warm findStaticMethod(privStatic, access) returns Private");
+    UT_ASSERT(c, !res.warm_static_int && !qt_int_static,
+        "warm findStaticMethod(intStatic) hides private:internal method");
+    UT_ASSERT(c, res.warm_static_inh_pub && res.warm_static_inh_pub_acc == Public,
+        "warm findStaticMethod(inheritedPubStatic) returns Public");
+    UT_ASSERT(c, res.warm_static_inh_priv && res.warm_static_inh_priv_acc == Private,
+        "warm findStaticMethod(inheritedPrivStatic) returns Private");
+    UT_ASSERT(c, !res.warm_static_missing, "warm findStaticMethod(missingStatic) returns nullptr");
+
+    UT_ASSERT(c, res.warm_method_1arg && res.warm_method_1arg == qt_pub_method,
+        "warm findMethod(name) matches Qore thread");
+    UT_ASSERT(c, res.warm_method_pub == qt_pub_method && res.warm_method_pub_acc == Public
+        && res.warm_method_pub_acc == qt_pub_method_acc,
+        "warm findMethod(pubMethod, access) returns Public");
+    UT_ASSERT(c, res.warm_method_priv == qt_priv_method && res.warm_method_priv_acc == Private
+        && res.warm_method_priv_acc == qt_priv_method_acc,
+        "warm findMethod(privMethod, access) returns Private");
+    UT_ASSERT(c, !res.warm_method_int && !qt_int_method,
+        "warm findMethod(intMethod) hides private:internal method");
+    UT_ASSERT(c, res.warm_method_inh_pub && res.warm_method_inh_pub_acc == Public,
+        "warm findMethod(inheritedPub) returns Public");
+    UT_ASSERT(c, res.warm_method_inh_priv && res.warm_method_inh_priv_acc == Private,
+        "warm findMethod(inheritedPriv) returns Private");
+    UT_ASSERT(c, !res.warm_method_missing, "warm findMethod(missingMethod) returns nullptr");
+
+    UT_ASSERT(c, res.mem_pub_found && !res.mem_pub_priv,
+        "isPublicOrPrivateMember(pub_mem) returns true, priv=false");
+    UT_ASSERT(c, res.mem_priv_found && res.mem_priv_priv,
+        "isPublicOrPrivateMember(priv_mem) returns true, priv=true");
+    UT_ASSERT(c, !res.mem_missing_found,
+        "isPublicOrPrivateMember(missing_mem) returns false");
+
+    UT_ASSERT(c, res.has_pub_method, "runtimeHasCallableMethod(pubMethod) is true");
+    UT_ASSERT(c, res.has_pub_static, "runtimeHasCallableMethod(pubStatic) is true");
+    UT_ASSERT(c, !res.has_priv_method, "runtimeHasCallableMethod(privMethod) is false");
+    UT_ASSERT(c, !res.has_priv_static, "runtimeHasCallableMethod(privStatic) is false");
+    UT_ASSERT(c, !res.has_int_method, "runtimeHasCallableMethod(intMethod) is false");
+    UT_ASSERT(c, !res.has_missing_method, "runtimeHasCallableMethod(missingMethod) is false");
+
+    UT_ASSERT(c, res.callable_static_pub == qt_pub_static && !res.callable_static_exc,
+        "runtimeFindCallableStaticMethod(pubStatic) succeeds on foreign thread");
+    UT_ASSERT(c, res.priv_base_compat == QTI_NOT_EQUAL,
+        "runtimeCheckCompatibleClass on privately inherited base returns QTI_NOT_EQUAL on foreign thread");
+
+    UT_ASSERT(c, res.sub_ns == ns, "getNamespace() returns declaring namespace on foreign thread");
+    UT_ASSERT(c, res.sub_ns_path == "Ns::Sub", "getNamespacePath() returns Ns::Sub on foreign thread");
+    UT_ASSERT(c, res.sub_pgm == pgm, "getProgram() returns owning Program on foreign thread");
+    UT_ASSERT(c, res.ns_find_sub == sub_cls, "QoreNamespace::findLocalClass() finds Sub on foreign thread");
+
+    // Cold user-Program class assertions
+    UT_ASSERT(c, res.cold_static_pub && res.cold_static_pub_acc == Public,
+        "cold findStaticMethod(pubStatic) returns Public");
+    UT_ASSERT(c, res.cold_method_pub && res.cold_method_pub_acc == Public,
+        "cold findMethod(pubMethod) returns Public");
+    UT_ASSERT(c, res.cold_has_pub_static, "cold runtimeHasCallableMethod(pubStatic) is true");
+
+    // Builtin/system class assertions
+    UT_ASSERT(c, res.sys_static_pub && res.sys_static_pub_acc == Public,
+        "builtin QC_PROGRAM->findStaticMethod(getCapabilityMask) returns Public");
+    UT_ASSERT(c, res.sys_method_pub && res.sys_method_pub_acc == Public,
+        "builtin QC_PROGRAM->findMethod(getParseOptions) returns Public");
+    UT_ASSERT(c, res.sys_has_static, "builtin runtimeHasCallableMethod(getCapabilityMask) is true");
+    UT_ASSERT(c, res.sys_has_method, "builtin runtimeHasCallableMethod(getParseOptions) is true");
+
+    pgm->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "foreign-thread lookup test Program destroyed cleanly");
+}
+
+//! Debug-only: runs the foreign-thread QoreClass and namespace lookup unit tests (qore#8995)
+static QoreValue f_dbg_run_foreign_thread_class_lookup_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    UnitTestCounters c;
+    ut_class_lookup_on_foreign_thread(c);
+    return make_unit_test_result(c, xsink);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL int64 qore_rt_dbg_missing_return_coercion_error_count();
 
@@ -42734,6 +43036,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_socket_close_race_releases_descriptor_once(c);
     ut_restriction_epoch_change_protocol(c);
     ut_policy_lookup_on_native_thread(c);
+    ut_class_lookup_on_foreign_thread(c);
 #ifndef _Q_WINDOWS
     ut_socket_closed_during_cpp_call(c);
 #endif
@@ -55040,6 +55343,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "encoded");
     qns.addBuiltinVariant("dbg_run_method_cache_lifetime_tests", f_dbg_run_method_cache_lifetime_tests,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "target");
+    qns.addBuiltinVariant("dbg_run_foreign_thread_class_lookup_tests",
+        f_dbg_run_foreign_thread_class_lookup_tests, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stats", f_dbg_aot_dispatch_reclaim_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_get_method_runtime_call_count",
