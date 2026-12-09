@@ -1,0 +1,655 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires FileLocationHandler
+%requires ../../TestInterpreter.qm
+
+%exec-class FileLocationHandlerUnknownSchemeTest
+
+#! A location of URL form whose scheme has no handler is refused, and no error gives its user information
+#! (qore#9022)
+class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
+    private {
+        #! the password of the locations; it must appear in no error
+        string secret = "pw" + get_random_string(12);
+        #! the user name of the locations; it must appear in no error either
+        string user = "us" + get_random_string(8);
+        #! the host of the locations
+        string host = "ho" + get_random_string(8);
+    }
+
+    constructor() : QUnit::Test("FileLocationHandler unknown schemes", "1.0", \ARGV) {
+        addTestCase("valid unknown schemes", \validSchemeTest());
+        addTestCase("invalid scheme-shaped prefixes", \invalidSchemeTest());
+        addTestCase("scheme lookups", \schemeLookupTest());
+        addTestCase("conn:// locations", \connLocationTest());
+        addTestCase("local file paths", \localFileTest());
+        addTestCase("local file paths with user information", \localFileUserInfoTest());
+        addTestCase("local file paths in another encoding", \localFileEncodingTest());
+        addTestCase("local file paths from environment variables", \localFileEnvTest());
+        addTestCase("locations that cannot be file paths", \unusablePathTest());
+        addTestCase("masking of file errors", \maskTest());
+        addTestCase("locations in an encoding that is not ASCII-compatible", \asciiIncompatibleTest());
+        addTestCase("option strings that cannot be parsed", \optionStringTest());
+        set_return_value(main());
+    }
+
+    #! a valid scheme without a handler, also one with a '+', '-' or '.' (which release 2.2.1 opened as a local
+    #! file), is refused with an error that names the scheme and gives no part of the location
+    validSchemeTest() {
+        foreach string scheme in ("svn+ssh", "x-unknown", "a.b", "nosuchscheme", "Z9") {
+            foreach string url in (getLocations(scheme)) {
+                string label = sprintf("%s case %d", scheme, $#);
+                foreach hash<auto> i in (getCalls(url).pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    assertRegex("^unknown location scheme \"" + regex_escape(scheme) + "\"; known location schemes: ",
+                        ex.desc, label + ": " + i.key);
+                    checkNoLocation(label + ": " + i.key, ex);
+                }
+            }
+        }
+    }
+
+    #! a scheme-shaped prefix that is not a valid URL scheme (a digit or '_' first, or a '_' in it) is refused too,
+    #! and the error names neither it nor any part of the location
+    invalidSchemeTest() {
+        foreach string scheme in ("1x", "_x", "my_x", "9") {
+            foreach string url in (getLocations(scheme)) {
+                string label = sprintf("%s case %d", scheme, $#);
+                foreach hash<auto> i in (getCalls(url).pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    assertRegex("^unknown location scheme \"<masked>\"; known location schemes: ", ex.desc,
+                        label + ": " + i.key);
+                    assertEq(-1, ex.desc.find(scheme + "://"), label + ": " + i.key + ": the scheme is not named");
+                    checkNoLocation(label + ": " + i.key, ex);
+                }
+            }
+        }
+    }
+
+    #! the scheme given to the scheme lookups is named only if it is a valid scheme
+    schemeLookupTest() {
+        hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getHandler(user + ":" + secret + "@" + host); },
+            "getHandler()");
+        assertEq("SCHEME-ERROR", ex.err, ex.desc);
+        assertRegex("^unknown location scheme \"<masked>\"", ex.desc);
+        checkNoLocation("getHandler()", ex);
+        ex = getError(sub () { FileLocationHandler::getHandlerInfo(user + ":" + secret + "@" + host); },
+            "getHandlerInfo()");
+        assertEq("SCHEME-ERROR", ex.err, ex.desc);
+        assertRegex("^unknown location scheme \"<masked>\"", ex.desc);
+        checkNoLocation("getHandlerInfo()", ex);
+        # a valid unknown scheme is named
+        assertThrows("SCHEME-ERROR", "^unknown location scheme \"nosuchscheme\"", \FileLocationHandler::getHandler(),
+            "nosuchscheme");
+        assertThrows("SCHEME-ERROR", "^unknown location scheme \"nosuchscheme\"",
+            \FileLocationHandler::getHandlerInfo(), "nosuchscheme");
+    }
+
+    #! the errors of malformed conn:// locations and of connections that cannot be resolved give no password
+    connLocationTest() {
+        foreach string loc in (
+                # no path
+                "conn://" + user + ":" + secret + "@" + host,
+                # an empty path
+                "conn://" + user + ":" + secret + "@" + host + "/",
+                # a connection that cannot be resolved
+                "conn://" + user + ":" + secret + "@" + host + "/f.txt",
+                "connection://" + user + ":" + secret + "@" + host + "/f.txt",
+            ) {
+            string label = sprintf("conn case %d", $#);
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(loc); }, label);
+            assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertEq(-1, ex.desc.find(secret), label + ": the message gives no password: " + ex.desc);
+            assertEq(-1, ex.desc.find(loc), label + ": the message does not give the location: " + ex.desc);
+            assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
+        }
+    }
+
+    #! local file paths are read and written as before, also with a "://" after a character that is not in a scheme
+    localFileTest() {
+        TmpDir tmp("qore-flh-unknown-scheme-");
+        string text = get_random_string(20);
+        # a path with a "://" after a space and a "/" in it
+        string dir = tmp.path + "/a b:";
+        mkdir(dir);
+        foreach string path in (tmp.path + "/plain.txt", dir + "//f.txt", tmp.path + "/x://y.txt") {
+            if (path =~ /x:\/\/y\.txt$/) {
+                mkdir(tmp.path + "/x:");
+            }
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), path);
+            assertEq(text, FileLocationHandler::getTextFileFromLocation("file://" + path), "file://" + path);
+            assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
+        }
+
+        # relative paths and drive-letter paths whose first character can start a scheme, or with a "://" after a
+        # character that is not in a scheme, are local files too: before they exist they are refused only because
+        # they do not exist
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+        foreach string path in ("a b://f", "./a+b://x", "-x://y", ".x://y", "c:/d/f", "c:\\d\\f") {
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(path); }, path);
+            assertEq("FILE-OPEN2-ERROR", ex.err, path + ": " + ex.desc);
+            # the parent directories of the path are created in the current directory
+            string parent = dirname(path);
+            if (parent != ".") {
+                mkdir(parent, 0755, True);
+            }
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertTrue(is_file(tmp.path + "/" + path), path + ": written below the current directory");
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), path);
+            assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
+        }
+    }
+
+    #! local file paths that hold user information without a scheme-shaped prefix are files, and their errors give no
+    #! password; the errors of other paths give them as before
+    localFileUserInfoTest() {
+        TmpDir tmp("qore-flh-userinfo-");
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+
+        # the errors of ordinary paths are not changed
+        string abs = tmp.path + "/no-such-file.txt";
+        foreach string path in (abs, "no-such-dir/no-such-file.txt") {
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(path); }, path);
+            assertEq("FILE-OPEN2-ERROR", ex.err, path);
+            assertEq(sprintf("cannot open '%s': %s", path, strerror(ENOENT)), ex.desc, path);
+            assertEq(ENOENT, ex.arg, path);
+        }
+
+        # the check is fail-safe: an ordinary relative path whose first directory is named like a timestamp is masked
+        # as well
+        hash<ExceptionInfo> ts_ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("2026-12-08T10:00:00/log.txt");
+        }, "timestamp path");
+        assertEq("FILE-OPEN2-ERROR", ts_ex.err);
+        assertEq(sprintf("cannot open '<masked>': %s", strerror(ENOENT)), ts_ex.desc);
+        assertEq(ENOENT, ts_ex.arg);
+
+        string text = get_random_string(20);
+        foreach string path in (
+                # a space before the "://"
+                "sftp ://" + user + ":" + secret + "@" + host + "/f",
+                # user information before the "://"
+                user + ":" + secret + "@" + host + "://x",
+                # a single slash after the scheme
+                "sftp:/" + user + ":" + secret + "@" + host + "/f",
+                # an absolute path
+                tmp.path + "/d/" + user + ":" + secret + "@" + host + "/f",
+            ) {
+            string label = sprintf("user info case %d", $#);
+            # every entry point that opens the file refuses it only because it does not exist
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    i.value();
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq(i.key == "getIoPollerForLocation" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR", ex.err,
+                    label + ": " + i.key + ": " + ex.desc);
+                assertRegex("'<masked>'", ex.desc, label + ": " + i.key);
+                assertEq(ENOENT, ex.arg, label + ": " + i.key);
+                checkNoLocation(label + ": " + i.key, ex);
+                # also with a "file://" prefix
+                if (i.key == "getTextFileFromLocation") {
+                    ex = getError(sub () { FileLocationHandler::getTextFileFromLocation("file://" + path); },
+                        label + ": file://");
+                    assertEq("FILE-OPEN2-ERROR", ex.err, label + ": file://");
+                    checkNoLocation(label + ": file://", ex);
+                }
+            }
+            # the location is a local file path
+            mkdir(dirname(path), 0755, True);
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertTrue(is_file(absolute_path(path) ? path : tmp.path + "/" + path), label + ": written as a file");
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), label);
+        }
+    }
+
+    #! a local file path in another encoding than the default, with or without user information, keeps the code and
+    #! the error number of its error, and the error gives no password, also when its description is not valid text
+    localFileEncodingTest() {
+        TmpDir tmp("qore-flh-encoding-");
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+
+        foreach string path in (
+                convert_encoding(user + ":" + secret + "ü@" + host + "://nofile", "ISO-8859-1"),
+                convert_encoding(user + "ü:" + secret + "@" + host + "/nofile", "ISO-8859-1"),
+                convert_encoding("plainü/nofile", "ISO-8859-1"),
+            ) {
+            string label = sprintf("encoding case %d", $#);
+            hash<string, code> plain_calls = getCalls("no-such-dir/nofile");
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq(i.key == "getIoPollerForLocation" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR", ex.err,
+                    label + ": " + i.key);
+                assertEq(ENOENT, ex.arg, label + ": " + i.key);
+                # the error has the type of the same error for an ordinary path
+                hash<ExceptionInfo> plain = getError(plain_calls{i.key}, label + ": plain " + i.key);
+                assertEq(plain.type, ex.type, label + ": " + i.key);
+                # the bytes of the password and of the user name are not in the description
+                foreach string token in (secret, user) {
+                    assertEq(-1, bindex(ex.desc, token), sprintf("%s: %s: the description gives no %y", label,
+                        i.key, token));
+                }
+            }
+        }
+    }
+
+    #! a path that holds a password only after environment variable substitution is masked; the variables are given
+    #! to a child process, as the module reads the environment of the process when it started
+    localFileEnvTest() {
+        TmpDir tmp("qore-flh-env-");
+        string var = "FLH_TEST_CREDS_" + get_random_string(8);
+        string plain_var = "FLH_TEST_PLAIN_" + get_random_string(8);
+        setenv(var, user + ":" + secret + "@" + host + ":");
+        setenv(plain_var, "plain-dir");
+        on_exit {
+            unsetenv(var);
+            unsetenv(plain_var);
+        }
+
+        foreach string loc in ("$" + var + "/f", "${" + var + "}/f", tmp.path + "/${" + var + "}/f") {
+            hash<string, string> rv = runChild(loc);
+            assertEq("\"FILE-OPEN2-ERROR\"", rv.err, loc);
+            assertEq(sprintf("%y", sprintf("cannot open '<masked>': %s", strerror(ENOENT))), rv.desc, loc);
+            assertEq(string(ENOENT), rv.arg, loc);
+            string output = sprintf("%y", rv);
+            foreach string token in (secret, user, host) {
+                assertEq(-1, output.find(token), sprintf("%s: the error gives no %y", loc, token));
+            }
+        }
+
+        # a variable without user information is given as is
+        hash<string, string> rv = runChild("$" + plain_var + "/f");
+        assertEq(sprintf("%y", sprintf("cannot open 'plain-dir/f': %s", strerror(ENOENT))), rv.desc);
+    }
+
+    #! a location with a NUL byte (as any location in UTF-16 has) or one that is not valid in its encoding is refused
+    #! before any file is used, with an error that gives no part of it, also in an escaped form
+    unusablePathTest() {
+        string nul = chr(0);
+        string loc = user + ":" + secret + "@" + host + "/nodir/f";
+        foreach string path in (
+                convert_encoding(loc, "UTF-16"),
+                convert_encoding(loc, "UTF-16LE"),
+                convert_encoding(loc, "UTF-16BE"),
+                user + ":" + secret + nul + "@" + host + "/nodir/f",
+                "file://" + user + ":" + secret + nul + "@" + host + "/nodir/f",
+                "/nodir/" + user + ":" + secret + "@" + host + nul + "/f",
+                # without user information
+                "nodir/" + user + nul + "/f",
+            ) {
+            string label = sprintf("unusable path case %d", $#);
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key);
+                assertRegex("^file location \"<masked>\" cannot be used as a file path: it contains a NUL byte",
+                    ex.desc, label + ": " + i.key);
+                assertEq(NOTHING, ex.arg, label + ": " + i.key);
+                checkNoText(label + ": " + i.key, ex);
+            }
+        }
+
+        # a location that is not valid in its encoding is refused before the path is used
+        string invalid = force_encoding(binary_to_string(binary(loc) + <ff>), "UTF-8");
+        hash<ExceptionInfo> ex = getError(sub () {
+            MaskProbe::call(invalid, sub (string path) { fail("the path must not be used"); });
+        }, "invalid encoding");
+        assertEq("LOCATION-ERROR", ex.err);
+        assertEq("file location \"<masked>\" cannot be used as a file path: it is not valid in its encoding "
+            "(\"UTF-8\"); the location is not given, as it can hold user information", ex.desc);
+        checkNoText("invalid encoding", ex);
+        # ... also through the entry points, which refuse it before the handler
+        foreach hash<auto> i in (getCalls(invalid).pairIterator()) {
+            hash<ExceptionInfo> iex = getError(i.value, "invalid encoding: " + i.key);
+            checkNoText("invalid encoding: " + i.key, iex);
+        }
+    }
+
+    #! a location in an encoding that is not compatible with ASCII (EBCDIC), which has no NUL byte and is valid in
+    #! its encoding, is used, and no error gives its password (qore#9022)
+    asciiIncompatibleTest() {
+        string loc = user + ":" + secret + "@" + host + "/nodir/f";
+        # the bytes of such a location have no '/', so a write creates a file in the working directory: the test works
+        # in a directory of its own, and removes the file after each call, so that the next call does not read it
+        TmpDir tmp("qore-flh-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            foreach string form in (loc, "file://" + loc, "/nodir/" + loc) {
+                string path = convert_encoding(form, enc);
+                string label = sprintf("%s case %d", enc, $#);
+                foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                    if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                        continue;
+                    }
+                    removeFiles(tmp.path);
+                    if (i.key == "writeFileToLocation" || i.key == "getOutputStreamForLocation") {
+                        # a write succeeds: it creates a file named with the bytes of the location
+                        i.value();
+                        continue;
+                    }
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertNeq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": the location is used");
+                    binary b = binary(get_exception_string(ex));
+                    foreach string form0 in (secret, convert_encoding(secret, enc),
+                            convert_encoding(secret, "UTF-16LE")) {
+                        assertEq(-1, b.find(binary(form0)), label + ": " + i.key + ": no password");
+                    }
+                }
+                removeFiles(tmp.path);
+            }
+        }
+    }
+
+    #! Removes the files in a directory
+    private static removeFiles(string dir) {
+        Dir d();
+        d.chdir(dir);
+        foreach string f in (d.listFiles()) {
+            unlink(dir + DirSep + f);
+        }
+    }
+
+    #! the masking of an error keeps its code, type, position, error number and chained exceptions, and masks the
+    #! texts in lists and hashes, the longer first
+    maskTest() {
+        string loc = user + ":" + secret + "@" + host + "://x";
+
+        # a system exception keeps its type and position, as the same error of an ordinary path does
+        code read = sub (string path) { ReadOnlyFile::readTextFile(path); };
+        hash<ExceptionInfo> masked = getError(sub () { MaskProbe::call(loc, read); }, "masked");
+        hash<ExceptionInfo> plain = getError(sub () { MaskProbe::call("no-such-dir/f", read); }, "plain");
+        assertEq("FILE-OPEN2-ERROR", masked.err);
+        assertEq(sprintf("cannot open '<masked>': %s", strerror(ENOENT)), masked.desc);
+        assertEq(ENOENT, masked.arg);
+        assertEq("System", masked.type);
+        assertEq(plain.type, masked.type);
+        assertEq(plain.file, masked.file);
+        assertEq(plain.line, masked.line);
+        assertEq(plain.callstack.size(), masked.callstack.size());
+
+        # a description that does not give the location as is, such as one that gives it escaped or relative to a
+        # base directory, is masked whole; the code, type and argument are kept
+        foreach string desc in (
+                "path \"" + replace(loc, ":", "\\x3a") + "\" is not valid",
+                "cannot open '" + secret + "@" + host + "://x': no such file",
+                "error reading file: no such file",
+            ) {
+            masked = getError(sub () {
+                MaskProbe::call(loc, sub (string path) { throw "TEST-ERROR", desc, ENOENT; });
+            }, desc);
+            assertEq("TEST-ERROR", masked.err, desc);
+            assertEq("<masked>", masked.desc, desc);
+            assertEq(ENOENT, masked.arg, desc);
+        }
+        # ... and the description of an error of an ordinary path is kept
+        masked = getError(sub () {
+            MaskProbe::call("no-such-dir/f", sub (string path) { throw "TEST-ERROR", "escaped \\x2f", ENOENT; });
+        }, "plain escaped");
+        assertEq("escaped \\x2f", masked.desc);
+
+        # the strings of lists and hashes are masked, hash keys included; other values are kept
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                throw "TEST-ERROR", "a " + path + " b", ("x " + path, {path: path + "/y", "n": 1}, 2);
+            });
+        }, "list arg");
+        assertEq("TEST-ERROR", masked.err);
+        assertEq("a <masked> b", masked.desc);
+        assertEq(("x <masked>", {"<masked>": "<masked>/y", "n": 1}, 2), masked.arg);
+        assertEq("User", masked.type);
+
+        # the longer text is masked first, so that one that holds the other is masked whole
+        assertEq("<masked> and <masked>", MaskProbe::mask(loc + "/sub and " + loc, (loc + "/sub", loc)));
+        # a string that holds the bytes of a text in another encoding than its own, which the replacement does not
+        # find, is masked whole: here the UTF-8 bytes of a location with a non-ASCII password in an ISO-8859-1 string
+        string utf8_loc = user + ":" + secret + "é@" + host + "/f";
+        string iso_desc = force_encoding(binary_to_string(binary("x " + utf8_loc)), "ISO-8859-1");
+        assertEq("ISO-8859-1", iso_desc.encoding());
+        assertEq("<masked>", MaskProbe::mask(iso_desc, (utf8_loc,)));
+
+        # a string in which the texts cannot be masked is masked whole
+        string invalid = force_encoding(binary_to_string(binary(convert_encoding("ü" + loc, "ISO-8859-1"))),
+            "UTF-8");
+        assertEq("<masked>", MaskProbe::mask(invalid, (loc,)));
+
+        # a chained exception without the texts is kept
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                ThrowingDestructor d("fixed text");
+                throw "TEST-ERROR", "a " + path;
+            });
+        }, "chain kept");
+        assertEq("a <masked>", masked.desc);
+        assertEq("DESTRUCTOR-ERROR", masked.next.err);
+        assertEq("fixed text", masked.next.desc);
+
+        # a chained exception that gives a text cannot be masked in place: the error is raised without it
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                ThrowingDestructor d("dtor " + path);
+                throw "TEST-ERROR", "a " + path;
+            });
+        }, "chain dropped");
+        assertEq("TEST-ERROR", masked.err);
+        assertEq("a <masked>", masked.desc);
+        assertEq(NOTHING, masked.next);
+        checkNoLocation("chain dropped", masked);
+    }
+
+    #! Runs the child script with the location and returns its "name=value" lines
+    private hash<string, string> runChild(string loc) {
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(get_script_path())
+            + (get_script_dir() + DirSep + "FileLocationHandlerUserInfoEnvChild.q", loc);
+        string cmd = (foldl $1 + " " + $2, (map shellQuote($1), args)) + " 2>&1";
+        int rc;
+        string output = backquote(cmd, \rc);
+        assertEq(0, rc, output);
+        hash<string, string> rv = {};
+        foreach string line in (output.split("\n")) {
+            if (*list<*string> m = (line =~ x/^(err|desc|arg)=(.*)$/)) {
+                rv{m[0]} = m[1];
+            } else if (line.val()) {
+                fail(sprintf("unexpected output from the child: %y", line));
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a string quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! Returns locations with the given scheme: with a password, with a user name only, and with options
+    private list<string> getLocations(string scheme) {
+        return (
+            scheme + "://" + user + ":" + secret + "@" + host + "/f.txt",
+            scheme + "://" + user + "@" + host + "/f.txt",
+            scheme + "://" + user + ":" + secret + "@" + host + "/f.txt{encoding=utf-8}",
+            scheme + "://" + host + "/" + user + ":" + secret + "@x",
+        );
+    }
+
+    #! the errors for a location whose option string cannot be parsed, or names unknown options, give no part of the
+    #! option string, which can hold credentials (qore#8827), and no password of the location
+    optionStringTest() {
+        TmpDir tmp("qore-flh-opts-");
+        foreach string opts in (
+                # a list, which is not a hash of options
+                "{a=" + secret + ",b}",
+                # a hash in another syntax, which cannot be parsed (its parse error gives its text)
+                "{\"password\": \"" + secret + "\"}",
+                # a hash with an unknown option, whose name is given, but not its value
+                "{password=" + secret + "}",
+                # text that is taken as the name of an option, but is not of its form
+                "{" + secret + "(}",
+                "{[\"" + secret + "\" x]}",
+                # a single word, bare, quoted or with '-' and '_', which is taken as the name of a flag
+                "{" + secret + "}",
+                "{\"" + secret + "\"}",
+                "{" + secret + "-x_y}",
+            ) {
+            foreach string base in ("file://" + tmp.path + "/f.txt", tmp.path + "/f.txt",
+                    "file://" + tmp.path + "/d/" + user + ":" + secret + "@" + host + "/f.txt") {
+                string loc = base + opts;
+                string label = sprintf("option case %d %y", $#, base);
+                foreach hash<auto> i in (getCalls(loc).pairIterator()) {
+                    if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                        # these do not need the options; any error gives no part of them either
+                        try {
+                            i.value();
+                        } catch (hash<ExceptionInfo> ex) {
+                            checkNoSecret(label + ": " + i.key, ex);
+                            assertEq(-1, ex.desc.find(opts), label + ": " + i.key + ": no option string");
+                        }
+                        continue;
+                    }
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertRegex("^(LOCATION|PARSE)-ERROR$", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    checkNoSecret(label + ": " + i.key, ex);
+                    assertEq(-1, ex.desc.find(opts), label + ": " + i.key + ": no option string");
+                }
+            }
+        }
+        # the location is given without the option string, with any password masked
+        hash<ExceptionInfo> ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{a=" + secret + ",b}");
+        }, "parse error");
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{\"password\": \"" + secret + "\"}");
+        }, "parse error");
+        assertEq("PARSE-ERROR", ex.err);
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # an unknown option of the form of an option name is named
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"no_such-opt\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{" + secret + "(}");
+        # a single word is named in no error, but is a flag if the handler supports it
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such_flag}");
+        assertThrows("LOCATION-ERROR", "unsupported write option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::writeFileToLocation(), ("file:///nodir/f.txt{\"" + secret + "\"}", "x"));
+        string path = tmp.path + "/flag.txt";
+        FileLocationHandler::writeFileToLocation(path, "a");
+        FileLocationHandler::writeFileToLocation(path + "{append}", "b");
+        FileLocationHandler::writeFileToLocation("file://" + path + "{\"append\"}", "c");
+        assertEq("abc", FileLocationHandler::getTextFileFromLocation(path), "a supported flag is set");
+    }
+
+    #! Returns the calls of every entry point of the module with the location
+    private hash<string, code> getCalls(string url) {
+        return {
+            "getTextFileFromLocation": sub () { FileLocationHandler::getTextFileFromLocation(url); },
+            "getBinaryFileFromLocation": sub () { FileLocationHandler::getBinaryFileFromLocation(url); },
+            "getFileFromLocation": sub () { FileLocationHandler::getFileFromLocation(True, url); },
+            "getIoPollerForLocation": sub () { FileLocationHandler::getIoPollerForLocation(url); },
+            "getResourceFromLocation": sub () { FileLocationHandler::getResourceFromLocation(url); },
+            "getResourcePollerForLocation": sub () { FileLocationHandler::getResourcePollerForLocation(url); },
+            "getStreamReaderFromLocation": sub () { FileLocationHandler::getStreamReaderFromLocation(url); },
+            "getBinaryStreamFromLocation": sub () { FileLocationHandler::getBinaryStreamFromLocation(url); },
+            "writeFileToLocation": sub () { FileLocationHandler::writeFileToLocation(url, "x"); },
+            "getOutputStreamForLocation": sub () { FileLocationHandler::getOutputStreamForLocation(url); },
+            "getLocationCallerDomains": sub () { FileLocationHandler::getLocationCallerDomains(url); },
+            "checkCallerLocation": sub () { FileLocationHandler::checkCallerLocation(url); },
+        };
+    }
+
+    #! Returns the exception of a call that must raise one
+    private hash<ExceptionInfo> getError(code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(label + ": expected an exception");
+        # not reached
+        return <ExceptionInfo>{};
+    }
+
+    #! Checks that an exception gives no user information and no host of the location in any form: as is, without
+    #! "\x00" escapes, or in UTF-16, in its description, its argument and its exception string
+    private checkNoText(string label, hash<ExceptionInfo> ex) {
+        foreach string text in (ex.desc, sprintf("%y", ex.arg), get_exception_string(ex)) {
+            string unescaped = text;
+            unescaped =~ s/\\x00//g;
+            foreach string token in (secret, user, host) {
+                foreach string form in (token, convert_encoding(token, "UTF-16LE"),
+                        convert_encoding(token, "UTF-16BE")) {
+                    assertEq(-1, bindex(text, form), sprintf("%s: no %y", label, token));
+                    assertEq(-1, bindex(unescaped, form), sprintf("%s: no %y without escapes", label, token));
+                }
+            }
+        }
+    }
+
+    #! Checks that an exception gives no password (a masked location keeps its user name and host)
+    private checkNoSecret(string label, hash<ExceptionInfo> ex) {
+        assertEq(-1, ex.desc.find(secret), sprintf("%s: the message gives no password: %s", label, ex.desc));
+        assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
+    }
+
+    #! Checks that an exception gives no user information and no host of the location
+    private checkNoLocation(string label, hash<ExceptionInfo> ex) {
+        string arg = sprintf("%y", ex.arg);
+        foreach string token in (secret, user, host) {
+            assertEq(-1, ex.desc.find(token), sprintf("%s: the message gives no %y: %s", label, token, ex.desc));
+            assertEq(-1, arg.find(token), sprintf("%s: the argument gives no %y", label, token));
+        }
+    }
+}
+
+#! Gives the test the masking of the file location handlers
+class MaskProbe inherits AbstractFileLocationHandler {
+    #! Calls the code as the file location handler does
+    static auto call(string location, code c) {
+        return AbstractFileLocationHandler::callMasked(location, c);
+    }
+
+    #! Masks the texts in the value
+    static auto mask(auto value, list<string> hidden) {
+        return AbstractFileLocationHandler::maskValue(value, hidden);
+    }
+}
+
+#! Raises an exception in its destructor, which is chained to an exception that unwinds its scope
+class ThrowingDestructor {
+    private {
+        string text;
+    }
+
+    constructor(string text) {
+        self.text = text;
+    }
+
+    destructor() {
+        throw "DESTRUCTOR-ERROR", text;
+    }
+}

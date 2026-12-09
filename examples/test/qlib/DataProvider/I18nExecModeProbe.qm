@@ -1,0 +1,28 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file I18nExecModeProbe.qm test fixture recording child interpreter ExecMode for qore-data-provider-i18n tests
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module I18nExecModeProbe {
+    version = "1.0";
+    desc = "test fixture recording child interpreter ExecMode for qore-data-provider-i18n tests";
+    author = "Qore Technologies";
+    license = "MIT";
+    init = sub () {
+        I18nExecModeProbe::record();
+    };
+}
+
+public namespace I18nExecModeProbe {
+    public nothing sub record() {
+        *string mode_path = ENV.QORE_TEST_EXEC_MODE_FILE;
+        if (mode_path.val()) {
+            File f();
+            f.open2(mode_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.printf("%d\n", int((new Program(PO_MODERN)).getExecMode()));
+            f.close();
+        }
+    }
+}

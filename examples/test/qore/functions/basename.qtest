@@ -2,6 +2,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../EncodingCapability.qm
 
 %modern
 %enable-all-warnings
@@ -52,6 +53,11 @@ public class BasenameTest inherits QUnit::Test {
 
     constructor() : Test ("BasenameTest", "1.0") {
         addTestCase ("Basename test", \test_basename());
+        addTestCase("UTF-16 and UTF-32 basename/dirname (qore#9026)", \test_wide_encodings());
+        addTestCase("ASCII-compatible multibyte basename/dirname keep bytes (qore#9026)",
+            \test_multibyte_ascii_compat());
+        addTestCase("absolute_path* on non-ASCII-compatible and multibyte encodings (qore#9026)",
+            \test_absolute_path_encodings());
         set_return_value(main());
     }
 
@@ -64,5 +70,206 @@ public class BasenameTest inherits QUnit::Test {
 
         foreach list res in (results)
             assertEq(res[2], basename(res[0]));
+    }
+
+    test_wide_encodings() {
+        # U+012F ('į') encodes as 0x01 0x2f in UTF-16BE and 0x2f 0x01 in UTF-16LE (contains '/' byte 0x2f)
+        list<hash<auto>> cases = (
+            {"path": "/path/to/file.txt", "dir": "/path/to", "base": "file.txt"},
+            {"path": "path/to/file.txt", "dir": "path/to", "base": "file.txt"},
+            {"path": "/file.txt", "dir": "/", "base": "file.txt"},
+            {"path": "/path/to/", "dir": "/path/to", "base": ""},
+            {"path": "/", "dir": "/", "base": ""},
+            {"path": "file.txt", "dir": ".", "base": "file.txt"},
+            {"path": "", "dir": ".", "base": ""},
+            {"path": "aįb", "dir": ".", "base": "aįb"},
+            {"path": "įb", "dir": ".", "base": "įb"},
+            {"path": "/dir/aįb.txt", "dir": "/dir", "base": "aįb.txt"},
+            {"path": "/į/file", "dir": "/į", "base": "file"},
+            {"path": "/dir/😀/file.txt", "dir": "/dir/😀", "base": "file.txt"},
+            {"path": "/dir/a\0b", "dir": "/dir", "base": "a\0b"},
+        );
+
+        foreach string enc in (("UTF-16", "UTF-16BE", "UTF-16LE", "UTF-32", "UTF-32BE", "UTF-32LE")) {
+            *string reason = encoding_cannot_convert(enc, "/dir/aįb/😀");
+            if (reason) {
+                continue;
+            }
+            foreach hash<auto> tc in (cases) {
+                string p = convert_encoding(tc.path, enc);
+                string expected_base = convert_encoding(tc.base, enc);
+                string expected_dir = convert_encoding(tc.dir, enc);
+
+                string b = basename(p);
+                string d = dirname(p);
+                assertEq(p.encoding(), b.encoding(), sprintf("%s basename(%y) encoding", enc, tc.path));
+                assertEq(p.encoding(), d.encoding(), sprintf("%s dirname(%y) encoding", enc, tc.path));
+                assertEq(binary(expected_base), binary(b), sprintf("%s basename(%y) bytes", enc, tc.path));
+                assertEq(binary(expected_dir), binary(d), sprintf("%s dirname(%y) bytes", enc, tc.path));
+                assertEq(tc.base, convert_encoding(b, "UTF-8"), sprintf("%s basename(%y) text", enc, tc.path));
+                assertEq(tc.dir, convert_encoding(d, "UTF-8"), sprintf("%s dirname(%y) text", enc, tc.path));
+            }
+        }
+
+        # Generic UTF-16 / UTF-32 with little-endian BOM
+        foreach hash<auto> g in ((
+            {"enc": "UTF-16", "le": "UTF-16LE", "bom": <fffe>},
+            {"enc": "UTF-32", "le": "UTF-32LE", "bom": <fffe0000>},
+        )) {
+            if (encoding_cannot_convert(g.enc, "/dir/aįb")) {
+                continue;
+            }
+            string le_path = force_encoding((g.bom + binary(convert_encoding("/dir/aįb", g.le))).toString(), g.enc);
+            assertEq("aįb", convert_encoding(basename(le_path), "UTF-8"), g.enc + " LE BOM basename");
+            assertEq("/dir", convert_encoding(dirname(le_path), "UTF-8"), g.enc + " LE BOM dirname");
+
+            string le_bare = force_encoding((g.bom + binary(convert_encoding("aįb", g.le))).toString(), g.enc);
+            assertEq("aįb", convert_encoding(basename(le_bare), "UTF-8"), g.enc + " LE BOM bare basename");
+            assertEq(".", convert_encoding(dirname(le_bare), "UTF-8"), g.enc + " LE BOM bare dirname");
+        }
+
+        # Invalid UTF-16 raises ENCODING-CONVERSION-ERROR rather than returning corrupt bytes
+        string bad_utf16 = force_encoding(<004100>.toString(), "UTF-16BE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \basename(), (bad_utf16,));
+        assertThrows("ENCODING-CONVERSION-ERROR", \dirname(), (bad_utf16,));
+    }
+
+    test_multibyte_ascii_compat() {
+        # CP932 NEC-selected IBM extension <ed40> maps to the same code point as <fa5c> in Unicode;
+        # a UTF-8 round trip would silently corrupt <ed40> into <fa5c>.
+        # In strict SHIFT_JIS, <ed40> is unassigned and a UTF-8 round trip would raise ENCODING-CONVERSION-ERROR.
+        foreach hash<auto> ec in ((
+            {"enc": "CP932", "bytes": <ed40>, "trail5c": <955c>, "trunc": <81>},
+            {"enc": "Shift_JIS", "bytes": <ed40>, "trail5c": <955c>, "trunc": <81>},
+            {"enc": "WINDOWS-936", "bytes": <8140>, "trail5c": <815c>, "trunc": <81>},
+            {"enc": "Big5", "bytes": <a140>, "trail5c": <a55c>, "trunc": <a1>},
+        )) {
+            string enc = ec.enc;
+            # 1. Exact bytes preserved (catches lossy CP932 round trip and Shift_JIS conversion error)
+            string p1 = binary_to_string(binary("/dir/") + ec.bytes, enc);
+            assertEq(enc, p1.encoding(), enc + " premise: p1 encoding");
+            string b1 = basename(p1);
+            string d1 = dirname(p1);
+            assertEq(enc, b1.encoding(), enc + " basename(p1) encoding");
+            assertEq(enc, d1.encoding(), enc + " dirname(p1) encoding");
+            assertEq(ec.bytes, binary(b1), enc + " basename(/dir/<bytes>) keeps exact bytes");
+            assertEq(binary("/dir"), binary(d1), enc + " dirname(/dir/<bytes>)");
+
+            string p1_dir = binary_to_string(binary("/dir/") + ec.bytes + binary("/x"), enc);
+            assertEq(binary("x"), binary(basename(p1_dir)), enc + " basename(/dir/<bytes>/x)");
+            assertEq(binary("/dir/") + ec.bytes, binary(dirname(p1_dir)),
+                enc + " dirname(/dir/<bytes>/x) keeps exact bytes");
+
+            # 2. Double-byte character with trail byte 0x5c ('\\'): bytes preserved and not split
+            string p2 = binary_to_string(binary("/dir/") + ec.trail5c + binary("end"), enc);
+            assertEq(ec.trail5c + binary("end"), binary(basename(p2)),
+                enc + " basename with 0x5c trail byte keeps exact bytes");
+            assertEq(binary("/dir"), binary(dirname(p2)),
+                enc + " dirname with 0x5c trail byte");
+
+            string bare_5c = binary_to_string(ec.trail5c, enc);
+            assertEq(ec.trail5c, binary(basename(bare_5c)), enc + " bare 0x5c trail byte basename");
+            assertEq(binary("."), binary(dirname(bare_5c)), enc + " bare 0x5c trail byte dirname");
+
+            # 3. Truncated lead byte at end of path: bytes preserved without ENCODING-CONVERSION-ERROR
+            string p3 = binary_to_string(binary("/dir/") + ec.trunc, enc);
+            assertEq(ec.trunc, binary(basename(p3)), enc + " basename with truncated lead byte keeps bytes");
+            assertEq(binary("/dir"), binary(dirname(p3)), enc + " dirname with truncated lead byte");
+        }
+
+        # SF1: on POSIX, byte 0x2f is always a path separator (even in ISO 6937 after a diacritic lead byte 0xc1)
+        if (PlatformOS != "Windows") {
+            string iso6937 = binary_to_string(<2f612fc12f62>, "ISO6937");
+            assertEq(<62>, binary(basename(iso6937)), "ISO6937 POSIX basename splits on byte 0x2f");
+            assertEq(<2f612fc1>, binary(dirname(iso6937)), "ISO6937 POSIX dirname splits on byte 0x2f");
+        }
+
+        # SF2: test the Windows DBCS character-boundary walk directly on all platforms in debug builds
+%ifdef QoreDebug
+        # CP932 / Shift_JIS: "C:\\dir\\" (len 7, sep at 6) + <95 5c> ('表', trail byte 0x5c at index 8) -> sep must be 6
+        assertEq(6, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\dir\\") + <955c>, "CP932")),
+            "CP932 Windows walk skips 0x5c trail byte");
+        assertEq(6, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\dir\\") + <955c>, "Shift_JIS")),
+            "Shift_JIS Windows walk skips 0x5c trail byte");
+        # GBK / WINDOWS-936: "C:\\" (sep at 2) + <81 5c> (trail byte 0x5c at index 4) -> sep must be 2
+        assertEq(2, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\") + <815c>, "WINDOWS-936")),
+            "WINDOWS-936 Windows walk skips 0x5c trail byte");
+        # Big5: "C:\\" (sep at 2) + <a5 5c> (trail byte 0x5c at index 4) -> sep must be 2
+        assertEq(2, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\") + <a55c>, "Big5")),
+            "Big5 Windows walk skips 0x5c trail byte");
+        # Plain ASCII with both '/' and '\\'
+        assertEq(6, dbg_find_last_path_sep_windows("C:/dir\\file"), "ASCII Windows walk finds last separator");
+        assertEq(-1, dbg_find_last_path_sep_windows("plainfile"), "ASCII Windows walk returns -1 when no separator");
+        # strings of up to 6 bytes can be inline short strings with no string node (qore#7038, qore#9026)
+        foreach list<auto> c in ((1, "a/b"), (1, "a\\bc"), (0, "\\"), (-1, "abc"), (-1, "")) {
+            string str = c[1];
+            assertEq(c[0], dbg_find_last_path_sep_windows(str), sprintf("short string %y", str));
+            assertEq(c[0], dbg_find_last_path_sep_windows({"p": str}.p), sprintf("short string %y in a hash", str));
+        }
+%endif
+    }
+
+    test_absolute_path_encodings() {
+        foreach string enc in (("UTF-16", "UTF-16BE", "UTF-16LE", "UTF-32", "UTF-32BE", "UTF-32LE", "IBM037")) {
+            *string reason = encoding_cannot_convert(enc, "/abs/C:\\dir");
+            if (reason) {
+                continue;
+            }
+            string abs_u = convert_encoding("/abs", enc);
+            assertEq(enc, abs_u.encoding(), enc + " premise: /abs encoding");
+            assertTrue(absolute_path_unix(abs_u), enc + " absolute_path_unix('/abs')");
+            assertTrue(absolute_path_windows(abs_u), enc + " absolute_path_windows('/abs')");
+            assertTrue(absolute_path(abs_u), enc + " absolute_path('/abs')");
+
+            string rel = convert_encoding("rel/path", enc);
+            assertFalse(absolute_path_unix(rel), enc + " absolute_path_unix('rel/path')");
+            assertFalse(absolute_path_windows(rel), enc + " absolute_path_windows('rel/path')");
+            assertFalse(absolute_path(rel), enc + " absolute_path('rel/path')");
+
+            string win_drv = convert_encoding("C:\\dir", enc);
+            assertFalse(absolute_path_unix(win_drv), enc + " absolute_path_unix('C:\\dir')");
+            assertTrue(absolute_path_windows(win_drv), enc + " absolute_path_windows('C:\\dir')");
+
+            string win_unc = convert_encoding("\\server\\share", enc);
+            assertFalse(absolute_path_unix(win_unc), enc + " absolute_path_unix('\\server\\share')");
+            assertTrue(absolute_path_windows(win_unc), enc + " absolute_path_windows('\\server\\share')");
+
+            string empty_p = convert_encoding("", enc);
+            assertFalse(absolute_path_unix(empty_p), enc + " absolute_path_unix('')");
+            assertFalse(absolute_path_windows(empty_p), enc + " absolute_path_windows('')");
+            assertFalse(absolute_path(empty_p), enc + " absolute_path('')");
+
+            # U+012F ('į') has first byte 0x2f ('/') in UTF-16LE/UTF-32LE; must NOT be seen as absolute
+            if (!encoding_cannot_convert(enc, "įx")) {
+                string i_rel = convert_encoding("įx", enc);
+                assertFalse(absolute_path_unix(i_rel), enc + " absolute_path_unix('įx')");
+                assertFalse(absolute_path_windows(i_rel), enc + " absolute_path_windows('įx')");
+                assertFalse(absolute_path(i_rel), enc + " absolute_path('įx')");
+            }
+        }
+
+        # Invalid UTF-16 raises ENCODING-CONVERSION-ERROR
+        string bad_utf16 = force_encoding(<004100>.toString(), "UTF-16BE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \absolute_path(), (bad_utf16,));
+        assertThrows("ENCODING-CONVERSION-ERROR", \absolute_path_unix(), (bad_utf16,));
+        assertThrows("ENCODING-CONVERSION-ERROR", \absolute_path_windows(), (bad_utf16,));
+
+        # ASCII-compatible multibyte paths (including invalid/unassigned bytes) must not throw
+        foreach hash<auto> ec in ((
+            {"enc": "CP932", "bytes": <ed40>, "trunc": <81>},
+            {"enc": "Shift_JIS", "bytes": <ed40>, "trunc": <81>},
+            {"enc": "WINDOWS-936", "bytes": <8140>, "trunc": <81>},
+            {"enc": "Big5", "bytes": <a140>, "trunc": <a1>},
+        )) {
+            string enc = ec.enc;
+            assertTrue(absolute_path_unix(binary_to_string(binary("/dir/") + ec.bytes, enc)),
+                enc + " absolute_path_unix('/dir/<bytes>')");
+            assertFalse(absolute_path_unix(binary_to_string(ec.bytes, enc)),
+                enc + " absolute_path_unix('<bytes>')");
+            assertFalse(absolute_path_unix(binary_to_string(ec.trunc, enc)),
+                enc + " absolute_path_unix('<trunc>')");
+            assertTrue(absolute_path_windows(binary_to_string(binary("C:\\") + ec.bytes, enc)),
+                enc + " absolute_path_windows('C:\\<bytes>')");
+        }
     }
 }

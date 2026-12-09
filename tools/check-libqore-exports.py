@@ -17,6 +17,13 @@ list of the built library (ELF: "nm -D --defined-only", Mach-O: "nm -gU"), deman
 each exported symbol that is a debug hook (see is_hook()) and whose qualified name (without parameters) is not in the
 allowlist.
 
+The reported names do not depend on the C++ standard library: the inline namespace of its ABI (libc++'s std::__1,
+libstdc++'s std::__cxx11) and the ABI tags ("[abi:ne190102]", "[abi:cxx11]") are dropped, so a template instance is
+reported as "std::vector::push_back<QoreDbgX>" with libstdc++ and with libc++, and one allowlist serves both.  Which
+instances a library exports does depend on it: libc++ hides most of its inline functions (_LIBCPP_HIDE_FROM_ABI:
+std::condition_variable::wait<Pred> is never exported), and clang gives a lambda the visibility of the function that
+it is in, so a lambda of a hidden function is exported only in a GCC build.
+
 A line of the allowlist is the qualified name of one symbol, or of one template instance as it is reported
 ("std::vector::resize<QoreDbgX>"); "#" starts a comment.  An entry that the library does not
 export is not an error: a release build defines no debug hook.  examples/test/runner/test_libqore_exports.py runs it
@@ -51,6 +58,14 @@ IDENTIFIER = re.compile(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
 
 #: namespaces of the libraries that libqore links in: their names are not ours
 FOREIGN_NAMESPACES = ("llvm", "std", "__gnu_cxx")
+
+#: the inline namespace of the ABI of a C++ standard library after "std::" (libc++: __1, or __ndk1 on Android;
+#: libstdc++: __cxx11), which the reported names drop
+STD_INLINE_NAMESPACE = re.compile(r"^std::__(?:\d+|ndk\d+|cxx11)::")
+
+#: an ABI tag of a demangled name ("[abi:ne190102]" of libc++, "[abi:cxx11]" of libstdc++), which the reported names
+#: drop
+ABI_TAG = re.compile(r"\[abi:[^\]]*\]")
 
 ELF_MAGIC = b"\x7fELF"
 MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
@@ -172,6 +187,12 @@ def template_arguments(sig):
     return "".join(out).strip()
 
 
+def normalize(qname):
+    """Returns the qualified name without the ABI tags and the inline namespace of the standard library, which differ
+    between libc++ and libstdc++ ("std::__1::vector::push_back[abi:ne190102]" -> "std::vector::push_back")"""
+    return STD_INLINE_NAMESPACE.sub("std::", ABI_TAG.sub("", qname))
+
+
 def is_foreign(qname):
     """Returns true for a qualified name in a namespace of a library that libqore links in (llvm, std, __gnu_cxx): its
     names are not ours, whatever they are called (llvm::DbgVariableRecord, std::dbgX)"""
@@ -194,8 +215,9 @@ def template_hook(sig):
 
 def hook_name(sig):
     """Returns the name to report for a demangled symbol that is a debug hook, else None: the qualified name of a hook,
-    or that of a template instance with the hook it names ("std::vector::resize<QoreDbgX>")"""
-    qname = qualified_name(sig)
+    or that of a template instance with the hook it names ("std::vector::resize<QoreDbgX>"), without the ABI tags and
+    the inline namespace of the standard library (see normalize())"""
+    qname = normalize(qualified_name(sig))
     if is_hook(qname):
         return qname
     hook = template_hook(sig)
@@ -233,6 +255,10 @@ def read_allowlist(path):
                 continue
             if " " in line or not is_allowlist_entry(line):
                 raise ValueError("%s:%d: expected the qualified name of a debug hook: %r" % (path, n, line))
+            if normalize(line) != line:
+                # the reported names never have them: the entry would match nothing
+                raise ValueError("%s:%d: write the name without the ABI tags and the inline namespace of the standard "
+                                 "library: %r" % (path, n, normalize(line)))
             names.add(line)
     return names
 

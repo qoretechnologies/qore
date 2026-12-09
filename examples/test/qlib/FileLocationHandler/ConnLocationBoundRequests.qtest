@@ -32,6 +32,7 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
             "host": hdr.host,
             "authorization": hdr.authorization,
             "x-custom": hdr."x-custom",
+            "hdr": hdr,
         };
         return makeResponse(200, "data", {"Content-Type": "text/plain"});
     }
@@ -93,7 +94,7 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 ("conn://rest-rec/f.txt", {"headers": {name: "evil.test"}}));
             assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
-            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+            assertRegex("handler bound to a client: the .*header.* cannot be given", ex.desc, name);
             assertEq(-1, ex.desc.find("evil.test"), name);
         }
         assertEq((), handler.getRequests());
@@ -118,7 +119,7 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         foreach string name in (RefusedHeaders) {
             hash<ExceptionInfo> ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "evil.test"}}));
             assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
-            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+            assertRegex("handler bound to a client: the .*header.* cannot be given", ex.desc, name);
         }
         assertEq(start, handler.getRequests().size());
         assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Custom": "2"}}));
@@ -126,6 +127,11 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         assertEq(sprintf("127.0.0.1:%d", port), req.host);
         assertEq("Basic " + make_base64_string("httpuser:httppass"), req.authorization);
         assertEq("2", req."x-custom");
+        # names that only start like a refused prefix without its final "-" are sent
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Client-Certificate-Note": "3",
+            "X-Consumers": "4", "Remoteness": "5"}}));
+        req = handler.getRequests().last();
+        assertEq(("3", "4", "5"), (req.hdr."x-client-certificate-note", req.hdr."x-consumers", req.hdr.remoteness));
     }
 
     #! Framing, hop-by-hop and method override headers are refused for bound REST and HTTP handlers, given in the
@@ -177,12 +183,67 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "Front-End-Https": "zqvscheme1",
             "X-Url-Scheme": "zqvscheme2",
             "X-Scheme": "zqvscheme3",
+            "X-Envoy-Original-Dst-Host": "zqvenvoy",
+            # the identity of the client, or another user that the request acts as
+            "Impersonate-User": "zqvid1",
+            "Impersonate-Group": "zqvid2",
+            "Sudo": "zqvid3",
+            "X-Remote-User": "zqvid4",
+            "X-Remote-Group": "zqvid5",
+            "Remote-User": "zqvid6",
+            "X-Auth-Request-User": "zqvid7",
+            "X-Auth-Request-Email": "zqvid8",
+            "X-WEBAUTH-USER": "zqvid9",
+            "X-Authenticated-User": "zqvid10",
+            "X-Middleware-Subrequest": "zqvid11",
+            "X-SSL-Client-Cert": "zqvcert1",
+            "X-SSL-Client-Verify": "zqvcert2",
+            "SSL-Client-Cert": "zqvcert3",
+            "X-Client-Cert": "zqvcert4",
+            "X-ARR-ClientCert": "zqvcert5",
+            "SSL-Client-Verify": "zqvcert6",
+            "X-SSL-Cert": "zqvcert7",
+            "X-Amzn-Oidc-Identity": "zqvcloud1",
+            "X-Goog-Authenticated-User-Email": "zqvcloud2",
+            "X-Goog-IAP-JWT-Assertion": "zqvcloud3",
+            "X-MS-Client-Principal-Name": "zqvcloud4",
+            "Cf-Access-Jwt-Assertion": "zqvcloud5",
+            # Authelia, authentik and Pomerium
+            "Remote-Groups": "zqvproxy1",
+            "Remote-Email": "zqvproxy2",
+            "Remote-Name": "zqvproxy3",
+            "X-authentik-username": "zqvproxy4",
+            "X-authentik-jwt": "zqvproxy5",
+            "X-Pomerium-Jwt-Assertion": "zqvproxy6",
+            "X-Pomerium-Claim-Email": "zqvproxy7",
+            # the mTLS headers of AWS ALB and Google Cloud load balancers
+            "X-Amzn-Mtls-Clientcert": "zqvmtls1",
+            "X-Amzn-Mtls-Clientcert-Subject": "zqvmtls2",
+            "X-Client-Cert-Present": "zqvmtls3",
+            "X-Client-Cert-Hash": "zqvmtls4",
+            # the Azure App Service token store
+            "X-MS-TOKEN-AAD-ACCESS-TOKEN": "zqvtoken1",
+            "X-MS-TOKEN-AAD-ID-TOKEN": "zqvtoken2",
+            # Kong and oauth2-proxy (legacy)
+            "X-Consumer-ID": "zqvkong1",
+            "X-Consumer-Username": "zqvkong2",
+            "X-Credential-Identifier": "zqvkong3",
+            "X-Anonymous-Consumer": "zqvkong4",
+            "GAP-Auth": "zqvgap",
+            "X_Client_Cert_Chain_Verified": "zqvfold5",
+            # every character other than a letter or a digit is taken as "-"
+            "X.Forwarded.For": "zqvfold1",
+            "X+Forwarded+For": "zqvfold2",
+            "X~Forwarded~For": "zqvfold3",
+            "Remote.User": "zqvfold4",
             # a name that lwr() maps to an ASCII token (with a Kelvin sign) is not a token
             "X-Key": "zqvkelvin",
         };
         HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
         AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
-        string msg_re = "handler bound to a client: the .* header cannot be given";
+        string msg_re = "handler bound to a client: the .*header.* cannot be given in the location's headers option, "
+            "as it would change the target, the credentials, the identity, the client's address, the path, the scheme, "
+            "the framing or the method of the client's requests";
         int start = handler.getRequests().size();
         foreach hash<auto> i in (refused.pairIterator()) {
             # REST connection, options hash
@@ -230,8 +291,52 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         }
         assertEq(start, handler.getRequests().size(), "a request reached the server");
 
-        # a "." is part of a header name: X.Forwarded.For is another header than X-Forwarded-For, and is sent
-        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X.Forwarded.For": "1"}}));
+        # no character of a name that is not a token is given: a header given as "name: value" would give its value,
+        # and a name with a final newline (or a secret swapped into the name) would give the secret
+        foreach string name in ("Authorization: Bearer zqvSECRETzqv", "0123456789abcdef0123456789abcdefzqvSECRETzqv\n",
+                "zqvSECRETzqv\n") {
+            string label = sprintf("name of length %d", name.length());
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "1"}}));
+            assertEq("LOCATION-ERROR", ex.err, label + " (rest)");
+            assertRegex("the header whose name is not an HTTP token \\(length " + name.length()
+                + ", first character that is not allowed at offset [0-9]+\\) cannot be given", ex.desc,
+                label + " (rest)");
+            assertEq(-1, get_exception_string(ex).find("zqvSECRET"), label + " (rest): the name is given");
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "1"}}));
+            assertEq("LOCATION-ERROR", ex.err, label + " (http)");
+            assertEq(-1, get_exception_string(ex).find("zqvSECRET"), label + " (http): the name is given");
+            assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), label + " (http): the name is given");
+        }
+        # a refused name that is a token is named
+        hash<ExceptionInfo> tex = getError(\h.getTextFile(), ("http", "/f.txt",
+            {"headers": {"X-Real-IP": "zqvval"}}));
+        assertRegex("the \"X-Real-IP\" header cannot be given", tex.desc);
+        assertEq(-1, tex.desc.find("zqvval"), "the value is given");
+
+        # a headers option that is not a hash (qore#8931)
+        foreach auto hdr in ("Host: evil", ("Host", "evil"), 1) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": hdr}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (rest): %s", hdr, ex.desc));
+            assertRegex("the headers option must be a hash", ex.desc, sprintf("%y (rest)", hdr));
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": hdr}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (http): %s", hdr, ex.desc));
+        }
+        # ... also when the location string gives one to the REST handler's text read
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://rest-rec/f.txt{headers=zqvnothash}",));
+        assertEq("LOCATION-ERROR", ex.err, "string (rest, text): " + ex.desc);
+        assertRegex("the headers option must be a hash", ex.desc, "string (rest, text)");
+        # ... and by a REST location without a connection
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            (sprintf("rest://127.0.0.1:%d/base/f.txt{headers=zqvnothash}", port),));
+        assertEq("LOCATION-ERROR", ex.err, "string (rest, unbound): " + ex.desc);
+        assertRegex("the headers option must be a hash", ex.desc, "string (rest, unbound)");
+        assertEq(start, handler.getRequests().size(), "a request reached the server");
+
+        # other headers are sent, with any token characters
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Request.Id": "1", "Accept": "*/*"}}));
         assertEq(start + 1, handler.getRequests().size());
     }
 

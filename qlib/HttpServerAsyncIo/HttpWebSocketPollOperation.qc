@@ -912,6 +912,23 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         const WSC_Break = 2;
     }
 
+    #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
+    #! exception other than OBJECT-ALREADY-DELETED
+    private callGotRawMessageControl(hash<WsMsgInfo> h) {
+        try {
+            wsc.gotRawMessage(h);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+            if (handler) {
+                try {
+                    handler.logError("gotRawMessage() error: %s", get_exception_string(ex));
+                } catch () {}
+            }
+        }
+    }
+
     #! Processes a single frame from the C++ recv_queue
     private processServerFrame(hash<auto> frame) {
         string frame_type = frame.type;
@@ -921,12 +938,27 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # peer before the close frame.  The C++ side does NOT echo
         # peer-initiated close frames — that's deferred to here.
         if (frame_type == "close") {
+            int code = frame.code ?? WSCC_NoStatusRcvd;
             sendClose(frame.code ?? WSCC_NormalClosure);
+            callGotRawMessageControl(<WsMsgInfo>{
+                "op": WSOP_Close,
+                "fin": True,
+                "masked": True,
+                "close": code,
+                "msg": frame.reason.val() ? frame.reason : NOTHING,
+            });
             return;
         }
 
-        # Ping/pong — C++ auto-pongs; just log
+        # Ping/pong — C++ auto-pongs; notify gotRawMessage() and ignore its return value
         if (frame_type == "ping" || frame_type == "pong") {
+            callGotRawMessageControl(<WsMsgInfo>{
+                "op": frame_type == "ping" ? WSOP_Ping : WSOP_Pong,
+                "fin": True,
+                "masked": True,
+                "close": 0,
+                "msg": frame.data,
+            });
             return;
         }
 

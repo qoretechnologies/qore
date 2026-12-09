@@ -107,6 +107,27 @@ public hashdecl HttpClientRequestPollOptions {
     /** @since HttpClientIo 1.0
     */
     *int max_response_body_size;
+
+    #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside the headers that carry credentials by their names (see @ref HttpUtil::HttpRedirectFollower)
+    /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
+
+        @since HttpClientIo 1.0
+    */
+    *list<string> sensitive_headers;
+
+    #! The request target (a path with any query), given separately from the URL of the operation
+    /** If set, only the scheme, host, and port of the URL are used, and its path and query are ignored, as with
+        @ref HttpClientConnectionManager::request(): the target is percent-encoded where necessary (see
+        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()"), any fragment is
+        removed, as from the path of the URL, so it is never sent to the server, and a \c "/" is prepended if it does
+        not start with one; it is never parsed as part of a URL, so a \c ":" or an \c "\@"
+        in it (ex: <tt>/p?t=12:00&e=a\@b.example</tt>) or a target that starts with \c "//" cannot change the host
+        that the request is sent to (qore#8827)
+
+        @since HttpClientIo 1.0
+    */
+    *string path;
 }
 
 #! A non-blocking HTTP request with an @ref HttpClientConnectionManager that follows redirects
@@ -246,7 +267,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
     /** @param mgr the connection manager to use; the operation does not close it
-        @param url the absolute URL of the request, including any path and query; user information is not used
+        @param url the absolute URL of the request, including any path and query (unless the \c path option gives
+        the request target); user information is not used
         @param method the HTTP method
         @param headers request headers
         @param body the request body, if any
@@ -255,11 +277,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-URL-ERROR the URL cannot be parsed (the message gives no form of it) or has no host
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field frames the message or is specific to the connection
+        (see @ref httpclientio_request_headers)
     */
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
         }
@@ -286,7 +311,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         }
         self.url = url;
         self.method = method;
-        path = HttpRedirectFollower::encodeTarget(parts[2] ?? "");
+        # a target given separately is never joined to the URL and parsed with it, where a ':' and an '@' in it could
+        # be read as user information and the text after the '@' as the host (qore#8827)
+        path = HttpRedirectFollower::encodeTarget(exists self.opts.path ? self.opts.path : (parts[2] ?? ""));
         if (path !~ /^\//) {
             path = "/" + path;
         }
@@ -528,7 +555,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             rejectIntern(translateError(<ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
                 "desc": sprintf("no response received for %s %s within the timeout", getFollower().getMethod(),
-                    getFollower().getRequestUrl()),
+                    http_client_diagnostic_target(getFollower().getRequestUrl())),
             }));
         }
     }
@@ -591,8 +618,14 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,
             });
+            *list<string> sh = mgr.getSensitiveHeaders();
+            if (opts.sensitive_headers) {
+                sh = sh ? sh + opts.sensitive_headers : opts.sensitive_headers;
+            }
             rf = new HttpRedirectFollower(url, path, method, headers, body,
-                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru(), sh);
+            # the URLs in its errors are given with their sensitive query values masked
+            rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
         return rf;
     }
@@ -741,7 +774,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         int max_size = opts.max_response_body_size ?? mgr.getMaxResponseBodySize();
         if (max_size > 0 && !opts.keep_stream && !opts.headers_only && body_size > max_size) {
             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the maximum "
-                "response body size of %d bytes", rf.getRequestUrl(), max_size);
+                "response body size of %d bytes", http_client_diagnostic_target(rf.getRequestUrl()), max_size);
         }
         body_chunks += bin;
     }
@@ -923,7 +956,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
-                ? "connection" : "response", opts.connect_only ? rf.getOrigin() : rf.getRequestUrl());
+                ? "connection" : "response",
+                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
             # a connection that was not established after a retried attempt gives the error of that attempt
             if (state == ST_CONNECTING && retried_error) {
                 throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
@@ -942,7 +976,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (io_timeout > 0 && state == ST_RECEIVING && stream
                 && stream.getInactiveTimeSince(sent_us) >= io_timeout * 1000) {
             throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)", io_timeout,
-                rf.getRequestUrl());
+                http_client_diagnostic_target(rf.getRequestUrl()));
         }
     }
 
@@ -1032,13 +1066,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         };
     }
 
-    #! Returns a URL without user information, for error messages
+    #! Returns a URL without user information and with its sensitive query values masked, for error messages
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
         try {
             # any password is masked first, as the expression ends the user information at a '/', '?' or '#', which
             # a password can have (a raw '#' as before Qore 3; qore#8827)
-            return regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1");
+            return http_client_diagnostic_target(regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1"));
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }

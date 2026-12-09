@@ -71,7 +71,7 @@ const void* q_get_module_cpp_api(const char* feature, unsigned major, unsigned m
 
     if (!mi->isBuiltin()) {
         xsink->raiseException("MODULE-CPP-API-ERROR", "module '%s' (%s) is a Qore-language module and therefore "
-            "cannot export a C++ API", feature, mi->getFileName());
+            "cannot export a C++ API", qore_msg_text(feature).c_str(), qore_msg_path(mi->getFileName()).c_str());
         return nullptr;
     }
 
@@ -86,7 +86,8 @@ const void* q_get_module_cpp_api(const char* feature, unsigned major, unsigned m
         sym.c_str()));
     if (!entry) {
         xsink->raiseException("MODULE-CPP-API-ERROR", "module '%s' (%s) exports no C++ API: entry point '%s' is "
-            "not present", feature, mi->getFileName(), sym.c_str());
+            "not present", qore_msg_text(feature).c_str(), qore_msg_path(mi->getFileName()).c_str(),
+            qore_msg_text(sym.c_str()).c_str());
         return nullptr;
     }
 

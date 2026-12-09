@@ -283,6 +283,18 @@
           "source": "The Kerberos HTTP service principal",
           "message": "HTTP service principal pro Kerberos"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "Seznam názvů dalších hlaviček nesoucích přihlašovací údaje, porovnávaných bez ohledu na velikost písmen; stejně jako `Authorization`, `Cookie` a hlavičky, jejichž názvy obsahují `token`, `secret`, `api-key`, `apikey`, `password` nebo `auth`, jsou při přesměrování na jiný původ (cross-origin) odstraněny a v informacích o připojení a v diagnostice zamaskovány"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "Citlivé hlavičky"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "Názvy dalších hlaviček nesoucích přihlašovací údaje"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Data certifikátu X.509 ve formátu PEM (řetězec) nebo ve formátu DER (binární); pokud je tato volba nastavena, je `ssl_cert_path` ignorována"

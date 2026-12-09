@@ -726,8 +726,9 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         map assertEq($1.value, AbstractFileLocationHandler::removeUserInfo($1.key), $1.key), {
             "ftp://user:pass@host:21/f": "ftp://host:21/f",
             "ftp://user@host/f": "ftp://host/f",
-            # a password with the separators of a path and of the user information
-            "http://user:a/b@c@host/x": "http://host/x",
+            # a password with the separators of a path and of the user information: the authority ends at the "/",
+            # so the URL cannot be parsed (qore#8827)
+            "http://user:a/b@c@host/x": "<masked>",
             # these cannot be parsed: no form of them is given (qore#8959), also when release 2.2.1 read a password
             # with a raw '#' in them
             "http://user:pass@[bad": "<masked>",

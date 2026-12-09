@@ -70,10 +70,8 @@ class qore_ns_private;
 /** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
     constants and enums from its parent (qore#5331).  When a parse in it declares one of them again as public:
     - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
-      and the parsed one dropped, and the redeclaration adds no export (#5331).  An inherited class is then not
-      exported; inherited constants and enums are exported anyway by a module loaded into the Program that declares
-      the namespace public, as the copies of the parent's own constants and enums are not marked as imported
-      (pre-existing, independent of the redeclaration: qore#8994);
+      and the parsed one dropped, and the redeclaration adds no export (#5331): the Program does not export the
+      classes, constants and enums that it inherited (qore#8994);
     - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
       into the Program, also a module of the same name loaded again from another source): the inherited one is kept
       and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
@@ -105,10 +103,23 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
+
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
 #endif
+
+//! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)
+//! finds in the target namespace is the definition to import (qore#8863)
+/** True if both come from the same binary module, which the importing Program merged itself by loading it (a Program
+    that is not given the system API gets a module's API from the load); a definition that the Program copied from its
+    parent or that no module owns is not, so that an import into a Program that has the system API still fails
+
+    @param source_module the module of the definition to import, or nullptr
+    @param target_module the module of the definition in the target namespace, or nullptr
+*/
+DLLLOCAL bool qore_import_is_own_module_definition(const char* source_module, const char* target_module);
+
 class qore_class_private;
 class QoreModuleContext;
 class BuiltinFunctionVariantBase;

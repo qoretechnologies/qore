@@ -317,8 +317,10 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
         assertEq(False, is_file(consumer_src));
         string out = runProbe(tmp.path, consumer_qmod, call, "Serializers");
         checkProbe("AOT: " + call, out, CrossModuleCalls{call}[2]);
-        # Verify that every already-initialized (has=1) Serializers constant read used wrap=1
-        int wrap1_has1 = 0;
+        # Verify that every already-initialized (has=1) Serializers constant read used wrap=1 and
+        # actually resolved to a wrapped RuntimeConstantRefNode (wrapped=1), with exact count 5
+        int wrapped_has1 = 0;
+        int unwrapped_has1 = 0;
         int wrap0_has1 = 0;
         *int last_wrap;
         foreach string line in (out.split("\n")) {
@@ -327,19 +329,26 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
                 last_wrap = int(pm[0]);
                 continue;
             }
-            *list<string> sm = (line =~ x/\[aot-init\] resolve constant simple path=.*Serializers .*has=([01])/);
+            *list<string> sm = (line =~
+                x/\[aot-init\] resolve constant simple path=.*Serializers .*has=([01]) .*wrapped=([01])/);
             if (sm && exists last_wrap) {
                 if (sm[0] == "1") {
-                    if (last_wrap == 1) {
-                        ++wrap1_has1;
-                    } else {
+                    if (last_wrap == 0) {
                         ++wrap0_has1;
+                    }
+                    if (sm[1] == "1") {
+                        ++wrapped_has1;
+                    } else {
+                        ++unwrapped_has1;
                     }
                 }
                 remove last_wrap;
             }
         }
-        assertGe(3, wrap1_has1, "AOT: " + call + ": premise: cross-module defaults resolved has=1 with wrap=1");
         assertEq(0, wrap0_has1, "AOT: " + call + ": no has=1 Serializers read may use wrap=0");
+        assertEq(0, unwrapped_has1,
+            "AOT: " + call + ": every has=1 Serializers read must resolve to a wrapped RuntimeConstantRefNode");
+        assertEq(5, wrapped_has1,
+            "AOT: " + call + ": exact count of has=1 Serializers reads resolved as wrapped RuntimeConstantRefNode");
     }
 }

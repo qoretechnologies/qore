@@ -417,7 +417,7 @@ if (identity.complete) {
                 try {
                     return callOpenAiEndpoint(texts);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code == 404) {
+                    if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404) {
                         return callBgeM3Endpoint(texts);
                     }
                     rethrow;

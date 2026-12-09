@@ -13,6 +13,7 @@
 %requires Util
 %requires FsUtil
 %requires ../../QoreBuildTree.qm
+%requires ../../TestInterpreter.qm
 
 %exec-class I18nFailClosedTest
 
@@ -46,13 +47,24 @@ class I18nFailClosedTest inherits QUnit::Test {
         if (exists ENV.QORE_MODULE_DIR) {
             module_path += ENV.QORE_MODULE_DIR;
         }
-        string env = "QORE_MODULE_DIR=" + shellQuote(module_path.join(PathSep));
+        TmpDir mode_dir("i18n-fail-closed-mode-");
+        string mode_path = mode_dir.path + DirSep + "exec-mode.txt";
+        string env = sprintf("QORE_MODULE_DIR=%s QORE_TEST_EXEC_MODE_FILE=%s",
+            shellQuote(module_path.join(PathSep)), shellQuote(mode_path));
         if (exists build) {
             env += " LD_LIBRARY_PATH=" + shellQuote(ENV.LD_LIBRARY_PATH ?? build);
         }
         int rc;
-        output = backquote(sprintf("%s %s %s -C %s 2>&1", env, shellQuote(QoreBuildTree::qore_executable()),
+        output = backquote(sprintf("%s %s %s -l I18nExecModeProbe %s -C %s 2>&1", env,
+            shellQuote(QoreBuildTree::qore_executable()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"), args), \rc);
+        assertTrue(is_file(mode_path), "qore-data-provider-i18n child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("qore-data-provider-i18n child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         return rc;
     }
 

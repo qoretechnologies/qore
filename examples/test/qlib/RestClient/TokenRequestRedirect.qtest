@@ -1,0 +1,650 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The OAuth2 and custom token requests of the REST clients do not follow redirects, which would repeat the request
+# with its credentials to the target of the redirect, while their other requests follow redirects as their options
+# set (qoretechnologies/qore#9035)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires json
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires EmpathicBuildingDataProvider
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
+%requires ../../TestCertificates.qm
+
+%modern
+%no-child-restrictions
+
+%exec-class TokenRequestRedirectTest
+
+#! A local HTTP endpoint that counts its requests and answers each with a token, or redirects it to another URL
+class CountingEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+        int hits = 0;
+        #! the base URL that every request is redirected to with a 307, if any
+        *string redirect_to;
+    }
+
+    constructor(*string redirect_to) {
+        self.redirect_to = redirect_to;
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("token-redirect", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++hits;
+        }
+        if (redirect_to) {
+            return makeResponse(307, "", {"Location": redirect_to + (hdr.path =~ /^\// ? "" : "/") + hdr.path});
+        }
+        return makeResponse(200, make_json({"access_token": "target-tok", "token": "target-tok",
+            "token_type": "Bearer", "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+    }
+
+    int getHits() {
+        AutoLock al(m);
+        return hits;
+    }
+}
+
+#! A client whose token requests can be held at fixed points, so that the token requests of two threads are interleaved
+#! deterministically
+/** A thread is given a role ("A" or "B") with @ref setRole(); in its token request, the client records the redirect
+    limit that the request has, reports the event in @ref events and waits to be released by the test:
+    - "B waits": thread B is about to enter the token request section (where the section is serialized)
+    - "A in", "B in": the thread is in its token request, before the request is sent; the thread then waits for
+      its release queue
+*/
+class InterleavedTokenClient inherits RestClient::RestClient {
+    public {
+        #! the events of the threads, in order
+        Queue events();
+        #! releases thread A in its token request
+        Queue release_a();
+        #! releases thread B in its token request
+        Queue release_b();
+        #! the redirect limits seen by the token requests
+        list<int> limits = ();
+    }
+
+    private {
+        Mutex m();
+        #! the roles of the threads by TID
+        hash<string, string> roles = {};
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    #! gives the calling thread its role
+    setRole(string role) {
+        AutoLock al(m);
+        roles{gettid()} = role;
+    }
+
+    private *string getRole() {
+        AutoLock al(m);
+        return roles{gettid()};
+    }
+
+    private int enterTokenRequest() {
+        if (getRole() == "B") {
+            events.push("B waits");
+        }
+        return RestClient::enterTokenRequest();
+    }
+
+    private *hash<auto> getOAuth2AuthHeaders() {
+        hold();
+        return RestClient::getOAuth2AuthHeaders();
+    }
+
+    #! holds a custom token request as an OAuth2 one
+    private *hash<auto> setupCustomGetToken(reference<hash<auto>> auth_hdr) {
+        hold();
+        return RestClient::setupCustomGetToken(\auth_hdr);
+    }
+
+    #! records the redirect limit of the token request of a thread with a role, reports the event and waits
+    private hold() {
+        *string role = getRole();
+        if (!role) {
+            return;
+        }
+        {
+            AutoLock al(m);
+            limits += getMaxRedirects();
+        }
+        if (role == "A") {
+            events.push("A in");
+            release_a.get();
+        } else if (role == "B") {
+            events.push("B in");
+            release_b.get();
+        }
+    }
+}
+
+#! Reports the close event of an SSE observable
+class SseCloseObserver inherits DataProvider::Observer {
+    private {
+        Queue closed;
+    }
+
+    constructor(Queue closed) {
+        self.closed = closed;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            closed.push(data_);
+        }
+    }
+}
+
+#! A client whose first token request starts a non-blocking token request on the same thread from inside its token
+#! request section, and runs it to its end
+class NestedStartClient inherits RestClient::RestClient {
+    public {
+        #! "started", or the error code of the nested start
+        *string nested;
+    }
+
+    private {
+        bool done = False;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private int enterTokenRequest() {
+        int rv = RestClient::enterTokenRequest();
+        if (!done) {
+            done = True;
+            try {
+                AbstractPollOperation op = startOAuth2PollSendRecv();
+                nested = "started";
+                # run the nested request to its end, so that the client is free for the outer one
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                nested = nested ?? ex.err;
+            }
+        }
+        return rv;
+    }
+}
+
+class TokenRequestRedirectTest inherits QUnit::Test {
+    private {
+        #! the redirect target, which must never get a token request
+        *CountingEndpoint target;
+        #! the token endpoint, which redirects every request to the target
+        *CountingEndpoint redirect;
+        #! an endpoint that redirects every request to the token endpoint, which redirects it to the target
+        *CountingEndpoint redirect2;
+    }
+
+    #! bounded wait for a thread's event: a thread that fails before its hook fails the test instead of hanging it
+    const EventTimeout = 60s;
+
+    constructor() : Test("TokenRequestRedirectTest", "1.0", \ARGV) {
+        addTestCase("the token requests of RestClient", \restClientTest());
+        addTestCase("the non-blocking token requests of RestClient", \restClientPollTest());
+        addTestCase("the token requests of RestClientIo", \restClientIoTest());
+        addTestCase("the non-blocking token request of RestClientIo", \restClientIoPollTest());
+        addTestCase("the login requests of the Empathic Building clients", \empathicBuildingTest());
+        addTestCase("overlapping token requests of one RestClient", \overlappingTokenRequestTest());
+        addTestCase("the per-request redirect limit of HttpClientIo", \requestRedirectLimitTest());
+        addTestCase("token requests through a shared connection manager", \sharedManagerTest());
+        addTestCase("token requests of clients that return redirect responses", \redirectPassthruTest());
+        addTestCase("the client of a non-blocking token request used synchronously", \tokenClientSyncTest());
+        addTestCase("non-blocking token requests during another thread's token request", \nonBlockingStartTest());
+        addTestCase("the client of a non-blocking token request used for an SSE observable", \tokenClientSseTest());
+        addTestCase("a non-blocking token request started inside a token request of the same thread",
+            \nestedStartTest());
+        addTestCase("a connection's ping uses a client of its own", \pingClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        target = new CountingEndpoint();
+        redirect = new CountingEndpoint(target.url);
+        redirect2 = new CountingEndpoint(redirect.url);
+    }
+
+    globalTearDown() {
+        delete redirect2;
+        delete redirect;
+        delete target;
+    }
+
+    #! the options of an OAuth2 client of the redirecting token endpoint
+    hash<auto> oauth2Options() {
+        return {
+            "url": redirect.url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "client-secret",
+            "oauth2_token_url": redirect.url + "/token",
+        };
+    }
+
+    #! the options of a client with a custom token request to the redirecting endpoint
+    hash<auto> customTokenOptions() {
+        return {
+            "url": redirect.url,
+            "username": "user",
+            "password": "user-password",
+            "oauth2_grant_type": "none",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_location": "body-direct",
+            "custom_token_method": "POST",
+            "custom_token_path": "/auth/token",
+        };
+    }
+
+    #! Makes a token request and checks that the redirecting endpoint got it once and the target never
+    private checkTokenRequest(string label, code call) {
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        *hash<ExceptionInfo> err;
+        auto rv;
+        try {
+            rv = call();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(before + 1, redirect.getHits(), label + ": the token endpoint is reached once");
+        assertEq(target_before, target.getHits(), label + ": the redirect target never gets the request");
+        assertTrue(exists err, label + ": the redirect fails the token request: " + sprintf("%y", rv));
+    }
+
+    #! Checks that an ordinary request of the client follows a redirect
+    private checkRequestFollowsRedirect(string label, code call) {
+        int target_before = target.getHits();
+        call();
+        assertEq(target_before + 1, target.getHits(), label + ": an ordinary request follows the redirect");
+    }
+
+    #! Runs a non-blocking operation to its end and returns its output
+    private auto runPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        return op.getOutput();
+    }
+
+    restClientTest() {
+        RestClient rc(oauth2Options() + {"max_redirects": 3}, True);
+        checkTokenRequest("RestClient OAuth2", \rc.getNewToken());
+        # the client's own limit is kept for its other requests
+        assertEq(3, rc.getMaxRedirects());
+        rc.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClient", sub () { rc.get("/api"); });
+
+        RestClient custom(customTokenOptions(), True);
+        checkTokenRequest("RestClient custom token", \custom.getNewToken());
+        assertEq(5, custom.getMaxRedirects());
+    }
+
+    restClientPollTest() {
+        RestClient rc(oauth2Options() + {"max_redirects": 3}, True);
+        checkTokenRequest("RestClient OAuth2 (non-blocking)",
+            auto sub () { return runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq(3, rc.getMaxRedirects());
+        checkTokenRequest("RestClient OAuth2 refresh (non-blocking)",
+            auto sub () { return runPoll(rc.startOAuth2PollRefreshToken()); });
+        assertEq(3, rc.getMaxRedirects());
+
+        RestClient custom(customTokenOptions(), True);
+        checkTokenRequest("RestClient custom token (non-blocking)",
+            auto sub () { return runPoll(custom.startPollCustomGetToken()); });
+        assertEq(5, custom.getMaxRedirects());
+    }
+
+    restClientIoTest() {
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo OAuth2", sub () { rcio.restGet("/api"); });
+        rcio.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClientIo", sub () { rcio.restGet("/api"); });
+
+        RestClientIo custom(customTokenOptions() + {"skip_login": True});
+        checkTokenRequest("RestClientIo custom token", sub () { custom.restGet("/api"); });
+    }
+
+    restClientIoPollTest() {
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo OAuth2 (non-blocking)", auto sub () {
+            hash<auto> h = rcio.startOAuth2PollRefreshToken();
+            hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                new EventNotifier());
+            return r.future.get();
+        });
+    }
+
+    empathicBuildingTest() {
+        hash<auto> opts = {"url": redirect.url, "username": "user", "password": "user-password"};
+        EmpathicBuildingRestClient rc(opts, True);
+        checkTokenRequest("EmpathicBuildingRestClient login", sub () { rc.get("/api"); });
+        assertEq(5, rc.getMaxRedirects());
+        checkTokenRequest("EmpathicBuildingRestClientIo login", auto sub () {
+            return new EmpathicBuildingRestClientIo(opts);
+        });
+    }
+
+    #! Runs a token request of the client in a thread with the given role and counts the counter down when it ends
+    private startTokenThread(InterleavedTokenClient rc, string role, Counter done) {
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            rc.setRole(role);
+            try {
+                rc.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                # the token endpoint redirects, so the token request fails
+            }
+        }();
+    }
+
+    overlappingTokenRequestTest() {
+        InterleavedTokenClient rc(oauth2Options() + {"max_redirects": 3});
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        # A is held in its token request; B then starts one: B either waits to enter the token request section, or,
+        # where token requests are not serialized, is in its token request (the client's limit already changed by A)
+        Counter done_a();
+        startTokenThread(rc, "A", done_a);
+        assertEq("A in", rc.events.get(EventTimeout));
+        Counter done_b();
+        startTokenThread(rc, "B", done_b);
+        string b_event = rc.events.get(EventTimeout);
+        assertTrue(b_event == "B waits" || b_event == "B in", b_event);
+        # A ends, then B is released wherever it is: A's restore of the client's limit must not let B's request follow
+        # the redirect, and B's must not leave A's temporary limit on the client
+        rc.release_a.push(True);
+        done_a.waitForZero();
+        rc.release_b.push(True);
+        done_b.waitForZero();
+        assertEq((0, 0), rc.limits, "each token request has no redirects");
+        assertEq(before + 2, redirect.getHits(), "each token request reaches the token endpoint once");
+        assertEq(target_before, target.getHits(), "no token request follows the redirect");
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+        rc.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClient after overlapping token requests", sub () { rc.get("/api"); });
+    }
+
+    requestRedirectLimitTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 1});
+        on_exit mgr.closeAll();
+        # a request's own limit only lowers the manager's limit
+        assertEq(1, mgr.getRequestMaxRedirects());
+        assertEq(0, mgr.getRequestMaxRedirects(0));
+        assertEq(1, mgr.getRequestMaxRedirects(5));
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "max_redirects must be >= 0", \mgr.getRequestMaxRedirects(), -1);
+        # redirect2 -> redirect -> target: a request with the limit 5 on a manager with the limit 1 does not reach the
+        # target, also with a response limit (which makes the request with a poll operation)
+        foreach *int body_limit in ((NOTHING, 1000000)) {
+            string label = sprintf("response limit %y", body_limit);
+            int target_before = target.getHits();
+            hash<HttpClientRequestOptions> opts = <HttpClientRequestOptions>{"max_redirects": 5};
+            if (body_limit) {
+                opts.max_response_body_size = body_limit;
+            }
+            assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", \mgr.request(), (redirect2.url, "GET", "/x",
+                NOTHING, NOTHING, NOTHING, True, opts), label);
+            assertEq(target_before, target.getHits(), label + ": the limit of the manager applies");
+            # a negative limit is refused before the request is sent
+            int before = redirect2.getHits();
+            opts.max_redirects = -1;
+            assertThrows("HTTPCLIENT-OPTION-ERROR", \mgr.request(), (redirect2.url, "GET", "/x", NOTHING, NOTHING,
+                NOTHING, True, opts), label);
+            assertEq(before, redirect2.getHits(), label + ": no request with a negative limit");
+        }
+        # the asynchronous request of the manager takes the request's limit too, capped at the manager's
+        int target_before = target.getHits();
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () {
+            mgr.requestAsync(redirect2.url, "GET", "/x", NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"max_redirects": 5}).get();
+        }, NOTHING, "requestAsync(), limit 5 on a manager with 1");
+        assertEq(target_before, target.getHits(), "requestAsync(): the limit of the manager applies");
+        HttpClientConnectionManager mgr5(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr5.closeAll();
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () {
+            mgr5.requestAsync(redirect.url, "POST", "/token", NOTHING, "secret=1", True,
+                <HttpClientRequestOptions>{"max_redirects": 0}).get();
+        }, NOTHING, "requestAsync(), limit 0");
+        assertEq(target_before, target.getHits(), "requestAsync(): a request with the limit 0 does not follow");
+        int before = redirect.getHits();
+        assertThrows("HTTPCLIENT-OPTION-ERROR", \mgr5.requestAsync(), (redirect.url, "GET", "/x", NOTHING, NOTHING,
+            True, <HttpClientRequestOptions>{"max_redirects": -1}), "requestAsync(), negative limit");
+        assertEq(before, redirect.getHits(), "requestAsync(): no request with a negative limit");
+        checkRequestFollowsRedirect("requestAsync() without a limit of its own",
+            sub () { mgr5.requestAsync(redirect.url, "GET", "/api").get(); });
+    }
+
+    sharedManagerTest() {
+        # a shared manager that follows redirects: the token requests of a client on it do not, its other requests do
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr.closeAll();
+        RestClientIo rcio(oauth2Options() + {"skip_login": True}, mgr);
+        checkTokenRequest("RestClientIo OAuth2 (shared manager)", sub () { rcio.restGet("/api"); });
+        RestClientIo custom(customTokenOptions() + {"skip_login": True}, mgr);
+        checkTokenRequest("RestClientIo custom token (shared manager)", sub () { custom.restGet("/api"); });
+        checkRequestFollowsRedirect("the shared manager", sub () { mgr.request(redirect.url, "GET", "/api"); });
+
+        # the non-blocking token request of a client whose manager has connection-owned TLS credentials is made on that
+        # shared manager; the credentials are bound to the token endpoint and the redirect target, so that only the
+        # redirect limit keeps the request from the target
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        checkTokenRequest("RestClientIo OAuth2 (non-blocking, shared manager)", auto sub () {
+            hash<auto> h = brcio.startOAuth2PollRefreshToken();
+            assertTrue(h.rcio.getConnectionManager() == bound, "the token request is made on the shared manager");
+            hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                new EventNotifier());
+            return r.future.get();
+        });
+        checkRequestFollowsRedirect("the shared manager with TLS credentials",
+            sub () { bound.request(redirect.url, "GET", "/api"); });
+    }
+
+    redirectPassthruTest() {
+        # a client that returns redirect responses: the token request gets the redirect response, which fails it,
+        # and its target never gets the request
+        RestClient rc(oauth2Options() + {"redirect_passthru": True}, True);
+        checkTokenRequest("RestClient OAuth2 (redirect_passthru)", \rc.getNewToken());
+        RestClient custom(customTokenOptions() + {"redirect_passthru": True}, True);
+        checkTokenRequest("RestClient custom token (redirect_passthru)", \custom.getNewToken());
+        RestClientIo rcio(oauth2Options() + {"skip_login": True, "redirect_passthru": True});
+        checkTokenRequest("RestClientIo OAuth2 (redirect_passthru)", sub () { rcio.restGet("/api"); });
+    }
+
+    tokenClientSyncTest() {
+        # the client that startOAuth2PollRefreshToken() returns with the request is made for the token request: it does
+        # not follow redirects also when the caller sends the request with it synchronously, on its own manager and on
+        # a shared one (qore#9035)
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo token client used synchronously (own manager)", auto sub () {
+            hash<auto> h = rcio.startOAuth2PollRefreshToken();
+            return h.rcio.restDoRawRequest("POST", h.path, h.body, h.headers);
+        });
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        checkTokenRequest("RestClientIo token client used synchronously (shared manager)", auto sub () {
+            hash<auto> h = brcio.startOAuth2PollRefreshToken();
+            assertTrue(h.rcio.getConnectionManager() == bound, "the token client is on the shared manager");
+            return h.rcio.restDoRawRequest("POST", h.path, h.body, h.headers);
+        });
+        # the shared manager still follows redirects for its other requests
+        checkRequestFollowsRedirect("the shared manager", sub () { bound.request(redirect.url, "GET", "/api"); });
+    }
+
+    #! Calls a non-blocking token start in another thread and returns its error code, "started" or "blocked"
+    /** The start returns at once whether it can start or not; the bounded wait only keeps a start that waits for the
+        lock (the fault this checks) from hanging the test: it is then reported as "blocked"
+    */
+    private string tryStart(code start) {
+        Queue result();
+        background sub () {
+            try {
+                start();
+                result.push("started");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        try {
+            return result.get(EventTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return "blocked";
+        }
+    }
+
+    nonBlockingStartTest() {
+        # thread A is held in its synchronous token request on the client; a non-blocking token request of the same
+        # client, which a poll operation starts from its event loop, fails at once instead of waiting for A (qore#9035)
+        InterleavedTokenClient rc(oauth2Options() + {"max_redirects": 3});
+        Counter done_a();
+        startTokenThread(rc, "A", done_a);
+        assertEq("A in", rc.events.get(EventTimeout));
+        string oauth2 = tryStart(sub () { rc.startOAuth2PollSendRecv(); });
+        string refresh = tryStart(sub () { rc.startOAuth2PollRefreshToken(); });
+        rc.release_a.push(True);
+        done_a.waitForZero();
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", oauth2, "startOAuth2PollSendRecv()");
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", refresh, "startOAuth2PollRefreshToken()");
+        # with no other token request, the non-blocking request starts, and does not follow the redirect
+        checkTokenRequest("RestClient OAuth2 (non-blocking, after the other token request)",
+            auto sub () { return runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+
+        # the same for a custom token request: thread A holds the lock in its custom token request
+        InterleavedTokenClient both(customTokenOptions());
+        startTokenThread(both, "A", done_a);
+        assertEq("A in", both.events.get(EventTimeout));
+        string custom = tryStart(sub () { both.startPollCustomGetToken(); });
+        both.release_a.push(True);
+        done_a.waitForZero();
+        assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", custom, "startPollCustomGetToken()");
+    }
+
+    tokenClientSseTest() {
+        # the asynchronous SSE start operation of the client that startOAuth2PollRefreshToken() returns takes the
+        # client's redirect limit too: on a shared manager that follows redirects, the request is not moved to the
+        # target of the redirect (qore#9035)
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        hash<auto> h = brcio.startOAuth2PollRefreshToken();
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        HttpClientStreamingIo::SseObservable obs = h.rcio.restObserveSse("POST", h.path, h.body, h.headers);
+        Queue closed();
+        obs.registerObserver(new SseCloseObserver(closed));
+        obs.observersReady();
+        on_exit obs.stopEvents();
+        hash<auto> evt = closed.get(EventTimeout);
+        assertEq(before + 1, redirect.getHits(), "the endpoint is reached once");
+        assertEq(target_before, target.getHits(), "the redirect target never gets the request");
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", evt.error.err, sprintf("%y", evt));
+    }
+
+    nestedStartTest() {
+        # the thread that is in a token request of the client holds its lock, so a non-blocking token request that it
+        # starts in it starts, and the lock is released completely afterwards (qore#9035)
+        NestedStartClient rc(oauth2Options() + {"max_redirects": 3});
+        # the outer token request runs in another thread, which stays alive, parked on a queue, until the checks of
+        # the other threads are done: a lock count left behind is then still held, as the lock is released by Qore
+        # only when its thread ends
+        Queue outer();
+        Queue park();
+        Counter outer_done(1);
+        background sub () {
+            on_exit outer_done.dec();
+            try {
+                rc.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                # the token endpoint redirects, so the token request fails
+            }
+            outer.push(True);
+            park.get();
+        }();
+        on_exit {
+            park.push(True);
+            outer_done.waitForZero();
+        }
+        outer.get(EventTimeout);
+        assertEq("started", rc.nested, "the nested start of the same thread starts");
+        # the lock is free while the outer thread lives: a non-blocking start of another thread starts, and a blocking
+        # token request of another thread ends (here with the redirect error of the token endpoint)
+        string start = tryStart(sub () { runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", start, "a start of another thread afterwards");
+        string blocking = tryStart(sub () { rc.getNewToken(); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", blocking, "a blocking token request of another thread");
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+    }
+
+    pingClientTest() {
+        # the ping of a connection is made with a new client each time, which no other thread uses, so its token
+        # request never meets another thread's token request (RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS) and a connection
+        # monitor does not read that temporary condition as the connection being down (qore#9035)
+        RestConnection conn("ping", "", redirect.url, {}, oauth2Options() - "url");
+        object first = conn.getPollImpl();
+        object second = conn.getPollImpl();
+        assertTrue(first != second, "each ping has a client of its own");
+    }
+}

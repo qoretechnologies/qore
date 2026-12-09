@@ -1542,7 +1542,7 @@ nothing DataFrame::writeCSV(string path, *hash<CsvOptions> options) [dom=FILESYS
 
     @throw DATAFRAME-DB-ERROR if the query fails or returns unexpected results
 */
-static DataFrame DataFrame::fromQuery(object ds, string sql, *list<auto> bind_args) [dom=DATABASE; flags=RET_VALUE_ONLY] {
+static DataFrame DataFrame::fromQuery(object ds, string sql, *list<auto> bind_args) [dom=DATABASE] {
     if (qore_check_cancel(xsink, "executing query for DataFrame")) {
         return QoreValue();
     }

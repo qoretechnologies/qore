@@ -43,6 +43,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreOpenFlags.h"
 
 #include <cerrno>
 #include <chrono>
@@ -517,7 +518,8 @@ FileReadPollOperation::FileReadPollOperation(ExceptionSink* xsink, File* file, c
     if (file->priv->open_intern(path, O_RDONLY | O_NONBLOCK, 0, file->priv->charset, xsink)) {
 #endif
         if (!*xsink) {
-            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'", path);
+            xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "failed to open file: '%s'",
+                qore_msg_path(path).c_str());
         }
         file->priv->clearNonBlock(xsink);
         set_non_block = false;
@@ -883,13 +885,14 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file: no directory given");
         return -1;
     }
-    if ((flags & ~O_ACCMODE) || ((flags & O_ACCMODE) != O_WRONLY && (flags & O_ACCMODE) != O_RDWR)) {
+    if ((flags & ~QORE_OPEN_ACCESS_MODE) || ((flags & QORE_OPEN_ACCESS_MODE) != O_WRONLY
+            && (flags & QORE_OPEN_ACCESS_MODE) != O_RDWR)) {
         xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file in '%s': the flags must be O_WRONLY "
             "or O_RDWR (got %d)", qore_msg_path(dir).c_str(), flags);
         return -1;
     }
     // the file is created in the directory and written (and read with O_RDWR)
-    int access_mode = QSEC_CREATE | QSEC_WRITE | ((flags & O_ACCMODE) == O_RDWR ? QSEC_READ : 0);
+    int access_mode = QSEC_CREATE | QSEC_WRITE | ((flags & QORE_OPEN_ACCESS_MODE) == O_RDWR ? QSEC_READ : 0);
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !smh->checkFilesystemAccess(dir, access_mode, xsink)) {
         return -1;
@@ -906,7 +909,7 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
     QoreSandboxPinnedPath pin;
     int dirfd = AT_FDCWD;
     const char* name = dir;
-    int oflags = O_TMPFILE | (flags & O_ACCMODE) | O_CLOEXEC;
+    int oflags = O_TMPFILE | (flags & QORE_OPEN_ACCESS_MODE) | O_CLOEXEC;
     if (smh) {
         int rc = q_sandbox_pin_path(*smh.get(), dir, access_mode, false, pin, xsink);
         if (rc == -1) {
@@ -1100,7 +1103,7 @@ int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
                 qore_msg_path(path).c_str());
             return -1;
         }
-        int link_access = QSEC_CREATE | QSEC_WRITE | ((fl & O_ACCMODE) == O_WRONLY ? 0 : QSEC_READ);
+        int link_access = QSEC_CREATE | QSEC_WRITE | ((fl & QORE_OPEN_ACCESS_MODE) == O_WRONLY ? 0 : QSEC_READ);
         if (!smh->checkFilesystemAccess(path, link_access, xsink)) {
             return -1;
         }
@@ -1496,11 +1499,11 @@ int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name,
 //! returns the QSEC_* access of an open() with the given flags
 static int qore_open_access_mode(int flags) {
     int access_mode = 0;
-    if ((flags & O_ACCMODE) == O_RDONLY) {
+    if ((flags & QORE_OPEN_ACCESS_MODE) == O_RDONLY) {
         access_mode = QSEC_READ;
-    } else if ((flags & O_ACCMODE) == O_WRONLY) {
+    } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_WRONLY) {
         access_mode = QSEC_WRITE;
-    } else if ((flags & O_ACCMODE) == O_RDWR) {
+    } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_RDWR) {
         access_mode = QSEC_READ | QSEC_WRITE;
     }
     // O_TRUNC changes the file also with O_RDONLY
@@ -1543,7 +1546,7 @@ static int truncate_open_file(int fd, int flags) {
     if (!S_ISREG(sbuf.st_mode)) {
         return 0;
     }
-    if ((flags & O_ACCMODE) != O_RDONLY) {
+    if ((flags & QORE_OPEN_ACCESS_MODE) != O_RDONLY) {
         return ftruncate(fd, 0);
     }
 #ifdef _Q_WINDOWS

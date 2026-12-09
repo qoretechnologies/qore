@@ -33,6 +33,7 @@
 #include <qore/QoreHttpClientObject.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_lib.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ExecArgList.h"
 #include "qore/intern/QoreSignal.h"
@@ -1429,20 +1430,40 @@ string fn = basename("/usr/local/bin/file_name");
     @endcode
 
     @note This function only processes the string; it does not access the filesystem, and it processes the whole
-    string, including any NUL characters in it
+    string, including any NUL characters in it. For generic \c UTF-16 and \c UTF-32 inputs (including inputs with a
+    little-endian BOM), the returned string is encoded in big-endian without a BOM.
+
+    @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
+    to or from UTF-8
 
     @see dirname()
 
     @since %Qore 3.0 the whole string is processed; previously a string was cut at its first NUL character
  */
 string basename(string path) [flags=CONSTANT,NAMED_ARGS] {
+    const QoreEncoding* enc = path->getEncoding();
+    if (q_path_needs_utf8_roundtrip(enc)) {
+        // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
+        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings keep their raw
+        // bytes (split at byte 0x2f on POSIX, and walked at character boundaries on Windows so a 0x5c DBCS trail
+        // byte is not mistaken for '\\'; qore#9026)
+        TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
+        if (!utf8_path) {
+            return QoreValue();
+        }
+        size_t sep = q_find_last_path_sep(**utf8_path);
+        SimpleRefHolder<QoreStringNode> res(sep == (size_t)-1
+            ? new QoreStringNode(utf8_path->c_str(), utf8_path->size(), QCS_UTF8)
+            : new QoreStringNode(utf8_path->c_str() + sep + 1, utf8_path->size() - sep - 1, QCS_UTF8));
+        return res->convertEncoding(enc, xsink);
+    }
     // the whole string is processed, so that the result is the last element of the string given, also if it
     // contains a NUL character
     size_t sep = q_find_last_path_sep(*path);
     if (sep == (size_t)-1) {
         return path->stringRefSelf();
     }
-    return new QoreStringNode(path->c_str() + sep + 1, path->size() - sep - 1, path->getEncoding());
+    return new QoreStringNode(path->c_str() + sep + 1, path->size() - sep - 1, enc);
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -1462,23 +1483,48 @@ string dir = dirname("/usr/local/bin/file_name");
     @endcode
 
     @note This function only processes the string; it does not access the filesystem, and it processes the whole
-    string, including any NUL characters in it
+    string, including any NUL characters in it. For generic \c UTF-16 and \c UTF-32 inputs (including inputs with a
+    little-endian BOM), the returned string is encoded in big-endian without a BOM.
+
+    @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
+    to or from UTF-8
 
     @see basename()
 
     @since %Qore 3.0 the whole string is processed; previously a string was cut at its first NUL character
  */
 string dirname(string path) [flags=CONSTANT,NAMED_ARGS] {
+    const QoreEncoding* enc = path->getEncoding();
+    if (q_path_needs_utf8_roundtrip(enc)) {
+        // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
+        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings keep their raw
+        // bytes (split at byte 0x2f on POSIX, and walked at character boundaries on Windows so a 0x5c DBCS trail
+        // byte is not mistaken for '\\'; qore#9026)
+        TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
+        if (!utf8_path) {
+            return QoreValue();
+        }
+        size_t sep = q_find_last_path_sep(**utf8_path);
+        SimpleRefHolder<QoreStringNode> res;
+        if (sep == (size_t)-1) {
+            res = new QoreStringNode(".", QCS_UTF8);
+        } else if (!sep) {
+            res = new QoreStringNode(QORE_DIR_SEP_STR, QCS_UTF8);
+        } else {
+            res = new QoreStringNode(utf8_path->c_str(), sep, QCS_UTF8);
+        }
+        return res->convertEncoding(enc, xsink);
+    }
     // the whole string is processed, so that the result is the directory of the string given, also if it contains a
     // NUL character
     size_t sep = q_find_last_path_sep(*path);
     if (sep == (size_t)-1) {
-        return new QoreStringNode(".", path->getEncoding());
+        return new QoreStringNode(".", enc);
     }
     if (!sep) {
-        return new QoreStringNode(QORE_DIR_SEP_STR, path->getEncoding());
+        return new QoreStringNode(QORE_DIR_SEP_STR, enc);
     }
-    return new QoreStringNode(path->c_str(), sep, path->getEncoding());
+    return new QoreStringNode(path->c_str(), sep, enc);
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments

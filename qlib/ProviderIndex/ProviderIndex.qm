@@ -75,6 +75,11 @@ module ProviderIndex {
       with their results; their number is limited by
       @ref ProviderIndex::ProviderIndexCreateOptions::diagnostics_limit "ProviderIndexCreateOptions::diagnostics_limit"
       (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+    - added @ref ProviderIndex::ProviderIndex::formatLoggedText() "ProviderIndex::formatLoggedText()",
+      @ref ProviderIndex::ProviderIndex::formatFailureSummaryEntry() "ProviderIndex::formatFailureSummaryEntry()", and
+      @ref ProviderIndex::ProviderIndex::MaxLoggedNameLength "ProviderIndex::MaxLoggedNameLength" to sanitize and
+      format single-line failure log and CLI output in valid UTF-8
+      (<a href="https://github.com/qoretechnologies/qore/issues/8871">issue 8871</a>)
     - requires ProviderIndexUtil 1.3 or later
 
     @subsection providerindex_v1_4 ProviderIndex v1.4

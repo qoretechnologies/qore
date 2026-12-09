@@ -1731,6 +1731,14 @@ public:
         //! the containers that the write changed in place through weak container references (code that no sandbox
         //! governs), referenced; the walk marks them with the new value
         std::vector<QoreValue> weak_targets;
+        //! the object of the lvalue's path when it was bound to the variable (the holder of a reference that the path
+        //! went through to the variable, or nullptr): not an object that the path went on to after the variable
+        //! (qore#9043)
+        RObject* bound_robj = nullptr;
+        //! the write of a registered variable that the path went through before it reached this one by a reference
+        //! that the value of that variable held, or nullptr: it is dropped (the reference designates this variable,
+        //! and that variable's value is not changed), and released with this one (qore#9043)
+        RegisteredCellWrite* dropped = nullptr;
 
         DLLLOCAL RegisteredCellWrite(ClosureVarValue* cell, bool governed);
         DLLLOCAL ~RegisteredCellWrite();

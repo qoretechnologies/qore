@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxTrustedGovernedOwnedCopyTest
+
+#! what the policy lookup (isUncontrolledApiAllowed()) and isRestricted() give where the code runs
+hash<auto> sub policy_state() {
+    return {
+        "allowed": SandboxManager::isUncontrolledApiAllowed(),
+        "restricted": SandboxManager::isRestricted(),
+    };
+}
+
+#! a class of the host whose objects report the state of their methods' code
+class HostThing {
+    hash<auto> state() {
+        return policy_state();
+    }
+}
+
+#! a class of the host whose method creates an object of the host
+/** An object of it that a sandbox owns makes the object that its method creates owned as it is: the new object takes a
+    copy of the owner's context (qore_sandbox_owned_creation_context()), which also keeps the sandboxes of the creating
+    code that the owner does not name
+*/
+class HostMaker {
+    object make() {
+        return new HostThing();
+    }
+
+    hash<auto> state() {
+        return policy_state();
+    }
+}
+
+#! The copy of a context that work for restricted code captured keeps its policy restriction (qore#8947)
+/** An object that trusted-governed code creates while it runs for restricted code is refused uncontrolled APIs by a
+    policy lookup also in a policy barrier.  An object that trusted class code creates in a method of that object takes
+    a copy of its context when the creating code is governed by a sandbox that the context does not name (a manager at
+    the enforcement level of code safety, which owns every object); the copy keeps that refusal
+    (QoreSandboxContext::copyGoverning()).
+*/
+class SandboxTrustedGovernedOwnedCopyTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that a trusted manager governs: it creates an object of the host
+        const TrustedSource = "object sub make_maker() {
+    return new HostMaker();
+}
+";
+        #! the code of a Program governed by a manager at the enforcement level of code safety: it calls the method of
+        #! an object of the host that creates another one
+        const CodeSafetySource = "object sub make(object maker) {
+    return maker.make();
+}
+";
+        #! the code of the restricted caller
+        const CallerSource = "auto sub call_code(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : Test("the copy of the context of work for restricted code", "1.0") {
+        addTestCase("an object owned as an object that work for restricted code created", \ownedCopyTest());
+        set_return_value(main());
+    }
+
+    #! a manager as a host attaches to trusted code only to interrupt it: it restricts nothing
+    private static SandboxManager trustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static Program program(string source, string label, SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.importClass("HostMaker");
+        p.importClass("HostThing");
+        p.parse(source, label);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    ownedCopyTest() {
+        hash<auto> restricted_state = {"allowed": False, "restricted": True};
+        hash<auto> host_state = {"allowed": True, "restricted": False};
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        SandboxManager code_safety = trustedManager();
+        code_safety.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program maker_caller = program(CodeSafetySource, "code-safety", code_safety);
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+
+        # an object that the trusted-governed code creates for restricted code
+        object maker = restricted.callFunction("call_code", trusted.getCallReference("make_maker"));
+        assertTrue(SandboxManager::isFromSandboxedProgram(maker), "the trusted-governed code's object is owned");
+        assertEq(restricted_state, maker.state(), "its method, run by the host");
+        assertEq(restricted_state, SandboxManager::callWithSystemPolicy(\maker.state()),
+            "its method, run by the host in its barrier");
+
+        # an object that its method creates for code governed by another sandbox takes a copy of its context, which
+        # keeps the policy restriction: refused in a barrier of the host as well
+        object thing = maker_caller.callFunction("make", maker);
+        assertEq(restricted_state, thing.state(), "the copy: run by the host");
+        assertEq(restricted_state, SandboxManager::callWithSystemPolicy(\thing.state()),
+            "the copy: run by the host in its barrier");
+
+        # the same for an object that the trusted-governed code creates for the host: neither is restricted
+        object host_maker = trusted.callFunction("make_maker");
+        assertEq(host_state, SandboxManager::callWithSystemPolicy(\host_maker.state()),
+            "created for the host: run by the host in its barrier");
+        object host_thing = maker_caller.callFunction("make", host_maker);
+        assertEq(host_state, host_thing.state(), "the copy of the host's: run by the host");
+        assertEq(host_state, SandboxManager::callWithSystemPolicy(\host_thing.state()),
+            "the copy of the host's: run by the host in its barrier");
+    }
+}

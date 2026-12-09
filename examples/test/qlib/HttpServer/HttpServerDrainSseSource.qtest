@@ -12,6 +12,7 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpServerUtil
+%requires ServerSentEventHandler
 
 %exec-class HttpServerDrainSseSourceTest
 
@@ -197,6 +198,106 @@ class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Socket-branch SSE handler that holds a request until stop() enters drain (qore#9042)
+class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue entered();
+        Counter release(1);
+    }
+
+    private {
+        Mutex rec_m();
+        int setup_calls = 0;
+        int dereg_calls = 0;
+    }
+
+    constructor() : ServerSentEventHandler() {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        entered.push(path);
+        release.waitForZero(30s);
+
+        switch (path) {
+            case "/sock-sse":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}};
+            case "/sock-sse-lwr":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"content-type": MimeTypeSse}};
+            case "/sock-sse-upper":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"CONTENT-TYPE": MimeTypeSse}};
+            case "/sock-sse-finite-body":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "data: finite\n\n",
+                    "hdr": {"Content-Type": MimeTypeSse},
+                };
+            case "/sock-sse-empty-body":
+                return <HttpResponseInfo>{"code": 200, "body": "", "hdr": {"Content-Type": MimeTypeSse}};
+            case "/sock-sse-chunked":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "chunked_body": new StringInputStream("data: chunk\n\n"),
+                    "hdr": {"Content-Type": MimeTypeSse},
+                };
+            case "/sock-sse-send-cb": {
+                bool sent = False;
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "send_callback": *string sub () {
+                        if (!sent) {
+                            sent = True;
+                            return "data: cb\n\n";
+                        }
+                        return NOTHING;
+                    },
+                };
+            }
+            case "/sock-sse-204":
+                return <HttpResponseInfo>{"code": 204, "hdr": {"Content-Type": MimeTypeSse}};
+            case "/sock-sse-404":
+                return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeSse}};
+            case "/sock-sse-params":
+                return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream; charset=utf-8"}};
+        }
+        return <HttpResponseInfo>{"code": 404, "body": "unknown", "hdr": {"Content-Type": "text/plain"}};
+    }
+
+    HttpServerAsyncIo::HttpSseStreamPollOperation setupAsyncSseConnection(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        {
+            AutoLock al(rec_m);
+            ++setup_calls;
+        }
+        return ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            ++dereg_calls;
+        }
+        ServerSentEventHandler::deregisterConnection(cid);
+    }
+
+    int getSetupCalls() {
+        AutoLock al(rec_m);
+        return setup_calls;
+    }
+
+    int getDeregCalls() {
+        AutoLock al(rec_m);
+        return dereg_calls;
+    }
+
+    releaseAll() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
 #! Verifies HttpServer::refusesLongLived() handles raw AbstractSseEventSource during stop/drain (qore#8881)
 class HttpServerDrainSseSourceTest inherits QUnit::Test {
     public {
@@ -208,6 +309,8 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             \testNonDrainingControl());
         addTestCase("refusesLongLived() handles raw sse_source during server stop without isUsed() crash (qore#8881)",
             \testDrainCases());
+        addTestCase("refusesLongLived() socket branch matches stream routing predicate during stop (qore#9042)",
+            \testSocketBranchDrainCases());
         set_return_value(main());
     }
 
@@ -334,6 +437,89 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             if (tc.forbid_log) {
                 assertFalse(r.appender.hasMessage(tc.forbid_log),
                     sprintf("%s: error log does not contain %y", label, tc.forbid_log));
+            }
+        }
+    }
+
+    #! Runs one request against DrainSocketSseHandler during stop() drain and returns status, body, and call counts
+    private hash<auto> runSocketDuringStop(string method, string path) {
+        DrainLogAppender appender();
+        Logger logger("drain-sock-test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s});
+        DrainSocketSseHandler handler();
+        hs.setDefaultHandler("drain-sock", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        Counter stop_done(0);
+        on_exit {
+            handler.releaseAll();
+            hs.stopImmediate();
+            stop_done.waitForZero(Timeout);
+        }
+
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        on_exit c.close();
+        c.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", method, path));
+
+        assertEq(path, handler.entered.get(Timeout), sprintf("%s %s: handler entered", method, path));
+
+        stop_done.inc();
+        background sub () {
+            on_exit stop_done.dec();
+            hs.stop();
+        }();
+        appender.waitFor("drain started", Timeout);
+
+        handler.releaseAll();
+
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        binary body = binary();
+        if (method != "HEAD" && h.status_code >= 200 && h.status_code != 204 && h.status_code != 304) {
+            int len = (h."content-length" ?? 0).toInt();
+            if (len) {
+                body = c.recvBinary(len, Timeout);
+            }
+        }
+        c.close();
+        assertEq(0, stop_done.waitForZero(Timeout), sprintf("%s %s: server stop completed", method, path));
+        return {
+            "code": h.status_code,
+            "hdr": h,
+            "body": body,
+            "setup_calls": handler.getSetupCalls(),
+            "dereg_calls": handler.getDeregCalls(),
+        };
+    }
+
+    testSocketBranchDrainCases() {
+        # Exact match with sendReply()'s socket-handler stream routing rule: only a bodyless 2xx != 204
+        # non-HEAD response with Content-Type (case-insensitive header name) equal to "text/event-stream"
+        # starts a stream and is refused with 503 during stop/drain.
+        list<hash<auto>> cases = (
+            {"method": "GET",  "path": "/sock-sse",             "code": 503, "dereg": 1},
+            {"method": "GET",  "path": "/sock-sse-lwr",         "code": 503, "dereg": 1},
+            {"method": "GET",  "path": "/sock-sse-upper",       "code": 503, "dereg": 1},
+            {"method": "HEAD", "path": "/sock-sse",             "code": 200, "dereg": 0},
+            {"method": "HEAD", "path": "/sock-sse-lwr",         "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-finite-body", "code": 200, "dereg": 0, "body": "data: finite\n\n"},
+            {"method": "GET",  "path": "/sock-sse-empty-body",  "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-chunked",     "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-send-cb",     "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-204",         "code": 204, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-404",         "code": 404, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-params",      "code": 200, "dereg": 0},
+        );
+        foreach hash<auto> tc in (cases) {
+            string label = sprintf("%s %s", tc.method, tc.path);
+            hash<auto> r = runSocketDuringStop(tc.method, tc.path);
+            assertEq(tc.code, r.code, label + ": status code during stop");
+            assertEq(0, r.setup_calls, label + ": SSE stream never started during stop");
+            assertEq(tc.dereg, r.dereg_calls, label + ": deregisterConnection() call count");
+            if (exists tc.body) {
+                assertEq(tc.body, r.body.toString("utf8"), label + ": finite response body preserved");
             }
         }
     }

@@ -93,8 +93,9 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
-        return ReadOnlyFile::readTextFile(substitute_env_vars(location), opts.encoding, opts.max_file_len,
-            opts.encoding_errors);
+        return AbstractFileLocationHandler::callMasked(location, string sub (string path) {
+            return ReadOnlyFile::readTextFile(path, opts.encoding, opts.max_file_len, opts.encoding_errors);
+        });
     }
 
     #! Retrieves a binary file from the given location
@@ -109,7 +110,9 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
-        return ReadOnlyFile::readBinaryFile(substitute_env_vars(location), opts.max_file_len);
+        return AbstractFileLocationHandler::callMasked(location, binary sub (string path) {
+            return ReadOnlyFile::readBinaryFile(path, opts.max_file_len);
+        });
     }
 
     #! Retrieves an I/O poller to retrieve a binary file from the given location
@@ -121,8 +124,10 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
-        File f();
-        return f.startPollRead(substitute_env_vars(location));
+        return AbstractFileLocationHandler::callMasked(location, Qore::AbstractPollOperation sub (string path) {
+            File f();
+            return f.startPollRead(path);
+        });
     }
 
     #! Retrieves a resource and its metadata from the given location
@@ -142,11 +147,12 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @since FileLocationHandler 3.0
     */
     private hash<FileResourceResult> getResourceImpl(string scheme, string location, *hash<auto> opts) {
-        string path = substitute_env_vars(location);
-        return <FileResourceResult>{
-            "data": ReadOnlyFile::readBinaryFile(path, opts.max_file_len),
-            "info": FileLocationHandlerFile::getFileResourceInfo(scheme, location, path),
-        };
+        return AbstractFileLocationHandler::callMasked(location, hash<FileResourceResult> sub (string path) {
+            return <FileResourceResult>{
+                "data": ReadOnlyFile::readBinaryFile(path, opts.max_file_len),
+                "info": FileLocationHandlerFile::getFileResourceInfo(scheme, location, path),
+            };
+        });
     }
 
     #! Retrieves an I/O poller to retrieve a resource and its metadata from the given location
@@ -162,24 +168,27 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePollerImpl(string scheme,
             string location, *hash<auto> opts) {
-        string path = substitute_env_vars(location);
-        hash<FileResourceInfo> info = FileLocationHandlerFile::getFileResourceInfo(scheme, location, path);
-        File f();
-        AbstractPollOperation op;
-        try {
-            op = f.startPollRead(path, False, opts.max_file_len ?? -1);
-        } catch (hash<ExceptionInfo> ex) {
-            # a file that cannot be opened is reported exactly as a blocking read reports it
-            if (ex.err == "FILE-OPEN-ERROR" && ex.arg.intp()) {
-                throw "FILE-OPEN2-ERROR", sprintf("cannot open '%s': %s", path, strerror(ex.arg)), ex.arg;
+        return AbstractFileLocationHandler::callMasked(location,
+                Qore::AbstractPollOperation<hash<FileResourceResult>> sub (string path) {
+            hash<FileResourceInfo> info = FileLocationHandlerFile::getFileResourceInfo(scheme, location, path);
+            File f();
+            AbstractPollOperation op;
+            try {
+                op = f.startPollRead(path, False, opts.max_file_len ?? -1);
+            } catch (hash<ExceptionInfo> ex) {
+                # a file that cannot be opened is reported exactly as a blocking read reports it; the path in the
+                # message is masked by callMasked() if it may hold a password
+                if (ex.err == "FILE-OPEN-ERROR" && ex.arg.intp()) {
+                    throw "FILE-OPEN2-ERROR", sprintf("cannot open '%s': %s", path, strerror(ex.arg)), ex.arg;
+                }
+                rethrow;
             }
-            rethrow;
-        }
-        return new FileResourcePollOperation(op, hash<FileResourceResult> sub (auto output) {
-            return <FileResourceResult>{
-                "data": FileResourcePollOperation::getBinaryOutput(output),
-                "info": info,
-            };
+            return new FileResourcePollOperation(op, hash<FileResourceResult> sub (auto output) {
+                return <FileResourceResult>{
+                    "data": FileResourcePollOperation::getBinaryOutput(output),
+                    "info": info,
+                };
+            });
         });
     }
 
@@ -215,8 +224,9 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new FileInputStream(substitute_env_vars(location), opts.stream_read_io_timeout,
-            opts.stream_nonblock_open);
+        return AbstractFileLocationHandler::callMasked(location, Qore::InputStream sub (string path) {
+            return new FileInputStream(path, opts.stream_read_io_timeout, opts.stream_nonblock_open);
+        });
     }
 
     #! Writes data to a file at the given location
@@ -232,11 +242,13 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
             throw "FILE-WRITE-ERROR", sprintf("the file's size (%d bytes) exceeds max_file_len = %d", contents.size(),
                 opts.max_file_len);
         }
-        File f();
-        int open_flags = O_CREAT | O_WRONLY | (opts.append ? O_APPEND : O_TRUNC);
-        int file_permissions = opts.file_permissions;
-        f.open2(substitute_env_vars(location), open_flags, file_permissions, opts.encoding);
-        f.write(contents);
+        AbstractFileLocationHandler::callMasked(location, sub (string path) {
+            File f();
+            int open_flags = O_CREAT | O_WRONLY | (opts.append ? O_APPEND : O_TRUNC);
+            int file_permissions = opts.file_permissions;
+            f.open2(path, open_flags, file_permissions, opts.encoding);
+            f.write(contents);
+        });
     }
 
     #! Returns an output stream for writing data to the given location
@@ -252,8 +264,10 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         - Supports environment variable substitution in \a location
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return new OutputStreamWrapper(new FileOutputStream(substitute_env_vars(location), opts.append,
-            opts.file_permissions, opts.encoding), new WaitGroup());
+        return AbstractFileLocationHandler::callMasked(location, OutputStreamWrapper sub (string path) {
+            return new OutputStreamWrapper(new FileOutputStream(path, opts.append, opts.file_permissions,
+                opts.encoding), new WaitGroup());
+        });
     }
 
     #! Gets supported read options

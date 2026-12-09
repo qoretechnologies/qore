@@ -1088,8 +1088,8 @@ private:
     - make no %Qore call of any kind: no callback, call reference or method evaluation;
     - raise no exception: an exception is raised in the \c ExceptionSink after the helper's scope (see the example).
       (%Qore's own cancellable waits raise inside their scope only the exceptions of a fixed, reviewed set of calls: a
-      thread cancellation or a failure to make the wakeup channel, built from builtin-typed values and running no
-      %Qore code; a module's own exception code cannot be vouched for in the same way, so the rule for a module is the
+      thread cancellation, a program interrupt or sandbox limit, a failure to make the wakeup channel, and
+      out-of-memory, built from builtin-typed values and running no %Qore code; a module's own exception code cannot be vouched for in the same way, so the rule for a module is the
       stricter one.)
 
     The predicate of a condition wait with a predicate (<tt>cv.wait(lock, pred)</tt>) runs inside the scope, so it must

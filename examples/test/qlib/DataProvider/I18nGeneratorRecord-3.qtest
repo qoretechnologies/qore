@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires json
 %requires ../../QoreBuildTree.qm
+%requires ../../TestInterpreter.qm
 
 %include I18nGeneratorRecord.qc
 

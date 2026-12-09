@@ -519,7 +519,8 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
 
     #! Returns the object name
     string getName() {
-        return object_name ?? sprintf("stream %s", self.uniqueHash());
+        # the location is given with any password masked (qore#9022)
+        return object_name ? get_masked_url(object_name) : sprintf("stream %s", self.uniqueHash());
     }
 
     #! Returns additional data-provider-specific info

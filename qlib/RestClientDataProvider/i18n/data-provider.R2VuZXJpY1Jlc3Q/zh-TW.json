@@ -479,6 +479,18 @@
           "source": "If `True` then redirect responses will be passed to the caller instead of processed",
           "message": "若為 `True`，則重新導向回應將直接傳遞給呼叫方而非進行處理"
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "敏感標頭"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "其他攜帶認證資訊的標頭名稱"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "其他攜帶認證資訊的標頭名稱清單，比對時不區分大小寫；與 `Authorization`、`Cookie` 以及名稱包含 `token`、`secret`、`api-key`、`apikey`、`password` 或 `auth` 的標頭相同，這些標頭在跨來源（cross-origin）重新導向時會被移除，並在連線資訊與診斷資訊中遮蔽"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.display_name": {
           "source": "I/O timeout",
           "message": "I/O 逾時"

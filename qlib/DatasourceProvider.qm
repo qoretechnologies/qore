@@ -503,7 +503,8 @@ namespace Priv {
 
         #! returns True if the entry is a module name, which the module path resolves, and not a path
         private:internal static bool isModuleName(string mod) {
-            return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+            # "\z" and not "$", which also matches before a final newline
+            return mod =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
         }
 
         #! creates the capability; the method is called by name, so that the module can be loaded by any Program

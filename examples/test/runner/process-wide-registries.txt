@@ -268,11 +268,16 @@ getter frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::getType
 getter shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::getTypeCache data-provider-type-cache
 getter frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::getTypeEx data-provider-types
 getter shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::getTypeRoot data-provider-type-cache
+entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironment data-provider-factories  # stores no object: loads the modules of the environment, whose registerFactory() publishes
 reader - qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironmentWithReport
+entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::loadTypesFromEnvironment data-provider-types  # stores no object: loads the modules of the environment, whose registerType() publishes
 entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-type-cache  # stores no object: a lock
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
+entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories  # stores no object: loads the known modules, whose registerFactory() publishes
+entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactoriesWithReport data-provider-factories  # stores no object: loads the known modules, whose registerFactory() publishes
+entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::registerKnownTypes data-provider-types  # stores no object: calls registerType(), which publishes
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerShutdownHandler data-provider-shutdown-handlers
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerStaticInitializer data-provider-static-init
 entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
@@ -286,10 +291,12 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setT
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
+gate - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadTypeFromPath
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
@@ -553,14 +560,14 @@ entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::runIndexWorke
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addActionToCache
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addAppToCache
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkActionSummaries
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkChange
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkDataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkLogAccess
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkPublishedIndexChange
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkRawMetadataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllAppModulesToLoad provider-index
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllCachedActions
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getCachedApps
@@ -591,6 +598,7 @@ getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderInd
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadataForApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetAppInfo
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetConnectionAlternativeActions
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryLoadModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndex provider-index
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
@@ -627,6 +635,7 @@ getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFa
 getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
 getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
 getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
+gate - qlib/QoreRagTypes.qm RagProviderRegistry::loadProviderModule
 entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
 entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
 entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
@@ -639,6 +648,7 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
+gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys

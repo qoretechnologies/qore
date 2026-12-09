@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -167,6 +168,36 @@ class ExportListTest(unittest.TestCase):
                     "void std::condition_variable::wait<ThreadPool::waitStopped()::{lambda()#1}>(X, Y)",
                     "QoreRuntime::use(QoreDbgScanSlot&)"):
             self.assertIsNone(checker.hook_name(sig), sig)
+
+    def test_libcxx_names(self):
+        # the names of libc++ (std::__1, "[abi:...]" tags, 'lambda'()) are reported as those of libstdc++, so one
+        # allowlist serves both
+        names = {
+            "void std::__1::allocator_traits<std::__1::allocator<QoreDbgVisibleSlot>>::construct[abi:ne190102]"
+            "<QoreDbgVisibleSlot, QoreDbgVisibleSlot, 0>(std::__1::allocator<QoreDbgVisibleSlot>&, "
+            "QoreDbgVisibleSlot*, QoreDbgVisibleSlot&&)": "std::allocator_traits::construct<QoreDbgVisibleSlot>",
+            "QoreDbgVisibleSlot* std::__1::vector<QoreDbgVisibleSlot, std::__1::allocator<QoreDbgVisibleSlot>>::"
+            "__emplace_back_slow_path<QoreDbgVisibleSlot>(QoreDbgVisibleSlot&&)":
+                "std::vector::__emplace_back_slow_path<QoreDbgVisibleSlot>",
+            "void std::__1::__introsort<std::__1::_ClassicAlgPolicy, Waiter::dbgSortSlots(std::__1::vector<int, "
+            "std::__1::allocator<int>>&)::'lambda'(int, int)&, int*, false>(int*, int*, Waiter::dbgSortSlots("
+            "std::__1::vector<int, std::__1::allocator<int>>&)::'lambda'(int, int)&, "
+            "std::__1::iterator_traits<int*>::difference_type, bool)": "std::__introsort<Waiter::dbgSortSlots>",
+            "void std::condition_variable::wait<Waiter::dbgWaitReady()::'lambda'()>(std::unique_lock<std::mutex>&, "
+            "Waiter::dbgWaitReady()::'lambda'())": "std::condition_variable::wait<Waiter::dbgWaitReady>",
+            # libstdc++'s inline namespace and ABI tag
+            "std::__cxx11::list<QoreDbgSlot, std::allocator<QoreDbgSlot> >::_M_clear[abi:cxx11]()":
+                "std::list::_M_clear<QoreDbgSlot>",
+        }
+        for sig, expected in names.items():
+            self.assertEqual(expected, checker.hook_name(sig), sig)
+        # a hook of ours keeps its name; std names that are no inline namespace are kept
+        self.assertEqual("QoreJIT::dbgBgHold", checker.normalize("QoreJIT::dbgBgHold"))
+        self.assertEqual("std::vector::push_back", checker.normalize("std::__1::vector::push_back[abi:ne190102]"))
+        self.assertEqual("std::__detail::f", checker.normalize("std::__detail::f"))
+        self.assertEqual("ns::__1::f", checker.normalize("ns::__1::f"))
+        self.assertIsNone(checker.hook_name("std::__1::vector<int, std::__1::allocator<int>>::push_back[abi:ne190102]"
+                                            "(int&&)"))
 
     def test_template_arguments_in_foreign_namespaces(self):
         # qore#8563 fu2: a template argument from llvm, std or __gnu_cxx is not ours, whatever it is called: the
@@ -336,6 +367,14 @@ class AllowlistTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, ":1: expected"):
                     checker.read_allowlist(self.write(bad + "\n"))
 
+    def test_entry_with_a_library_spelling(self):
+        # an entry with an ABI tag or the inline namespace of a standard library would match no reported name
+        for bad in ("std::__1::vector::resize<QoreDbgX>", "std::vector::resize[abi:ne190102]<QoreDbgX>",
+                    "std::__cxx11::list::clear<QoreDbgX>"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, ":1: write the name without the ABI tags"):
+                    checker.read_allowlist(self.write(bad + "\n"))
+
     def test_entry_with_parameters(self):
         with self.assertRaisesRegex(ValueError, ":2: expected"):
             checker.read_allowlist(self.write("qore_dbg_a\nqore_dbg_b(int x)\n"))
@@ -412,33 +451,44 @@ int not_a_hook(void) { return 3; }
 
 class TemplateInstanceLibraryTest(unittest.TestCase):
     """qore#8563 fu1: a C++ library that exports instances of std templates for a debug-only type and for a lambda of a
-    debug-only function (the exports that the checker did not see because it skipped every std:: name)"""
+    debug-only function (the exports that the checker did not see because it skipped every std:: name)
+
+    The planted leaks are found with libstdc++ (GCC) and with libc++ (clang, macOS), although the two export different
+    instances under different names: the test asserts on the planted names, not on the instances of one library.
+    libc++ hides most of its inline functions (std::condition_variable::wait<Pred> is never exported), and clang gives a
+    lambda the visibility of its function, so the wait in the hidden Waiter::dbgWaitReady() leaks only with GCC; the
+    std::sort in the visible Waiter::dbgSortSlots() leaks an instance for its lambda with both."""
 
     HEADER = """\
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <vector>
 #define HIDDEN __attribute__((visibility("hidden")))
 struct QoreDbgVisibleSlot { int x; };
 struct HIDDEN QoreDbgHiddenSlot { int x; };
+struct HIDDEN DbgDescending { bool operator()(int a, int b) const { return a > b; } };
 struct Waiter {
     std::mutex m;
     std::condition_variable cv;
     bool ready = false;
 """
 
-    #: the leaks: a std::vector of a type that is visible, and a lambda as the template argument of wait()
+    #: the leaks: a std::vector of a type that is visible, a lambda of a hidden function as the template argument of
+    #: wait() (exported by GCC only), and a visible debug method that passes a lambda to std::sort
     LEAKS = HEADER + """\
     HIDDEN void dbgWaitReady() {
         std::unique_lock<std::mutex> l(m);
         cv.wait(l, [this] { return ready; });
     }
+    void dbgSortSlots(std::vector<int>& v) { std::sort(v.begin(), v.end(), [](int a, int b) { return a > b; }); }
 };
 std::vector<QoreDbgVisibleSlot> make_slots() { std::vector<QoreDbgVisibleSlot> v; v.push_back({1}); return v; }
-void use_waiter(Waiter& w) { w.dbgWaitReady(); }
+void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
 """
 
-    #: the same code with the type hidden and the wait written as a loop
+    #: the same code with the types and the function hidden, the wait written as a loop and the sort given a
+    #: comparator of a hidden type
     CLEAN = HEADER + """\
     HIDDEN void dbgWaitReady() {
         std::unique_lock<std::mutex> l(m);
@@ -446,10 +496,14 @@ void use_waiter(Waiter& w) { w.dbgWaitReady(); }
             cv.wait(l);
         }
     }
+    HIDDEN void dbgSortSlots(std::vector<int>& v) { std::sort(v.begin(), v.end(), DbgDescending()); }
 };
 HIDDEN std::vector<QoreDbgHiddenSlot> make_slots() { std::vector<QoreDbgHiddenSlot> v; v.push_back({1}); return v; }
-void use_waiter(Waiter& w) { w.dbgWaitReady(); }
+void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
 """
+
+    #: the names that the planted code gives the exports that leak
+    PLANTED = ("QoreDbgVisibleSlot", "Waiter::dbgWaitReady", "Waiter::dbgSortSlots")
 
     def build(self, source):
         cxx = shutil.which("c++")
@@ -464,13 +518,35 @@ void use_waiter(Waiter& w) { w.dbgWaitReady(); }
         subprocess.run([cxx, "-std=c++17", "-shared", "-fPIC", "-o", lib, src], check=True)
         return lib
 
+    @staticmethod
+    def exports(lib):
+        """Returns the demangled names of the symbols that the library exports, read independently of
+        exported_hooks()"""
+        fmt = checker.object_format(lib)
+        out = subprocess.run(checker.nm_command(fmt, lib), capture_output=True, text=True, check=True).stdout
+        return checker.demangle(checker.parse_nm(out, fmt))
+
     def test_the_leaks_are_found(self):
-        hooks = checker.exported_hooks(self.build(self.LEAKS))
-        self.assertIn("std::vector::vector<QoreDbgVisibleSlot>", hooks)
-        self.assertIn("std::condition_variable::wait<Waiter::dbgWaitReady>", hooks)
-        # every reported name is a template instance for a debug-only name, or a hook itself
+        lib = self.build(self.LEAKS)
+        hooks = checker.exported_hooks(lib)
+        # an instance of a std template for the visible type, the visible debug method, and an instance of a std
+        # template for its lambda
+        self.assertTrue([h for h in hooks if re.fullmatch(r"std::[\w:]+<QoreDbgVisibleSlot>", h)], hooks)
+        self.assertIn("Waiter::dbgSortSlots", hooks)
+        self.assertTrue([h for h in hooks if re.fullmatch(r"std::[\w:]+<Waiter::dbgSortSlots>", h)], hooks)
         for name in hooks:
-            self.assertTrue("QoreDbg" in name or "dbg" in name, name)
+            # every reported name is the visible debug method, or an instance of a template of the standard library
+            # (std, or libstdc++'s __gnu_cxx) for a planted name, without the ABI tags and the inline namespace of the
+            # standard library (libc++: std::__1, [abi:...])
+            self.assertTrue(name == "Waiter::dbgSortSlots"
+                            or re.fullmatch(r"(?:std|__gnu_cxx)::[\w:~]+<(?:%s)>" % "|".join(self.PLANTED), name), name)
+            self.assertNotRegex(name, r"\[abi:|^std::__(?:\d+|cxx11)::")
+        # every export that names a planted type or function is reported: also the instances that only one standard
+        # library exports (the wait<> for the lambda of the hidden Waiter::dbgWaitReady() with GCC)
+        leaks = [sig for sig in self.exports(lib) if any(p in sig for p in self.PLANTED)]
+        self.assertTrue(leaks)
+        for sig in leaks:
+            self.assertIsNotNone(checker.hook_name(sig), sig)
 
     def test_main_fails_for_the_leaks(self):
         lib = self.build(self.LEAKS)
@@ -478,10 +554,15 @@ void use_waiter(Waiter& w) { w.dbgWaitReady(); }
         with contextlib.redirect_stdout(out):
             rc = checker.main([lib])
         self.assertEqual(1, rc)
-        self.assertIn("std::condition_variable::wait<Waiter::dbgWaitReady>", out.getvalue())
+        self.assertIn("\n  Waiter::dbgSortSlots\n", out.getvalue())
+        self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<QoreDbgVisibleSlot>$")
+        self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<Waiter::dbgSortSlots>$")
 
     def test_hidden_type_and_a_loop_export_nothing(self):
-        self.assertEqual([], checker.exported_hooks(self.build(self.CLEAN)))
+        lib = self.build(self.CLEAN)
+        self.assertEqual([], checker.exported_hooks(lib))
+        # the clean variant exports none of the leaks, with either standard library
+        self.assertEqual([], [sig for sig in self.exports(lib) if any(p in sig for p in self.PLANTED)])
 
 
 @unittest.skipUnless(build_library(), "no libqore build in %s (QORE_TEST_BUILD_DIR)" % BUILD_DIR)

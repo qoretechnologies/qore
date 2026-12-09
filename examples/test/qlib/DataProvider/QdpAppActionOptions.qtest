@@ -70,6 +70,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         assertRegex("qdp: ERROR: " + pattern, r.err, name);
         assertFalse(regex(r.err, "unhandled|call stack|OPTION-ARG-ERROR|ACTION-ARG-ERROR|CONNECTION-ERROR"),
             name + ": no exception: " + r.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r.err, name + ": no module fallback warning");
     }
 
     missingConnectionTest() {
@@ -155,12 +156,37 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
                 sprintf("required qlib entry %y must exist", entry));
             symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
         }
+        # Load ProviderIndex so its optional native binary dependency (process, via %try-module process >= 2.2) is
+        # present in get_module_hash() when installed on this host.  ProviderIndex is symlinked as a directory above,
+        # exposing ProviderIndex.qmod (compiled against process when present, with no .without-process.qmod variant);
+        # hiding process under QORE_MODULE_DIR_ONLY=1 causes BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
+        # (xml, loaded by DataProvider.qm:47, and msgpack, loaded by ProviderIndexUtil.qm:35, are already loaded in
+        # the parent and are linked by the loop below.  With the AOT modules of this libqore's own build, hiding
+        # either is harmless (DataProvider.without-xml.qmod / ProviderIndexUtil.without-msgpack.qmod are loaded,
+        # qore#7005); when the source qlib's qmod links lead to another build of the tree, the loader substitutes this
+        # build's module (qore#7030) but not its variant, and hiding either gives BINARY-MODULE-SOURCE-FALLBACK.
+        # HttpServer.qm is linked as source, not HttpServer.qmod, so sysconf is not needed.)
+        load_module("ProviderIndex");
         hash<auto> mhash = get_module_hash();
+        hash<string, bool> linked_bin;
         foreach string bin_mod in (("reflection", "yaml", "json", "logger_bin", "i18n", "linenoise")) {
             *string fn = mhash{bin_mod}.filename;
             assertTrue(fn.val() && fn =~ /\.qmod$/,
                 sprintf("required binary module %y must be loaded as a .qmod (got %y)", bin_mod, fn));
-            symlink(realpath(fn), mod_dir + "/" + basename(fn));
+            string base = basename(fn);
+            symlink(realpath(fn), mod_dir + "/" + base);
+            linked_bin{base} = True;
+        }
+        # Link every native binary module (-api-X.Y.qmod) loaded in the parent (i.e. installed and loadable on this
+        # host, matching a normal install) without leaking AOT user .qmod files (which have no -api- suffix).
+        foreach hash<auto> m in (mhash.iterator()) {
+            if (m.filename.val() && m.filename =~ /-api-\d+\.\d+\.qmod$/) {
+                string base = basename(m.filename);
+                if (!linked_bin{base}) {
+                    symlink(realpath(m.filename), mod_dir + "/" + base);
+                    linked_bin{base} = True;
+                }
+            }
         }
         # Sentinel module in DataProvider::FactoryModuleList that is not loaded at qdp startup
         File f();
@@ -233,6 +259,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         # 2. showActions() for already-registered Db app with unset QORE_PROVIDER_INDEX_DIR skips factory scan
         hash<auto> r_show = runQdpWithSentinel(mod_dir, NOTHING, "'@Db'");
         assertEq(0, r_show.rc, r_show.err);
+        assertEq("", trim(r_show.err), "showActions() stderr must be empty (no module fallback warnings)");
         assertRegex("Application \"Db\":", r_show.out);
         assertFalse(is_file(marker_path), "showActions() must not call registerKnownFactories() on catalog hit");
 
@@ -240,6 +267,8 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         hash<auto> r_act = runQdpWithSentinel(mod_dir, NOTHING, "'@Db/select-sql' info");
         assertEq(1, r_act.rc, r_act.err);
         assertRegex("@Db/select-sql requires the option \"connection\"", r_act.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r_act.err,
+            "getDataProviderForAppAction() no module fallback warning");
         assertFalse(is_file(marker_path),
             "getDataProviderForAppAction() must not call registerKnownFactories() on catalog hit");
 

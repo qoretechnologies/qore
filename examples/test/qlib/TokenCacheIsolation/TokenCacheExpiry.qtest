@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires AzureAuth
+%requires GcpAuth
+
+%exec-class TokenCacheExpiryTest
+
+#! A token endpoint that issues a new, numbered token for every request, with the lifetime that the test sets
+class ExpiryTokenHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the lifetime of the tokens issued, in seconds
+        int expires_in = 3600;
+    }
+
+    private {
+        Mutex m();
+        int count = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string token;
+        int lifetime;
+        {
+            AutoLock al(m);
+            token = sprintf("token-%d", ++count);
+            lifetime = expires_in;
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200,
+            make_json({"access_token": token, "expires_in": lifetime, "token_type": "Bearer"}));
+    }
+
+    #! resets the number of requests answered and the lifetime of the tokens
+    reset() {
+        AutoLock al(m);
+        count = 0;
+        expires_in = 3600;
+    }
+
+    #! returns the number of requests answered
+    int getCount() {
+        AutoLock al(m);
+        return count;
+    }
+}
+
+#! The token caches of AzureAuth and GcpAuth drop the tokens that they can no longer serve (qore#8846)
+/** A token that is expired, or within the safety window of its expiry, is never served; its key is often not used
+    again (another credential, scope or endpoint), so a cache that kept it grew without limit in a process that
+    obtains tokens for many credentials.  The cache drops such entries when it stores another token; the number of
+    entries is read with the count that clearTokenCache() returns.
+*/
+class TokenCacheExpiryTest inherits QUnit::Test {
+    public {
+        const Scope = "https://cognitiveservices.azure.com/.default";
+    }
+
+    private {
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        ExpiryTokenHandler handler();
+        string url;
+        #! the errors of the threads of azureConcurrent()
+        hash<string, string> conc_errors;
+        Mutex conc_m();
+    }
+
+    constructor() : QUnit::Test("token cache expiry", "1.0", \ARGV) {
+        server.setDefaultHandler("token", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        addTestCase("AzureAuth: expired entries of keys that are not used again are dropped", \azureExpired());
+        addTestCase("AzureAuth: entries that can be served are kept and served", \azureLive());
+        addTestCase("AzureAuth: expired entries are dropped among live ones", \azureMixed());
+        addTestCase("AzureAuth: concurrent stores keep the cache consistent", \azureConcurrent());
+        addTestCase("GcpAuth: expired entries of keys that are not used again are dropped", \gcpExpired());
+        addTestCase("GcpAuth: entries that can be served are kept and served", \gcpLive());
+        addTestCase("GcpAuth: expired entries are dropped among live ones", \gcpMixed());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    setUp() {
+        AzureAuth::clearTokenCache();
+        GcpAuth::clearTokenCache();
+        handler.reset();
+    }
+
+    tearDown() {
+        AzureAuth::clearTokenCache();
+        GcpAuth::clearTokenCache();
+    }
+
+    private string azure(string client_id) {
+        return AzureAuth::getEntraTokenClientCredentials("tenant", client_id, "secret", Scope, {"base_url": url});
+    }
+
+    private string gcp(string scope) {
+        return GcpAuth::getAccessTokenFromMetadataServer((scope,), {"metadata_endpoint": url});
+    }
+
+    azureExpired() {
+        # a lifetime within the safety window: the entry is never served, and its client is not used again
+        handler.expires_in = 1;
+        for (int i = 0; i < 20; ++i) {
+            azure("client-" + i);
+        }
+        assertEq(20, handler.getCount());
+        # only the entry of the last store remains: each store drops the entries of the stores before it
+        assertEq(1, AzureAuth::clearTokenCache());
+        assertEq(0, AzureAuth::clearTokenCache());
+    }
+
+    azureLive() {
+        for (int i = 0; i < 5; ++i) {
+            azure("client-" + i);
+        }
+        assertEq(5, handler.getCount());
+        # served from the cache
+        for (int i = 0; i < 5; ++i) {
+            assertEq(sprintf("token-%d", i + 1), azure("client-" + i));
+        }
+        assertEq(5, handler.getCount(), "no request for a cached token");
+        assertEq(5, AzureAuth::clearTokenCache());
+    }
+
+    azureMixed() {
+        foreach string c in (("a", "b", "c")) {
+            azure(c);
+        }
+        handler.expires_in = 1;
+        azure("s1");
+        assertEq(4, handler.getCount());
+        azure("s2");
+        handler.expires_in = 3600;
+        azure("d");
+        assertEq(6, handler.getCount());
+        # the entries of s1 and s2 are gone; a, b, c and d are served from the cache
+        foreach string c in (("a", "b", "c", "d")) {
+            azure(c);
+        }
+        assertEq(6, handler.getCount(), "the live entries are kept");
+        assertEq(4, AzureAuth::clearTokenCache());
+    }
+
+    azureConcurrent() {
+        handler.expires_in = 1;
+        Counter done();
+        conc_errors = {};
+        for (int t = 0; t < 8; ++t) {
+            done.inc();
+            background sub (int tn) {
+                on_exit done.dec();
+                try {
+                    for (int i = 0; i < 10; ++i) {
+                        azure(sprintf("client-%d-%d", tn, i));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    AutoLock al(conc_m);
+                    conc_errors{sprintf("%d", tn)} = ex.err + ": " + ex.desc;
+                }
+            }(t);
+        }
+        done.waitForZero();
+        assertEq({}, conc_errors);
+        assertEq(80, handler.getCount());
+        assertEq(1, AzureAuth::clearTokenCache());
+    }
+
+    gcpExpired() {
+        handler.expires_in = 1;
+        for (int i = 0; i < 20; ++i) {
+            gcp("scope-" + i);
+        }
+        assertEq(20, handler.getCount());
+        assertEq(1, GcpAuth::clearTokenCache());
+        assertEq(0, GcpAuth::clearTokenCache());
+    }
+
+    gcpLive() {
+        for (int i = 0; i < 5; ++i) {
+            gcp("scope-" + i);
+        }
+        for (int i = 0; i < 5; ++i) {
+            assertEq(sprintf("token-%d", i + 1), gcp("scope-" + i));
+        }
+        assertEq(5, handler.getCount(), "no request for a cached token");
+        assertEq(5, GcpAuth::clearTokenCache());
+    }
+
+    gcpMixed() {
+        foreach string s in (("a", "b", "c")) {
+            gcp(s);
+        }
+        handler.expires_in = 1;
+        gcp("s1");
+        gcp("s2");
+        handler.expires_in = 3600;
+        gcp("d");
+        assertEq(6, handler.getCount());
+        foreach string s in (("a", "b", "c", "d")) {
+            gcp(s);
+        }
+        assertEq(6, handler.getCount(), "the live entries are kept");
+        assertEq(4, GcpAuth::clearTokenCache());
+    }
+}

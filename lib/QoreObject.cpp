@@ -360,11 +360,14 @@ void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
 // the code serves does not own; or the host code of a SandboxManager::callGoverned() call, outside a method of an object
 // that a sandbox owns (qore_governed_call_owns_creation(), qore#8054)
 bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) {
-    QoreProgram* pgm = getProgram();
+    const QoreProgram* pgm = getProgram();
+    const QoreObject* self = runtime_get_stack_object();
+    // reflection construction (Class::newObject(), ConstructorMethod::call()) attributes ownership to the caller
+    // of the reflection method, matching a direct `new` expression (qore#8630)
+    qore_resolve_reflection_creator(pgm, self);
     if (pgm && qore_program_is_sandboxed(pgm)) {
         return true;
     }
-    const QoreObject* self = runtime_get_stack_object();
     const QoreSandboxContext* self_owner = self ? qore_object_private::get(*self)->getSandboxOwner() : nullptr;
     if (!self_owner) {
         // the host code of a SandboxManager::callGoverned() call creates its objects for the governed Program's

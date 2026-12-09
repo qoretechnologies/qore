@@ -268,27 +268,19 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         );
 
         #! Header names that always carry credentials and are redacted in connection information, in lower case
-        /** @since ConnectionProvider 3.1
-        */
-        const hash<string, bool> SensitiveHeaders = {
-            "authorization": True,
-            "proxy-authorization": True,
-            "cookie": True,
-            "set-cookie": True,
-            "x-api-key": True,
-            "api-key": True,
-            "apikey": True,
-            "x-auth-token": True,
-            "x-amz-security-token": True,
-            "unstructured-api-key": True,
-            "ocp-apim-subscription-key": True,
-            "x-key": True,
-        };
+        /** The same header names are bound to the origin of a request on HTTP redirects; this is
+            @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders"
 
-        #! Text of the case-insensitive regex literal used by @ref isSensitiveHeader()
-        /** @since ConnectionProvider 3.1
+            @since ConnectionProvider 3.1
         */
-        const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const hash<string, bool> SensitiveHeaders = Qore::HttpCredentialHeaders;
+
+        #! Text of the case-insensitive regex matching the names of further sensitive headers
+        /** This is @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern"
+
+            @since ConnectionProvider 3.1
+        */
+        const string SensitiveHeaderPattern = Qore::HttpCredentialHeaderPattern;
     }
 
     private:internal {
@@ -1114,9 +1106,8 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.1
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
+        return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
     }
 
     #! Returns a byte string: a string in ISO-8859-1 that holds the given bytes, one character per byte
@@ -1510,6 +1501,9 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             if (exists src.token_api_key_header) {
                 push extra, src.token_api_key_header;
+            }
+            if (exists src.sensitive_headers) {
+                extra += src.sensitive_headers;
             }
         }
         return {
@@ -3278,7 +3272,8 @@ scheme://user:pass@hostname:port/path
     private string getSafeUrl(hash<auto> urlh) {
         # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
         # without a scheme (qore#8912)
-        string url = get_masked_url_scheme(urlh.protocol) + "://";
+        string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
+        string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
             url += urlh.username;
@@ -3308,6 +3303,13 @@ scheme://user:pass@hostname:port/path
         # takes for another part (such as the host, when a fragment after the path has an '@' and a ':') then appears
         # in such a URL as the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
         if (urlh != self.urlh) {
+            # a URL rebuilt with nothing after the scheme, as the root directory URL of a FilesystemConnection
+            # without a host, has no text of the parts to mask, and the scheme is given only if it is one; it is
+            # returned as is, as get_masked_url() gives "<masked>" for it, since parse_url() needs a host or a path
+            # (qore#8959)
+            if (url == scheme_url) {
+                return url;
+            }
             return get_masked_url(url);
         }
         string masked = get_masked_url(self.url);
@@ -3328,7 +3330,7 @@ scheme://user:pass@hostname:port/path
         @ref Qore::get_masked_url() "get_masked_url()"; where they differ, the result differs from the URL that
         get_masked_url() returns, which getSafeUrl() then returns: the URL with more of it masked
     */
-    private static string maskParsedPassword(string url, *string password) {
+    private:internal static string maskParsedPassword(string url, *string password) {
         if (!password) {
             return url;
         }

@@ -146,6 +146,53 @@ public namespace TestInterpreter {
         }
     }
 
+    #! returns the interpreter options to forward to a child process: the parent's interpreter options plus
+    #! \c --enable-debug (and any standalone single-token \a extra_opts not already present)
+    /** @param script the path of the test's script: \c get_script_path() called in the test
+        @param extra_opts additional standalone single-token interpreter options (such as \c "-b" or \c "--flag=val")
+        to append if not already present; do not pass two-token flag/value pairs here
+    */
+    public list<string> sub child_interpreter_options(*string script, *list<string> extra_opts) {
+        list<string> opts = interpreter_options(script);
+        if (!inlist("--enable-debug", opts)) {
+            push opts, "--enable-debug";
+        }
+        foreach string opt in (extra_opts) {
+            if (!inlist(opt, opts)) {
+                push opts, opt;
+            }
+        }
+        return opts;
+    }
+
+    #! returns the shell-quoted child interpreter options from child_interpreter_options() joined by spaces
+    public string sub quoted_child_interpreter_options(*string script, *list<string> extra_opts) {
+        list<string> quoted = map "'" + replace($1, "'", "'\\''") + "'",
+            child_interpreter_options(script, extra_opts);
+        return quoted.join(" ");
+    }
+
+    #! returns the numeric ExecMode (\c EM_AST, \c EM_IR, \c EM_JIT, \c EM_TIERED) expected in child processes
+    /** @param script the path of the test's script: \c get_script_path() called in the test
+        @throw TEST-INTERPRETER-ERROR unrecognized \c --exec-mode value
+    */
+    public int sub expected_exec_mode(*string script) {
+        hash<string, int> mode_map = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+        *string req_mode = exec_mode(script);
+        if (exists req_mode) {
+            if (!mode_map.hasKey(req_mode)) {
+                throw "TEST-INTERPRETER-ERROR", sprintf("unrecognized requested --exec-mode %y", req_mode);
+            }
+            return mode_map{req_mode};
+        }
+        return int((new Program(PO_MODERN)).getExecMode());
+    }
+
     #! returns the canonical path of the running executable (\c QORE_ARGV[0])
     public string sub own_executable() {
         string path = QORE_ARGV[0];

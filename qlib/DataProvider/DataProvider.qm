@@ -1914,6 +1914,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
       initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - fixed the option errors of a data provider that give the refused value, such as the constructor errors of
+      \c HttpClientDataProvider, to raise their own error for a string that is not valid in its encoding, which they
+      describe without its value (see
+      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

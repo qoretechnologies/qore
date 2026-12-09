@@ -260,7 +260,7 @@ buffer<int64> ids = result.getColumn("id");
 
     @since %Qore 3.0
  */
-ColumnarResult AbstractDatasource::selectColumnar(string sql, ...) [flags=RET_VALUE_ONLY] {
+ColumnarResult AbstractDatasource::selectColumnar(string sql, ...) {
     ReferenceHolder<QoreListNode> arguments((args->size() > 1 ? args->copyListFrom(1) : nullptr), xsink);
     if (*xsink) {
         return QoreValue();
@@ -393,7 +393,7 @@ abstract auto AbstractDatasource::vselectTyped(string sql, *softlist<auto> argum
     @since %Qore 3.0
  */
 ColumnarResult AbstractDatasource::vselectColumnar(string sql, *softlist<auto> arguments)
-        [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        [flags=NAMED_ARGS] {
     return qore_abstract_datasource_vselect_columnar(self, sql, arguments, xsink);
 }
 

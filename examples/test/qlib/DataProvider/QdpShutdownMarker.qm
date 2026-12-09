@@ -51,6 +51,11 @@ public class Marker {
         File f();
         f.open2(path: path, flags: O_CREAT | O_TRUNC | O_WRONLY, mode: 0644);
         f.write("shutdown\n");
+        if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+            File mf();
+            mf.open2(path: ENV.QORE_TEST_EXEC_MODE_FILE, flags: O_CREAT | O_TRUNC | O_WRONLY, mode: 0644);
+            mf.write(string(int((new Program(PO_MODERN)).getExecMode())));
+        }
     }
 }
 }

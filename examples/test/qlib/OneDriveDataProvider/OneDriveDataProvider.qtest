@@ -174,6 +174,32 @@ class FakeOneDriveRestClientIo inherits RestClientIo::RestClientIo {
     }
 }
 
+#! the argument of an exception that is a hashdecl instance without the members of a REST response
+hashdecl OneDriveErrArgOther {
+    string other;
+}
+
+class OneDriveErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! A client whose requests fail with the exception given (qore#9047)
+class FailingOneDriveRestClientIo inherits FakeOneDriveRestClientIo {
+    public {
+        string fail_err;
+        auto fail_arg;
+        int calls = 0;
+    }
+
+    private hash<RestClient::RestResponseInfo> doRequest(string method, string path, auto body,
+            *hash<auto> hdr) {
+        ++calls;
+        throw fail_err, "the request failed", fail_arg;
+    }
+}
+
 public class OneDriveDataProviderTest inherits QUnit::Test {
     public {
         Logger logger;
@@ -190,6 +216,7 @@ public class OneDriveDataProviderTest inherits QUnit::Test {
         addTestCase("read-only actions", \readOnlyActionsTest());
         addTestCase("data types", \dataTypesTest());
         addTestCase("get drive info", \getDriveInfoTest());
+        addTestCase("exception arguments of any type", \errorArgShapesTest());
         addTestCase("get item", \getItemTest());
         addTestCase("get item by path", \getItemByPathTest());
         addTestCase("drive base path override", \driveBasePathOverrideTest());
@@ -391,6 +418,52 @@ public class OneDriveDataProviderTest inherits QUnit::Test {
         assertTrue(fields.hasKey("sha1Hash"), "hashes has sha1Hash field");
         assertTrue(fields.hasKey("sha256Hash"), "hashes has sha256Hash field");
         assertTrue(fields.hasKey("quickXorHash"), "hashes has quickXorHash field");
+    }
+
+    #! The description and the retry decision of a failed request read the exception argument as a hash only
+    /** An argument of any other type (a hashdecl instance, an object, NOTHING) gives the original error with the
+        request path, never an INVALID-MEMBER of the description (qore#9047)
+    */
+    errorArgShapesTest() {
+        checkModule();
+        hash<string, auto> shapes = {
+            "hashdecl without members": <OneDriveErrArgOther>{"other": "x"},
+            "hash without members": {"other": "x"},
+            "plain object": new OneDriveErrArgObject(),
+            "string": "failed",
+            "nothing": NOTHING,
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            foreach string err in ("REST-RESPONSE-ERROR", "SOME-ERROR") {
+                FailingOneDriveRestClientIo rest();
+                rest.fail_err = err;
+                rest.fail_arg = i.value;
+                OneDriveDataProvider::OneDriveDataProvider prov(rest);
+                AbstractDataProvider dp = prov.getChildProvider("get-drive-info");
+                try {
+                    dp.doRequest();
+                    assertTrue(False, "the request should have failed: " + i.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(err, ex.err, i.key);
+                    assertRegex("^the request failed \\(request path: \"me/drive\"\\)$", ex.desc, i.key);
+                    assertEq(1, rest.calls, i.key);
+                }
+            }
+        }
+
+        # a response hash is read as before: the error code of its body is in the description
+        FailingOneDriveRestClientIo rest();
+        rest.fail_err = "REST-RESPONSE-ERROR";
+        rest.fail_arg = {"status_code": 404, "body": {"error": {"code": "itemNotFound", "message": "gone"}}};
+        OneDriveDataProvider::OneDriveDataProvider prov(rest);
+        try {
+            prov.getChildProvider("get-drive-info").doRequest();
+            assertTrue(False, "the request should have failed: 404");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertRegex("itemNotFound", ex.desc);
+            assertEq(1, rest.calls);
+        }
     }
 
     getDriveInfoTest() {

@@ -840,7 +840,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # HttpServer preserves query percent encoding until parsing; compare decoded query values here.
         assertEq("hello[]", decode_url(hc.send(NOTHING, "PUT", "?hello%5B%5D").body));
 
-        assertThrows("URL-ENCODING-ERROR", "\\?hello\\[\\]", \hc.send(), (NOTHING, "PUT", "?hello[]"));
+        # the query values of the target are masked in the message (qore#9001)
+        assertThrows("URL-ENCODING-ERROR", "'\\?<masked>' contains at least one unencoded character \\('%5B'\\)",
+            \hc.send(), (NOTHING, "PUT", "?hello[]"));
 
         assertTrue(hc.setPreEncodedUrls());
         assertTrue(hc.setPreEncodedUrls(False));

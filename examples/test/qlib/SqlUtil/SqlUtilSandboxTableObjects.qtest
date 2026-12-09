@@ -164,7 +164,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         addTestCase("restricted code: its own object on its own connection", \ownObjectTest());
         addTestCase("restricted code: an object that the host created for it", \createdForTest());
         addTestCase("code restricted from database access without a sandbox", \noDatabaseTest());
-        addTestCase("code restricted from database access: a deserialized object", \deserializeTest());
+        addTestCase("a deserialized object", \deserializeTest());
         addTestCase("restricted code: a copy of an object", \copyTest());
         addTestCase("restricted code: a class of its own cannot mark an object as the module's",
             \recursiveCteTest());
@@ -400,18 +400,38 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         hash<SerializationInfo> data = Serializable::serializeToData(secret);
         # the data does not record whether the object was created for confined code
         assertFalse(has_member(data, "created_for_confined"));
-        Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
-        p.loadModule("Sqlite3SqlUtil");
-        p.parse(TenantSource, "no-database");
-        # an object that the code deserializes is one that it created
-        AbstractTable mine = p.callFunction("deserialize_table", data);
-        assertEq(refused(), uses(p, mine));
-        # also when the data is rebuilt, and when the data gives the member, which does not set it
-        assertEq(refused(), uses(p, p.callFunction("deserialize_table", rebuild(data))));
-        assertEq(refused(), uses(p, p.callFunction("deserialize_table",
-            rebuild(data, {"created_for_confined": False}))));
+        # code restricted from database access gets no connection from the host's deserializer, so it deserializes no
+        # table object (see sqlutil_register_ds_deserializer()), also when the data gives the member
+        Program nodb(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        nodb.loadModule("Sqlite3SqlUtil");
+        nodb.parse(TenantSource, "no-database");
+        assertEq("PERMISSION-DENIED", deserializeError(nodb, data));
+        assertEq("PERMISSION-DENIED", deserializeError(nodb, rebuild(data, {"created_for_confined": False})));
+        # and restricted code, also the host's code that serves it, deserializes no object of the module's classes
+        Program p = tenant();
+        code deser = string sub (hash<auto> d) {
+            try {
+                Serializable::deserialize(cast<hash<SerializationInfo>>(d));
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        assertEq("DESERIALIZATION-ERROR", p.callFunction("call_code", deser, data, NOTHING, NOTHING, NOTHING));
+        assertEq("DESERIALIZATION-ERROR", deserializeError(p, data));
         # an object that the host deserializes for itself is one that it can give
         assertEq(acceptedSecret(), uses(p, Serializable::deserialize(data)));
+        assertEq(acceptedSecret(), uses(nodb, Serializable::deserialize(data)));
+    }
+
+    #! returns the error code of a deserialization of a table object in the given Program, or "ok"
+    private static string deserializeError(Program p, hash<auto> data) {
+        try {
+            p.callFunction("deserialize_table", data);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
     }
 
     #! the serialized data of a table object, with the given members added to its AbstractTable data

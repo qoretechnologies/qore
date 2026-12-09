@@ -37,6 +37,7 @@
 %requires i18n
 %requires json
 %requires ../../QoreBuildTree.qm
+%requires ../../TestInterpreter.qm
 
 %exec-class DataProviderPresentationTest
 
@@ -2681,13 +2682,19 @@ class DataProviderPresentationTest inherits QUnit::Test {
         if (exists ENV.QORE_MODULE_DIR) {
             module_path += ENV.QORE_MODULE_DIR;
         }
-        string env = "QORE_MODULE_DIR=" + shellQuote(module_path.join(PathSep));
+        string mode_dir = make_tmp_dir("data-provider-i18n-mode-");
+        on_exit remove_tree(mode_dir);
+        string mode_path = mode_dir + DirSep + "exec-mode.txt";
+        string env = sprintf("QORE_MODULE_DIR=%s QORE_TEST_EXEC_MODE_FILE=%s",
+            shellQuote(module_path.join(PathSep)), shellQuote(mode_path));
         if (built) {
             env += " LD_LIBRARY_PATH=" + shellQuote(ENV.LD_LIBRARY_PATH ?? build);
         }
         int rc;
-        output = backquote(sprintf("%s %s %s -C %s 2>&1", env, shellQuote(QoreBuildTree::qore_executable()),
+        output = backquote(sprintf("%s %s %s -l I18nExecModeProbe %s -C %s 2>&1", env,
+            shellQuote(QoreBuildTree::qore_executable()), childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"), args), \rc);
+        assertChildExecMode(mode_path);
         return rc;
     }
 
@@ -2698,7 +2705,8 @@ class DataProviderPresentationTest inherits QUnit::Test {
         list<string> module_path = (
             buildDir() + DirSep + "modules/i18n",
             buildDir() + DirSep + "modules/json",
-            root + DirSep + "qlib"
+            root + DirSep + "qlib",
+            get_script_dir(),
         );
         if (exists ENV.QORE_MODULE_DIR) {
             module_path += ENV.QORE_MODULE_DIR;
@@ -2707,15 +2715,20 @@ class DataProviderPresentationTest inherits QUnit::Test {
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()));
 
-        assertEq(0, system(sprintf("%s %s %s --help >/dev/null",
-            local_env, shellQuote(qore_bin),
+        string mode_dir = make_tmp_dir("data-provider-i18n-sync-mode-");
+        on_exit remove_tree(mode_dir);
+        string mode_path = mode_dir + DirSep + "exec-mode.txt";
+        assertEq(0, system(sprintf("%s QORE_TEST_EXEC_MODE_FILE=%s %s %s -l I18nExecModeProbe %s --help >/dev/null",
+            local_env, shellQuote(mode_path), shellQuote(qore_bin), childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"))),
             "qore-data-provider-i18n accepts default color handling");
+        assertChildExecMode(mode_path);
 
         string cmd = sprintf(
-            "%s %s %s -C --check -o %s -a Qore",
+            "%s %s %s %s -C --check -o %s -a Qore",
             local_env,
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(root + DirSep + "qlib/DataProvider/i18n"));
         assertEq(0, runQuiet(cmd),
@@ -3052,6 +3065,21 @@ class DataProviderPresentationTest inherits QUnit::Test {
         return QoreBuildTree::qore_executable();
     }
 
+    #! Returns the shell-quoted interpreter options forwarded to child qore-data-provider-i18n runs
+    private string childInterpreterOpts() {
+        return TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",));
+    }
+
+    #! Verifies that a child qore-data-provider-i18n process ran in the forwarded execution mode
+    private assertChildExecMode(string mode_path) {
+        assertTrue(is_file(mode_path), "qore-data-provider-i18n child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("qore-data-provider-i18n child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
+    }
+
     #! runs a command; its output, which is not checked, is shown only with verbosity 3
     private int runQuiet(string command) {
         return system(m_options.verbose > 2 ? command : command + " >/dev/null 2>&1");
@@ -3068,10 +3096,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
             module_path += ENV.QORE_MODULE_DIR;
         }
         return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s -C --check -o %s -a Qore",
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check -o %s -a Qore",
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(output)));
     }
@@ -3088,10 +3117,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
             module_path += ENV.QORE_MODULE_DIR;
         }
         return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s -C --check-tree -o %s %s %s",
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check-tree -o %s %s %s",
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(output), require_standard_locales
                 ? "--require-standard-locales" : "",
@@ -3112,10 +3142,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
         list<string> module_args = map "--module " + shellQuote($1),
             modules;
         return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s -C --check -o %s --owner %s %s",
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check -o %s --owner %s %s",
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(output), shellQuote(owner),
             module_args.join(" ")));
@@ -3137,10 +3168,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
         list<string> owner_args = map "--owner " + shellQuote($1),
             modules;
         return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s -C --check-source-tree -o %s %s %s %s",
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check-source-tree -o %s %s %s %s",
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(output), owner_args.join(" "),
             require_standard_locales ? "--require-standard-locales" : "",
@@ -3162,10 +3194,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
         list<string> owner_args = map "--owner " + shellQuote($1),
             modules;
         return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s -C --update-source-tree -o %s %s",
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --update-source-tree -o %s %s",
             shellQuote(module_path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
             shellQuote(qore_bin),
+            childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
             shellQuote(output), owner_args.join(" ")));
     }

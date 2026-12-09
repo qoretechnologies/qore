@@ -5021,9 +5021,15 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     // a parameter of an object type that the function never reads is not among its locals, and the binding of a
     // parameter on the runtime stack marks its object with a real reference all the same, which the function sees
     // through any other variable that holds the object: the entry takes a reference of its own and the mark for it,
-    // which the exit releases (qore#8327)
+    // which the exit releases (qore#8327); in the order of the parameters, as the map is keyed by the addresses of
+    // their variables, whose order follows the layout of the heap and would give the code its order (qore#8907)
     if (fast_entry_args) {
-        for (const auto& [param_key, param_arg] : *fast_entry_args) {
+        std::vector<std::pair<const void*, llvm::Value*>> params(fast_entry_args->begin(), fast_entry_args->end());
+        std::sort(params.begin(), params.end(), [](const auto& a, const auto& b) {
+            // the values are the arguments of the fast entry (setFastEntryMode())
+            return llvm::cast<llvm::Argument>(a.second)->getArgNo() < llvm::cast<llvm::Argument>(b.second)->getArgNo();
+        });
+        for (const auto& [param_key, param_arg] : params) {
             if (local_allocas.count(param_key) || fast_entry_object_param_keys.count(param_key)) {
                 continue;
             }
@@ -23658,6 +23664,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         local_load_instructions;
     std::unordered_map<const LocalVar*, std::vector<const QoreIRLocalInstruction*>>
         local_store_instructions;
+    // the locals of the maps above in the order of their first load and store in the IR, which the loops over them
+    // follow: the maps are keyed by the addresses of the locals, whose order follows the layout of the heap, and the
+    // loops decide the order of code, as of the capture caches of the stored closures (qore#8907)
+    std::vector<const LocalVar*> loaded_local_order;
+    std::vector<const LocalVar*> stored_local_order;
     std::unordered_set<const LocalVar*> parameter_locals;
     parameter_locals.reserve(func.param_local_vars.size());
     size_t parameter_i = 0;
@@ -23692,14 +23703,22 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 const auto* load = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
                 if (load->local) {
                     ++local_load_counts[load->local];
-                    local_load_instructions[load->local].push_back(load);
+                    std::vector<const QoreIRLocalInstruction*>& loads = local_load_instructions[load->local];
+                    if (loads.empty()) {
+                        loaded_local_order.push_back(load->local);
+                    }
+                    loads.push_back(load);
                 }
             } else if (inst_ptr->opcode == QoreIROpcode::StoreLocal
                     || inst_ptr->opcode == QoreIROpcode::StoreClosure) {
                 const auto* store = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
                 if (store->local) {
                     stored_locals.insert(store->local);
-                    local_store_instructions[store->local].push_back(store);
+                    std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions[store->local];
+                    if (stores.empty()) {
+                        stored_local_order.push_back(store->local);
+                    }
+                    stores.push_back(store);
                 }
             }
             if (const LocalVar* written =
@@ -24048,7 +24067,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         bool hash_init_enabled =
             !QORE_ENV_IS_SET("QORE_DISABLE_IR_FRESH_HASH_INIT");
         size_t candidate_count = 0;
-        for (const auto& [local, stores] : local_store_instructions) {
+        for (const LocalVar* local : stored_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions[local];
             if (candidate_count++ && !(candidate_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM fresh container initializer analysis")) {
@@ -24192,7 +24212,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         }
 
         size_t local_ref_count = 0;
-        for (const auto& [local, stores] : local_store_instructions) {
+        for (const LocalVar* local : stored_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions[local];
             if (local_ref_count++ && !(local_ref_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM stored function call-reference analysis")) {
@@ -24289,7 +24310,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     }
     if (aot_mode && !func.has_opaque_ast_local_access) {
         size_t stable_receiver_count = 0;
-        for (const auto& [local, loads] : local_load_instructions) {
+        for (const LocalVar* local : loaded_local_order) {
+            const std::vector<const QoreIRLocalInstruction*>& loads = local_load_instructions[local];
             if (stable_receiver_count++ && !(stable_receiver_count % 100)
                     && qore_check_cancel(nullptr,
                         "LLVM stable exact receiver analysis")) {
@@ -24919,7 +24941,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
         if (!QORE_ENV_IS_SET("QORE_DISABLE_STORED_CLOSURE_FUSION")) {
             size_t local_candidate_count = 0;
-            for (const auto& [local, stores] : local_store_instructions) {
+            for (const LocalVar* local : stored_local_order) {
+                const std::vector<const QoreIRLocalInstruction*>& stores = local_store_instructions[local];
                 if (local_candidate_count++ && !(local_candidate_count % 100)
                         && qore_check_cancel(nullptr,
                             "LLVM stored closure fusion analysis")) {

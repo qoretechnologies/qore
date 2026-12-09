@@ -133,6 +133,7 @@ module PineconeRestClient {
 */
 
 %requires json
+%requires HttpServerUtil >= 1.6
 
 public namespace PineconeRestClient {
 public class PineconeRestClientBase {
@@ -956,30 +957,49 @@ public class PineconeVectorStore inherits AbstractVectorStore {
         if (h =~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
             if (h !~ /^https:\/\//) {
                 throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names a "
-                    "scheme other than \"https\"; refusing to send the API key over it", get_masked_url(host));
+                    "scheme other than \"https\"; refusing to send the API key over it",
+                    PineconeVectorStore::diagnosticHost(host));
             }
             h = replace(h, "https://", "");
         }
         # credentials in the authority would send the key to whoever the response names
         if (h =~ /@/) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which carries "
-                "credentials; refusing to use it", get_masked_url(host));
+                "credentials; refusing to use it", PineconeVectorStore::diagnosticHost(host));
         }
         # drop any path and port, leaving the bare host
         h = (h =~ x/^([^\/]*)/)[0] ?? "";
         h = (h =~ x/^([^:]*)/)[0] ?? "";
         if (!h.val()) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which names no "
-                "host", get_masked_url(host));
+                "host", PineconeVectorStore::diagnosticHost(host));
         }
         # matched label by label: "pinecone.io" admits a subdomain of it and nothing else, so
         # "evil-pinecone.io" is refused where a plain string-suffix test would accept it
         if (h != AllowedHostSuffix
             && h.substr(-(AllowedHostSuffix.size() + 1)) != "." + AllowedHostSuffix) {
             throw "VECTOR-STORE-ERROR", sprintf("Pinecone returned the index host %y, which is not %y or "
-                "a subdomain of it; refusing to send the API key to it", get_masked_url(host), AllowedHostSuffix);
+                "a subdomain of it; refusing to send the API key to it", PineconeVectorStore::diagnosticHost(host),
+                AllowedHostSuffix);
         }
         return h;
+    }
+
+    #! Returns an index host that the service gave, for an exception message
+    /** The password is masked as with get_masked_url(), then everything before the last \c "@" is masked whole: a
+        token can be given as a user name alone, and a password can have a raw \c "/", \c "?" or \c "#", so the
+        user information cannot be told from the rest of a value that @ref checkIndexHost() refuses for any
+        \c "@"; then the values of the query parameters with sensitive names are masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
+    */
+    private static string diagnosticHost(string host) {
+        try {
+            return mask_sensitive_url_query_values(regex_subst(get_masked_url(host),
+                "^([a-zA-Z][a-zA-Z0-9+.-]*://)?[\\s\\S]*@", "$1<masked>@"));
+        } catch () {
+            # a value that is not valid in its encoding is not given, as it can hold credentials
+            return sprintf("<value of %d bytes>", host.size());
+        }
     }
 }
 

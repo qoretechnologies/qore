@@ -791,12 +791,42 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }
         foreach string cls in ("ConnectionProvider::HttpConnection", "ConnectionProvider::FtpConnection") {
             string scheme = cls =~ /Http/ ? "https" : "ftp";
+            # a raw "@" in the password of the URL is carried by the URL's own user information, which ends at the
+            # last "@" of the authority, but not by the user information of a location
+            string url = scheme + "://u:p@SECRETMARK@www.example.com:2121/base";
+            assertEq("p@SECRETMARK", parse_url(url).password, cls + " URL");
             hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", cls, {
-                "name": "creds", "desc": "d", "url": scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base",
+                "name": "creds", "desc": "d", "url": url,
             }, "f.txt", False));
             assertEq("LOCATION-ERROR", ex.err, cls + " URL: " + ex.desc);
             assertRegex("its password contains a character", ex.desc, cls + " URL");
             assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " URL");
+
+            # a URL whose user information release 2.2.1 read up to an "@" after a raw "/" is refused by
+            # parse_url() as having an ambiguous authority (qore#8827), and then the connection cannot be created;
+            # a core without that rule reads the password "p@x/SECRETMARK", which a location cannot carry; neither
+            # error gives the text of the URL
+            url = scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base";
+            *hash<ExceptionInfo> pex;
+            try {
+                parse_url(url);
+            } catch (hash<ExceptionInfo> ex0) {
+                pex = ex0;
+            }
+            ex = getError(\p.callFunction(), ("redirect", cls, {
+                "name": "creds", "desc": "d", "url": url,
+            }, "f.txt", False));
+            if (pex) {
+                assertEq("PARSE-URL-ERROR", pex.err, cls + " ambiguous URL: " + pex.desc);
+                assertRegex("ambiguous authority", pex.desc, cls + " ambiguous URL");
+                assertEq(pex.err, ex.err, cls + " ambiguous URL: " + ex.desc);
+                assertEq(pex.desc, ex.desc, cls + " ambiguous URL");
+            } else {
+                assertEq("p@x/SECRETMARK", parse_url(url).password, cls + " ambiguous URL");
+                assertEq("LOCATION-ERROR", ex.err, cls + " ambiguous URL: " + ex.desc);
+                assertRegex("its password contains a character", ex.desc, cls + " ambiguous URL");
+            }
+            assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " ambiguous URL");
         }
         # a ":" in the password can be carried
         r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
@@ -887,6 +917,32 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # a non-blocking poller is not available for a request/response application
         assertThrows("UNIMPLEMENTED", "non-blocking I/O is not supported",
             \FileLocationHandler::getIoPollerForLocation(), "conn://testapp/docs/report.txt");
+
+        # the error for text that is not valid in its encoding names the location with the connection name masked
+        # (qore#9022)
+        TestStore::files."bad.txt" = <61ff62>;
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... and the location of a connection name without user information as is
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/bad\\.txt: ", ex.desc);
+        # ... and the path after the connection name with any password masked too
+        TestStore::files{"usr:" + PasswordMarker + "@hostx/bad.txt"} = <61ff62>;
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... also with user information in both
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
     }
 
     #! Reads where the application returns a URL rather than content, and writes
@@ -1145,6 +1201,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     tier1bNegativeTest() {
         assertThrows("LOCATION-ERROR", "does not inherit AbstractFileLocationHandler",
             \FileLocationHandler::getTextFileFromLocation(), "conn://bad-native/x.txt");
+
+        # ... named with user information in the location: the error masks the password (qore#9022)
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@bad-native/x.txt",));
+        assertEq("LOCATION-ERROR", ex.err);
+        assertRegex("^connection \"nfuser:<masked>@bad-native\" \\(type \"nativefiles\"\\) returned a file "
+            "location handler of class .* which does not inherit AbstractFileLocationHandler", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
     }
 
     #! Handlers bound to an already-authenticated client accept only the options that still apply
@@ -1271,6 +1335,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("LOCATION-ERROR", ex.err);
         assertRegex("does not support file locations", ex.desc);
         assertRegex("nofiles", ex.desc, "the error must name the connection type");
+
+        # ... named with user information in the location: the error masks the password (qore#9022)
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@no-files/x.txt",));
+        assertEq("LOCATION-ERROR", ex.err);
+        assertRegex("^connection \"nfuser:<masked>@no-files\" \\(type \"nofiles\"\\) does not support file "
+            "locations", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
 
         # a missing file below the root produces the target handler's error, not a location error
         assertThrows("FILE-OPEN2-ERROR", \FileLocationHandler::getTextFileFromLocation(), p("no-such-file.txt"));
@@ -1823,6 +1895,16 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
             assertEq("LOCATION-ERROR", ex.err, c[0] + ": " + ex.desc);
             assertRegex("sets the \"" + c[0] + "\" option", ex.desc, c[0]);
+        }
+        # an error that reads the connection's certificate or key file does not give its path (qore#8931)
+        foreach list<string> c in (("web-cert", "certificate"), ("web-key", "private key")) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+                (sprintf("conn://%s/f.txt", c[0]),));
+            assertEq("FILE-OPEN2-ERROR", ex.err, c[0] + ": " + ex.desc);
+            assertEq(sprintf("the client %s file of the location cannot be read: %s", c[1], strerror(ENOENT)),
+                ex.desc, c[0]);
+            assertEq(ENOENT, ex.arg, c[0]);
+            assertEq(-1, get_exception_string(ex).find("no-such-"), c[0] + ": the path is given");
         }
         # leaving them out, or giving no value where the connection has none, is accepted
         foreach list<auto> c in (("conn://web-sec/f.txt", NOTHING), ("conn://web/f.txt", (map {$1: NOTHING},

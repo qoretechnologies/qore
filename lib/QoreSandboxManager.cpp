@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreOpenFlags.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
@@ -128,13 +129,11 @@ struct QoreSandboxMembers {
 static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
 #endif
 
-//! true if the messages of a file-system policy are for code that is not given the paths of the policy's configuration
-/** The sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
-    external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
-    library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
-    qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
-*/
-static bool qore_fs_policy_msg_restricted() {
+// the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
+// external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
+// library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
+// qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
+bool qore_fs_policy_msg_restricted() {
     return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
 }
 
@@ -806,7 +805,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
                 qore_msg_path(path).c_str());
         } else {
             xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside sandbox root '%s'",
-                canon.c_str(), outside_root.c_str());
+                qore_msg_path(canon.c_str()).c_str(), qore_msg_path(outside_root.c_str()).c_str());
         }
     }
     return rc;
@@ -1565,8 +1564,9 @@ struct qore_net_security_private {
 #ifndef _Q_WINDOWS
         } else if (addr->sa_family == AF_UNIX) {
             const struct sockaddr_un* sun = reinterpret_cast<const struct sockaddr_un*>(addr);
-            return std::string("UNIX socket ") + std::string(sun->sun_path,
-                strnlen(sun->sun_path, sizeof(sun->sun_path)));
+            // the path is shown valid in the default encoding (qore#9064)
+            return std::string("UNIX socket ") + qore_msg_path(std::string(sun->sun_path,
+                strnlen(sun->sun_path, sizeof(sun->sun_path))).c_str());
 #endif
         } else {
             return "<unknown>";
@@ -5053,7 +5053,8 @@ static bool qore_provenance_names_sandbox(const QoreSandboxContext& ctx) {
         || ctx.origin_sandboxed || ctx.capturer_sandboxed || !ctx.program_ids.empty();
 }
 
-//! the longest chain of references that the walks follow from a reference that a closure captured (qore#9043)
+//! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
+//! walks follow from a reference that the value holds (qore#9043)
 constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
 
 //! Returns true if the private data of the builtin class \a cid, which declares no rule for the walks, holds no
@@ -5117,9 +5118,9 @@ public:
 
         @param governed true if a sandbox governs the calling code
         @param host true for a publication of code that no sandbox governs (or the trusted build of a lazy value):
-        then a reference, or a weak reference to a list or a hash, is not followed (as in the marking walk of a host
-        registration, which follows only a reference that a closure captured, qore#9043), and the private data of a
-        builtin class with no rule is not read, rather than refused
+        then a reference is followed to the storage that it designates, as the marking walk of a host registration
+        follows it (qore#9043), a weak reference to a list or a hash is not followed, as in that walk, and the private
+        data of a builtin class with no rule is not read, rather than refused
     */
     void setPublication(bool governed, bool host) {
         no_wait = true;
@@ -5235,17 +5236,25 @@ public:
                 return !obj || checkObject(obj, depth);
             }
             case NT_REFERENCE:
+                // a publication of host code and the check of a restricted origin follow any reference that the value
+                // holds to the storage that it designates, as the marking walk of a host registration does
+                // (checkReference(), qore#9043, qore#8245); the other checks refuse it
+                if (pub_host || restricted_origin) {
+                    if (seen(v.getInternalNode())) {
+                        return true;
+                    }
+                    return checkReference(v.get<const ReferenceNode>(), depth);
+                }
+                return fail("a reference");
             case NT_WEAKREF_HASH:
             case NT_WEAKREF_LIST:
-                // the check of a restricted origin follows a reference to the storage that it designates, and a weak
-                // reference to the list or hash, if it still exists (qore#8245)
+                // the check of a restricted origin follows a weak reference to the list or hash, if it still exists
+                // (qore#8245)
                 if (restricted_origin) {
-                    return v.getType() == NT_REFERENCE
-                        ? checkCapturedReference(v.get<const ReferenceNode>(), depth + 1)
-                        : checkWeakContainer(v, depth);
+                    return checkWeakContainer(v, depth);
                 }
                 // not followed by a publication of host code, as by the marking walk of a host registration
-                // (qore#6945), except a reference that a closure captured (checkCapturedReference(), qore#9043)
+                // (qore#6945)
                 if (pub_host) {
                     return true;
                 }
@@ -5698,9 +5707,10 @@ private:
         return check(c, depth + 1);
     }
 
-    //! For a publication of host code: checks the storage that a reference that a closure captured designates, as
-    //! the marking walk follows it (QoreRegisteredGraphMarker::followCapturedReference(); qore#9043)
-    bool checkCapturedReference(const ReferenceNode* ref, size_t depth) {
+    //! For a publication of host code and the check of a restricted origin (qore#8245): checks the storage that a
+    //! reference that the value holds designates (one that a closure captured, an element of a list or a hash or a
+    //! member of an object), as the marking walk follows it (QoreRegisteredGraphMarker::followReference(); qore#9043)
+    bool checkReference(const ReferenceNode* ref, size_t depth) {
         // the variables of the chain, so that a cycle ends the check of the chain
         std::vector<const ClosureVarValue*> chain;
         while (true) {
@@ -5714,7 +5724,7 @@ private:
                     return checkObject(obj, depth);
                 default:
                     if (desc) {
-                        *desc = "a closure that captured a reference to ";
+                        *desc = "a reference to ";
                         *desc += what;
                         *desc += ", which cannot be registered";
                     }
@@ -5724,17 +5734,17 @@ private:
                 return true;
             }
             if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
-                return fail("a closure that captured a chain of references that is too long to be followed");
+                return fail("a chain of references that is too long to be followed");
             }
             chain.push_back(cvv);
             QoreValue val;
             int rc = qore_closure_var_value_for_mark(cvv, val, no_wait);
             if (rc == -2) {
-                return failBusy("a variable that a reference of a closure designates, whose lock another thread "
+                return failBusy("a variable that a reference of the value designates, whose lock another thread "
                     "holds");
             }
             if (rc) {
-                return fail("a closure whose captured values cannot be read now");
+                return fail("a variable that a reference of the value designates, which cannot be read now");
             }
             // held until the check ends, as the values that a closure captured are; the entry first, so that a failed
             // allocation leaves no reference behind
@@ -5833,8 +5843,8 @@ private:
             // later write to one of them is checked (qore#7937)
             collectCells(closure);
             ValueList captured;
-            // a publication waits for no lock; one of host code follows only the references that the closure
-            // captured, as its marking walk does (qore#6945, qore#9043)
+            // a publication waits for no lock; one of host code follows the references that the closure captured,
+            // as its marking walk does (qore#6945, qore#9043)
             const ClosureVarValue* busy_var = nullptr;
             // the bound object of a publication of host code is checked below, by the rule of its marking walk
             // the check of a restricted origin follows the references and walks the bound object too (qore#8245)
@@ -5848,21 +5858,14 @@ private:
                 return fail("a closure whose captured values cannot be read now");
             }
             size_t start = hold(captured.values);
-            size_t end = held.values.size();
-            if (!checkHeld(start, end, depth + 1)) {
+            // a captured reference (given only to a publication of host code and to the check of a restricted origin):
+            // check() follows it to the storage that it designates, which the marking walk registers and walks
+            // (qore#9043, qore#8245)
+            if (!checkHeld(start, held.values.size(), depth + 1)) {
                 return false;
             }
-            if (pub_host || restricted_origin) {
-                // a captured reference: the storage that it designates, which the marking walk registers and walks
-                // (qore#9043)
-                for (size_t k = start; k < end; ++k) {
-                    if (held.values[k].getType() == NT_REFERENCE
-                            && !checkCapturedReference(held.values[k].get<const ReferenceNode>(), depth + 1)) {
-                        return false;
-                    }
-                }
-                // the check of a restricted origin got the bound object with the captured values
-                const QoreObject* bound_obj = pub_host ? closure->getBoundObjectForCheck() : nullptr;
+            if (pub_host) {
+                const QoreObject* bound_obj = closure->getBoundObjectForCheck();
                 if (bound_obj && !hostSkipsBoundObject(v, ref, bound_obj) && !checkObject(bound_obj, depth + 1)) {
                     return false;
                 }
@@ -6075,8 +6078,11 @@ bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const Resol
     The objects that it marked before it failed stay marked, with the pending bit (over-marking: code that a sandbox
     governs cannot change them, and the next walk that reaches them reads them).
 
-    A reference, or a weak reference to a list or a hash, is not followed, also when a closure captured it: the
-    storage that it designates is not part of the graph (see the audit guide).  The private data of a builtin class
+    A reference that the value holds anywhere (an element of a list or a hash, a member of an object, a value that a
+    closure captured) is followed by a walk that is not checked to the storage that it designates, which is registered
+    and walked (followReference(); storage that cannot be registered fails the walk), and refused by a checked walk
+    (qore#9043).  A weak reference to a list or a hash is not followed: the storage that it designates is not part of
+    the graph (see the audit guide).  The private data of a builtin class
     with no rule is not read; the contents of a queue are channel data and not read.  Every node visited is kept
     referenced until the walk is released, so that an address that it saw is not reused for another node meanwhile.
 
@@ -6640,7 +6646,29 @@ private:
                     }
                     break;
                 }
-                case NT_REFERENCE:
+                case NT_REFERENCE: {
+                    // a checked walk refuses it, as a governed registration does
+                    if (checked) {
+                        passesRegistrationTest(v, nullptr);
+                        return -1;
+                    }
+                    // any reference that the value holds (an element of a list or a hash, a member of an object, a
+                    // value that a closure captured, or the value of a variable that a reference designates): the
+                    // storage that it designates is registered and walked, so that a later write to it is checked
+                    // (qore#9043)
+                    if (seen(v)) {
+                        break;
+                    }
+                    int rc = followReference(v.get<const ReferenceNode>(), work);
+                    if (rc < 0) {
+                        return -1;
+                    }
+                    if (rc > 0) {
+                        retryLater(log);
+                        return 1;
+                    }
+                    break;
+                }
                 case NT_WEAKREF_HASH:
                 case NT_WEAKREF_LIST:
                     // not followed; a checked walk refuses it, as a governed registration does
@@ -6662,15 +6690,7 @@ private:
                         return -1;
                     }
                     if (rc > 0) {
-                        assert(log);
-                        // the nodes are visited again when the values are walked again; they stay kept, once
-                        for (const void* p : *log) {
-                            visited.erase(p);
-                            retry_kept.insert(p);
-                        }
-                        for (const void* p : captured_log) {
-                            retry_kept.insert(p);
-                        }
+                        retryLater(log);
                         return 1;
                     }
                     break;
@@ -6680,6 +6700,20 @@ private:
             }
         }
         return 0;
+    }
+
+    //! After an attempt of walkContents() that stopped for a variable's lock (no_wait): the containers and call
+    //! references that it visited (\a log) are visited again when the values are walked again; what it kept stays
+    //! kept, once
+    void retryLater(const std::vector<const void*>* log) {
+        assert(log);
+        for (const void* p : *log) {
+            visited.erase(p);
+            retry_kept.insert(p);
+        }
+        for (const void* p : captured_log) {
+            retry_kept.insert(p);
+        }
     }
 
     //! Returns true if the walk does not follow the edge from the call reference \a v to the object that it is bound
@@ -6711,20 +6745,32 @@ private:
         return QoreDetachedValueCheck::hostSkipsBoundObject(v, ref, obj);
     }
 
-    //! Follows a reference that a closure captured to the storage that it designates, through any chain of references
+    //! records a reference whose storage cannot be registered (QRMR_REFERENCE): \a storage describes it (a string
+    //! literal)
+    void setReferenceFailure(const char* storage) noexcept {
+        if (fail.reason != QRMR_NONE) {
+            return;
+        }
+        setFailure(QRMR_REFERENCE, nullptr);
+        fail.reference_storage = storage;
+    }
+
+    //! Follows a reference that the value holds to the storage that it designates, through any chain of references
     //! (qore#9043)
-    /** A closure-bound variable (the root of a reference to a local variable, or to an element, a key or a member of
-        its value) is registered (ClosureVarValue::setRegistered()) before its value is read, as a captured variable
-        is, so that every later write to it, also through another reference to it, is checked by the rule of a
-        registered variable; its whole value is walked.  If it holds a reference itself, that reference is followed
-        in turn.  The object of a reference to a member of an object is marked, also if a closure is bound to it (the
-        reference makes the member part of what the closure returns).  Any other storage (a global, thread-local or
-        static class variable) cannot be registered: the walk fails (fails closed).
+    /** The reference is one that a closure captured, or an element of a list or a hash, or a member of an object,
+        anywhere in the graph (also in the value of a variable that another reference designates).  A closure-bound
+        variable (the root of a reference to a local variable, or to an element, a key or a member of its value) is
+        registered (ClosureVarValue::setRegistered()) before its value is read, as a captured variable is, so that
+        every later write to it, also through another reference to it, is checked by the rule of a registered
+        variable; its whole value is walked.  If it holds a reference itself, that reference is followed in turn.  The
+        object of a reference to a member of an object is marked, also if a closure is bound to it (the reference makes
+        the member part of the value).  Any other storage (a global, thread-local or static class variable, the
+        temporary variable of a builtin) cannot be registered: the walk fails (fails closed).
 
         @return 0 if followed, -1 if the walk cannot finish (see setFailure()), 1 if the lock of a variable of the
         chain is held by another thread while the thread holds a lock (no_wait; blocked_cvv)
     */
-    int followCapturedReference(const ReferenceNode* ref, std::vector<QoreValue>& work) {
+    int followReference(const ReferenceNode* ref, std::vector<QoreValue>& work) {
         // the variables of the chain, so that a cycle ends the walk of the chain
         std::vector<const ClosureVarValue*> chain;
         while (true) {
@@ -6736,34 +6782,35 @@ private:
                     break;
                 case QoreReferenceRoot::Object:
                     if (qore_registered_mark_trace) [[unlikely]] {
-                        traceEdge(QoreValue(obj), ref, " -> <the object of a member that a captured reference "
-                            "designates>");
+                        traceEdge(QoreValue(obj), ref, " -> <the object of a member that a reference designates>");
                     }
                     return markObject(obj) ? 0 : -1;
                 default:
-                    setFailure(QRMR_REFERENCE, nullptr);
-                    try {
-                        fail.class_name = desc;
-                    } catch (...) {
-                    }
+                    setReferenceFailure(desc);
                     return -1;
             }
             if (std::find(chain.begin(), chain.end(), cvv) != chain.end()) {
                 return 0;
             }
             if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
-                setFailure(QRMR_REFERENCE, nullptr);
-                try {
-                    fail.class_name = "a variable through a chain of references that is too long to be followed";
-                } catch (...) {
-                }
+                setReferenceFailure("a variable through a chain of references that is too long to be followed");
                 return -1;
             }
             chain.push_back(cvv);
             // registered before its value is read, so that a write that the read does not see is checked
             cvv->setRegistered();
-            QoreValue val;
-            int rc = qore_closure_var_value_for_mark(cvv, val, no_wait);
+            // the value read is referenced; released if keepCaptured() fails to take it (an allocation failure)
+            struct ReadHolder {
+                QoreValue val;
+                ~ReadHolder() {
+                    if (val.hasNode()) {
+                        ExceptionSink xs;
+                        val.discard(&xs);
+                        xs.clear();
+                    }
+                }
+            } read;
+            int rc = qore_closure_var_value_for_mark(cvv, read.val, no_wait);
             if (rc == -2) {
                 // waited for with no lock held, and the value is walked again
                 blocked_cvv = cvv;
@@ -6773,12 +6820,13 @@ private:
                 setFailure(QRMR_CLOSURE_LOCKED, nullptr);
                 return -1;
             }
-            // kept with the visited nodes, as the values that a closure captured are
-            QoreValue kept = keepCaptured(val);
+            // kept with the visited nodes, as the values that a closure captured are; keepCaptured() clears read.val
+            // once it holds it
+            QoreValue kept = keepCaptured(read.val);
             if (kept.getType() != NT_REFERENCE) {
                 work.push_back(kept);
                 if (qore_registered_mark_trace) [[unlikely]] {
-                    traceEdge(work.back(), ref, " -> <the variable that a captured reference designates>");
+                    traceEdge(work.back(), ref, " -> <the variable that a reference designates>");
                 }
                 return 0;
             }
@@ -6803,8 +6851,8 @@ private:
                     xs.clear();
                 }
             } captured;
-            // a captured reference is given and followed below, to the variable or object that it designates
-            // (qore#9043); with a lock held, a variable whose lock another thread holds is waited for with no lock
+            // a captured reference is given and followed by walkContents(), to the variable or object that it
+            // designates (qore#9043); with a lock held, a variable whose lock another thread holds is waited for with no lock
             // held
             const ClosureVarValue* busy = nullptr;
             // the variables that the closure captured are registered before their values are read, so that a write
@@ -6829,27 +6877,15 @@ private:
                 blocked_cvv = busy;
                 return 1;
             }
-            size_t first = work.size();
             for (QoreValue& c : captured.values) {
                 work.push_back(keepCaptured(c));
                 if (qore_registered_mark_trace) [[unlikely]] {
                     traceEdge(work.back(), v.getInternalNode(), " -> <a value that a closure captured>");
                 }
             }
-            // a captured reference (given only to a walk that is not checked): the storage that it designates is
-            // registered and walked, so that a later write to it is checked as a write of a captured variable is
-            // (qore#9043); the reference itself stays in the work list, where the walk passes it over
-            if (!rc) {
-                for (size_t i = first, e = work.size(); i < e; ++i) {
-                    if (work[i].getType() != NT_REFERENCE) {
-                        continue;
-                    }
-                    int frc = followCapturedReference(work[i].get<const ReferenceNode>(), work);
-                    if (frc) {
-                        return frc;
-                    }
-                }
-            }
+            // a captured reference (given only to a walk that is not checked) is followed by walkContents() from the
+            // work list, as any reference of the value is: the storage that it designates is registered and walked,
+            // so that a later write to it is checked as a write of a captured variable is (qore#9043)
             if (rc) {
                 // a checked walk reads the references too: a captured reference makes the read fail, as it makes the
                 // check of a governed registration fail, which it reports the same way
@@ -7674,9 +7710,11 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "registration checks, so what it holds cannot be checked, and a registration by code that a sandbox "
                 "governs does not accept it; a store of host code that reaches the object marks it";
         case QRMR_REFERENCE:
-            return "a closure of the value captured a reference to " + fail.class_name + ", which cannot be marked as "
-                "registered, so a later write to it would not be checked; only a reference to a local variable, or "
-                "to a member of an object, can be registered";
+            return std::string("the value holds a reference to ") + (fail.reference_storage
+                ? fail.reference_storage : "storage that cannot be determined") + " (as an element, a member, or "
+                "a reference that a closure captured), which cannot be marked as registered, so a later write to it "
+                "would not be checked; only a reference to a local variable, or to a member of an object, can be "
+                "registered";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";
@@ -9062,12 +9100,6 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
 #endif
 }
 #endif
-
-//! the access mode bits of open(2) flags: exactly O_RDONLY, O_WRONLY and O_RDWR
-/** O_ACCMODE is not used for this: musl defines it as (03 | O_SEARCH), and its O_SEARCH is O_PATH, so with it the
-    pinned-path code would accept O_PATH as part of the access mode (glibc defines O_ACCMODE as 03)
-*/
-static constexpr int QORE_OPEN_ACCESS_MODE = O_RDONLY | O_WRONLY | O_RDWR;
 
 int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS
