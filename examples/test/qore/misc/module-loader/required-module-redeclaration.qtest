@@ -63,6 +63,7 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
                 addDuplicateCases(kind, shape);
             }
         }
+        addTestCase("the members of a dropped enum are not added to the kept enum", \droppedEnumMembers());
         set_return_value(main());
     }
 
@@ -113,6 +114,39 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
             check.parse(probe, "probe");
             assertEq(1, check.callFunction("value"));
         }
+    }
+
+    #! A module declares an enum of a module that it requires again, with another member
+    /** The enum of the required module is kept; the namespace of the values of the dropped enum is dropped with it,
+        so its other member is not added to the kept enum, and the module's code that reads it does not load
+    */
+    droppedEnumMembers() {
+        string prefix = "DroppedEnumMembers";
+        string ns = prefix + "Ns";
+        string base = prefix + "Base";
+        string base_path = writeModule(base, moduleHeader(base)
+            + sprintf("public namespace %s {\n    public enum X : int {\n        A = 1,\n    }\n}\n", ns));
+        string decl = sprintf("public namespace %s {\n"
+            "    public enum X : int {\n"
+            "        A = 2,\n"
+            "        B = 3,\n"
+            "    }\n"
+            "}\n", ns);
+
+        # the module that reads the kept member loads
+        string kept = prefix + "Kept";
+        load_module(writeModule(kept, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(kept) + decl
+            + sprintf("public namespace %s {\n    public int sub value() {\n        int v = %s::X::A;\n"
+                "        return v;\n    }\n}\n", kept, ns)));
+        assertEq(1, call_function(kept + "::value"));
+
+        # the module that reads the other member does not
+        string other = prefix + "Other";
+        string other_path = writeModule(other, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(other)
+            + decl + sprintf("public namespace %s {\n    public int sub value() {\n        int v = %s::X::B;\n"
+                "        return v;\n    }\n}\n", other, ns));
+        assertThrows("PARSE-EXCEPTION", "cannot resolve bareword .B.", \load_module(), other_path);
+        assertNothing(get_module_hash(){other});
     }
 
     #! A module declares a duplicate declaration of a module that it requires again
