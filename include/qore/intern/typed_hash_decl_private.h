@@ -37,6 +37,7 @@
 #include "qore/intern/QoreDeferredRelease.h"
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -44,6 +45,9 @@
 #include <vector>
 
 class typed_hash_decl_private;
+
+//! the number of runtime hashdecls that exist now (qore#2152)
+DLLLOCAL extern std::atomic<uint64_t> qore_runtime_hashdecl_count;
 class NamedScope;
 
 DLLLOCAL const typed_hash_decl_private* parse_get_hashdecl_type_param_context();
@@ -169,6 +173,12 @@ public:
 
     DLLLOCAL ~typed_hash_decl_private() {
         assert(!refs.reference_count());
+        if (runtime_decl) {
+            --qore_runtime_hashdecl_count;
+        }
+        // the parent and the source that it held without a reference as a member of a group are referenced again, as
+        // they are released below (qore#8817)
+        qore_type_owner_destroying(&type_owner);
         releaseDependencies();
         // the next hashdecl allocated can reuse these addresses
         qore_purge_derived_types(thd, typeInfo, orNothingTypeInfo);
@@ -297,6 +307,11 @@ public:
         // ordering cannot make copies of the same declaration temporarily diverge.
         if (orig == other.orig) {
             return true;
+        }
+        // a runtime hashdecl is a declaration of its own (qore#2152): the same label and the same members do not make
+        // another one the same type, nor the same as a hashdecl that was declared in source
+        if (runtime_decl || other.runtime_decl) {
+            return false;
         }
         if (name != other.name || path != other.path || members.size() != other.members.size())
             return false;
@@ -696,8 +711,75 @@ public:
     }
 
     DLLLOCAL void addMember(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val) {
+        // a runtime hashdecl is changed only with addRuntimeMember(), and not at all once it is sealed: refused here
+        // in every build, as this method has no exception sink to report it with
+        if (runtime_decl) {
+            return;
+        }
         assert(!members.find(name));
+        addMemberIntern(name, memberTypeInfo, init_val);
+    }
+
+    DLLLOCAL void addMemberIntern(const char* name, const QoreTypeInfo* memberTypeInfo, QoreValue init_val) {
         members.addNoCheck(std::make_pair(strdup(name), new HashDeclMemberInfo(&loc_builtin, memberTypeInfo, nullptr, init_val)));
+    }
+
+    //! adds a member of a runtime hashdecl, which keeps the declarations that its type refers to (qore#2152)
+    /** Refused with an exception, in every build, unless this is a runtime hashdecl that is not sealed yet, and the
+        name is not empty and not a member already; nothing is changed then.
+    */
+    DLLLOCAL int addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink) {
+        if (!runtime_decl) {
+            xsink->raiseException("HASHDECL-ERROR", "cannot add member '%s' to hashdecl '%s' with addRuntimeMember(): it "
+                "is not a runtime hashdecl", name ? name : "", this->name.c_str());
+            return -1;
+        }
+        if (runtime_sealed) {
+            xsink->raiseException("HASHDECL-ERROR", "cannot add member '%s' to runtime hashdecl '%s': it is sealed",
+                name ? name : "", this->name.c_str());
+            return -1;
+        }
+        if (!name || !*name) {
+            xsink->raiseException("HASHDECL-ERROR", "cannot add a member with an empty name to runtime hashdecl '%s'",
+                this->name.c_str());
+            return -1;
+        }
+        if (members.find(name)) {
+            xsink->raiseException("HASHDECL-ERROR", "runtime hashdecl '%s' has a member '%s' already",
+                this->name.c_str(), name);
+            return -1;
+        }
+        runtime_member_decl_refs.add(memberTypeInfo);
+        addMemberIntern(name, memberTypeInfo, QoreValue());
+        return 0;
+    }
+
+    //! marks a hashdecl just created by TypedHashDecl::createRuntime() as a runtime hashdecl
+    /** A runtime hashdecl belongs to no module, also if it is created while a module is loading.
+    */
+    DLLLOCAL void markRuntime() {
+        assert(!runtime_decl && !members.size());
+        runtime_decl = true;
+        from_module.clear();
+        ++qore_runtime_hashdecl_count;
+    }
+
+    DLLLOCAL int sealRuntime(ExceptionSink* xsink) {
+        if (!runtime_decl) {
+            xsink->raiseException("HASHDECL-ERROR", "cannot seal hashdecl '%s': it is not a runtime hashdecl",
+                name.c_str());
+            return -1;
+        }
+        if (runtime_sealed) {
+            xsink->raiseException("HASHDECL-ERROR", "runtime hashdecl '%s' is sealed already", name.c_str());
+            return -1;
+        }
+        runtime_sealed = true;
+        return 0;
+    }
+
+    DLLLOCAL bool isRuntime() const {
+        return runtime_decl;
     }
 
     DLLLOCAL void setName(const char* n) {
@@ -1108,6 +1190,10 @@ protected:
     // member information
     HashDeclMemberMap members;
 
+    //! the declarations that the member types of a runtime hashdecl refer to, which live as long as the hashdecl
+    //! (qore#2152); declared after \a members so that they are released first
+    QoreTypeDeclRefs runtime_member_decl_refs;
+
     // Source generic type parameters and cached concrete instantiations.
     std::vector<QoreGenericTypeParam> type_params;
     //! the key of a concrete declaration of this generic hashdecl: each type argument with its identity serial
@@ -1233,6 +1319,10 @@ protected:
 
     bool pub = false;
     bool sys = false;
+    //! true for a hashdecl created at runtime from field metadata: unnamed (in no namespace), immutable once sealed
+    //! (qore#2152)
+    bool runtime_decl = false;
+    bool runtime_sealed = false;
     //! a builtin hashdecl that belongs to no binary module, which is freed after every Program
     /** Set (setNotModuleDecl()) on the hashdecls of the static system namespace (Qore::) and on their concrete
         declarations when the namespace has been built, and on the tombstone hashdecls when they are created; kept by

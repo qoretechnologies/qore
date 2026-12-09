@@ -2549,6 +2549,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         raw_accepts_parameterized(old.raw_accepts_parameterized),
         raw_construction_defaults_to_auto(old.raw_construction_defaults_to_auto),
         has_public_memdecl(old.has_public_memdecl.load(std::memory_order_relaxed)),
+        release_private_data_after_dtors(old.release_private_data_after_dtors.load(std::memory_order_relaxed)),
         has_sig_changes(false),
         parse_resolve_abstract(true),
         type_params(old.type_params),
@@ -3087,6 +3088,10 @@ qore_class_private::~qore_class_private() {
 #endif
         }
     }
+
+    // the base classes, the source and the injected class that the class held without a reference as a member of a
+    // group are referenced again, as they are released below (qore#8817)
+    qore_type_owner_destroying(&type_owner);
 
     // the base classes are kept by a retired class, as the type checks of its types read them (issue #5790)
     delete scl;
@@ -8257,6 +8262,12 @@ void QoreClass::addDefaultBuiltinBaseClass(QoreClass* qc) {
     priv->methodID = qc->priv->classID;
 }
 
+void QoreClass::setReleasePrivateDataAfterDestructors() {
+    // a destructor of the class's own receives its private data and releases it
+    assert(!priv->destructor);
+    priv->release_private_data_after_dtors.store(true, std::memory_order_relaxed);
+}
+
 void QoreClass::addBuiltinVirtualBaseClass(QoreClass* qc) {
     priv->addBaseClass(qc, true);
 }
@@ -8542,28 +8553,38 @@ void QoreClass::finalizeBuiltinWithoutRegistration() {
     // the signature names the namespace path of the class, from the path that the class was created with, in the form
     // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
-    const std::string& path = priv->path;
-    size_t len = priv->name.size();
-    if (path.size() > len + 2 && !path.compare(path.size() - len, len, priv->name)
-            && !path.compare(path.size() - len - 2, 2, "::")) {
-        nspath = path.substr(0, path.size() - len - 2);
-        if (!nspath.compare(0, 2, "::")) {
-            nspath.erase(0, 2);
-        }
-    }
+    priv->getCreatedNamespacePath(nspath);
     priv->finalizeBuiltin(nspath.c_str());
+}
+
+bool qore_class_private::getCreatedNamespacePath(std::string& nspath) const {
+    nspath.clear();
+    size_t len = name.size();
+    if (path.size() < len + 2 || path.compare(path.size() - len, len, name)
+            || path.compare(path.size() - len - 2, 2, "::")) {
+        return false;
+    }
+    nspath = path.substr(0, path.size() - len - 2);
+    if (!nspath.compare(0, 2, "::")) {
+        nspath.erase(0, 2);
+    }
+    // a path without a namespace names no location
+    return !nspath.empty();
 }
 
 int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
     return priv->runtimeCheckInstantiateClass(xsink);
 }
 
-//! checks the functional domain of \a qc, and the restriction classes of an uncontrolled API whose runtime does not
-//! enforce them (qore#7832), against \a po, the options of the code of \a code_pgm
-/** @return 0 if the class may be instantiated, -1 if not (CREATE-OBJECT-ERROR raised)
+//! checks the functional domain of \a qc against \a po, and the restriction classes of an uncontrolled API whose
+//! runtime does not enforce them (qore#7832) against \a class_po, the options of the code of \a code_pgm
+/** \a class_po is \a po before the relief of the domains that the module of \a code_pgm declares, if \a po has it: a
+    class that the module declares does not lift the class that its caller imposes (qore#7832)
+
+    @return 0 if the class may be instantiated, -1 if not (CREATE-OBJECT-ERROR raised)
 */
 static int qore_runtime_check_class_domain(const qore_class_private& qc, const QoreParseOptions& po,
-        const QoreProgram* code_pgm, ExceptionSink* xsink) {
+        const QoreParseOptions& class_po, const QoreProgram* code_pgm, ExceptionSink* xsink) {
     if (!qore_parse_options_allow_domain(po, qc.domain)) {
         // the domains that the parse options deny, and the options that deny them (qore#152)
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
@@ -8572,7 +8593,7 @@ static int qore_runtime_check_class_domain(const qore_class_private& qc, const Q
         return -1;
     }
     if (qc.domain & QDOM_UNCONTROLLED_API) {
-        int64 denied = po.getLo() & qc.getUncontrolledApiImpliedDomain();
+        int64 denied = class_po.getLo() & qc.getUncontrolledApiImpliedDomain();
         // the code of a library module trusted with uncontrolled APIs is trusted with the classes of its own Program
         // that its caller does not impose (see qore_uncontrolled_api_library_relief())
         if (denied) {
@@ -8592,7 +8613,8 @@ int QoreClass::runtimeCheckDomain(const QoreProgram& pgm, ExceptionSink* xsink) 
     assert(xsink);
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the
     // Program, and a domain the Program has to allow explicitly (e.g. DEBUGGER) must be set
-    return qore_runtime_check_class_domain(*priv, pgm.getParseOptions(), &pgm, xsink);
+    const QoreParseOptions po = pgm.getParseOptions();
+    return qore_runtime_check_class_domain(*priv, po, po, &pgm, xsink);
 }
 
 int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, const QoreProgram* pgm,
@@ -8603,8 +8625,8 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
             // the code runs in the Program: its network and filesystem options are those of the code itself, which
             // the effective runtime parse options hold and are checked below - those of module code running for a
             // sandboxed caller are the module's own (see get_module_own_access_parse_options())
-            if (qore_runtime_check_class_domain(*qc.priv,
-                    pgm->getParseOptions() & ~get_module_own_access_parse_options(), pgm, xsink)) {
+            const QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
+            if (qore_runtime_check_class_domain(*qc.priv, po, po, pgm, xsink)) {
                 return -1;
             }
         } else if (qc.runtimeCheckDomain(*pgm, xsink)) {
@@ -8613,10 +8635,18 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     }
     // code running in its own Program can also be restricted with the restrictions of its caller (module code
     // called from a restricted Program; see qore_set_user_call_runtime_po_override()), which only the effective
-    // runtime parse options hold
-    if (pgm && pgm == ::getProgram()
-            && qore_runtime_check_class_domain(*qc.priv, runtime_get_parse_options(), pgm, xsink)) {
-        return -1;
+    // runtime parse options hold; the domains that the module declares are lifted from them for the module's own code,
+    // as for the builtin code of the domain that the module's code calls, so that the class is decided as a \c new
+    // expression of the class in the same code is (qore#8643); the restriction classes of an uncontrolled API are
+    // checked with the options before that relief: a class that the module declares does not lift the class that its
+    // caller imposes (qore#7832)
+    if (pgm && pgm == ::getProgram()) {
+        ThreadData* td = qore_get_thread_data();
+        const QoreParseOptions class_po = runtime_get_parse_options();
+        const QoreParseOptions po = qore_relieve_running_module_code_declared_domains(class_po, td, pgm);
+        if (qore_runtime_check_class_domain(*qc.priv, po, class_po, pgm, xsink)) {
+            return -1;
+        }
     }
     return qc.priv->runtimeCheckInstantiateClass(xsink);
 }
@@ -14628,9 +14658,11 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalSystemDestructor(self, rc, &de);
-                } else {
+                } else if (defaultDestructorReleasesPrivateData()) {
                     qore_object_ops(self).defaultSystemDestructor(classID, &de);
                 }
+                // otherwise the private data stays for the destructors of the base classes, and is released after
+                // them, with the object's other private data, by qore_object_private::cleanup() (qore#8753)
             }
         }
         // execute superclass destructors
@@ -14638,7 +14670,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             scl->sml.execSystemDestructors(self, rc, &de);
         }
     } else {
-        if (destructor || sys) {
+        if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
             // see above
             QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
             if (!dch.skip()) {
@@ -14667,7 +14699,8 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     ExceptionSink de;
     //printd(5, "qore_class_private::execBaseClassDestructor() %s::destructor(), destructor: %p, sys: %d\n",
     //  name.c_str(), destructor, sys);
-    if (destructor || sys) {
+    // a class whose private data is released after the destructors has nothing to run (qore#8753)
+    if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
         QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
@@ -14690,7 +14723,8 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     // we use a new, blank exception sink to ensure all destructor code gets executed
     // in case there were already exceptions in the current exceptionsink
     ExceptionSink de;
-    if (destructor || sys) {
+    // a class whose private data is released after the destructors has nothing to run (qore#8753)
+    if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
         QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
@@ -15214,11 +15248,15 @@ void QoreClass::addConstAbstractMethod(const char* n_name, ClassAccess access, i
 
 // sets a builtin function as class destructor - no duplicate checking is made
 void QoreClass::setDestructor(q_destructor_t m) {
+    // see setReleasePrivateDataAfterDestructors()
+    assert(!priv->release_private_data_after_dtors.load(std::memory_order_relaxed));
     priv->addBuiltinDestructor(new BuiltinDestructorVariant(m));
 }
 
 // sets a builtin function as class destructor - no duplicate checking is made
 void QoreClass::setDestructor(const void *ptr, q_external_destructor_t m) {
+    // see setReleasePrivateDataAfterDestructors()
+    assert(!priv->release_private_data_after_dtors.load(std::memory_order_relaxed));
     priv->addBuiltinDestructor(new BuiltinExternalDestructorVariant(ptr, m));
 }
 

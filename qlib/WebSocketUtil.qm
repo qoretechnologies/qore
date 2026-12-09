@@ -757,7 +757,12 @@ hash<WsMsgInfo> h = ws_read_message(sock);
 
             @return the transformed message data
 
-            @throw WEBSOCKET-EXTENSION-ERROR if decompression fails or data is invalid
+            @throw WEBSOCKET-EXTENSION-ERROR if decompression fails or data is invalid; a WebSocketClient fails
+            the connection with @ref WSCC_InvalidData (RFC 6455 section 7.4.1)
+            @throw WEBSOCKET-MESSAGE-TOO-BIG the transformed message exceeds the maximum message size; the
+            connection fails with @ref WSCC_MessageTooBig
+
+            Any other exception fails a WebSocketClient's connection with @ref WSCC_InternalServerError
         */
         abstract data transformIncoming(data msg, hash<auto> ctx);
 
@@ -942,8 +947,8 @@ hash<WsMsgInfo> h = ws_read_message(sock);
                         # Remove quotes if present
                         if (param_value.size() >= 2
                                 && param_value.substr(0, 1) == "\""
-                                && param_value.substr(param_value.size() - 1, 1) == "\"") {
-                            param_value = param_value.substr(1, param_value.size() - 2);
+                                && param_value[-1] == "\"") {
+                            param_value = param_value.substr(1, param_value.length() - 2);
                         }
                         params += <WsExtensionParamInfo>{
                             "name": param_name,

@@ -167,8 +167,9 @@ load_module("UncontrolledApiLibProgram");
             "return uncontrolled_lib_ext_dynamic_value(); }", "uncontrolled-api-lib-ext-user");
         return ext_user.callFunction("t");
     }));
-    # callers under a sandbox, restricted from external processes or with the baseline restriction: the module's code
-    # is refused or allowed for both alike
+    # callers under a sandbox, restricted from external processes or with the baseline restriction: the module's
+    # declaration of the uncontrolled-API domain lifts the baseline restriction from its code (qore#8643), not the
+    # class that the caller imposes (qore#7832)
     foreach hash<auto> i in ({"sandboxed": PO_NO_EXTERNAL_PROCESS,
             "sandboxed-baseline": PO_NO_UNCONTROLLED_APIS}.pairIterator()) {
         foreach bool trusting in ((True, False)) {

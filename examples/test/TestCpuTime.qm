@@ -49,68 +49,47 @@ float used = TestCpuTime::cpuTimeSince(start);
 */
 public namespace TestCpuTime {
 #! Returns a snapshot of the CPU time that the threads of the process have used, for cpuTimeSince()
-/** On Linux, the CPU time of each thread in nanoseconds, from the first field of its
-    @c /proc/self/task/<tid>/schedstat, or, on a kernel without it, from the @c utime and @c stime fields of its
-    @c /proc/self/task/<tid>/stat (in clock ticks of 10 ms), without the JIT's background compile thread (named
-    @c qore-jit-bg); elsewhere the CPU time of the process from ps(1) (hundredths of a second on macOS), under
-    the key @c "ps", which includes the compiles
+/** On Linux and macOS, reads per-thread OS CPU times in nanoseconds via
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()", excluding the JIT's background
+    compile thread (named @c qore-jit-bg); on platforms where per-thread CPU times are unsupported, falls back to
+    the whole-process CPU time from ps(1) under the key @c "ps".
 
     @throw CPU-TIME-ERROR the CPU time cannot be read
 */
 public hash<string, int> sub cpuSnapshot() {
-    hash<string, int> rv();
-    if (is_readable("/proc/self/task")) {
-        foreach string path in (glob("/proc/self/task/*/schedstat")) {
-            if (isJitCompileThread(path)) {
+    try {
+        list<hash<ThreadCpuTimeInfo>> threads = get_process_thread_cpu_times();
+        hash<string, int> rv();
+        foreach hash<ThreadCpuTimeInfo> t in (threads) {
+            if (isJitCompileThreadName(t.name)) {
                 continue;
             }
-            string str;
-            try {
-                str = (new ReadOnlyFile(path)).read(-1);
-            } catch (hash<ExceptionInfo> ex) {
-                # the thread ended
-                continue;
-            }
-            *string ns = (str =~ x/^([0-9]+)/)[0];
-            if (ns) {
-                rv{path} = ns.toInt();
-            }
+            rv{sprintf("tid:%d", t.tid)} = t.cpu_ns;
         }
         if (rv) {
             return rv;
         }
-        foreach string path in (glob("/proc/self/task/*/stat")) {
-            if (isJitCompileThread(path)) {
-                continue;
-            }
-            string str;
-            try {
-                str = (new ReadOnlyFile(path)).read(-1);
-            } catch (hash<ExceptionInfo> ex) {
-                # the thread ended
-                continue;
-            }
-            # the fields after the command name, which is in parentheses and can contain spaces: utime and stime are
-            # the 14th and 15th fields of the line, the 12th and 13th after the name
-            int i = str.rfind(")");
-            if (i < 0) {
-                continue;
-            }
-            list<string> fields = trim(str.substr(i + 1)).split(" ");
-            if (fields.size() > 12) {
-                rv{path} = (fields[11].toInt() + fields[12].toInt()) * 10000000;
-            }
-        }
-        if (rv) {
-            return rv;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "UNSUPPORTED-OPERATION-ERROR" && ex.err != "CPU-TIME-ERROR") {
+            rethrow;
         }
     }
     return {"ps": psCpuTimeNs()};
 }
 
+#! Returns the current thread's CPU time in nanoseconds
+/** Uses @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()".
+
+    @throw CPU-TIME-ERROR the current thread's CPU time cannot be read
+    @throw UNSUPPORTED-OPERATION-ERROR the platform does not provide a per-thread CPU clock
+*/
+public int sub currentThreadCpuTimeNs() {
+    return get_thread_cpu_time_ns();
+}
+
 #! Returns the CPU time in seconds that the process has used since the snapshot
-/** On Linux, the growth of each thread that exists at both times plus the whole time of each thread started since;
-    a thread that ended in between is not counted
+/** On Linux and macOS, the growth of each thread that exists at both times plus the whole time of each thread
+    started since; a thread that ended in between is not counted
 
     @throw CPU-TIME-ERROR the CPU time cannot be read
 */
@@ -123,16 +102,9 @@ public float sub cpuTimeSince(hash<string, int> start) {
     return ns / 1000000000.0;
 }
 
-#! Returns @ref True if the thread of a task file is the JIT background compile thread
-/** Returns @ref True if the thread of the @c /proc/self/task/<tid>/ file @p path is the JIT's background compile
-    thread, which libqore names @c qore-jit-bg (a thread that ended or cannot be read is not)
-*/
-bool sub isJitCompileThread(string path) {
-    try {
-        return trim((new ReadOnlyFile(dirname(path) + "/comm")).read(-1)) == "qore-jit-bg";
-    } catch (hash<ExceptionInfo> ex) {
-        return False;
-    }
+#! Returns @ref True if @p name is the JIT background compile thread name (@c qore-jit-bg)
+bool sub isJitCompileThreadName(string name) {
+    return name == "qore-jit-bg";
 }
 
 #! Returns the CPU time of the process from ps(1), which prints it as [[dd-]hh:]mm:ss[.ss], in nanoseconds

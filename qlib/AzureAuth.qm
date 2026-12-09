@@ -68,7 +68,13 @@ module AzureAuth {
     with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or with a private
     CA given with the \a trust argument (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path; see
     @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").  There is no opt-out for the token
-    exchange, which carries the client secret; the managed-identity endpoint is reached with plain HTTP.
+    exchange, which carries the client secret: of \a trust it takes the options of
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", so that a setting that turns
+    verification on (\c ssl_verify_cert @ref True "True") makes the exchange verify the endpoint also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out, a pinned certificate or a
+    client certificate in it is ignored; without such a setting, the exchange follows the process-wide TLS verification
+    mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by default.
+    The managed-identity endpoint is reached with plain HTTP.
 
     @par Example: client credentials for Azure OpenAI
 
@@ -225,7 +231,8 @@ sub checkEndpointAccess(string endpoint) {
           re-fetch
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
-        without them, the system's default CA certificates are used; the token endpoint is always verified
+        without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
+        the token endpoint also under the Tolerant process-wide TLS verification mode, and there is no opt-out
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
@@ -245,11 +252,14 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
         }
     }
     string url = sprintf("%s/%s/oauth2/v2.0/token", base_url, tenant);
-    # the token endpoint's TLS certificate and host name are always verified
-    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
+    hash<auto!> rest_opts = {
         "url": url,
         "data": "url",  # form-encoded bodies
-    }, trust));
+    };
+    # the token endpoint's TLS certificate and host name are verified with the trust options of the caller; a
+    # setting of the caller that turns verification on is kept, an opt-out is never taken (qore#8724)
+    rest_opts += RestClient::rest_credential_tls_options(trust);
+    RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(rest_opts));
     hash<auto> form = {
         "grant_type": "client_credentials",
         "client_id": client_id,
@@ -350,17 +360,26 @@ public string sub getEntraTokenManagedIdentity(string resource, *string client_i
 }
 
 #! Removes any cached client-credentials token for the given parameters
+/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+*/
 public sub invalidateClientCredentialsToken(string tenant, string client_id, string scope) {
+    SandboxManager::checkProcessWideRegistration("invalidate a cached AzureAuth client-credentials token");
     TokenCache::invalidate(sprintf("cc|%s|%s|%s", tenant, client_id, scope));
 }
 
 #! Removes any cached managed-identity token for the given parameters
+/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+*/
 public sub invalidateManagedIdentityToken(string resource, *string client_id) {
+    SandboxManager::checkProcessWideRegistration("invalidate a cached AzureAuth managed-identity token");
     TokenCache::invalidate(sprintf("mi|%s|%s", resource, client_id ?? ""));
 }
 
 #! Clears the entire token cache (for tests)
+/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+*/
 public sub clearTokenCache() {
+    SandboxManager::checkProcessWideRegistration("clear the AzureAuth token cache");
     TokenCache::clear();
 }
 

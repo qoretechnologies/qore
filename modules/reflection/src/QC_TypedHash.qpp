@@ -61,6 +61,12 @@ static QoreHashNode* TypedHash_serializer(const QoreObject& self, const QoreRefl
     if (*xsink) {
         return nullptr;
     }
+    // a runtime hashdecl is in no namespace, so it cannot be found again by name
+    if (thd.th->isRuntime()) {
+        xsink->raiseException("SERIALIZATION-ERROR", "typed hash '%s' was created at runtime and has no name that a "
+            "deserializer can resolve", thd.th->getName());
+        return nullptr;
+    }
     // a hashdecl provided by a module must be resolvable after the module is loaded on the deserializing side
     if (const char* mod = thd.th->getModuleName()) {
         context.addModule(mod);
@@ -251,7 +257,14 @@ string TypedHash::getPathName() [flags=RET_VALUE_ONLY] {
 
     // the typed hash (hashdecl) ptr must be valid
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
-    rv->concat(thd->th->getNamespacePath());
+    if (thd->th->isRuntime()) {
+        // an unnamed typed hash (qore#2152): a path that names no declaration, so it cannot resolve to a typed hash
+        // that is declared in source with the same name
+        rv->concat("$runtime::");
+        rv->concat(thd->th->getName());
+    } else {
+        rv->concat(thd->th->getNamespacePath());
+    }
     return rv.release();
 }
 
@@ -525,6 +538,7 @@ Namespace ns = th.getNamespace();
     @endcode
 
     @return the namespace for the typed hash
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the typed hash has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
  */
@@ -532,6 +546,11 @@ Namespace TypedHash::getNamespace() [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, thd->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, thd->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the
@@ -615,10 +634,17 @@ list<TypedHashMember> TypedHash::getMembers() [flags=RET_VALUE_ONLY] {
     @throw RUNTIME-TYPE-ERROR types are not compatible
 
     @since %Qore 0.9.5
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCast(hash<auto> h) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    ReflectionProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -654,10 +680,17 @@ hash<auto> info = th.doCastWithOverrides(serialized_info, {
     @throw HASHDECL-INIT-ERROR either initializer contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastWithOverrides(hash<auto> h, hash<auto> overrides) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    ReflectionProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -691,10 +724,17 @@ hash<auto> typed_values = th.doCastValues({
     @throw HASHDECL-INIT-ERROR an input hash contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastValues(hash<auto> values) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    ReflectionProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -757,10 +797,17 @@ hash<auto> typed_values = th.doCastValuesWithOverrides({
     @throw HASHDECL-INIT-ERROR an input or matching override hash contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastValuesWithOverrides(hash<auto> values, hash<auto> overrides) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    ReflectionProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -949,6 +996,159 @@ static TypedHash TypedHash::forName(Program[QoreProgram] pgm, string path) [flag
 
     QoreProgram* hash_pgm = th->pgm;
     return new QoreObject(QC_TYPEDHASH, hash_pgm, th.release());
+}
+
+//! Creates a typed hash (hashdecl) from field metadata at runtime
+/** @par Example:
+    @code{.py}
+TypedHash th = TypedHash::create((
+    {"name": "id", "type": Type::forName("int")},
+    {"name": "label", "type": Type::forName("string")},
+), "Row");
+hash<auto> row = th.doCast({"id": 1, "label": "x"});
+    @endcode
+
+    @param fields a list of field descriptions: a hash with the keys \c "name" (a string) and \c "type" (a
+    @ref Qore::Reflection::Type "Type"); the order of the list is the order of the members
+    @param label an optional label for diagnostics
+
+    @return an unnamed typed hash (hashdecl) that is not registered in any namespace
+
+    @throw TYPED-HASH-CREATE-ERROR a field description is not valid, a field name is empty or duplicated, or a type is not valid
+
+    @note
+    - the typed hash is sealed: its members cannot change; two calls create two distinct typed hashes, even with the
+      same fields and label; a value of one of them is not assignable to a typed hash declared in source, even if
+      that has the same name and members, and is not assignable to another runtime typed hash either
+    - a @ref Qore::Reflection::Type "Type" object is accepted as the type of a field as it is: a Type object can only
+      be obtained by code that was allowed to look up the type, so holding one is the permission to use it
+    - the typed hash is unnamed and belongs to no module, also if it is created while a module is loaded: its name is
+      the label (\c "<runtime>" without one), getPathName() returns \c "$runtime::" and the label, which names no
+      declaration and cannot be resolved with TypedHash::forName(), getModuleName() returns @ref nothing,
+      getSourceLocation() returns the builtin location, isBuiltin() is @ref False and isUser() is @ref True
+    - the handle belongs to the Program that created it: its methods throw \c PROGRAM-ERROR when that Program has
+      been deleted; the values of the typed hash do not depend on the Program and keep working
+    - create a typed hash once for each schema, not once for each row: freeing a typed hash makes the method dispatch
+      caches of the process miss once; TypedHash::getRuntimeCount() counts the typed hashes that exist now
+    - the typed hash is not registered in any namespace, so TypedHash::forName() cannot find it and
+      TypedHash::getNamespace() throws \c UNKNOWN-NAMESPACE; values of it keep it, and the declarations that its
+      member types refer to, alive after every handle is gone
+    - neither the typed hash nor a value of it can be serialized, as a deserializer has no name to resolve (a
+      \c SERIALIZATION-ERROR is thrown)
+
+    @since %Qore 3.0
+ */
+static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_VALUE_ONLY] {
+    // names are compared with hash keys, which are UTF-8
+    std::string name = "<runtime>";
+    if (label) {
+        TempEncodingHelper lbl(label, QCS_UTF8, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (q_check_no_nul(lbl->c_str(), lbl->size(), "typed hash label", "typed hash labels",
+                "TYPED-HASH-CREATE-ERROR", xsink)) {
+            return QoreValue();
+        }
+        name = lbl->c_str();
+    }
+    struct Field {
+        std::string name;
+        ReferenceHolder<QoreType> type;
+        Field(std::string&& name, ExceptionSink* xs) : name(std::move(name)), type(xs) {
+        }
+    };
+    std::vector<std::unique_ptr<Field>> defs;
+    std::set<std::string> seen;
+    ConstListIterator li(fields);
+    while (li.next()) {
+        QoreValue v = li.getValue();
+        if (v.getType() != NT_HASH) {
+            xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field %d is of type '%s'; expecting 'hash'",
+                (int)li.index(), v.getTypeName());
+            return QoreValue();
+        }
+        const QoreHashNode* h = v.get<const QoreHashNode>();
+        QoreValue nv = h->getKeyValue("name");
+        QoreValue tv = h->getKeyValue("type");
+        // the name can be an inline short string with no QoreStringNode behind it; QoreStringValueHelper makes a
+        // string of either representation for the encoding conversion
+        QoreStringDataHelper name_data(nv);
+        if (!name_data || name_data.empty()) {
+            xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field %d has no \"name\" string", (int)li.index());
+            return QoreValue();
+        }
+        QoreStringValueHelper name_str(nv);
+        TempEncodingHelper ns(*name_str, QCS_UTF8, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (q_check_no_nul(ns->c_str(), ns->size(), "field name", "field names", "TYPED-HASH-CREATE-ERROR", xsink)) {
+            return QoreValue();
+        }
+        if (tv.getType() != NT_OBJECT) {
+            xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field '%s' has no \"type\" Type object", ns->c_str());
+            return QoreValue();
+        }
+        // everything that allocates is done before the reference to the type is taken
+        std::unique_ptr<Field> fld(new Field(std::string(ns->c_str()), xsink));
+        QoreType* t = static_cast<QoreType*>(tv.get<const QoreObject>()->tryGetReferencedPrivateData(CID_TYPE, xsink));
+        if (!t) {
+            if (!*xsink) {
+                xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field '%s': \"type\" is an object of class '%s'; "
+                    "expecting a Type", ns->c_str(), tv.get<const QoreObject>()->getClassName());
+            }
+            return QoreValue();
+        }
+        // the field owns the reference to the type from here on; nothing below can fail before it does
+        fld->type = t;
+        if (!seen.insert(fld->name).second) {
+            xsink->raiseException("TYPED-HASH-CREATE-ERROR", "field '%s' is declared more than once", ns->c_str());
+            return QoreValue();
+        }
+        defs.push_back(std::move(fld));
+    }
+
+    QoreProgram* pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
+    // the declaration is created with one reference, which the handle takes over below
+    TypedHashDecl* thd = TypedHashDecl::createRuntime(name.c_str());
+    ReferenceHolder<QoreReflectionTypedHash> rh(xsink);
+    try {
+        rh = new QoreReflectionTypedHash(pgm, thd, nullptr);
+    } catch (...) {
+        thd->deref();
+        throw;
+    }
+    // the handle has its own reference: release the one of the creator, so the handle (and then the values) own the
+    // declaration; a failure below releases it with the handle
+    thd->deref();
+    for (auto& f : defs) {
+        if (thd->addRuntimeMember(f->name.c_str(), f->type->typeInfo, xsink)) {
+            return QoreValue();
+        }
+    }
+    if (thd->sealRuntime(xsink)) {
+        return QoreValue();
+    }
+    return new QoreObject(QC_TYPEDHASH, pgm, rh.release());
+}
+
+//! Returns the number of typed hashes created with TypedHash::create() that exist now
+/** @par Example:
+    @code{.py}
+int n = TypedHash::getRuntimeCount();
+    @endcode
+
+    A typed hash created with TypedHash::create() exists while a handle of it or a value of it exists, or a value or
+    typed hash that names it in the type of a member.  A count that grows without bound while a program creates one
+    typed hash per schema shows that something keeps them alive.
+
+    @return the number of typed hashes created with TypedHash::create() that exist now
+
+    @since %Qore 3.0
+ */
+static int TypedHash::getRuntimeCount() [flags=RET_VALUE_ONLY] {
+    return (int64)TypedHashDecl::getRuntimeCount();
 }
 
 //! Returns a list of typed hashes (hashdecls) matching the regular expression pattern argument or an empty list if no typed hashes match

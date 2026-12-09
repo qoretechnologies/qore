@@ -31,6 +31,9 @@
 #
 # Environment:
 #   PYTHON  - Python interpreter to use (default: auto-detected)
+#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (takes precedence over QORE_BINARY; qore#8698)
+#   QORE_BINARY - explicit Qore executable to test when QORE_TEST_BUILD_DIR is unset (default: source tree build;
+#                 PATH is never used; qore#8820)
 #   VENVDIR - directory holding the per-protocol virtual environments (default: ./.venvs)
 #
 
@@ -106,7 +109,7 @@ cleanup() {
     for pid in "$SERVER_PID" "$REF_PID"; do
         stop_pid "$pid"
     done
-    rm -f /tmp/mcp_port_$$ /tmp/mcp_ref_port_$$ /tmp/mcp_server_$$.log /tmp/mcp_ref_$$.log
+    rm -f "${TMPDIR:-/tmp}/mcp_port_$$" "${TMPDIR:-/tmp}/mcp_ref_port_$$" "${TMPDIR:-/tmp}/mcp_server_$$.log" "${TMPDIR:-/tmp}/mcp_ref_$$.log"
 }
 trap cleanup EXIT
 
@@ -208,9 +211,14 @@ while IFS=: read -r proto sdk era; do
 done < <(selected_rows)
 
 echo -e "${YELLOW}Checking Qore...${NC}"
-if ! command -v qore &>/dev/null; then
-    echo -e "${RED}ERROR: qore not found in PATH${NC}"
+if ! QORE_BINARY=$("$PYTHON" -I "$MODULE_DIR/examples/test/runner/qore_executable.py" --source-root "$MODULE_DIR"); then
     exit 2
+fi
+export QORE_BINARY
+QORE_DIR="$(dirname "$QORE_BINARY")"
+if [ -f "$QORE_DIR/libqore.so" ] || [ -f "$QORE_DIR/libqore.dylib" ]; then
+    export LD_LIBRARY_PATH="${QORE_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export DYLD_LIBRARY_PATH="${QORE_DIR}${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 fi
 
 export QORE_MODULE_DIR="${MODULE_DIR}/qlib:${QORE_MODULE_DIR}"
@@ -235,9 +243,9 @@ wait_for_port_file() {
 }
 
 start_qore_server() {
-    local port_file="/tmp/mcp_port_$$" log="/tmp/mcp_server_$$.log"
+    local port_file="${TMPDIR:-/tmp}/mcp_port_$$" log="${TMPDIR:-/tmp}/mcp_server_$$.log"
     rm -f "$port_file"
-    MCP_PORT_FILE="$port_file" qore "$SCRIPT_DIR/mcp_test_server.q" >"$log" 2>&1 &
+    MCP_PORT_FILE="$port_file" "$QORE_BINARY" "$SCRIPT_DIR/mcp_test_server.q" >"$log" 2>&1 &
     SERVER_PID=$!
     wait_for_port_file "$port_file" "$SERVER_PID" "$log" "the Qore MCP server" || return 1
     QORE_SERVER_URL="http://localhost:$(cat "$port_file")"
@@ -252,7 +260,7 @@ stop_qore_server() {
 
 start_reference_server() {
     local proto="$1" transport="$2"
-    local port_file="/tmp/mcp_ref_port_$$" log="/tmp/mcp_ref_$$.log"
+    local port_file="${TMPDIR:-/tmp}/mcp_ref_port_$$" log="${TMPDIR:-/tmp}/mcp_ref_$$.log"
     rm -f "$port_file"
     "$(venv_python "$proto")" "$SCRIPT_DIR/sdk_reference_server.py" \
         --port-file "$port_file" --transport "$transport" >"$log" 2>&1 &
@@ -339,7 +347,7 @@ run_client_direction() {
         return 1
     fi
     local rc=0
-    if qore "$SCRIPT_DIR/qore_client_compliance.qr" \
+    if "$QORE_BINARY" "$SCRIPT_DIR/qore_client_compliance.qr" \
             "http://localhost:${REF_SERVER_PORT}${url_path}" "$proto"; then
         echo -e "${GREEN}PASSED${NC}"
     else

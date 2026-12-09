@@ -33,6 +33,9 @@
 
 #include <algorithm>
 #include <unordered_set>
+#include <memory>
+#include <mutex>
+#include <string>
 
 #include "qore/intern/ParserSupport.h"
 #include "qore/intern/QoreRegexBase.h"
@@ -49,6 +52,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // include files for default object classes
 #include "qore/intern/QC_Socket.h"
@@ -85,6 +89,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -280,6 +285,7 @@ const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
 const TypedHashDecl* hashdeclDataBreakpointInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
+const TypedHashDecl* hashdeclThreadCpuTimeInfo = nullptr;
 // password hashing; see QorePasswordHash.h
 const TypedHashDecl* hashdeclPasswordHashOptions = nullptr;
 const TypedHashDecl* hashdeclPasswordHashInfo = nullptr;
@@ -342,6 +348,7 @@ const TypedHashDecl* hashdeclStatInfo,
 
 const QoreEnumDecl* enumHTTP2Mode;
 const QoreEnumDecl* enumHTTP3Mode;
+const QoreEnumDecl* enumTlsVerifyMode;
 const QoreEnumDecl* enumExecMode;
 const QoreEnumDecl* enumDateUnit;
 
@@ -349,6 +356,7 @@ DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP2Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_TlsVerifyMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
 
@@ -625,9 +633,16 @@ void QoreNamespace::addSystemClass(QoreClass* oc) {
     // published, and the marking event is completed after
     RuntimeMarkingHelper rmh(*priv);
     if (qore_class_private::get(*oc)->setNamespaceConditional(priv)) {
-        // generate builtin class signature
+        // generate builtin class signature: it names the location of the namespace of the class, which is not known
+        // yet for a namespace that a binary module creates in its initialization and adds to Programs later; for
+        // such a namespace, the signature names the namespace of the path that the class was created with, its
+        // documented location, if that path ends in its name, so that the classes of the same name in such namespaces
+        // created with the same path have different signatures (qore#8665); the signature is made once, before the
+        // class is published, and does not change when the namespace gets its location
         std::string path;
-        priv->getPath(path);
+        if (priv->hasLocation() || !qore_class_private::get(*oc)->getCreatedNamespacePath(path)) {
+            priv->getPath(path);
+        }
         qore_class_private::get(*oc)->finalizeBuiltin(path.c_str());
         if (rmh) {
             qore_class_private::get(*oc)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
@@ -701,6 +716,9 @@ qore_ns_private::~qore_ns_private() {
     for (auto& i : typedefMap) {
         delete i.second;
     }
+
+    // the location set once by setLocation() (qore#8665)
+    delete location.load(std::memory_order_acquire);
 }
 
 //! Collects the mortal declarations of the namespace tree \a old that its copy \a copy (nullptr if the namespace was
@@ -961,9 +979,13 @@ FunctionEntry* qore_ns_private::addPendingVariantIntern(const char* fname, Abstr
         // the location of the declaration, for the warning below (the variant is owned by the function afterwards)
         const QoreProgramLocation* decl_loc = !imported && v->getUserVariantBase()
             ? v->getUserVariantBase()->getUserSignature()->getParseLocation() : nullptr;
+        bool is_pub = v->isModulePublic();
         QoreFunction* u = new QoreFunction(fname);
         u->addPendingVariant(vh.release());
         fe = func_list.add(u, this);
+        if (is_pub) {
+            markMayHaveUserExports();
+        }
         new_func = true;
         // qore#6034: a function that unqualified calls cannot reach, as the Qore namespace has one of its name
         // (the namespace of the declaration need not be attached to the root yet: the root of the Program is used)
@@ -975,20 +997,188 @@ FunctionEntry* qore_ns_private::addPendingVariantIntern(const char* fname, Abstr
         return fe;
     }
 
-    return fe->getFunction()->addPendingVariant(vh.release()) ? nullptr : fe;
+    bool is_pub = v->isModulePublic();
+    if (fe->getFunction()->addPendingVariant(vh.release())) {
+        return nullptr;
+    }
+    if (is_pub) {
+        markMayHaveUserExports();
+    }
+    return fe;
+}
+
+//! Recursively records the binary module's canonical name on every builtin namespace in \a ns (deduplicated via
+//! addModuleName(); covers file-scope static QoreNamespace instances and modules loaded by path; qore#8708)
+static void stamp_builtin_module_name(qore_ns_private& ns, const char* mod_name) {
+    if (!mod_name || !*mod_name) {
+        return;
+    }
+    if (ns.builtin) {
+        ns.addModuleName(mod_name);
+    }
+    for (auto& i : ns.nsl.nsmap) {
+        stamp_builtin_module_name(*qore_ns_private::get(*i.second), mod_name);
+    }
+}
+
+//! Validates that incoming binary-module builtin namespace \a incoming can cleanly populate an existing
+//! builtin-imported shell \a existing owned by \a mod_name without member or subnamespace collisions (qore#8708)
+static bool validate_builtin_shell_merge(const qore_ns_private& existing, const qore_ns_private& incoming,
+        const char* mod_name, QoreModuleContext& qmc) {
+    bool ok = true;
+    {
+        ConstConstantListIterator cli(incoming.constant);
+        while (cli.next()) {
+            if (existing.constant.inList(cli.getName().c_str())) {
+                qmc.error("duplicate constant %s::%s", existing.name.c_str(), cli.getName().c_str());
+                ok = false;
+            }
+        }
+    }
+    {
+        ConstClassListIterator cli(incoming.classList);
+        while (cli.next()) {
+            const char* cname = cli.getName();
+            if (existing.classList.find(cname)) {
+                qmc.error("duplicate class %s::%s", existing.name.c_str(), cname);
+                ok = false;
+            } else if (existing.hashDeclList.find(cname)) {
+                qmc.error("class '%s' conflicts with existing hashdecl in namespace '%s::'", cname,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.enumList.find(cname)) {
+                qmc.error("class '%s' conflicts with existing enum in namespace '%s::'", cname,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.nsl.find(cname)) {
+                qmc.error("class '%s' conflicts with existing namespace in namespace '%s::'", cname,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.typedefMap.find(cname) != existing.typedefMap.end()) {
+                qmc.error("class '%s' conflicts with existing typedef in namespace '%s::'", cname,
+                    existing.name.c_str());
+                ok = false;
+            }
+        }
+    }
+    {
+        ConstHashDeclListIterator hli(incoming.hashDeclList);
+        while (hli.next()) {
+            const char* hname = hli.getName();
+            if (existing.hashDeclList.find(hname)) {
+                qmc.error("duplicate hashdecl %s::%s", existing.name.c_str(), hname);
+                ok = false;
+            } else if (existing.classList.find(hname)) {
+                qmc.error("hashdecl '%s' conflicts with existing class in namespace '%s::'", hname,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.enumList.find(hname)) {
+                qmc.error("hashdecl '%s' conflicts with existing enum in namespace '%s::'", hname,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.typedefMap.find(hname) != existing.typedefMap.end()) {
+                qmc.error("hashdecl '%s' conflicts with existing typedef in namespace '%s::'", hname,
+                    existing.name.c_str());
+                ok = false;
+            }
+        }
+    }
+    {
+        ConstEnumListIterator eli(incoming.enumList);
+        while (eli.next()) {
+            const char* ename = eli.getName();
+            if (existing.enumList.find(ename)) {
+                qmc.error("duplicate enum %s::%s", existing.name.c_str(), ename);
+                ok = false;
+            } else if (existing.classList.find(ename)) {
+                qmc.error("enum '%s' conflicts with existing class in namespace '%s::'", ename,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.hashDeclList.find(ename)) {
+                qmc.error("enum '%s' conflicts with existing hashdecl in namespace '%s::'", ename,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.typedefMap.find(ename) != existing.typedefMap.end()) {
+                qmc.error("enum '%s' conflicts with existing typedef in namespace '%s::'", ename,
+                    existing.name.c_str());
+                ok = false;
+            } else if (existing.nsl.find(ename)) {
+                qmc.error("enum '%s' conflicts with existing namespace in namespace '%s::'", ename,
+                    existing.name.c_str());
+                ok = false;
+            }
+        }
+    }
+    for (const auto& i : incoming.func_list) {
+        if (existing.func_list.findNode(i.first)) {
+            qmc.error("duplicate function %s::%s()", existing.name.c_str(), i.first);
+            ok = false;
+        }
+    }
+    for (const auto& i : incoming.typedefMap) {
+        if (existing.typedefMap.find(i.first) != existing.typedefMap.end()) {
+            qmc.error("duplicate typedef %s::%s", existing.name.c_str(), i.first.c_str());
+            ok = false;
+        } else if (existing.classList.find(i.first.c_str())) {
+            qmc.error("typedef '%s' conflicts with existing class in namespace '%s::'", i.first.c_str(),
+                existing.name.c_str());
+            ok = false;
+        } else if (existing.hashDeclList.find(i.first.c_str())) {
+            qmc.error("typedef '%s' conflicts with existing hashdecl in namespace '%s::'", i.first.c_str(),
+                existing.name.c_str());
+            ok = false;
+        } else if (existing.enumList.find(i.first.c_str())) {
+            qmc.error("typedef '%s' conflicts with existing enum in namespace '%s::'", i.first.c_str(),
+                existing.name.c_str());
+            ok = false;
+        }
+    }
+    for (const auto& i : incoming.nsl.nsmap) {
+        const char* sname = i.first.c_str();
+        // Enum member namespaces are already validated by the enumList loop above
+        if (incoming.enumList.find(sname)) {
+            continue;
+        }
+        const qore_ns_private* inc_sub = qore_ns_private::get(*i.second);
+        if (existing.classList.find(sname)) {
+            std::string nspath;
+            existing.getPath(nspath, true);
+            qmc.error("A class with the same name as the namespace ('%s') already exists in '%s'", sname,
+                nspath.c_str());
+            ok = false;
+            continue;
+        }
+        if (existing.enumList.find(sname)) {
+            std::string nspath;
+            existing.getPath(nspath, true);
+            qmc.error("An enum with the same name as the namespace ('%s') already exists in '%s'", sname,
+                nspath.c_str());
+            ok = false;
+            continue;
+        }
+        if (const QoreNamespace* ex_sub = existing.nsl.find(i.first)) {
+            const qore_ns_private* ex_sub_priv = qore_ns_private::get(*ex_sub);
+            bool sub_same_shell = inc_sub->builtin && ex_sub_priv->builtin && ex_sub_priv->imported
+                && ex_sub_priv->isFromModule(mod_name);
+            if (!sub_same_shell) {
+                std::string nspath;
+                existing.getPath(nspath, true);
+                qmc.error("Namespace '%s' already exists in '%s'", sname, nspath.c_str());
+                ok = false;
+                continue;
+            }
+            if (!validate_builtin_shell_merge(*ex_sub_priv, *inc_sub, mod_name, qmc)) {
+                ok = false;
+            }
+        }
+    }
+    return ok;
 }
 
 void qore_ns_private::addModuleNamespace(qore_ns_private* nns, QoreModuleContext& qmc) {
     // Ownership transfers to the pending commit only after validation succeeds.
     // A rejected namespace still owns copied module declarations and must be destroyed.
     std::unique_ptr<QoreNamespace> holder(nns->ns);
-    if (nsl.find(nns->name)) {
-        std::string path;
-        getPath(path, true);
-        qmc.error("Namespace '%s' already exists in '%s'", nns->name.c_str(), path.c_str());
-        return;
-    }
-
     if (classList.find(nns->name.c_str())) {
         std::string path;
         getPath(path, true);
@@ -997,6 +1187,34 @@ void qore_ns_private::addModuleNamespace(qore_ns_private* nns, QoreModuleContext
         return;
     }
 
+    if (enumList.find(nns->name.c_str())) {
+        std::string path;
+        getPath(path, true);
+        qmc.error("An enum with the same name as the namespace ('%s') already exists in '%s'", nns->name.c_str(),
+            path.c_str());
+        return;
+    }
+
+    if (QoreNamespace* existing = nsl.find(nns->name)) {
+        // A user module that extended a binary module's builtin namespace may have been imported into this
+        // Program before the binary module itself, creating a builtin+imported shell via
+        // copyMergeCommittedNamespace() (qore#8708).  Allow the same binary module to assimilate its builtin
+        // contents into that shell once every declaration and subnamespace is validated conflict-free; reject
+        // collisions with user-declared namespaces, enum namespaces, or other binary modules' namespaces.
+        bool is_same_builtin_shell = nns->builtin && existing->priv->builtin && existing->priv->imported
+            && existing->priv->isFromModule(qmc.getName());
+        if (!is_same_builtin_shell) {
+            std::string path;
+            getPath(path, true);
+            qmc.error("Namespace '%s' already exists in '%s'", nns->name.c_str(), path.c_str());
+            return;
+        }
+        if (!validate_builtin_shell_merge(*existing->priv, *nns, qmc.getName(), qmc)) {
+            return;
+        }
+    }
+
+    stamp_builtin_module_name(*nns, qmc.getName());
     qmc.mcnl.push_back(ModuleContextNamespaceCommit(this, nns));
     holder.release();
 }
@@ -1401,13 +1619,101 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
     assert(nns != this);
     // set parent namespace unconditionally
     nns->parent = this;
+    // the namespace is at the location of its parent now, also if it was created with a short path (qore#8785)
+    nns->updatePathRecursive();
 
     QoreModuleContext* qmc = get_module_context();
+
+    // a tree added to the tree of a root namespace gives the namespaces that its namespaces are copies of (the
+    // namespaces that a binary module created, which its builtin classes refer to) their locations (qore#8665)
+    if (getRoot()) {
+        std::string err;
+        if (nns->claimLocations(err)) {
+            if (qmc) {
+                // the namespace is not added: a module whose namespace initialization adds copies of one namespace
+                // at two locations cannot be loaded
+                std::unique_ptr<QoreNamespace> holder(nns->ns);
+                qmc->error("%s", err.c_str());
+                return;
+            }
+            // outside a module's namespace initialization there is no sink for the error: the namespace is added,
+            // and the namespace that it is a copy of keeps its first location
+            // a caller that does this is a bug: it trips in Debug builds (and so in CI) (qore#8665)
+            assert(!"a copy of a namespace is added at a second location outside a module's namespace initialization");
+        }
+    }
+
     if (qmc) {
         addModuleNamespace(nns, *qmc);
     } else {
         addCommitNamespaceIntern(nns);
     }
+}
+
+namespace {
+//! serializes the setting of namespace locations (qore#8665)
+/** A leaf lock: taken in qore_ns_private::setLocation() (from qore_ns_private::addNamespace(), under the runtime
+    namespace write lock of the Program that the namespace is added to, if any), which takes no other lock while
+    holding it; readers of a location do not take it (qore_ns_private::getPathString())
+
+    Never destroyed: namespaces can be added by code that runs at exit, after the destruction of objects at namespace
+    scope (qore#8450)
+*/
+QoreNeverDestroyed<std::mutex> ns_location_lock_storage;
+std::mutex& ns_location_lock = ns_location_lock_storage.value;
+}
+
+//! Returns the error of a copy of a namespace at \a loc whose namespace has the location \a cur (qore#8665)
+static void ns_location_error(const std::string& path, const std::string& loc, const std::string& cur,
+        std::string& err) {
+    err = "cannot add a copy of namespace '";
+    err += path;
+    err += "' at '";
+    err += loc;
+    err += "': the namespace that it is a copy of is at '";
+    err += cur;
+    err += "'; a namespace that a module creates can be added to Programs at one location only";
+}
+
+int qore_ns_private::setLocation(const std::string& loc, std::string& err) const {
+    assert(!root);
+    assert(loc.rfind("::", 0) == 0);
+    // the location of a namespace is set once, by the first copy added to a Program: the copies added to the other
+    // Programs only compare it, without the lock
+    if (const std::string* cur = location.load(std::memory_order_acquire)) {
+        if (*cur == loc) {
+            return 0;
+        }
+        ns_location_error(path, loc, *cur, err);
+        return -1;
+    }
+    // made before the lock is taken: an allocation that fails leaves the namespace without a location
+    std::unique_ptr<std::string> nloc(new std::string(loc));
+    std::lock_guard<std::mutex> lck(ns_location_lock);
+    // another thread can have set it since it was read above
+    if (const std::string* cur = location.load(std::memory_order_relaxed)) {
+        if (*cur == loc) {
+            return 0;
+        }
+        ns_location_error(path, loc, *cur, err);
+        return -1;
+    }
+    // published once complete: readers load it with acquire semantics
+    location.store(nloc.release(), std::memory_order_release);
+    return 0;
+}
+
+int qore_ns_private::claimLocations(std::string& err) const {
+    // a namespace that is in the tree of a root namespace itself has its location there
+    if (copied_from && !copied_from->root && !copied_from->getRoot() && copied_from->setLocation(path, err)) {
+        return -1;
+    }
+    for (auto& i : nsl.nsmap) {
+        if (i.second->priv->claimLocations(err)) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 void qore_ns_private::updateDepthRecursive(unsigned ndepth) {
@@ -1421,6 +1727,27 @@ void qore_ns_private::updateDepthRecursive(unsigned ndepth) {
 
         for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i)
             i->second->priv->updateDepthRecursive(ndepth + 1);
+    }
+}
+
+void qore_ns_private::updatePathRecursive() {
+    assert(parent);
+    assert(!root);
+    std::string npath = parent->path;
+    // the root namespace's path is "::"
+    if (!parent->root) {
+        npath.append("::");
+    }
+    npath.append(name);
+    if (npath != path) {
+        path = std::move(npath);
+    }
+    assert(path.rfind("::", 0) == 0);
+    assert(path.rfind("::::", 0) == std::string::npos);
+
+    for (auto& i : nsl.nsmap) {
+        assert(i.second->priv->parent == this);
+        i.second->priv->updatePathRecursive();
     }
 }
 
@@ -1487,7 +1814,7 @@ void qore_ns_private::addBuiltinVariantIntern(const char* fname, AbstractQoreFun
     if (fe && owned && fe->sharesFunction() && !function_has_signature(*fe->getFunction(), *v)) {
         // the copy takes every variant of the function and keeps it injected if it is; replaceFunction() does not throw
         QoreFunction* f = fe->getFunction();
-        fe->replaceFunction(new QoreFunction(*f, QoreParseOptions(), true, f->injected()));
+        fe->replaceFunction(new QoreFunction(*f, QoreParseOptions(), true, f->injected(), true));
     }
 
     // a variant added to a namespace that a Program owns references the mortal declarations that it names, also those
@@ -1572,6 +1899,13 @@ void QoreNamespaceList::parseAssimilate(QoreNamespaceList& n, qore_ns_private* p
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
+            if (parent && ((!i.second->priv->builtin && !i.second->priv->imported)
+                    || i.second->priv->may_have_user_exports)) {
+                parent->markMayHaveUserExports();
+            }
             // track the new namespace name for rollback support
             if (pending_names) {
                 pending_names->push_back(i.first);
@@ -1608,6 +1942,13 @@ void QoreNamespaceList::runtimeAssimilate(QoreNamespaceList& n, qore_ns_private*
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
+            if (parent && ((!i.second->priv->builtin && !i.second->priv->imported)
+                    || i.second->priv->may_have_user_exports)) {
+                parent->markMayHaveUserExports();
+            }
         }
     }
     n.nsmap.clear();
@@ -1641,6 +1982,10 @@ qore_ns_private* QoreNamespaceList::parseAdd(QoreNamespace* ns, qore_ns_private*
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
+    if ((!ns->priv->builtin && !ns->priv->imported) || ns->priv->may_have_user_exports) {
+        parent->markMayHaveUserExports();
+    }
     return ns->priv;
 }
 
@@ -1660,12 +2005,16 @@ qore_ns_private* QoreNamespaceList::runtimeAdd(QoreNamespace* ns, qore_ns_privat
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
+    if ((!ns->priv->builtin && !ns->priv->imported) || ns->priv->may_have_user_exports) {
+        parent->markMayHaveUserExports();
+    }
     return ns->priv;
 }
 
 void QoreNamespace::clear(ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-    priv->clearConstants(**l);
+    ConstantReleaseList l(xsink);
+    priv->clearConstants(l);
     priv->clearData(xsink);
     priv->deleteData(xsink);
 }
@@ -1690,9 +2039,10 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
 
 void qore_ns_private::purgeAll(ExceptionSink* xsink) {
     {
-        // the values of the constants are released when the list goes out of scope, while the classes still exist
-        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-        clearConstants(**l);
+        // the values of the constants are released when the list goes out of scope, while the classes still exist,
+        // and then their entries are deleted (qore#8590)
+        ConstantReleaseList l(xsink);
+        clearConstants(l);
         clearData(xsink);
         deleteData(xsink);
     }
@@ -1777,9 +2127,15 @@ int QoreNamespaceList::parseInitGlobalVars() {
     return err;
 }
 
-void QoreNamespaceList::clearConstants(QoreListNode& l) {
+void QoreNamespaceList::clearConstants(ConstantReleaseList& l) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->clearConstants(l);
+}
+
+void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : nsmap) {
+        i.second->priv->collectConstantValues(l);
+    }
 }
 
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
@@ -1951,6 +2307,9 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
     classList.addReserved(std::move(entry), nc);
+    if (qore_class_private::isUserPublic(*nc) && isExportedClass(*nc)) {
+        markMayHaveUserExports();
+    }
     // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
     // declarations of other Programs that it names now, not at its Program's teardown (qore#7680)
     if (!npriv->type_owner.isTypeOwnerSystem() && npriv->sys) {
@@ -2003,6 +2362,9 @@ TypedHashDecl* qore_ns_private::runtimeImportHashDecl(ExceptionSink* xsink, cons
         typed_hash_decl_private::get(*nhd)->setReexport(true);
     }
     hashDeclList.add(nhd);
+    if (typed_hash_decl_private::get(*nhd)->isUserPublic()) {
+        markMayHaveUserExports();
+    }
 
     return nhd;
 }
@@ -2333,6 +2695,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
     hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
+    hashdeclThreadCpuTimeInfo = init_hashdecl_ThreadCpuTimeInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     // DataBreakpointHit and DataBreakpointInfo have a DataBreakpointTarget member
@@ -2385,6 +2748,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
+    enumTlsVerifyMode = init_enum_TlsVerifyMode(qns);
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
 
@@ -2513,6 +2877,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // to resolve circular dependencies: Program/Expression class, and SandboxManager, whose callGoverned() takes a
     // Program
     preinitProgramClass();
+    // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
+    qns.addSystemClass(initHostAttestationSnapshotClass(qns));
+    qns.addSystemClass(initHostAttestationClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));
@@ -4332,7 +4699,7 @@ int qore_ns_private::parseInitGlobalVars() {
     return err;
 }
 
-void qore_ns_private::clearConstants(QoreListNode& l) {
+void qore_ns_private::clearConstants(ConstantReleaseList& l) {
     // clear constants
     constant.clear(l);
     // clear/finalize class constants
@@ -4347,10 +4714,26 @@ void qore_ns_private::clearConstants(QoreListNode& l) {
     AutoLocker al(kvlck);
     for (auto& i : kvmap) {
         if (i.second.needsRef()) {
-            l.push(i.second, nullptr);
+            l.getValues().push(i.second, nullptr);
         }
     }
     kvmap.clear();
+}
+
+void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {
+    constant.collectValues(l);
+    classList.collectConstantValues(l);
+    nsl.collectConstantValues(l);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->collectConstantValues(l);
+    }
+    // namespace properties are cleared with the constants
+    AutoLocker al(kvlck);
+    for (auto& i : kvmap) {
+        if (i.second.needsRef()) {
+            l.push_back(i.second);
+        }
+    }
 }
 
 void qore_ns_private::clearData(ExceptionSink* xsink) {
@@ -4468,7 +4851,7 @@ int qore_ns_private::checkPublicThreadLocalDecl(const Var& v) {
 void qore_ns_private::scanExportedThreadLocals(const qore_ns_private& mns, const std::string& path,
         std::string& list) {
     for (const auto& i : mns.var_list.vmap) {
-        if (i.second->isPublic() && i.second->isThreadLocal()) {
+        if (i.second->isUserPublic() && i.second->isThreadLocal()) {
             if (!list.empty()) {
                 list += ", ";
             }
@@ -4565,6 +4948,9 @@ bool qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() {
         //printd(5, "qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() resolved '%s::%s' "
         //    "('%s') %p ns\n", tns->name.c_str(), n.getIdentifier(), n.ostr, v);
         tns->var_list.parseAdd(v);
+        if (v->isUserPublic()) {
+            tns->markMayHaveUserExports();
+        }
         varmap.update(v->getName(), tns, v);
     }
     pend_gvlist.clear();
@@ -4923,6 +5309,9 @@ bool qore_ns_private::addGlobalVars(qore_root_ns_private& rns) {
         //printd(5, "qore_root_ns_private::addGlobalVars() resolved '%s::%s' ('%s') %p ns\n", name.c_str(),
         //  n.getIdentifier(), n.ostr, v);
         var_list.parseAdd(v);
+        if (v->isUserPublic()) {
+            markMayHaveUserExports();
+        }
         // track the new variable name for rollback support
         pending_var_names.push_back(v->getName());
         rns.varmap.update(v->getName(), this, v);
@@ -5008,6 +5397,9 @@ cnemap_t::iterator qore_ns_private::parseAddConstant(const QoreProgramLocation* 
     // track the new constant for rollback support
     if (rv != constant.end()) {
         pending_const_names.push_back(cname);
+        if (cpub) {
+            markMayHaveUserExports();
+        }
         // qore#6034: a constant that unqualified references cannot reach, as the Qore namespace has one of its name
         if (!imported) {
             if (RootQoreNamespace* root = getRootNS()) {
@@ -5069,6 +5461,9 @@ TypedefEntry* qore_ns_private::parseAddTypedef(const QoreProgramLocation* loc, c
     entry->parse_ns = this;
     typedefMap[tdname] = entry;
     pending_typedef_names.push_back(tdname);
+    if (pub) {
+        markMayHaveUserExports();
+    }
     if (!imported) {
         if (RootQoreNamespace* root = getRootNS()) {
             entry->check_shadow = root->rpriv->parseShadowWarningEnabled(this);
@@ -5205,6 +5600,9 @@ int qore_ns_private::parseAddPendingClass(const QoreProgramLocation* loc, QoreCl
     och.release();
     // track the new class for rollback support
     pending_class_names.push_back(oc->getName());
+    if (qore_class_private::isPublic(*oc)) {
+        markMayHaveUserExports();
+    }
 
     qore_class_private::get(*oc)->setNamespace(this);
 
@@ -5253,6 +5651,9 @@ int qore_ns_private::parseAddPendingHashDecl(const QoreProgramLocation* loc, Typ
     thd.release();
     // track the new hashdecl for rollback support
     pending_hashdecl_names.push_back(hashdecl->getName());
+    if (typed_hash_decl_private::get(*hashdecl)->isPublic()) {
+        markMayHaveUserExports();
+    }
 
     // qore#6034: a hashdecl that unqualified references cannot reach, as the Qore namespace has one of its name
     if (!imported) {
@@ -5331,6 +5732,9 @@ int qore_ns_private::parseAddPendingEnum(const QoreProgramLocation* loc, QoreEnu
     }
     // track the new enum for rollback support; its member namespace is tracked by parseAddNamespace()
     pending_enum_names.push_back(enum_name);
+    if (priv->isPublic()) {
+        markMayHaveUserExports();
+    }
 
     // Create a namespace for enum member access (e.g., EnumName::MemberName)
     QoreNamespace* enum_ns = new QoreNamespace(enum_name);
@@ -5428,9 +5832,10 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     //  &mns, mns.name.c_str());
 
     // check user constants
-    // NOTE: skip constant validation for imported namespaces - they are from other modules
-    // and will be validated when those modules are loaded
-    if (!mns.imported) {
+    // NOTE: skip constant validation for imported non-builtin namespaces (e.g. child Program copies);
+    // builtin namespace shells extended by user modules only have isUserPublic() true for the module's own
+    // constants (imported constants are marked mod_imported), so validate them here (qore#8708)
+    if (!mns.imported || mns.builtin) {
         ConstConstantListIterator cli(mns.constant);
         while (cli.next()) {
             if (!cli.isUserPublic()) {
@@ -5459,7 +5864,7 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     {
         ConstClassListIterator cli(mns.classList);
         while (cli.next()) {
-            if (!cli.isUserPublic()) {
+            if (!cli.isUserPublic() || !mns.isExportedClass(*cli.get())) {
                 continue;
             }
 
@@ -5513,7 +5918,7 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     // check user variables
     // NOTE: importing builtin global variables is not supported
     for (map_var_t::const_iterator i = mns.var_list.vmap.begin(), e = mns.var_list.vmap.end(); i != e; ++i) {
-        if (!i->second->isPublic()) {
+        if (!i->second->isUserPublic()) {
             continue;
         }
         if (var_list.vmap.find(i->first) != var_list.vmap.end()) {
@@ -5525,10 +5930,10 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     {
         ConstHashDeclListIterator i(mns.hashDeclList);
         while (i.next()) {
-            const TypedHashDecl* th = i.get();
-            if (!th->isPublic()) {
+            if (!i.isUserPublic()) {
                 continue;
             }
+            const TypedHashDecl* th = i.get();
 
             const TypedHashDecl* curr = hashDeclList.find(th->getName());
             if (curr) {
@@ -5599,6 +6004,12 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     }
 }
 
+bool qore_ns_private::isExportedClass(const QoreClass& qc) const {
+    // the root namespace exports the classes injected into it, as before qore#8708: only the builtin namespaces
+    // below it did not export anything then
+    return root || !builtin || !qore_class_private::injected(qc);
+}
+
 bool qore_ns_private::hasUserExports() const {
     // a large namespace can hold many imported declarations and nothing exportable; when the check is cancelled,
     // the namespace is reported as exporting something, so the calling merge loop reaches its own cancellation check
@@ -5617,7 +6028,7 @@ bool qore_ns_private::hasUserExports() const {
     {
         ConstClassListIterator i(classList);
         while (i.next()) {
-            if (i.isUserPublic() || cancelled()) {
+            if ((i.isUserPublic() && isExportedClass(*i.get())) || cancelled()) {
                 return true;
             }
         }
@@ -5644,7 +6055,7 @@ bool qore_ns_private::hasUserExports() const {
         }
     }
     for (const auto& i : var_list.vmap) {
-        if (i.second->isPublic() || cancelled()) {
+        if (i.second->isUserPublic() || cancelled()) {
             return true;
         }
     }
@@ -5772,7 +6183,7 @@ void qore_ns_private::copyMergeCommittedNamespace(const qore_ns_private& mns, Qo
     constant.mergeUserPublic(mns.constant);
 
     // merge in source classes
-    classList.mergeUserPublic(mns.classList, this);
+    classList.mergeUserPublic(mns.classList, this, &mns);
 
     // merge in source hashdecls
     hashDeclList.mergeUserPublic(mns.hashDeclList, this);
@@ -5986,6 +6397,9 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
 
     // assimilate pending constants
     // assimilate target list - if there were errors then the list will be deleted anyway
+    if (pns->may_have_user_exports) {
+        markMayHaveUserExports();
+    }
     constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names);
 
     // assimilate classes
@@ -6097,6 +6511,18 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
     // make sure there are no objects in the pending lists in the namespace to be merged
     assert(pns->pend_gvblist.empty());
 
+    // If a binary module is populating a builtin namespace shell previously created by importing a user module's
+    // exports into this namespace (qore#8708), the namespace now holds the binary module's own builtin declarations
+    if (builtin && imported && pns->builtin && !pns->imported) {
+        imported = false;
+    }
+    for (const auto& m : pns->from_modules) {
+        addModuleName(m);
+    }
+    if (pns->may_have_user_exports) {
+        markMayHaveUserExports();
+    }
+
     // assimilate constants
     constant.assimilate(pns->constant);
 
@@ -6158,6 +6584,15 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
         // this namespace owns it now: its parent namespace, if it was a subnamespace of a namespace that was added, is
         // deleted after the merge
         pns->parent = this;
+        // it is a namespace of the same name added at the location of this one, so it has the path of this one
+        // (qore#8785); its path was usually set from the same parent when it was added (qore_ns_private::addNamespace()
+        // or, for a namespace below it, the recursion of updatePathRecursive()), but not if it was added to a
+        // namespace in a module's namespace initialization and merged into another one added there with the same name
+        // before that one got its final parent; updatePathRecursive() cannot be used, as it is not a namespace below
+        // this one, and its namespaces were moved to this one above; it is not visible to other threads
+        if (pns->path != path) {
+            pns->path = path;
+        }
         retained_ns.push_back(ns_ptr.get());
         ns_ptr.release();
     }

@@ -1194,7 +1194,9 @@ enum class QoreIROpcode : uint16_t {
         interpreter, as the first instruction of the return that the result branches to (#6552).
     */
     ReleaseHandedOverReturn = 442,
-    //! Release an operator source loaded from a local unless the load read through a reference.
+    //! Releases a value loaded from a local unless the load read it through a reference and its lifetime can be
+    //! observed (QoreStatementTempScope::isObservable()), which keeps it a temporary of the statement, as the AST
+    //! interpreter keeps it (qore#6638, qore#8702)
     ReleasePlainLocalRead = 443,
     //! Take an argument's own reference, copying a list or hash designated by a weak reference.
     CopyCallArg = 444,
@@ -6110,7 +6112,7 @@ public:
     /** @return false when part of the handler can access unknown locals */
     bool collectHandlerBodyLocals(const StatementBlock* code, std::unordered_set<const void*>& locals) const;
 
-    //! Releases a read of a plain local after its last use when the statement writes the local later
+    //! Releases a read of a local after its last use when the statement writes the local later
     /** A read of a plain local (qore_ir_is_plain_local_read(), in a function that creates no reference; its storage
         can be IR-only or AST-visible) holds a reference of the frame until the statement's DiscardTemps, while the
         AST interpreter borrows the value from the variable; the difference can be observed only if the statement
@@ -6124,6 +6126,15 @@ public:
         released when the call returns instead (see the IR interpreter's buildValueUseCounts()).  The pass can run
         again on the same function (qore#5712).
 
+        A read of a local that can hold a reference (the load's \c is_ref: an untyped parameter, which the caller can
+        pass a reference for, or a local assigned a value that can be one, such as the value of a call) is selected in
+        the same way, and released with ReleasePlainLocalRead, which decides when it runs: a read of the value that
+        the local holds is released as a plain read is, while a read through a reference is released only if its
+        value's lifetime cannot be observed (QoreStatementTempScope::isObservable(): a string, a binary, ...), as the
+        AST interpreter keeps an observable value read through a reference in the statement's temp scope until the
+        statement ends (QoreStatementTempScope::holdRead(), qore#5638) and does not keep the others (qore#8702).  A
+        read of a closure-bound local or of a local of a reference type is not released.
+
         In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
         read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
         the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write
@@ -6131,14 +6142,18 @@ public:
         statement, and the variable keeps the value until then, so the release cannot be observed and only costs an
         instruction for each element (qore#8093, qore#8125).
 
-        Must run after computeIROnlyLocals().
-    */
-    void releasePlainLocalReadsBeforeWrites();
+        A read whose release cannot be observed (qore_ir_value_may_be_observable()) of a local that can hold a string
+        or a binary, also of top-level code, is released after its last use as well when the statement changes the
+        local in place later (qore_ir_get_local_changed_in_place(): splice, extract, += through the lvalue path, ...):
+        its reference would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>,
+        while the AST interpreter changes the value that the variable holds alone (qore#8695).
 
-    //! returns true if the statement of temp scope \a scope can write \a local after instruction \a start of
-    //! \a block, in that block or in a block that the statement continues in (see releasePlainLocalReadsBeforeWrites())
-    bool statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
-        uint32_t scope) const;
+        Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
+        thread-local stack and for which only the reads of the last paragraph are released; there, the read of a
+        local whose type can hold only a string, a binary or no value (such as \c *string or \c data) cannot be
+        observed either.
+    */
+    void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is

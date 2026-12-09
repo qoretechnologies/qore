@@ -104,8 +104,17 @@
     qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
     _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
     QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
-    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402); the
-    restriction classes of uncontrolled APIs (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS,
+    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402);
+    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime() and isRuntime() with their feature macro
+    _QORE_HAS_RUNTIME_HASHDECL, the hashdecls created at runtime from field metadata (#2152);
+    the host attestation API with its feature macro _QORE_HAS_HOST_ATTESTATION (QoreAttestationReason,
+    qore_check_call_chain_trusted(), qore_check_host_attestation(), qore_get_host_attestation() and the new class
+    QoreForeignRuntimeFrameHelper, whose constructor and destructor are exported) and the new header
+    qore/QoreEmbedding.h with qore_embedder_mark_thread_clean() and its feature macro
+    _QORE_HAS_EMBEDDER_MARK_THREAD_CLEAN, for applications that embed the library (#8257);
+    QoreExternalProgramHold, whose constructor and destructor are exported, with its feature macro
+    _QORE_HAS_EXTERNAL_PROGRAM_HOLD, which holds a Program against its deletion without entering it (#8856);
+    the restriction classes of uncontrolled APIs (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS,
     qore_uncontrolled_api_refused_options(), qore_program_refuses_uncontrolled_apis(),
     qore_caller_uncontrolled_api_restricted_classes(), qore_class_uncontrolled_api_refused_classes(),
     qore_variant_uncontrolled_api_refused_classes(), QoreCallerRestrictionSnapshot,

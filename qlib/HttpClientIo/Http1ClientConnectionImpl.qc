@@ -76,6 +76,10 @@ public class Http1ClientConnection inherits HttpClientConnection {
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
         @param ssl_trust_store an in-memory trust store to verify the server with instead of the CA locations (since
             %HttpClientIo 1.0, qoretechnologies/qore#7248)
+        @param ssl_pinned_cert the certificate pinned for the server (since %HttpClientIo 1.0, qore#8723): the
+            connection accepts the server if and only if its leaf certificate is this certificate, without verifying
+            the certificate chain and the host name; see
+            @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
         \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
         @ref httpclientio_caller_domains)
@@ -85,7 +89,7 @@ public class Http1ClientConnection inherits HttpClientConnection {
             *int ssl_verify_mode, bool accept_all_certs = False,
             *hash<auto> proxy_info,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
-            *SSLTrustStore ssl_trust_store)
+            *SSLTrustStore ssl_trust_store, *SSLCertificate ssl_pinned_cert)
             : HttpClientConnection(url_info, connect_timeout, logger,
                     Http1ClientConnection::validateMaxStreams(max_streams),
                     proxy_info) {
@@ -100,7 +104,7 @@ public class Http1ClientConnection inherits HttpClientConnection {
         HttpClientCallerExemption exemption();
         poll_op = new Http1ClientPollOperation(url_info, connect_timeout, logger,
             ssl_verify_mode, accept_all_certs, proxy_info, self, client_cert, client_pk, ssl_ca_file, ssl_ca_path,
-            ssl_trust_store);
+            ssl_trust_store, ssl_pinned_cert);
     }
 
     #! Enforces the HTTP/1.1 single-stream cap before the parent constructor runs.

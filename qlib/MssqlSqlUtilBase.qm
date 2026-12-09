@@ -186,6 +186,8 @@ hash<auto> desc = {
     schema alignment.
 
     @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
+    - the select of a create-as-select is generated with the table in its \c into clause, so a value or a quoted name
+      with an SQL keyword in the select list is given as in the select list
     - a boolean given in SQL (a default value, or the value of a column or update operator) is \c 1 or \c 0, as
       T-SQL has no \c true and \c false literals (<a href="https://github.com/qoretechnologies/qore/issues/6586">issue 6586</a>)
     - a string given in an SQL string literal (a default value, a comment, a value of the \c "in" operator, of a
@@ -294,7 +296,7 @@ sub parse_schema_name(string nname, reference<string> schema, reference<string> 
     *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
     if (sstr) {
         schema = sstr;
-        splice nname, 0, schema.size() + 1;
+        splice nname, 0, schema.length() + 1;
         name = nname;
     } else {
         schema = default_schema;
@@ -720,6 +722,18 @@ public class MssqlCheckConstraint inherits SqlUtil::AbstractCheckConstraint {
 
 #! represents a Mssql-specific column
 public class MssqlColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        if (native_type =~ /^\s*(date|(smalldatetime|datetime2?|time)(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
+            return False;
+        }
+        if (native_type =~ /^\s*datetimeoffset(\s*\(\s*[0-9]\s*\))?\s*$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
     public {
         #! byte size of the column
         int byte_size;
@@ -2132,6 +2146,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             "smallmoney": ("qore": Type::Number,),
 
             "datetime2": ("qore": Type::Date,),
+            "datetimeoffset": ("qore": Type::Date,),
             "datetime": ("qore": Type::Date,),
             "smalldatetime": ("qore": Type::Date,),
             "date": ("qore": Type::Date,),
@@ -3746,7 +3761,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
     private *list getAlignSqlImpl(AbstractTable table, *hash opt) {
     }
 
-    private string getCreateAsSelectSqlImpl(string select_sql, *hash<auto> opt) {
+    #! Returns the name of the table, which SQL Server's create-as-select (<tt>select ... into t from ...</tt>) gives in
+    #! the into clause of its select
+    /** @since MssqlSqlUtilBase 1.1
+    */
+    private *string getCreateAsSelectIntoNameImpl(*hash<auto> opt) {
         if (is_sybase) {
             throw "OPTION-ERROR", sprintf("%s: create-as-select is not supported by database driver %y",
                 getDesc(), ds.getDriverName());
@@ -3755,14 +3774,14 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             throw "OPTION-ERROR", sprintf("%s: create-as-select option %y is not supported by database driver %y",
                 getDesc(), "replace", ds.getDriverName());
         }
+        return getSqlName();
+    }
 
-        int i = select_sql.find(" from ");
-        if (i == -1) {
-            throw "CREATE-TABLE-ERROR", sprintf("%s: cannot convert select statement to SQL Server SELECT INTO "
-                "syntax: %s", getDesc(), select_sql);
-        }
-
-        return select_sql.substr(0, i) + " into " + getSqlName() + select_sql.substr(i);
+    #! Returns the SQL of a create-as-select: the select, which has the table in its into clause
+    /** The select is generated with the table in its into clause (see getCreateAsSelectIntoNameImpl())
+    */
+    private string getCreateAsSelectSqlImpl(string select_sql, *hash<auto> opt) {
+        return select_sql;
     }
 
     #! returns a string that can be used to create the table in the database

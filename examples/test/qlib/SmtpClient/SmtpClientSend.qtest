@@ -422,6 +422,8 @@ public class SmtpClientSendTest inherits QUnit::Test {
         hash<auto> opts = {
             "username": "testuser@test.com",
             "token": token,
+            # the mock server's certificate is not verified: the cases are not about peer verification (qore#8721)
+            "ssl_verify_cert": False,
         };
         if (mechanism.val()) {
             opts.auth_mechanism = mechanism;
@@ -647,6 +649,12 @@ public class SmtpClientSendTest inherits QUnit::Test {
         assertTrue(client.getInfo().ssl_verify_cert);
         assertEq(SSL_VERIFY_PEER, client.createSocket().getSslVerifyMode());
         assertEq(SSL_VERIFY_NONE, (new SmtpClient("smtp://localhost")).createSocket().getSslVerifyMode());
+        # without the option, the socket follows the process-wide TLS verification mode (qore#8721)
+        assertFalse((new SmtpClient("smtp://localhost")).createSocket().isSslVerifyModeSet());
+        assertFalse((new SmtpClient("smtp://localhost", {"ssl_verify_cert": False})).createSocket()
+            .getSslVerifyMode() != SSL_VERIFY_NONE);
+        assertTrue((new SmtpClient("smtp://localhost", {"ssl_verify_cert": False})).createSocket()
+            .isSslVerifyModeSet());
     }
 
     private tlsExchange(string mode, bool trusted, bool wrong_host = False, bool implicit_tls = False) {

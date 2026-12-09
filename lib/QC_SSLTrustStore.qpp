@@ -237,12 +237,12 @@ bool trust_store_is_hashed_name(const std::string& n) {
     }
     // OpenSSL looks up lowercase hexadecimal names
     for (size_t i = 0; i < 8; ++i) {
-        if (!isdigit((unsigned char)n[i]) && (n[i] < 'a' || n[i] > 'f')) {
+        if (!qore_isdigit(n[i]) && (n[i] < 'a' || n[i] > 'f')) {
             return false;
         }
     }
     for (size_t i = 9; i < n.size(); ++i) {
-        if (!isdigit((unsigned char)n[i])) {
+        if (!qore_isdigit(n[i])) {
             return false;
         }
     }
@@ -281,8 +281,8 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
             }
             int dfd = -1;
             if (!rc) {
-                dfd = pin.alias ? -1 : openat(pin.dirfd, pin.leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW
-                    | O_CLOEXEC);
+                dfd = pin.alias ? -1 : qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(),
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
                 if (pin.alias) {
                     errno = ENOTDIR;
                 }
@@ -296,7 +296,7 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
             base = pin.canon;
         } else
 #endif
-        d = opendir(dir);
+        d = qore_opendir_internal(dir);
     }
     if (!d) {
         xsink->raiseErrnoException("SSLTRUSTSTORE-ERROR", errno, "cannot read CA certificate directory '%s'", dir);

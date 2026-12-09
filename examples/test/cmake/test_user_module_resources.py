@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Verify source-only module resource installs with CMAKE_EXECUTABLE (or cmake).
 
+The docs-fast render uses Qore from QORE_TEST_BUILD_DIR (the checkout's build/ by default).
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -11,18 +13,28 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
+
+if __package__:
+    from .build_tools import build_tool
+else:
+    from build_tools import build_tool
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
+QORE_EXE = "qore.exe" if os.name == "nt" else "qore"
 
 
 class UserModuleResourcesTest(unittest.TestCase):
     def test_docs_fast_from_out_of_tree_build(self):
+        # The render loads binary modules from the qore's own build tree, so only a build directory can select it:
+        # QORE_BINARY alone may name an installed qore whose modules belong to another libqore (qore#8698)
+        qore = build_tool(ROOT, "qore")
+        build_dir = qore.parent
         doxygen = shutil.which("doxygen")
-        qore = shutil.which(os.environ.get("QORE_BINARY", "qore"))
-        if not doxygen or not qore:
-            self.skipTest("Rendering a module requires Doxygen and Qore with the qdx modules")
+        if not doxygen:
+            self.skipTest("Rendering a module requires Doxygen")
         with tempfile.TemporaryDirectory(prefix="qore-doc-assets-") as directory:
             root = Path(directory)
             source, build = root / "source tree", root / "separate build"
@@ -52,7 +64,7 @@ set(QORE_BUILD_AOT_MODULES OFF)
 include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
 set(DOXYGEN_FOUND TRUE)
 set(DOXYGEN_EXECUTABLE "{Path(doxygen).as_posix()}")
-set(QORE_QDX_COMMAND "{Path(qore).resolve().as_posix()}" "{ROOT.as_posix()}/doxygen/qdx")
+set(QORE_QDX_COMMAND "{qore.as_posix()}" "{ROOT.as_posix()}/doxygen/qdx")
 set(QORE_USER_MODULES_DIR share/qore-modules)
 foreach(target qore docs docs-lang docs-lib)
     add_custom_target(${{target}})
@@ -60,7 +72,6 @@ endforeach()
 qore_user_module("qlib/DocFixture" "extra file.txt")
 ''')
             env = os.environ.copy()
-            build_dir = Path(env.get("QORE_TEST_BUILD_DIR", Path(qore).resolve().parent))
             module_dirs = [ROOT / "qlib", *sorted((build_dir / "modules").glob("*/"))]
             if env.get("QORE_MODULE_DIR"):
                 module_dirs.extend(env["QORE_MODULE_DIR"].split(os.pathsep))
@@ -77,6 +88,19 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
             for name in ("dox_qore.css", "Qore-Q.ico"):
                 self.assertEqual((assets / name).read_bytes(), (html / name).read_bytes())
             self.assertEqual("module asset\n", (html / "extra file.txt").read_text())
+
+    def test_docs_fast_skips_when_only_an_installed_qore_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installed = root / QORE_EXE
+            installed.touch(mode=0o755)
+            build = root / "build"
+            with patch.dict(os.environ, PATH=str(root), QORE_BINARY=str(installed)), patch(__name__ + ".ROOT", root):
+                os.environ.pop("QORE_TEST_BUILD_DIR", None)
+                self.assertIsNotNone(shutil.which("qore"))
+                with self.assertRaises(unittest.SkipTest) as skipped:
+                    self.test_docs_fast_from_out_of_tree_build()
+                self.assertIn(str(build), str(skipped.exception))
 
     def test_build_time_configuration_and_reciprocal_links(self):
         doxygen = shutil.which("doxygen")
@@ -466,6 +490,124 @@ set(QORE_QM_SOURCE_INSTALL_COMPONENT source-modules)
                 for name, content in resources.items():
                     self.assertEqual(content, (installed / name).read_text())
 
+    MODULE_DIR_CATALOGS_REPORT = "Unused module catalogs beside the installed sources: "
+
+    def module_dir_catalog_layout(self, layout, root, staged):
+        """Creates the catalog directories that a layout leaves beside the installed sources.
+
+        Returns ({file: content} of every catalog file that must survive the install, [paths that must stay links],
+        [the leftover paths that the install reports]).
+        """
+        modules = staged / "share/qore-modules"
+        checkout = root / "checkout/qlib"
+        files = {}
+        links = []
+
+        def write(path, content):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            files[path] = content
+
+        def link(path, target):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target, target_is_directory=True)
+            links.append(path)
+
+        if layout == "plain":
+            # copies of an earlier generation of the sources: a split-dir and a flat catalog directory of the module,
+            # and one of another module, which is not this install's to report
+            write(modules / "Fixture/i18n/fixture-domain/en-US.json", '{"stale": "split"}\n')
+            write(modules / "Fixture/i18n/dropped-domain/en-US.json", '{"stale": "dropped"}\n')
+            write(modules / "Fixture.i18n/fixture-domain.en-US.json", '{"stale": "flat"}\n')
+            write(modules / "Other/i18n/other-domain/en-US.json", '{"stale": "other"}\n')
+            return files, links, [modules / "Fixture/i18n", modules / "Fixture.i18n"]
+        if layout == "linked module":
+            # <modules>/Fixture is a link to a checkout's module
+            write(checkout / "Fixture/i18n/fixture-domain/en-US.json", '{"checkout": "split"}\n')
+            link(modules / "Fixture", checkout / "Fixture")
+            return files, links, [modules / "Fixture/i18n"]
+        if layout == "linked module dir":
+            # the module directory is a link to a checkout's qlib/
+            write(checkout / "Fixture/i18n/fixture-domain/en-US.json", '{"checkout": "split"}\n')
+            write(checkout / "Fixture.i18n/fixture-domain.en-US.json", '{"checkout": "flat"}\n')
+            link(modules, checkout)
+            return files, links, [modules / "Fixture/i18n", modules / "Fixture.i18n"]
+        if layout == "linked prefix":
+            # the prefix is a link to a tree whose module directory is a link to a checkout's qlib/
+            tree = root / "tree"
+            write(checkout / "Fixture/i18n/fixture-domain/en-US.json", '{"checkout": "split"}\n')
+            write(checkout / "Fixture.i18n/fixture-domain.en-US.json", '{"checkout": "flat"}\n')
+            link(tree / "share/qore-modules", checkout)
+            link(staged, tree)
+            return files, links, [modules / "Fixture/i18n", modules / "Fixture.i18n"]
+        assert layout == "linked catalogs", layout
+        # the catalog directories themselves are links
+        targets = root / "targets"
+        write(targets / "split/fixture-domain/en-US.json", '{"target": "split"}\n')
+        write(targets / "flat/fixture-domain.en-US.json", '{"target": "flat"}\n')
+        link(modules / "Fixture/i18n", targets / "split")
+        link(modules / "Fixture.i18n", targets / "flat")
+        return files, links, [modules / "Fixture/i18n", modules / "Fixture.i18n"]
+
+    def test_module_dir_catalogs_reported(self):
+        # catalogs are installed only into the catalog tree; a catalog directory beside the installed sources is
+        # reported by the install, never removed: the module directory or one above it can be a link to a source tree
+        # (qore#8869); the legacy qore_user_modules() installs no catalogs
+        layouts = ("plain", "linked module", "linked module dir", "linked prefix", "linked catalogs")
+        for registration in ('qore_user_module("qlib/Fixture")',
+                             'qore_external_user_module("qlib/Fixture" "")'):
+            for layout in layouts:
+                for destdir in (False, True):
+                    with self.subTest(registration=registration, layout=layout, destdir=destdir), \
+                            tempfile.TemporaryDirectory(prefix="qore-module-dir-catalogs-") as directory:
+                        root = Path(directory)
+                        source = root / "source with spaces"
+                        module = source / "qlib/Fixture"
+                        (module / "i18n/fixture-domain").mkdir(parents=True)
+                        (module / "Fixture.qm").write_text("%modern\n")
+                        (module / "i18n/fixture-domain/en-US.json").write_text('{"current": "message"}\n')
+                        (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(ModuleDirCatalogs NONE)
+include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
+set(QORE_BUILD_AOT_MODULES OFF)
+set(DOXYGEN_FOUND FALSE)
+set(CMAKE_DISABLE_FIND_PACKAGE_Doxygen TRUE)
+set(QORE_USER_MODULES_DIR share/qore-modules/)
+set(QORE_CATALOG_DIR share/qore/i18n)
+set(QORE_QM_SOURCE_INSTALL_COMPONENT source-modules)
+{registration}
+''')
+                        build = root / "build-debug"
+                        prefix = root / "install prefix"
+                        env = os.environ.copy()
+                        env.pop("DESTDIR", None)
+                        staged = prefix
+                        if destdir:
+                            env["DESTDIR"] = str(root / "stage")
+                            staged = Path(str(root / "stage") + str(prefix))
+                        files, links, reported = self.module_dir_catalog_layout(layout, root, staged)
+                        for command in ([CMAKE, "-S", str(source), "-B", str(build),
+                                         f"-DCMAKE_INSTALL_PREFIX={prefix}"],
+                                        [CMAKE, "--install", str(build), "--component", "source-modules"]):
+                            result = subprocess.run(command, capture_output=True, text=True, timeout=30, env=env)
+                            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                            self.assertNotIn("Warning", result.stderr)
+                        # nothing is removed, and no link is followed or replaced
+                        for path, content in files.items():
+                            self.assertTrue(path.is_file(), path)
+                            self.assertEqual(content, path.read_text(), path)
+                        for path in links:
+                            self.assertTrue(path.is_symlink(), path)
+                        # each leftover is reported once, with its path as the install sees it (the module directory
+                        # is given with a trailing slash, as an installed Qore's configuration does)
+                        lines = [line for line in result.stdout.splitlines() if self.MODULE_DIR_CATALOGS_REPORT in line]
+                        self.assertEqual(len(reported), len(lines), result.stdout)
+                        for path in reported:
+                            self.assertEqual(1, sum(f"{self.MODULE_DIR_CATALOGS_REPORT}{path} (" in line
+                                                    for line in lines), (path, lines))
+                        self.assertNotIn("Other", "\n".join(lines))
+                        self.assertEqual('{"current": "message"}\n',
+                                         (staged / "share/qore/i18n/fixture-domain/en-US/Fixture.json").read_text())
 
 if __name__ == "__main__":
     unittest.main()

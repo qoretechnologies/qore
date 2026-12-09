@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires ConnectionProvider
+
+%exec-class PollingConnectionMonitorConstructorTest
+
+#! Subclass of AsyncSocketIoController that records timer and log calls
+class ProbeController inherits AsyncSocketIo::AsyncSocketIoController {
+    public {
+        int timer_calls = 0;
+        int log_calls = 0;
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback) {
+        ++timer_calls;
+        return AsyncSocketIoController::addTimerDelay(delay, callback);
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        ++timer_calls;
+        return AsyncSocketIoController::addTimerDelay(delay, callback, owner, cancel_callback);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        ++log_calls;
+        AsyncSocketIoController::logArgs(level, message, args);
+    }
+}
+
+#! Subclass of PollingConnectionMonitor that exposes the protected logger member from LoggerWrapper
+class InspectableMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl) : PollingConnectionMonitor(ctl) {
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl, *LoggerInterface l)
+            : PollingConnectionMonitor(ctl, l) {
+    }
+
+    constructor(*LoggerInterface l) : PollingConnectionMonitor(l) {
+    }
+
+    *LoggerInterface getMonitorLogger() {
+        return logger;
+    }
+}
+
+class PollingConnectionMonitorConstructorTest inherits QUnit::Test {
+    constructor() : Test("PollingConnectionMonitorConstructorTest", "1.0", \ARGV) {
+        addTestCase("1-arg PollingConnectionMonitor(ctl) binds to controller overload, not logger overload",
+            \testOneArgController());
+        addTestCase("1-arg PollingConnectionMonitor(ctl) via LoggerInterface-typed or auto var still uses controller",
+            \testBaseTypedController());
+        addTestCase("2-arg PollingConnectionMonitor(ctl, logger) and (ctl, NOTHING) use controller and logger",
+            \testTwoArgController());
+        addTestCase("0-arg and logger-only PollingConnectionMonitor constructors still work",
+            \testLoggerOnlyConstructors());
+        addTestCase("a controller of the exact AsyncSocketIoController class is the controller, not the logger",
+            \testExactClassController());
+        addTestCase("a plain LoggerWrapper is the logger", \testLoggerWrapper());
+        set_return_value(main());
+    }
+
+    testOneArgController() {
+        ProbeController ctl();
+        on_exit ctl.stopClear();
+
+        # Direct 1-arg PollingConnectionMonitor(ctl) — exact form from qore#8821
+        PollingConnectionMonitor m(ctl);
+        on_exit m.stop();
+
+        m.add(new HttpConnection("h1", "test", "http://127.0.0.1:9/"), NOTHING, True);
+        assertGt(0, ctl.timer_calls,
+            "1-arg PollingConnectionMonitor(ctl) must schedule timers on ctl, not global controller");
+
+        # Also verify via InspectableMonitor that ctl is not stored as logger
+        ProbeController ctl2();
+        on_exit ctl2.stopClear();
+        InspectableMonitor im(ctl2);
+        on_exit im.stop();
+        assertNothing(im.getMonitorLogger(), "1-arg controller must not be stored as the monitor's logger");
+    }
+
+    testBaseTypedController() {
+        # Through LoggerInterface-typed variable (hits *LoggerInterface overload statically)
+        {
+            ProbeController ctl();
+            on_exit ctl.stopClear();
+
+            LoggerInterface li = ctl;
+            PollingConnectionMonitor m(li);
+            on_exit m.stop();
+
+            m.add(new HttpConnection("h-li", "test", "http://127.0.0.1:9/"), NOTHING, True);
+            assertGt(0, ctl.timer_calls,
+                "LoggerInterface-typed ctl must still be used as controller");
+        }
+
+        # Through auto variable
+        {
+            ProbeController ctl();
+            on_exit ctl.stopClear();
+
+            auto a = ctl;
+            InspectableMonitor im(a);
+            on_exit im.stop();
+
+            assertNothing(im.getMonitorLogger(), "auto-typed ctl must not be stored as logger");
+            im.add(new HttpConnection("h-auto", "test", "http://127.0.0.1:9/"), NOTHING, True);
+            assertGt(0, ctl.timer_calls,
+                "auto-typed ctl must still be used as controller");
+        }
+    }
+
+    testTwoArgController() {
+        Logger l("pcm-test", LoggerLevel::getLevelInfo());
+
+        {
+            ProbeController ctl();
+            on_exit ctl.stopClear();
+
+            InspectableMonitor m(ctl, l);
+            on_exit m.stop();
+
+            assertTrue(m.getMonitorLogger() === l, "2-arg (ctl, logger) sets logger");
+            m.add(new HttpConnection("h2", "test", "http://127.0.0.1:9/"), NOTHING, True);
+            assertGt(0, ctl.timer_calls, "2-arg (ctl, logger) uses ctl");
+        }
+
+        {
+            ProbeController ctl();
+            on_exit ctl.stopClear();
+
+            InspectableMonitor m(ctl, NOTHING);
+            on_exit m.stop();
+
+            assertNothing(m.getMonitorLogger(), "2-arg (ctl, NOTHING) has no logger");
+            m.add(new HttpConnection("h3", "test", "http://127.0.0.1:9/"), NOTHING, True);
+            assertGt(0, ctl.timer_calls, "2-arg (ctl, NOTHING) uses ctl");
+        }
+    }
+
+    testLoggerOnlyConstructors() {
+        Logger l("pcm-logger-only", LoggerLevel::getLevelInfo());
+
+        {
+            InspectableMonitor m();
+            on_exit m.stop();
+            assertNothing(m.getMonitorLogger(), "0-arg constructor has no logger");
+        }
+
+        {
+            InspectableMonitor m(NOTHING);
+            on_exit m.stop();
+            assertNothing(m.getMonitorLogger(), "1-arg NOTHING constructor has no logger");
+        }
+
+        {
+            InspectableMonitor m(l);
+            on_exit m.stop();
+            assertTrue(m.getMonitorLogger() === l, "1-arg logger constructor preserves logger");
+        }
+    }
+
+    testExactClassController() {
+        # an exact AsyncSocketIoController matches the controller variant exactly; the monitor's logger is checked
+        # with its public isLogger()
+        AsyncSocketIoController ctl();
+        on_exit ctl.stopClear();
+        {
+            PollingConnectionMonitor m(ctl);
+            on_exit m.stop();
+            assertFalse(m.isLogger(ctl), "the exact class is not the logger");
+        }
+        {
+            InspectableMonitor m(ctl);
+            on_exit m.stop();
+            assertNothing(m.getMonitorLogger(), "the exact class is not stored as the logger");
+        }
+        # the process-wide wrapper, which is of the exact class
+        {
+            AsyncSocketIoController g = getGlobalAsyncIoController();
+            PollingConnectionMonitor m(g);
+            on_exit m.stop();
+            assertFalse(m.isLogger(g), "the process-wide wrapper is not the logger");
+        }
+        # a subclass, also typed as LoggerInterface or untyped
+        ProbeController probe();
+        on_exit probe.stopClear();
+        LoggerInterface li = probe;
+        auto a = probe;
+        foreach auto c in ((probe, li, a)) {
+            PollingConnectionMonitor m(c);
+            on_exit m.stop();
+            assertFalse(m.isLogger(probe), sprintf("a subclass typed as %s is not the logger", c.className()));
+        }
+        # with a logger
+        Logger l("pcm-exact", LoggerLevel::getLevelInfo());
+        PollingConnectionMonitor m(ctl, l);
+        on_exit m.stop();
+        assertTrue(m.isLogger(l), "2-arg (ctl, logger) sets the logger");
+        assertFalse(m.isLogger(ctl));
+    }
+
+    testLoggerWrapper() {
+        Logger l("pcm-wrapper", LoggerLevel::getLevelInfo());
+        LoggerWrapper lw(l);
+        {
+            PollingConnectionMonitor m(lw);
+            on_exit m.stop();
+            assertTrue(m.isLogger(lw), "a LoggerWrapper that is not a controller is the logger");
+        }
+        {
+            InspectableMonitor m(lw);
+            on_exit m.stop();
+            assertTrue(m.getMonitorLogger() === lw, "a LoggerWrapper that is not a controller is the logger");
+        }
+        # also typed as LoggerInterface
+        LoggerInterface li = lw;
+        PollingConnectionMonitor m(li);
+        on_exit m.stop();
+        assertTrue(m.isLogger(lw), "a LoggerInterface-typed LoggerWrapper is the logger");
+    }
+}

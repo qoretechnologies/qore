@@ -43,19 +43,44 @@
 std::atomic<unsigned> QoreIoUring::debug_submit_count{0};
 std::atomic<unsigned> QoreIoUring::debug_completion_count{0};
 std::atomic<unsigned> QoreIoUring::debug_active_count{0};
+thread_local constinit int QoreIoUring::dbg_close_after_eventfd = -1;
 #endif
 
 QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {
     // Create eventfd for epoll integration
-    event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    event_fd = qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (event_fd < 0) {
         xsink->raiseErrnoException("IO-URING-ERROR", errno,
             "failed to create eventfd for io_uring");
         return;
     }
+#ifdef DEBUG
+    if (dbg_close_after_eventfd >= 0) {
+        ::close(dbg_close_after_eventfd);
+        dbg_close_after_eventfd = -1;
+    }
+#endif
 
     // Initialize io_uring
     int rv = io_uring_queue_init(queue_depth, &ring, 0);
+    // the ring's descriptor is never on a standard descriptor number either (qore#8540); liburing cannot give a ring
+    // another descriptor, so a ring on a standard number is kept while another one is set up, which then takes a
+    // higher number, and is released afterwards (each kept ring holds a standard number, so at most three are kept)
+    struct io_uring kept[3];
+    int nkept = 0;
+    while (!rv && static_cast<unsigned>(ring.ring_fd) <= 2u) {
+        assert(nkept < 3);
+        kept[nkept++] = ring;
+        rv = io_uring_queue_init(queue_depth, &ring, 0);
+    }
+    for (int i = 0; i < nkept; ++i) {
+        // the standard number of a kept ring is released as a moved descriptor's is: once a sandbox was activated,
+        // the null device is put on it (see q_move_from_standard_descriptor_intern()); the ring is then released
+        // with the duplicate, or without a descriptor if none could be made (the number was closed then)
+        kept[i].ring_fd = qore_move_internal_descriptor(kept[i].ring_fd);
+        io_uring_queue_exit(&kept[i]);
+    }
     if (rv < 0) {
         ::close(event_fd);
         event_fd = -1;

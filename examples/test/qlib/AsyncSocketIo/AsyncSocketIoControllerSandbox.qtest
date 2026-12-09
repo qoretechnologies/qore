@@ -17,7 +17,8 @@
 /** The settings of the process-wide controller apply to every caller: code that is sandboxed or acts for sandboxed
     code cannot change them through the class, also through a policy barrier; a controller wrapper that such code
     creates uses the process's settings (issue #6836).  Such code reads the autostop setting, but not the number of
-    operations of every caller or the logger of the controller.  Trusted code is not affected
+    operations of every caller or the logger of the controller; it gets the shared process-wide wrapper, whose logger
+    and members it cannot change (issue #8816).  Trusted code is not affected
 */
 class AsyncSocketIoControllerSandboxTest inherits QUnit::Test {
     public {
@@ -44,9 +45,10 @@ class AsyncSocketIoControllerSandboxTest inherits QUnit::Test {
         addTestCase("sandboxed code reads the setting but not the operations or the logger", \readTest());
         addTestCase("sandboxed code cannot log through the logger of the global wrapper", \globalWrapperLoggerTest());
         addTestCase("trusted code changes the settings", \trustedTest());
-        addTestCase("code that only code safety governs gets a wrapper owned by no sandbox (qore#8167)",
+        addTestCase("code that only code safety governs gets the shared process-wide wrapper (qore#8167, qore#8816)",
             \codeSafetyWrapperTest());
-        addTestCase("code under tenant isolation owns the wrapper it gets (qore#8167)", \tenantWrapperTest());
+        addTestCase("code under tenant isolation gets the shared process-wide wrapper (qore#8816)",
+            \tenantWrapperTest());
         set_return_value(main());
     }
 
@@ -234,9 +236,10 @@ class AsyncSocketIoControllerSandboxTest inherits QUnit::Test {
         assertTrue(getGlobalAsyncIoController().isLogger(host_logger));
         assertEq(host_logger, Qore::AsyncIoController::getLogger());
 
-        # a tenant that gives the wrapper it gets a logger without setLogger(): through a subclass, which can write
-        # the logger member of any object of the class, and through reflection, which calls
-        # LoggerWrapper::setLogger() directly; the wrapper is its own, so another tenant does not log through it
+        # a tenant that tries to give the wrapper it gets a logger without setLogger(): through a subclass, which can
+        # write the logger member of any object of the class, and through reflection, which calls
+        # LoggerWrapper::setLogger() directly; the wrapper is the shared process-wide one, so both are refused, and
+        # no other caller logs through the tenant's logger (qore#8816)
         Logger logger_a("tenant-a", LoggerLevel::getLevelInfo());
         RecordingAppender appender_a();
         logger_a.addAppender(appender_a);
@@ -247,19 +250,32 @@ class Sub inherits AsyncSocketIoController {
         c.logger = l;
     }
 }
-list<bool> sub t_write(LoggerInterface l) {
+string sub try_it(code c) {
+    try {
+        c();
+        return \"no exception\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+list<auto> sub t_write(LoggerInterface l) {
     AsyncSocketIoController c0 = getGlobalAsyncIoController();
-    Sub::set(c0, l);
+    string sub_err = try_it(sub () { Sub::set(c0, l); });
     AsyncSocketIoController c1 = getGlobalAsyncIoController();
     Reflection::NormalMethod m = Reflection::Class::forName(\"LoggerWrapper\").getNormalMethod(\"setLogger\");
     Reflection::NormalMethodVariant v = m.getVariants()[0];
-    v.call(c1, l);
-    return (c0.isLogger(l), c1.isLogger(l));
+    string refl_err = try_it(sub () { v.call(c1, l); });
+    return (sub_err, refl_err, c0.isLogger(l), c1.isLogger(l));
 }
 ", "tenant-a-writer");
         writer.setSandboxManager(new SandboxManager());
-        # the tenant's own wrappers have its logger
-        assertEq((True, True), writer.callFunction("t_write", logger_a));
+        # both writes are refused, and the wrapper does not have the tenant's logger
+        assertEq(("SHARED-OBJECT-ERROR", "SHARED-OBJECT-ERROR", False, False),
+            writer.callFunction("t_write", logger_a));
+        # the host's logger is still the logger of the wrapper and of the process-wide controller
+        assertTrue(getGlobalAsyncIoController().isLogger(host_logger));
+        assertFalse(getGlobalAsyncIoController().isLogger(logger_a));
+        assertEq(host_logger, Qore::AsyncIoController::getLogger());
         Program user = AsyncSocketIoControllerSandboxTest::tenant("tenant-b", "log",
             "AsyncSocketIoController c = getGlobalAsyncIoController(); c.info(\"tenant-b info\"); "
             "c.log(\"INFO\", \"tenant-b log\"); return c.isLogger(l);", "LoggerInterface l");
@@ -302,7 +318,8 @@ list<bool> sub t_write(LoggerInterface l) {
         return p;
     }
 
-    #! Returns what sandboxed code at the given enforcement level gets from getGlobalAsyncIoController() (qore#8167)
+    #! Returns what sandboxed code at the given enforcement level gets from getGlobalAsyncIoController() (qore#8167,
+    #! qore#8816)
     private hash<auto> wrapperAt(int level) {
         SandboxManager sm();
         sm.setEnforcementLevel(level);
@@ -311,22 +328,38 @@ list<bool> sub t_write(LoggerInterface l) {
         p.loadModule("AsyncSocketIo");
         p.parse("public hash<auto> sub get() {\n"
             "    AsyncSocketIoController c = getGlobalAsyncIoController();\n"
-            "    return {\"class\": c.className(), \"owned\": SandboxManager::isObjectOwnedByCaller(c)};\n"
+            "    return {\"class\": c.className(), \"owned\": SandboxManager::isObjectOwnedByCaller(c),\n"
+            "        \"shared\": SandboxManager::isSharedObject(c), \"same\": c == getGlobalAsyncIoController(),\n"
+            "        \"wrapper\": c};\n"
             "}\n", "sandboxed");
         return p.callFunction("get");
     }
 
-    #! only tenant isolation owns objects, so the wrapper is not transferred to code that only code safety governs:
-    #! a code-safety Program that binds a listener failed with SANDBOX-ACCESS-ERROR
+    #! nothing is transferred to the caller: a code-safety Program that bound a listener failed with
+    #! SANDBOX-ACCESS-ERROR when the wrapper was transferred to it (qore#8167)
     codeSafetyWrapperTest() {
         hash<auto> r = wrapperAt(QSEL_CODE_SAFETY);
         assertEq("AsyncSocketIoController", r."class", "no SANDBOX-ACCESS-ERROR under code safety");
+        # only tenant isolation applies the owner rules: code that code safety governs owns every object
+        assertTrue(r.owned);
+        assertTrue(r.shared);
+        assertTrue(r.same, "the same wrapper with each call");
+        # the process-wide wrapper of restricted callers, created without a logger and refusing setLogger(), not the
+        # one of trusted code (qore#8816)
+        assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 
+    #! a tenant got a wrapper transferred to it, which failed when module code that acts for the tenant had created
+    #! it for the tenant's sandbox already (qore#8816)
     tenantWrapperTest() {
         hash<auto> r = wrapperAt(QSEL_TENANT_ISOLATION);
         assertEq("AsyncSocketIoController", r."class");
-        assertTrue(r.owned, "the tenant owns the wrapper it gets");
+        assertFalse(r.owned, "the tenant does not own the shared wrapper");
+        assertTrue(r.shared);
+        assertTrue(r.same, "the same wrapper with each call");
+        # the process-wide wrapper of restricted callers, created without a logger and refusing setLogger(), not the
+        # one of trusted code (qore#8816)
+        assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 }
 

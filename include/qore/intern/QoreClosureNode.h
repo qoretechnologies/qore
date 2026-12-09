@@ -201,10 +201,21 @@ public:
         return nullptr;
     }
 
+    //! returns true if the closure was created on a thread whose chain origin was not clean (qore#8257)
+    DLLLOCAL bool attestUncleanOrigin() const {
+        return attest_unclean_origin;
+    }
+
 protected:
     const QoreClosureParseNode* closure;
     mutable ThreadSafeLocalVarRuntimeEnvironment closure_env;
     cvv_vec_t* cvec;
+    //! the class of the code that created the closure, or nullptr; referenced while the closure lives (qore#8894)
+    /** The closure can outlive the Program that defines the class (ex: a callback that Java holds until the JVM is
+        destroyed): the Program's dependency reference that the closure holds does not keep its classes, which are
+        released when the Program's code is deleted, and the class is read when the closure is called or released
+        (ex: for the Program that a call of the closure enters, see qore_call_entered_program())
+    */
     const qore_class_private* class_ctx;
     //! the type arguments and the receiver type of the generic code that created the closure, if any (qore#5733)
     /** Allocated only for a closure in generic code that was created with either; deleted with the closure.  One
@@ -219,6 +230,9 @@ protected:
     //! true if the closure's own Program is not the one that compiled its code (qore#7202); set when the closure is
     //! created and never changed (see qore_closure_note_execution_program())
     bool runs_foreign = false;
+    //! true if the closure was created on a thread whose chain origin was not clean (qore#8257); set when the closure
+    //! is created and never changed (see qore_capture_call_reference_origin())
+    bool attest_unclean_origin = false;
     //! true once the closure has been run in an update scope of a shared object (see takeSharedUpdate())
     mutable std::atomic<bool> shared_update_used{false};
 
@@ -237,6 +251,33 @@ protected:
         as an IR function, does not make the receiver type current)
     */
     DLLLOCAL void captureObjectReceiver(const QoreObject* obj);
+
+    //! releases what the constructor of the closure has taken when it fails (qore#8942)
+    /** A constructor that throws runs no destructor of its own class.  The caller keeps the captured variables (\a cv
+        of the constructor), as the duplicate references are dropped only by finishConstruction(), which the
+        constructor of the final class calls last, when nothing can fail anymore; the parse node's reference, taken
+        last by the constructor of QoreClosureBase, and the type context are released by ~QoreClosureBase() if the
+        constructor of a derived class fails
+    */
+    DLLLOCAL void abortConstruction();
+
+    //! completes the construction of the closure, which then owns its captured variables; cannot fail
+    /** Called last by the constructor of the final class (see abortConstruction())
+    */
+    DLLLOCAL void finishConstruction() {
+        // thread_get_closure_vars_for_vlist() ref'd every CVV in cvec; closure_env
+        // additionally ref'd each CVV that's in its cmap (subset of cvec).
+        // That duplicate ref on cmap-members masks cycles from the rsection
+        // scan (which walks only cmap), so drop it here. The remaining cvec
+        // refs cover CVVs of the vlist that closure_env does not hold.
+        if (cvec) {
+            for (cvv_vec_t::iterator i = cvec->begin(), e = cvec->end(); i != e; ++i) {
+                if (closure_env.hasVar(*i)) {
+                    (*i)->deref(nullptr);
+                }
+            }
+        }
+    }
 
     DLLLOCAL void del(ExceptionSink* xsink) {
         // cvec and closure_env both reference ClosureVarValues captured by the closure;
@@ -267,27 +308,31 @@ public:
     }
 
    //! constructor is not exported outside the library
+   /** @param cv the captured variables, each referenced (see thread_get_closure_vars_for_vlist()); the closure owns
+       them once the constructor of the final class has completed; if a constructor throws, the caller keeps them
+       (qore#8942)
+   */
     DLLLOCAL QoreClosureBase(const QoreClosureParseNode* n_closure, cvv_vec_t* cv,
             const qore_class_private* class_ctx)
             : ResolvedCallReferenceNode(false, NT_RUNTIME_CLOSURE), closure(n_closure),
             closure_env(n_closure->getVList()), cvec(cv), class_ctx(class_ctx),
             module_init(createdByModuleInit(n_closure)) {
         //printd(5, "QoreClosureBase::QoreClosureBase() this: %p closure: %p\n", this, closure);
-        closure->ref();
         if (closure->needsTypeContext()) {
-            captureTypeContext();
-        }
-        // thread_get_closure_vars_for_vlist() ref'd every CVV in cv; closure_env
-        // additionally ref'd each CVV that's in its cmap (subset of cv).
-        // That duplicate ref on cmap-members masks cycles from the rsection
-        // scan (which walks only cmap), so drop it here. The remaining cvec
-        // refs cover CVVs of the vlist that closure_env does not hold.
-        if (cvec) {
-            for (cvv_vec_t::iterator i = cvec->begin(), e = cvec->end(); i != e; ++i) {
-                if (closure_env.hasVar(*i)) {
-                    (*i)->deref(nullptr);
-                }
+            try {
+                captureTypeContext();
+            } catch (...) {
+                abortConstruction();
+                throw;
             }
+        }
+        // referenced after everything that can throw here, as a constructor that throws runs no destructor; released
+        // by ~QoreClosureBase(), also if the constructor of a derived class fails (qore#8942)
+        closure->ref();
+        // the class is referenced last, after everything that can throw, as a constructor that throws runs no
+        // destructor; released by ~QoreClosureBase(), also if the constructor of a derived class fails (qore#8894)
+        if (class_ctx) {
+            class_ctx->ref();
         }
     }
 
@@ -295,6 +340,10 @@ public:
         //printd(5, "QoreClosureBase::~QoreClosureBase() this: %p closure: %p\n", this, closure);
         delete type_context;
         const_cast<QoreClosureParseNode*>(closure)->deref();
+        // the class can be deleted here, when the closure outlived the Program that defined it (qore#8894)
+        if (class_ctx) {
+            const_cast<qore_class_private*>(class_ctx)->deref(false, false, false);
+        }
         assert(!cvec);
     }
 
@@ -401,10 +450,17 @@ public:
     DLLLOCAL QoreClosureNode(const QoreClosureParseNode* n_closure, cvv_vec_t* cv = nullptr,
             const qore_class_private* class_ctx = nullptr) : QoreClosureBase(n_closure, cv, class_ctx),
             pgm(::getProgram()) {
+        try {
+            // a closure of library module code records the restrictions of the code that creates it (qore#6520)
+            attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        } catch (...) {
+            abortConstruction();
+            throw;
+        }
+        // nothing below can fail (qore#8942)
         pgm->depRef();
-        // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, pgm);
+        finishConstruction();
     }
 
     DLLLOCAL virtual ~QoreClosureNode() {
@@ -458,13 +514,21 @@ public:
             const QoreClosureParseNode* n_closure, cvv_vec_t* cv = nullptr)
             : QoreClosureBase(n_closure, cv, c_ctx),
                 obj(n_obj) {
-        obj->tRef();
-        if (closure->needsTypeContext()) {
-            captureObjectReceiver(obj);
+        // the caller holds the object while the closure is created
+        try {
+            if (closure->needsTypeContext()) {
+                captureObjectReceiver(obj);
+            }
+            // a closure of library module code records the restrictions of the code that creates it (qore#6520)
+            attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        } catch (...) {
+            abortConstruction();
+            throw;
         }
-        // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        // nothing below can fail (qore#8942)
+        obj->tRef();
         runs_foreign = qore_closure_note_execution_program(this, obj->getProgram());
+        finishConstruction();
     }
 
     DLLLOCAL ~QoreObjectClosureNode() {

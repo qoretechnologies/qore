@@ -60,7 +60,7 @@ std::vector<std::string> WordPieceDecoder::decodeChain(std::vector<std::string> 
                 unsigned char c = result[i + 1];
                 bool is_punct = false;
                 if (c < 0x80) {
-                    is_punct = std::ispunct(c);
+                    is_punct = qore_ispunct(c);
                 } else {
                     // Decode multi-byte UTF-8 codepoint
                     utf8proc_int32_t cp;

@@ -106,7 +106,7 @@ static std::string i18n_get_cldr_version_string(ExceptionSink* xsink) {
 }
 
 static bool i18n_is_ascii_space(char c) {
-    return std::isspace(static_cast<unsigned char>(c)) != 0;
+    return qore_isspace(c) != 0;
 }
 
 static bool i18n_parse_accept_language_qvalue(const std::string& text, double& q) {
@@ -121,7 +121,7 @@ static bool i18n_parse_accept_language_qvalue(const std::string& text, double& q
         }
         ++pos;
         size_t digits = 0;
-        while (pos < text.size() && std::isdigit(static_cast<unsigned char>(text[pos]))) {
+        while (pos < text.size() && qore_isdigit(text[pos])) {
             if (text[0] == '1' && text[pos] != '0') {
                 return false;
             }
@@ -203,7 +203,7 @@ static bool i18n_parse_decimal_string(const std::string& input, I18nDecimalInfo&
     }
 
     std::string integer;
-    while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+    while (pos < s.size() && qore_isdigit(s[pos])) {
         if (pos && !(pos % 100) && qore_check_cancel(xsink, "parsing i18n numeric string")) {
             return false;
         }
@@ -213,7 +213,7 @@ static bool i18n_parse_decimal_string(const std::string& input, I18nDecimalInfo&
     std::string fraction;
     if (pos < s.size() && s[pos] == '.') {
         ++pos;
-        while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+        while (pos < s.size() && qore_isdigit(s[pos])) {
             if (pos && !(pos % 100) && qore_check_cancel(xsink, "parsing i18n numeric string")) {
                 return false;
             }
@@ -235,7 +235,7 @@ static bool i18n_parse_decimal_string(const std::string& input, I18nDecimalInfo&
         }
         size_t exponent_start = pos;
         int64 exponent = 0;
-        while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+        while (pos < s.size() && qore_isdigit(s[pos])) {
             exponent = exponent * 10 + (s[pos++] - '0');
             if (exponent > I18N_MAX_DECIMAL_EXPONENT) {
                 xsink->raiseException("I18N-NUMBER-ERROR", "%s has an exponent outside the supported range of "
@@ -404,7 +404,7 @@ static std::string i18n_accept_language_to_utf8(const QoreStringNode* str, Excep
 static std::string i18n_strip_unicode_extensions(const std::string& locale) {
     std::string lower = locale;
     std::transform(lower.begin(), lower.end(), lower.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) { return static_cast<char>(qore_tolower(c)); });
 
     size_t ext = lower.find("-u-");
     return ext == std::string::npos ? locale : locale.substr(0, ext);
@@ -807,7 +807,7 @@ static bool i18n_validate_catalog_domain(const std::string& domain, ExceptionSin
             return false;
         }
         unsigned char c = static_cast<unsigned char>(domain[i]);
-        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.')) {
+        if (!(qore_isalnum(c) || c == '_' || c == '-' || c == '.')) {
             xsink->raiseException("I18N-CATALOG-ERROR",
                 "catalog domain may only contain ASCII letters, digits, '.', '_', and '-'");
             return false;
@@ -1032,7 +1032,7 @@ static bool i18n_append_catalog_fragment_files(std::vector<std::string>& files, 
     }
 
     DIR* raw_dir = nullptr;
-    while (!(raw_dir = opendir(path.c_str()))) {
+    while (!(raw_dir = i18n_opendir(path.c_str()))) {
         int err = errno;
         if (err == ENOENT || err == ENOTDIR) {
             // A locale normally has no fragment directory.
@@ -2098,7 +2098,7 @@ static bool i18n_normalize_string_predicate_op(const std::string& raw, std::stri
     std::string lower = raw;
     std::replace(lower.begin(), lower.end(), '_', '-');
     std::transform(lower.begin(), lower.end(), lower.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) { return static_cast<char>(qore_tolower(c)); });
 
     if (lower == "contains") {
         op = "contains";

@@ -394,8 +394,8 @@ public int sub get_own_pgrp() {
 }
 
 #! the environment variables that pass the script, the port and handshake value of the caller and the time limit to the
-#! launcher
-const LauncherEnv = {
+#! launcher; the launcher unsets them before it runs the setup and the command
+public const LauncherEnv = {
     "SCRIPT": "DATAFRAME_TEST_CHILD_SCRIPT",
     "PORT": "DATAFRAME_TEST_CHILD_PORT",
     "HANDSHAKE": "DATAFRAME_TEST_CHILD_HANDSHAKE",

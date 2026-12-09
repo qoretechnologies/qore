@@ -743,7 +743,10 @@ Linenoise::bind_key("ctrl-x", hash<auto> sub (hash<auto> info) {
  */
 nothing bind_key(string key_spec, code callback) {
     // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
-    if (qore_check_process_wide_registration_of("bind a key of the line editor", nullptr, 0, xsink)) {
+    // the callback runs for every later caller of the line editor: it must not record the provenance of a
+    // sandbox or run the code of a sandboxed Program (qore#7745, qore#8801)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(callback));
+    if (qore_check_process_wide_registration_of("bind a key of the line editor", &registered, 1, xsink)) {
         return QoreValue();
     }
     LinenoiseLockHelper al;

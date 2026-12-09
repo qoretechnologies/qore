@@ -1,0 +1,783 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation of a thread blocked in a Mutex wait and in a Queue wait while it creates TCP, TLS and QUIC client connections
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a cancellation of the thread that creates a connection for an HttpClientConnectionManager does not
+    leave its claim of the creation held (qore#8891): the claim is released, or handed over to a happy-eyeballs race
+    that goes on in the background, also when the cancellation is delivered in the lock wait of the release or of the
+    handover, or between the claim and its release.  A claim that stays held makes every later request for the same
+    origin wait for a creation that nobody makes.  A step of an async happy-eyeballs race that fails, also with a
+    cancellation, tears the race down and releases its claim, closing every candidate that it did not pool.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientCreationClaimCancelTest
+
+#! A listener that completes TCP connections into its backlog but never accepts them
+/** A plain HTTP/1.1 client connection is connected at once; a TLS client connection stays connecting, as its client
+    hello is never answered
+*/
+class SilentListener {
+    private {
+        Socket sock();
+    }
+
+    constructor() {
+        sock.bind("127.0.0.1:0");
+        sock.listen();
+    }
+
+    int getPort() {
+        return sock.getSocketInfo().port;
+    }
+
+    close() {
+        sock.close();
+    }
+}
+
+#! A TLS server that selects only HTTP/1.1 with ALPN and reads from each connection until the client closes it
+/** An HTTP/2 candidate of a happy-eyeballs race completes its TLS handshake and fails with \c HTTP2-ALPN-ERROR, and
+    the race starts an HTTP/1.1 candidate, which connects and wins.  A UDP socket on the port receives the HTTP/3
+    candidate's datagrams and never reads them, so the HTTP/3 candidate stays connecting (its connect timeout is far
+    longer than a case), and no other server can take the UDP port.  The server never closes a connection that
+    completed its handshake, so the candidates' connections stay open until the client closes them.
+*/
+class Http1TlsServer {
+    public {
+        #! The number of ports tried when another process uses the port number of the listener for UDP
+        const MaxPortAttempts = 20;
+    }
+
+    private {
+        Socket listener;
+        #! the UDP socket on the port of the listener; it never reads
+        Socket udp;
+        int port;
+        #! the bound of the waits of the server
+        int timeout_ms;
+        Mutex m();
+        bool stopping = False;
+        #! the number of connections that completed their TLS handshake
+        int handshakes = 0;
+        #! the number of connections that completed their TLS handshake and that the client has not closed
+        int open_count = 0;
+        Condition closed_cond();
+        Counter running(1);
+        Counter handlers();
+    }
+
+    constructor(int timeout_ms) {
+        self.timeout_ms = timeout_ms;
+        # a TCP listener and a UDP socket with the same port number; another process may already use the port number
+        # for UDP, in which case another port is chosen
+        for (int attempt = 1; ; ++attempt) {
+            Socket tcp();
+            tcp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            tcp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            tcp.bindINET("127.0.0.1", "0", True);
+            int p = tcp.getSocketInfo().port;
+            Socket u();
+            try {
+                u.bindINET("127.0.0.1", string(p), False, AF_INET, SOCK_DGRAM);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
+                    rethrow;
+                }
+                continue;
+            }
+            listener = tcp;
+            udp = u;
+            port = p;
+            break;
+        }
+        listener.listen();
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    #! Waits until at least the given number of connections completed their TLS handshake and the client closed them all
+    bool waitForAllClosed(int n) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(m);
+        while (handshakes < n || open_count) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || closed_cond.wait(m, remaining) == ETIMEDOUT) {
+                return handshakes >= n && !open_count;
+            }
+        }
+        return True;
+    }
+
+    #! Ends the accept loop and waits for the connection handlers, which end when their client closes them
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        # the accept loop is woken by a connection
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port));
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the accept loop has ended already
+        }
+        running.waitForZero();
+        handlers.waitForZero();
+        try { listener.close(); } catch () {}
+        try { udp.close(); } catch () {}
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    try { client.close(); } catch () {}
+                    break;
+                }
+            }
+            handlers.inc();
+            background handleConnection(client);
+        }
+    }
+
+    private handleConnection(Socket client) {
+        on_exit handlers.dec();
+        on_exit {
+            try { client.close(); } catch () {}
+        }
+        try {
+            client.setAlpnProtocols(("http/1.1",));
+            client.upgradeServerToSSL(timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            # not a TLS connection: the one that wakes the accept loop, or a candidate closed before its handshake
+            return;
+        }
+        {
+            AutoLock al(m);
+            ++handshakes;
+            ++open_count;
+        }
+        try {
+            # no request is sent: the read ends when the client closes the connection, or at the bound
+            client.recv(1, timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-TIMEOUT") {
+                return;
+            }
+        }
+        AutoLock al(m);
+        --open_count;
+        closed_cond.broadcast();
+    }
+}
+
+#! Gives the test the creation state of the manager and the connections that it made
+class ClaimManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager created or submitted
+        hash<string, HttpClientConnection> made = {};
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns the connections that the manager made, of the given protocol if any
+    list<HttpClientConnection> getMade(*string protocol) {
+        AutoLock al(made_lock);
+        return (select made.values() ?? (), !protocol || $1.getProtocol() == protocol) ?? ();
+    }
+
+    #! Records a connection created for a single connection, then returns it
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        HttpClientConnection conn = HttpClientConnectionManager::createConnection(url_info, key, protocol);
+        record(conn);
+        return conn;
+    }
+
+    #! Records a connection when it is submitted (the race candidates), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        record(conn);
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    private:internal record(HttpClientConnection conn) {
+        AutoLock al(made_lock);
+        made{string(conn.getConnectionId())} = conn;
+    }
+
+    #! Returns the lock of the creation claims
+    Mutex getCreateMutex() {
+        return create_mutex;
+    }
+
+    #! Returns the lock of the async happy-eyeballs races
+    Mutex getAsyncRaceMutex() {
+        return async_race_lock;
+    }
+
+    #! Returns True if an async happy-eyeballs race for the key is in flight
+    bool hasAsyncRace(string key) {
+        AutoLock al(async_race_lock);
+        return async_races.hasKey(key);
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns True if a happy-eyeballs race that goes on in the background owns the claim
+    bool hasBackgroundRace(int claim) {
+        AutoLock al(create_mutex);
+        return exists bg_races{claim};
+    }
+
+    #! Waits on the condition of the creation claims until the key has no claim; returns False if it has one then
+    bool waitReleased(string key, int timeout_ms) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(create_mutex);
+        while (creating{key}) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || create_cond.wait(create_mutex, remaining) == ETIMEDOUT) {
+                return !creating{key};
+            }
+        }
+        return True;
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientCreationClaimCancelTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a claim that is not released fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the bound of the request made after the cancellation: it waits that long for a claim left held
+        const AcquireMs = 5000;
+
+        #! the time of the request whose race is handed over to the background; it includes the time the creator is
+        #! held in the creation-claimed hook
+        const HandOverMs = 3000;
+    }
+
+    constructor() : Test("HttpClientCreationClaimCancelTest", "1.0") {
+        addTestCase("a cancellation in the lock wait of the release of a creation claim releases the claim",
+            \testReleaseLockCancel());
+        addTestCase("a cancellation between the claim and its release releases the claim", \testCreationCancel());
+        addTestCase("a cancellation in the lock wait of the handover of a race leaves the claim to the race",
+            \testHandOverLockCancel());
+        addTestCase("a cancellation in the lock wait of the teardown of an async race releases the race's claim",
+            \testAsyncAbandonLockCancel(), (\getCreateMutex(),));
+        addTestCase("a cancellation in the wait for the lock of the async races still tears an async race down",
+            \testAsyncAbandonLockCancel(), (\getAsyncRaceMutex(),));
+        addTestCase("a cancellation in the claim of the creation by an async race tears the race down",
+            \testAsyncStepFailure(), ("claim", True));
+        addTestCase("a cancellation in the commit of the winner of an async race tears the race down",
+            \testAsyncStepFailure(), ("commit", True));
+        addTestCase("a cancellation in the pooling of the winner of an async race tears the race down",
+            \testAsyncStepFailure(), ("finish", True));
+        addTestCase("a failure of an async race after its winner is pooled ends the race and keeps the winner",
+            \testAsyncStepFailure(), ("pooled", False));
+        addTestCase("a cancellation in the pooling of an async single connection closes the connection",
+            \testAsyncStepFailure(), ("single", True));
+        set_return_value(main());
+    }
+
+    #! The creator is cancelled while its release of the claim waits for the lock of the claims
+    /** The test holds the lock when the creator, held in the creation-claimed hook, goes on: it creates its HTTP/1.1
+        connection and then waits for the lock in the release of its claim, where it is cancelled; the lock is
+        released after the cancellation.  The lock wait is a cancellation point: before the fix, it raised the
+        cancellation and the release was skipped.
+    */
+    testReleaseLockCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Mutex m = mgr.getCreateMutex();
+        bool held = False;
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url);
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        # the creator always ends: it is released from the hook and from the lock, also when an assertion fails
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        # later claims are not held
+        setHook();
+        assertEq(Type::Int, mgr.getClaim(key).type(), "the creator holds the claim");
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the creator waits for the lock in the release of its claim
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the creator is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        if (err) {
+            assertEq("THREAD-CANCELLED", err.err, sprintf("the creator ends with THREAD-CANCELLED; got: %y", err));
+        }
+        assertEq(1, mgr.getStats().total_connections, "the creator's connection was pooled before the cancellation");
+
+        checkReleased(mgr, url, key);
+    }
+
+    #! The creator is cancelled after it claimed the creation and before it created the connection
+    /** The creator is held in a cancellable wait in the creation-claimed hook, where it is cancelled; the cancellation
+        stays requested, so the release of the claim runs with it pending.  Before the fix, the lock of the release
+        raised it again and the release was skipped.
+    */
+    testCreationCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url);
+                returned = True;
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        setHook();
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+            "the creator is cancelled in the wait of the hook");
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        assertFalse(returned, "the cancelled acquisition does not return");
+        assertEq("THREAD-CANCELLED", err.err, sprintf("the creator ends with THREAD-CANCELLED; got: %y", err));
+        assertEq(0, mgr.getStats().total_connections, "the cancelled creator created no connection");
+
+        checkReleased(mgr, url, key);
+    }
+
+    #! The creator is cancelled while its handover of a happy-eyeballs race to the background waits for the lock
+    /** The request's time runs out in the race (its HTTP/2 candidate's TLS handshake is never answered), so the race is
+        handed over to the background, which owns the claim from then on.  The test holds the lock of the claims when
+        the handover takes it, and cancels the creator in that wait.  Before the fix, the cancellation was raised there:
+        the race was never registered, its candidates were left open, and the claim was never released.
+    */
+    testHandOverLockCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            # the race that goes on in the background is ended by the close of the listener below, or else when its
+            # candidates' connects time out
+            "connect_timeout": 15s,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Mutex m = mgr.getCreateMutex();
+        bool held = False;
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url, NOTHING, HandOverMs);
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        setHook();
+        int claim = mgr.getClaim(key);
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the creator's time runs out in the race, and it waits for the lock in the handover
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the creator is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        assertTrue(err.err == "THREAD-CANCELLED" || err.err == "HTTPCLIENT-TIMEOUT",
+            sprintf("the creator ends with THREAD-CANCELLED or HTTPCLIENT-TIMEOUT; got: %y", err));
+
+        assertTrue(mgr.hasBackgroundRace(claim), "the race goes on in the background");
+        assertEq(claim, mgr.getClaim(key), "the race holds the creator's claim");
+        # the HTTP/2 candidate fails when the listener is closed with its connection in the backlog, and the race ends
+        listener.close();
+        assertTrue(mgr.waitReleased(key, 60000), "the race releases the claim when it ends");
+    }
+
+    #! The thread that abandons an async happy-eyeballs race is cancelled while the release of the race's claim waits
+    #! for the lock of the claims
+    /** An async race (acquireConnectionAsync()) claims the creation of its key until it is removed.  The test holds
+        a lock that the abandonment takes and cancels the thread in its wait for it: the lock of the claims, which the
+        release of the race's claim takes (before the fix, the cancellation was raised there: the race was removed,
+        but its claim stayed held), or the lock of the async races, which the abandonment takes first (before the fix,
+        the cancellation was raised there, and the race was not torn down at all).
+    */
+    testAsyncAbandonLockCancel(code get_lock) {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+
+        string key = mgr.getKey(url);
+        *HttpClientConnection conn;
+        *EventNotifier notifier = mgr.acquireConnectionAsync(url, \conn);
+        assertTrue(exists notifier, "the async race is in flight");
+        assertEq(Type::Int, mgr.getClaim(key).type(), "the async race holds the claim");
+
+        Mutex m = get_lock(mgr);
+        bool held = False;
+        Queue go();
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                go.get(GuardMs);
+                mgr.abandonAsyncHEForUrl(url);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the thread waits for the lock
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the thread is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the thread ends");
+        if (err) {
+            assertEq("THREAD-CANCELLED", err.err, sprintf("the thread ends with THREAD-CANCELLED; got: %y", err));
+        }
+        assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+    }
+
+    #! A step of an async acquisition (acquireConnectionAsync()) fails at the given point
+    /** The thread that drives the acquisition is held in the step hook at the point.  With \a cancel, it is cancelled
+        there, in a cancellable wait; the cancellation stays requested and is raised by the next lock of the step: that
+        of the creation claims (\c "claim": the race and its HTTP/3 candidate are registered), or that of the pool
+        (\c "commit": before the losers are closed and the protocol is cached; \c "finish": before the winner is
+        pooled; \c "single": a single connection, for a protocol that is set, is created and not pooled).  Without it,
+        the hook fails the step with an exception (\c "pooled": the winner is pooled, with the pool's lock held).
+
+        Before the fix, the race was left registered, half-advanced and with its claim of the creation, with its
+        candidates open outside the pool (or the HTTP/3 candidate of a race that was not yet registered, or the single
+        connection, was left open, owned by nobody), until a caller abandoned the race; and a failure after the winner
+        was pooled would close the pooled winner, which other callers can already use.
+    */
+    testAsyncStepFailure(string point, bool cancel) {
+        checkDebugging();
+        string url;
+        *Http1TlsServer server;
+        *SilentListener listener;
+        on_exit {
+            if (server) {
+                server.stop();
+            }
+            if (listener) {
+                listener.close();
+            }
+        }
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "accept_all_certs": True,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        };
+        if (point == "single") {
+            # a protocol that is set: no race
+            listener = new SilentListener();
+            url = sprintf("http://127.0.0.1:%d", listener.getPort());
+            opts.protocol = "h1";
+        } else {
+            server = new Http1TlsServer(GuardMs);
+            url = server.getUrl();
+            opts.protocol = "auto";
+        }
+        ClaimManager mgr(opts);
+        # the manager closes its connections before the server waits for its handlers
+        on_exit mgr.closeAll();
+        if (server && !mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string key = mgr.getKey(url);
+
+        Queue reached();
+        Queue go();
+        setStepHook(sub (string hook_key, string hook_point) {
+            if (hook_key == key && hook_point == point) {
+                reached.push(True);
+                if (!cancel) {
+                    throw "TEST-STEP-FAILURE", sprintf("the step fails at %y", point);
+                }
+                go.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            # a thread that ends before it reaches the point wakes the test
+            on_exit reached.push(False);
+            try {
+                *HttpClientConnection conn;
+                *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+                while (n) {
+                    mgr.getController().waitForNotifier(n, GuardMs, GuardMs);
+                    n.acknowledge();
+                    n = mgr.acquireConnectionAsync(url, \conn);
+                }
+                returned = True;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            done.waitForZero();
+        }
+
+        assertTrue(reached.get(GuardMs), sprintf("the step reaches the point; the thread ended with: %s: %s", err.err,
+            err.desc));
+        setStepHook();
+        if (cancel) {
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+                "the thread is cancelled in the wait of the hook");
+        }
+        assertEq(0, done.waitForZero(GuardMs), "the thread ends");
+        assertFalse(returned, "the failed step does not return");
+        assertEq(cancel ? "THREAD-CANCELLED" : "TEST-STEP-FAILURE", err.err,
+            sprintf("the step ends with its failure; got: %y", err));
+
+        assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        list<HttpClientConnection> made = mgr.getMade();
+        assertTrue(made.size() > 0, "the step made a connection");
+        if (point == "pooled") {
+            assertEq(1, mgr.getStats().total_connections, "the winner stays pooled");
+            list<HttpClientConnection> h1 = mgr.getMade("h1");
+            assertEq(1, h1.size(), "the race made an HTTP/1.1 candidate");
+            assertEq(HttpClientConnectionState::Ready, h1[0].getConnectionState(), "the pooled winner stays open");
+        } else {
+            assertEq(0, mgr.getStats().total_connections, "nothing is pooled");
+            foreach HttpClientConnection conn in (made) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s connection is closed", conn.getProtocol()));
+            }
+            if (point == "commit" || point == "finish") {
+                # the HTTP/2 candidate (refused via ALPN) and the HTTP/1.1 winner completed their handshakes and are
+                # closed
+                assertTrue(server.waitForAllClosed(2), "the server's connections are closed");
+            }
+        }
+
+        checkReleased(mgr, url, key);
+    }
+
+    private setStepHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
+    }
+
+    private Mutex getCreateMutex(ClaimManager mgr) {
+        return mgr.getCreateMutex();
+    }
+
+    private Mutex getAsyncRaceMutex(ClaimManager mgr) {
+        return mgr.getAsyncRaceMutex();
+    }
+
+    #! checks that the creator's claim is released, and that a later request for the origin gets a connection
+    private checkReleased(ClaimManager mgr, string url, string key) {
+        assertEq(NOTHING, mgr.getClaim(key), "the claim is released");
+        # a claim left held makes this request wait for the creation that nobody makes, until its time runs out
+        *hash<ExceptionInfo> err;
+        try {
+            HttpClientStreamHandle s = mgr.acquireStream(url, NOTHING, AcquireMs);
+            s.cancel();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(NOTHING, err, "a later request for the origin gets a connection");
+    }
+
+    private setHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook", hook);
+    }
+
+    #! the cases need a debug build of the library: the creation-claimed hook and the wait controls exist only there
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the creation-claimed hook and the wait controls");
+        }
+    }
+}

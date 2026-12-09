@@ -168,6 +168,52 @@ static auto ProgramContextProbe::callInContext(Program[QoreProgram] program, str
     return pgm->callFunction(func->c_str(), nullptr, xsink);
 }
 
+//! Calls a function of a Program from C++ after entering it with QoreExternalProgramContextHelper alone
+/** As a binary module calls code of another Program from C++: the entry records the call as a lent Program call
+    when the calling code may not read external information (qore#8670), so the code of the Program answers the
+    questions of external information as with Program::callFunction()
+
+    @param program the Program to call into
+    @param func the name of the function to call, with no arguments
+
+    @return the value that the function returns
+*/
+static auto ProgramContextProbe::callEntered(Program[QoreProgram] program, string func) {
+    QoreProgram* pgm = *program;
+    QoreExternalProgramContextHelper epch(xsink, pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return pgm->callFunction(func->c_str(), nullptr, xsink);
+}
+
+//! As callEntered(), with the entry made while the sink given to QoreExternalProgramContextHelper holds an exception
+/** As a destructor that runs while an exception propagates enters a Program: the entry must still be made and
+    recorded as a lent Program call (qore#8670); the exception is discarded after the call
+
+    @param program the Program to call into
+    @param func the name of the function to call, with no arguments
+
+    @return <tt>entered</tt>: True if the entry made @p program the current Program, <tt>result</tt>: the value that
+    the function returns
+*/
+static hash<auto> ProgramContextProbe::callEnteredPending(Program[QoreProgram] program, string func) {
+    QoreProgram* pgm = *program;
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        ExceptionSink pending;
+        pending.raiseException("PENDING-TEST", "an exception that propagates while the Program is entered");
+        QoreExternalProgramContextHelper epch(&pending, pgm);
+        rv->setKeyValue("entered", getProgram() == pgm, xsink);
+        rv->setKeyValue("result", pgm->callFunction(func->c_str(), nullptr, xsink), xsink);
+        pending.clear();
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
 //! Enters a Program with QoreExternalProgramContextHelper and reports what the entry leaves
 /** With dbg_fail_next_program_entry() armed (debug builds), an allocation fails while the helper enters the Program:
     the std::bad_alloc propagates from the helper's constructor, and the thread must be as it was before the entry
@@ -208,4 +254,63 @@ static hash<auto> ProgramContextProbe::commitProgram(Program[QoreProgram] progra
         pgm->parseCommit(entry_xsink);
         return !*entry_xsink;
     });
+}
+
+//! Holds a Program with QoreExternalProgramHold, runs code while it is held, then enters it, and reports each step
+/** As a binary module that reads declarations of another Program in its caller's context before it enters the
+    Program (qore#8856): the hold must leave the thread's current Program as it is, and an entry made while the
+    Program is held must switch to it and be undone when it is left.  The code given runs while the Program is held,
+    before the entry: when it deletes the Program, the deletion is deferred until the hold is released (the thread is
+    counted in the Program), so the entry is still made.
+
+    @param program the Program to hold
+    @param during code to run while the Program is held, before it is entered
+
+    @return a hash with the keys \c held (True once the hold raised no exception), \c unchanged (True if the calling
+    Program was the current one while the Program was held), \c entered (True if the entry made @p program the current
+    Program), \c restored (True if the calling Program was the current one after the entry was left and after the
+    hold was released) and, if the entry raised an exception, \c entry_error (its name)
+*/
+static hash<auto> ProgramContextProbe::holdProgram(Program[QoreProgram] program, *code during) {
+    QoreProgram* pgm = *program;
+    QoreProgram* before = getProgram();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    bool restored;
+    {
+        QoreExternalProgramHold hold(xsink, pgm);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->setKeyValue("held", true, xsink);
+        rv->setKeyValue("unchanged", getProgram() == before, xsink);
+        if (during) {
+            during->execValue(nullptr, xsink).discard(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+        }
+        ExceptionSink entry_xsink;
+        {
+            QoreExternalProgramContextHelper pch(&entry_xsink, pgm);
+            rv->setKeyValue("entered", !entry_xsink && getProgram() == pgm, xsink);
+        }
+        if (entry_xsink) {
+            rv->setKeyValue("entry_error", entry_xsink.getExceptionErr().refSelf(), xsink);
+            entry_xsink.clear();
+        }
+        restored = getProgram() == before;
+    }
+    rv->setKeyValue("restored", restored && getProgram() == before, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+//! Takes a QoreExternalProgramHold of no Program, which raises \c PROGRAM-ERROR (qore#8856)
+/** @throw PROGRAM-ERROR always: no Program was given to be held
+*/
+static nothing ProgramContextProbe::holdNullProgram() {
+    QoreExternalProgramHold hold(xsink, nullptr);
+    assert(*xsink);
 }

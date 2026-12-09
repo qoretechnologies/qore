@@ -244,8 +244,33 @@ public:
     */
     bool module_owned = false;
 
+    //! True if this namespace or a descendant may hold a user-declared item or subnamespace that module merge could
+    //! export (qore#8708)
+    /** Conservative cache used by isExportedNamespace() to skip scanning unmodified builtin namespaces (such as
+        Qore::) on every module import; never false when hasUserExports() is true.
+    */
+    bool may_have_user_exports = false;
+
     // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
     const qore_ns_private* parent = nullptr;
+
+    //! the namespace that this namespace is a copy of, if that one was not in the tree of a root namespace when it was
+    //! copied (qore#8665)
+    /** A binary module creates its namespaces in its initialization and adds a copy of them to each Program
+        (QoreNamespace::copy()); the builtin classes of a copy refer to the namespace that the module created, which
+        takes the location of the copy when the copy is added to the tree of a root namespace (see setLocation()).
+        For a copy of a copy, this is the namespace that the module created.  Only read when the copy is added (see
+        claimLocations()); the namespace that the module created lives as long as its classes, which the copy holds
+    */
+    const qore_ns_private* copied_from = nullptr;
+
+    //! the location of a namespace that is not in the tree of a root namespace, set once (qore#8665)
+    /** Set when the first copy of the namespace is added to the tree of a root namespace (setLocation()), to the path
+        of the copy there, and read with acquire semantics by getPath(): threads that add copies of a module's
+        namespaces to their Programs and threads that read the paths of the module's builtin classes run at the same
+        time.  The string is never changed once set and is freed with the namespace
+    */
+    mutable std::atomic<const std::string*> location{nullptr};
     q_ns_class_handler_t class_handler = nullptr;
 
     // namespace key-value store
@@ -281,7 +306,7 @@ public:
     // called when assimilating
     DLLLOCAL qore_ns_private(const char* n, const qore_ns_private& old)
         : name(n),
-            path(old.path),
+            path(old.getPathString()),
             decl_seq(old.decl_seq),
             ns(new QoreNamespace(this)),
             constant(this), pub(old.pub),
@@ -297,7 +322,8 @@ public:
 
     DLLLOCAL qore_ns_private(const qore_ns_private& old, const QoreParseOptions& po, QoreNamespace* ns)
         : name(old.name),
-            path(old.path),
+            // the location of a namespace that has one (qore#8665)
+            path(old.getPathString()),
             decl_seq(old.decl_seq),
             ns(ns),
             classList(old.classList, po, this),
@@ -312,7 +338,14 @@ public:
             pub(old.builtin ? true : false),
             builtin(old.builtin),
             imported(old.imported || (!old.root && !old.builtin)),
+            may_have_user_exports(old.may_have_user_exports),
             class_handler(old.class_handler) {
+        // the copy of a namespace that is not in the tree of a root namespace (one that a binary module created)
+        // refers to it, so that the namespace takes the location of the copy when the copy is added to such a tree
+        // (qore#8665)
+        if (!old.root && !old.getRoot()) {
+            copied_from = old.copied_from ? old.copied_from : &old;
+        }
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
         }
@@ -340,14 +373,23 @@ public:
 
     DLLLOCAL ~qore_ns_private();
 
+    //! returns the full namespace path with the leading "::": its location if it has one (qore#8665)
+    /** A namespace that a binary module created and that is not in the tree of a root namespace has the location of
+        its first copy added to such a tree once one is (see setLocation()); otherwise its path
+    */
+    DLLLOCAL const std::string& getPathString() const {
+        const std::string* loc = location.load(std::memory_order_acquire);
+        return loc ? *loc : path;
+    }
+
     // get the full namespace path with the leading "::"
     DLLLOCAL const char* getPath() const {
-        assert(!path.empty());
-        return path.c_str();
+        assert(!getPathString().empty());
+        return getPathString().c_str();
     }
 
     DLLLOCAL void getPath(std::string& str, bool anchored = false, bool need_next = false) const {
-        str = path;
+        str = getPathString();
         if (!anchored) {
             str.erase(0, 2);
         }
@@ -568,7 +610,9 @@ public:
         nsl.getThreadVars(vars);
     }
 
-    DLLLOCAL void clearConstants(QoreListNode& l);
+    DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    //! Appends references to the values of the constants that clearConstants() would clear, leaving them (qore#8590)
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
 
@@ -588,6 +632,41 @@ public:
     DLLLOCAL void runtimeAssimilate(QoreNamespace* ns);
 
     DLLLOCAL void updateDepthRecursive(unsigned ndepth);
+
+    //! sets the path of this namespace and of the namespaces below it from the path of its parent (qore#8785)
+    /** A namespace that a binary module creates with a short path (<tt>new QoreNamespace("Option")</tt>, path
+        \c "::Option") is at the path of the namespace that it is added to followed by its name, as a namespace created
+        with its full path is: each place that gives a namespace a parent calls this, so that the stored path of every
+        namespace is its location in its tree.  A path is written only if it changes; the namespaces below are visited
+        in any case, as one of them can have been given a parent while this namespace had another path.
+    */
+    DLLLOCAL void updatePathRecursive();
+
+    //! returns true if the namespace has its location: it is in the tree of a root namespace, or it is a namespace
+    //! that a binary module created whose copy was added to such a tree (qore#8665)
+    DLLLOCAL bool hasLocation() const {
+        return root || location.load(std::memory_order_acquire) || getRoot();
+    }
+
+    //! gives the namespaces that the namespaces of this tree are copies of the locations of their copies (qore#8665)
+    /** Called when the tree is added to the tree of a root namespace, with the paths of its namespaces updated (see
+        updatePathRecursive()): each namespace of the tree that is a copy of a namespace that a binary module created
+        (copied_from) gives it its path (setLocation()).
+
+        @param err the error if a namespace has another location already
+
+        @return 0 for OK, -1 if a namespace has another location; the namespaces before it in the tree keep the
+        locations set
+    */
+    DLLLOCAL int claimLocations(std::string& err) const;
+
+    //! sets the location of this namespace, which is not in the tree of a root namespace, once (qore#8665)
+    /** @param loc the path of a copy of the namespace in the tree of a root namespace
+        @param err the error if the namespace has another location already
+
+        @return 0 for OK (also if the namespace has this location already), -1 if it has another location
+    */
+    DLLLOCAL int setLocation(const std::string& loc, std::string& err) const;
 
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
@@ -963,19 +1042,46 @@ public:
         return ns.priv->pub && !ns.priv->builtin;
     }
 
+    //! Marks this namespace and its ancestor chain as possibly holding user declarations (qore#8708)
+    DLLLOCAL void markMayHaveUserExports() {
+        for (qore_ns_private* p = this; p && !p->may_have_user_exports;
+                p = const_cast<qore_ns_private*>(p->parent)) {
+            p->may_have_user_exports = true;
+        }
+    }
+
     //! Returns true if importing the namespace's Program as a module would export anything from the namespace
     /** Only the namespace's own exportable declarations count, and those of its subnamespaces; declarations the
         Program received by importing modules are not exported again.
     */
     DLLLOCAL bool hasUserExports() const;
 
+    //! Returns true if a public user class of this namespace is exported when its Program is imported as a module
+    /** A class injected into a builtin namespace below the root namespace (Program::importClass() with \a inject)
+        replaces a system class in the Program that injected it only, so it is not exported: the Program that imports
+        the module has the system class or its own injection.  Only the declarations of a module in such a namespace
+        are exported (qore#8708).  The root namespace exports the classes injected into it.
+    */
+    DLLLOCAL bool isExportedClass(const QoreClass& qc) const;
+
     //! Returns true if a subnamespace is exported when this namespace's Program is imported as a module
     /** A namespace created only to hold declarations imported from modules has nothing of its own to export, so
-        it is not exported either.  Namespaces the Program declared itself are always exported when public, so
-        the check walks only imported namespaces.
+        it is not exported either.  A builtin namespace is exported only when a user module has added exportable
+        declarations or subnamespaces to it (never its own builtin contents); the conservative
+        \a may_have_user_exports flag avoids scanning unmodified builtin namespaces on every module import
+        (qore#8708).  Namespaces the Program declared itself are always exported when public.
     */
     DLLLOCAL static bool isExportedNamespace(const QoreNamespace& ns) {
-        return isUserPublic(ns) && (!ns.priv->imported || ns.priv->hasUserExports());
+        if (!ns.priv->pub) {
+            return false;
+        }
+        if (!ns.priv->builtin && !ns.priv->imported) {
+            return true;
+        }
+        if (ns.priv->builtin && !ns.priv->may_have_user_exports) {
+            return false;
+        }
+        return ns.priv->hasUserExports();
     }
 
 private:
@@ -2909,10 +3015,18 @@ public:
             : qore_ns_private(old, po, ns), pgm(pgm) {
         assert(pgm);
         if ((po & PO_SYSTEM_INHERITANCE_OPTIONS) == PO_SYSTEM_INHERITANCE_OPTIONS) {
-            // create empty Qore namespace
+            // create empty Qore namespace with an empty Option namespace in it, attached as any namespace added to
+            // another: with their parents, depths and paths ("Qore::Option", not "Option"); a namespace below Qore
+            // in such a Program is then in the tree of this root namespace (getRoot()), so that namespaces added to
+            // it later are indexed here and written under the runtime namespace write lock (qore#8785)
             qoreNS = new QoreNamespace("Qore");
             nsl.nsmap.insert(nsmap_t::value_type("Qore", qoreNS));
-            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", new QoreNamespace("Option")));
+            qoreNS->priv->parent = this;
+            QoreNamespace* option_ns = new QoreNamespace("Option");
+            qoreNS->priv->nsl.nsmap.insert(nsmap_t::value_type("Option", option_ns));
+            option_ns->priv->parent = qoreNS->priv;
+            qoreNS->priv->updateDepthRecursive(depth + 1);
+            qoreNS->priv->updatePathRecursive();
         } else {
             qoreNS = nsl.find("Qore");
         }
@@ -4301,9 +4415,14 @@ public:
         return rns.rpriv->qoreNS->priv;
     }
 
-    DLLLOCAL static void clearConstants(RootQoreNamespace& ns, QoreListNode& l) {
+    DLLLOCAL static void clearConstants(RootQoreNamespace& ns, ConstantReleaseList& l) {
         ns.priv->clearConstants(l);
         ns.rpriv->cnmap.clear();
+    }
+
+    //! Appends references to the values of all constants of the namespace tree to \a l, leaving them (qore#8590)
+    DLLLOCAL static void collectConstantValues(const RootQoreNamespace& ns, std::vector<QoreValue>& l) {
+        ns.priv->collectConstantValues(l);
     }
 
     DLLLOCAL static void clearData(RootQoreNamespace& ns, ExceptionSink* xsink) {

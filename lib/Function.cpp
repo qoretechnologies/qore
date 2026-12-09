@@ -91,6 +91,7 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 static bool qore_is_non_optional_soft_type(const QoreTypeInfo* ti) {
     return ti == softBigIntTypeInfo
@@ -5097,6 +5098,8 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
     const char* class_name = className();
     QoreParseOptions ppo = runtime_get_parse_options();
     const QoreProgram* run_pgm = ::getProgram();
+    // the domains that the module of the Program declares are allowed only to the module's own code (qore#8634)
+    const QoreProgram* code_pgm = runtime_caller_code_program(run_pgm);
 
     printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, class_name: %s\n", this, class_name);
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
@@ -5114,7 +5117,7 @@ QoreListNode* QoreFunction::runtimeGetCallVariants() const {
         }
 
         // check functionality flags to see if the variant is accessible
-        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, run_pgm, run_pgm)) {
+        if ([[maybe_unused]] int64 denied = qore_get_variant_denied_domains(*i, ppo, nullptr, code_pgm, run_pgm)) {
             printd(5, "QoreFunction::runtimeGetCallVariants() this: %p, skip functionality, denied: 0x%llx\n",
                 this, (unsigned long long)denied);
             continue;
@@ -5381,12 +5384,12 @@ int qore_check_fixed_call_variant_domains(const QoreFunction* func, const Abstra
     if (!vflags) {
         return 0;
     }
-    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm, caller_pgm,
-        pgm);
+    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program; the
+    // domains that the module of caller_pgm declares are allowed only to the module's own code (qore#8634)
+    const QoreProgram* code_pgm = runtime_caller_code_program(caller_pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, code_pgm, code_pgm, pgm);
     if (pgm && caller_pgm != pgm) {
-        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, nullptr, caller_pgm,
-            pgm);
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, nullptr, code_pgm, pgm);
     }
     if (denied) {
         raise_invalid_function_access(xsink, func, variant, denied);
@@ -6119,11 +6122,17 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariant(ExceptionSin
 DLLLOCAL const AbstractQoreFunctionVariant* QoreFunction::checkVariantDomain(ExceptionSink* xsink,
         const QoreParseOptions& ppo, const AbstractQoreFunctionVariant* variant) const {
     // check the functional domains of the variant; a type-based lookup is made by the code running, so the domains that
-    // its module declares are allowed (see qore_relieve_module_declared_domains())
-    QoreProgram* pgm = ::getProgram();
-    if (int64 denied = qore_get_variant_denied_domains(variant, ppo, nullptr, pgm, pgm)) {
-        raise_invalid_function_access(xsink, this, variant, denied);
-        return nullptr;
+    // its module declares are allowed if it is the module's own code (see qore_relieve_module_declared_domains(),
+    // qore#8634)
+    // the decision is only taken for a variant with domains, as most have none
+    if (int64 vflags = variant->getFunctionality()) {
+        QoreProgram* pgm = ::getProgram();
+        const QoreProgram* code_pgm = runtime_caller_code_program(pgm);
+        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, code_pgm, code_pgm,
+                pgm)) {
+            raise_invalid_function_access(xsink, this, variant, denied);
+            return nullptr;
+        }
     }
 
     assert(!(variant->getParseOptions(ppo) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS))
@@ -8811,6 +8820,11 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     return trusted ? po & ~QoreParseOptions(trusted) : po;
 }
 
+QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
+        const ThreadData* td, const QoreProgram* pgm) {
+    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_module_declared_domains(po, pgm) : po;
+}
+
 bool qore_program_is_module(const QoreProgram* pgm) {
     return qore_program_is_module_inline(pgm);
 }
@@ -10109,7 +10123,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         return nullptr;
     }
     if (stack_stats) {
-        fprintf(stderr, "IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
+        qore_stderr_printf("IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
     }
     if (!irBlockHasTerminatorFunc(builder.getBlock())) {
         builder.createReturnNothing();
@@ -10272,7 +10286,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     qore_ir_fuse_call_target_checks(*func);
     qore_ir_compact_source_statement_ends(*func);
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
+        qore_stderr_printf("IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
             optimization_stats.loops_analyzed, optimization_stats.instructions_hoisted,
             optimization_stats.scalar_loads_forwarded,
@@ -10302,7 +10316,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
 
     if (QORE_ENV_IS_SET("QORE_IR_CONTEXT_STATS")) {
         IRContextFlags flags = getIRContextFlags(func);
-        fprintf(stderr, "IR-CONTEXT: %s: argv=%d self=%d\n",
+        qore_stderr_printf("IR-CONTEXT: %s: argv=%d self=%d\n",
             name ? name : "<fn>", flags.uses_argv, flags.uses_self);
     }
     // Initialize type profiling for guards
@@ -11255,7 +11269,7 @@ void UserVariantBase::attemptJITCompilation() const {
             return;
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
+            qore_stderr_printf("[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
                 split_next ? "; over the LLVM budget whole" : "");
         }
         QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
@@ -11269,7 +11283,7 @@ void UserVariantBase::attemptJITCompilation() const {
         jit_compile_failed.store(true, std::memory_order_release);
         jit_compile_state.store(2, std::memory_order_release);
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] skipped native promotion of '%s' (compilation budget exceeded; "
+            qore_stderr_printf("[BG-JIT] skipped native promotion of '%s' (compilation budget exceeded; "
                 "%zu IR instructions; limit %zu)\n", ir->name.c_str(), instruction_count,
                 jit_ir_budget);
         }
@@ -11284,7 +11298,7 @@ void UserVariantBase::attemptJITCompilation() const {
             jit_compile_failed.store(true, std::memory_order_release);
             jit_compile_state.store(2, std::memory_order_release);
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] skipped native promotion of '%s' (handler budget exceeded; about %zu "
+                qore_stderr_printf("[BG-JIT] skipped native promotion of '%s' (handler budget exceeded; about %zu "
                     "instructions; limit %zu)\n", ir->name.c_str(), handler_cost, jit_handler_budget);
             }
             return;
@@ -11325,7 +11339,7 @@ void UserVariantBase::attemptJITCompilation() const {
         }
         if (batch_instruction_count > jit_ir_budget) {
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] disabled oversized batch for '%s' (compilation budget exceeded; "
+                qore_stderr_printf("[BG-JIT] disabled oversized batch for '%s' (compilation budget exceeded; "
                     "%zu IR instructions; limit %zu)\n", ir->name.c_str(), batch_instruction_count,
                     jit_ir_budget);
             }
@@ -11926,7 +11940,7 @@ bool UserVariantBase::fastCallPromotesBeforeRun() const {
 static void qore_trace_ast_tier(const char* name) {
     static constinit QoreEnvFlag trace_ast_tier("QORE_IR_TRACE_AST_TIER");
     if (trace_ast_tier.get()) {
-        fprintf(stderr, "[ir-ast-tier] %s\n", name ? name : "<unknown>");
+        qore_stderr_printf("[ir-ast-tier] %s\n", name ? name : "<unknown>");
         fflush(stderr);
     }
 }
@@ -11966,7 +11980,7 @@ public:
     void waitForPair() {
         std::unique_lock<std::mutex> lck(m);
         if (!cond.wait_for(lck, std::chrono::seconds(60), [this]() { return entered >= 2; })) {
-            fprintf(stderr, "[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
+            qore_stderr_printf("[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
             fflush(stderr);
         }
     }
@@ -11993,7 +12007,7 @@ private:
 static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) {
     static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
     if (trace_lazy_lowering.get()) {
-        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
+        qore_stderr_printf("[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
             lowered ? "lowered" : (done ? "failed" : "stopped"));
         fflush(stderr);
     }
@@ -12233,7 +12247,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                             });
                             const bool debug_deopt = debug_deopt_setting.get();
                             if (debug_deopt) {
-                                fprintf(stderr, "[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
+                                qore_stderr_printf("[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
                                         name ? name : "<unknown>");
                                 fflush(stderr);
                             }
@@ -13246,8 +13260,9 @@ void QoreFunction::parseCommit() {
 
     for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
         if ((*i)->isUser()) {
-            if (!has_pub && (*i)->isModulePublic()) {
+            if ((*i)->isModulePublic()) {
                 has_pub = true;
+                has_user_pub = true;
                 if (all_priv) {
                     all_priv = false;
                 }

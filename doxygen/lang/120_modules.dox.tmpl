@@ -755,6 +755,8 @@ ModuleName/
         a @ref dataproviderintro "data provider" API for POP3 operations
     |binary|@ref protobufintro "protobuf"|Provides dynamic Protocol Buffer \
         schema loading and message encoding/decoding using libprotobuf
+    |user|@ref producercloseintro "ProducerClose"|Provides the close contract of event \
+        producers: one close request, admission of callbacks and threads, and completion reported to the host
     |user|@ref providerindexintro "ProviderIndex"|Provides indexing APIs for data \
         providers
     |user|@ref providerindexutilintro "ProviderIndexUtil"|Provides utility APIs for \
@@ -1478,6 +1480,44 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     whose name another thread of the process is loading at the time fails with \c LOAD-MODULE-ERROR without
     parsing the module, and a load of the name in another thread during a compilation waits for it to end.
 
+    @subsection aot_module_compile_env The Environment of the AOT Compile of a Module
+    A project that builds user modules with the CMake macros of %Qore (\c qore_user_module(),
+    \c qore_external_user_module()) can give the \c qcc compile of its modules an environment and dependencies of
+    their own, set before the module's macro call:
+    |!Variable|!Description
+    |\c QORE_QMOD_COMPILE_ENV|<tt>NAME=value</tt> assignments (or <tt>--unset=NAME</tt>) added to the environment of the compile of every module
+    |<tt>QORE_QMOD_COMPILE_ENV_</tt><em>name</em>|the same for the module \a name only, applied after \c QORE_QMOD_COMPILE_ENV, so that its assignments win
+    |\c QORE_QMOD_COMPILE_DEPENDS|files (absolute paths) that the compile of every module reads without \c qcc recording them as dependencies of the module, and targets (any other entry; a relative entry that is not a target is, as for CMake, the file in the current source directory, or else the one in the current binary directory); an entry can be a generator expression, which can give a list of files or nothing
+    |<tt>QORE_QMOD_COMPILE_DEPENDS_</tt><em>name</em>|the same for the module \a name only
+
+    The assignments come after the module and library paths that the macros give every compile, which also checks
+    the module against its sources in the same environment.  A value can contain spaces and \c '=', but not \c ';',
+    which separates the entries of a CMake list, nor a newline, and cannot end with a backslash, which would join the
+    entry to the next one; an entry that is neither <tt>NAME=value</tt> nor <tt>--unset=NAME</tt> fails the
+    configuration.  A changed value changes only the compile commands of the modules
+    that it applies to, so only their AOT modules are compiled again, as when one of the listed files changes.  A
+    target in the dependencies only makes the build run it before the compile: name the files that it writes too, so
+    that a change to them compiles the module again.  With the qmod build cache, the listed files and the variables
+    that the assignments set or unset are part of the key of the module, the files by their content, symbolic links
+    followed (a jar behind a versioned link, for example); a listed directory is read whole at every compile of the
+    module, so list the files that the compile reads rather than a large directory.  A module whose listed files
+    change while it is compiled is not stored in the cache.  A changed dependency of a module compiles that module
+    again; the modules that require it are compiled again in the same build tree only if its AOT module changed, as
+    for any other change to the module, but with the qmod build cache their keys cover the dependencies of the
+    modules that they require, so a new build tree compiles them again too.  \c QORE_HAVE_QMOD_COMPILE_ENV is
+    \c TRUE with macros that have these variables, so that a project can keep another way of building with an older
+    %Qore.
+
+    For example, a module that imports Java classes of a jar that the target \c my-provider-jar generates can find
+    them in the build directory, instead of a copy of the jar next to its source:
+    @code{.cmake}
+if (QORE_HAVE_QMOD_COMPILE_ENV)
+    set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
+    set(QORE_QMOD_COMPILE_DEPENDS_MyDataProvider my-provider-jar ${CMAKE_BINARY_DIR}/my-provider.jar)
+endif()
+qore_external_user_module("qlib/MyDataProvider" "")
+    @endcode
+
     @subsection module_teardown_loading Loading Modules During Process Shutdown
     If a destructor loads a module during process teardown, %Qore rebuilds the module teardown dependency graph so the
     late-loaded module is deleted before any provider module it requires.  To prevent endless reload loops at shutdown,
@@ -1721,8 +1761,16 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       (@ref Qore::Program::getCallerCapabilityMask() "Program::getCallerCapabilityMask()"); what the module does for its
       own work (its threads, waits and thread data) needs no such declaration.  The module's own code may use the
       builtin functionality of the declared domains also when a call is resolved at run time
-      (@ref Qore::call_function() "call_function()", a method call on an untyped value, or a call reference that the
-      module's code creates, whether called by the module or by any other code), for a sandboxed caller too; the same
+      (@ref Qore::call_function() "call_function()", a method call on an untyped value, a call of the reflection
+      module (<tt>Function::call()</tt>) of the module's own Program, or a call reference that the module's code
+      creates, whether called by the module or by any other code), and may create the objects of the
+      classes of the declared domains by name (@ref Qore::create_object() "create_object()",
+      @ref Qore::create_object_args() "create_object_args()" or the reflection module's
+      <tt>Class::newObject()</tt>) as with \c new (a call reference to
+      @ref Qore::create_object() "create_object()" or to <tt>Class::newObject()</tt> that the module's code creates
+      keeps this for any code that calls it, so a module should not give one to its callers), and may read the
+      constants of the declared domains (such as @ref Qore::BuildHost "BuildHost"), directly or with reflection,
+      for a sandboxed caller too; the same
       calls that the caller's code makes are checked against the caller's restrictions, also when the caller gives its
       code (a call reference or a closure) to the module to call.  The module's own functions and methods that declare
       a domain are checked against the code that calls the module when they are entered: code restricted from the domain
@@ -2016,6 +2064,11 @@ public class Lookup {
     - add_module_parse_option_mask() adds a mask to a module that is loaded already; restrictions stripped earlier
       are not restored
     - get_module_parse_option_mask() returns the mask of the process or of a loaded module
+
+    A library module that declares the \c EXTERNAL_INFO @ref function_domains "functional domain" reads the
+    process's environment and arguments (\c Qore::ENV, \c Qore::ARGV, \c Qore::QORE_ARGV) also when a mask adds
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" to it, already in its initialization; one that does not
+    declare it reads them empty (see @ref sandbox_program_process_information).
 
     Only restrictions can be masked: a mask cannot grant explicitly-allowed options such as
     @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" to modules.  The functions change what modules may do in the

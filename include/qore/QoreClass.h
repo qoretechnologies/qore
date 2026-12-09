@@ -729,6 +729,44 @@ public:
     */
     DLLEXPORT void setDestructor(const void* ptr, q_external_destructor_t m);
 
+    //! keeps the private data of the class with an object until all the destructors of the object have run
+    /** By default, the private data of a builtin class without a destructor of its own is released when the turn of
+        the class comes in the destruction of an object (as the most derived class, or as a base class of the
+        object's class); the destructors of the classes that run after it, such as the destructors of the base classes
+        of the class, then cannot call the methods of the class that need its private data: such a call raises an
+        \c OBJECT-ALREADY-DELETED exception.
+
+        With this flag, the private data of the class is not released then: it stays with the object while every
+        destructor of the object runs, so that the destructor of a base class can call a method of the class (for
+        example a method of the class that overrides a method of the base class), and is released with the rest of the
+        object's private data once all the destructors have run (and the object has been marked deleted), by the
+        thread that destroys the object and into the same ExceptionSink, also when a destructor raises an exception.
+        As before, a method of the class called on the object after it has been deleted raises an
+        \c OBJECT-ALREADY-DELETED exception.
+
+        @note
+        - the flag applies only to a class without a destructor of its own: a destructor (setDestructor()) receives
+          the class's private data and releases it; a debug build asserts that the class has none, also if
+          setDestructor() is called after this method
+        - call it when the class is created, before it is used, as for the other properties of a class
+        - copies of the class (in other Programs) keep the flag
+        - the private data is released after the destructors, outside the scope that the destructors run in: the
+          object's sandbox context (its sandbox provenance), the deferral of thread cancellation for trusted
+          destructors and the count of the destructors running in the thread (which bounds the deletions deferred
+          while they run) do not apply to its release, which happens in the same setting as the release of the
+          object's member values; a module whose release of the private data could run code that is checked against
+          the sandbox or could reach a thread cancellation point must not rely on that scope
+        - the private data of the class is released after the private data of each base class whose destructor
+          runs, and together with the private data of each base class whose destructor does not run (the base class
+          has this flag too, its destructor is skipped, or the construction of the object fails), in no defined
+          order; the release of the class's private data must therefore not use the private data of its base classes
+
+        @see the feature macro \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setReleasePrivateDataAfterDestructors();
+
     //! adds a constructor method variant with the access specifier, additional functional domain info, and parameter type info
     DLLEXPORT void addConstructor(q_constructor_t meth, ClassAccess access = Public, int64 n_flags = QCF_NO_FLAGS, int64 n_domain = QDOM_DEFAULT, unsigned num_params = 0, ...);
 
@@ -1135,12 +1173,12 @@ public:
     //! Sets the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
     /** Overrides the default of the class (the declaration of the module whose init function created it, see
         qore_module_declare_enforced_domains(), or 0): code restricted from a class of
-        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the class's runtime does not enforce is refused the class and
-        its methods of the @ref QDOM_UNCONTROLLED_API domain, as with \c PO_NO_UNCONTROLLED_APIS.  A class that a module
-        creates outside its init function (the Java classes of jni, the Python classes of python) calls it explicitly,
-        before the class is added to a namespace and before any object of the class is created (the call returns -1
-        only once the class is in a namespace, so a class that is never added to one must set it before its first
-        object).  0 is allowed; the refusal follows the value set.
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the class's runtime does not enforce is refused the class
+        and its methods of the @ref QDOM_UNCONTROLLED_API domain, as with \c PO_NO_UNCONTROLLED_APIS.  A class that a
+        module creates outside its init function (the Java classes of jni, the Python classes of python) calls it
+        explicitly, before the class is added to a namespace and before any object of the class is created (the call
+        returns -1 only once the class is in a namespace, so a class that is never added to one must set it before its
+        first object).  0 is allowed; the refusal follows the value set.
 
         A builtin method that another module adds to the class in its own module context (its init function) is that
         module's code: it enforces what that module declared, at most what the class enforces.  A module must not add

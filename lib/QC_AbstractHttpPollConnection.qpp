@@ -158,6 +158,18 @@ int AbstractHttpPollConnectionPriv::waitForStateChange(int from_state, int64_t t
     }
 }
 
+bool AbstractHttpPollConnectionPriv::waitForReady(int64_t timeout_ms, ExceptionSink* xsink) {
+    // the wait for the connection to leave CONNECTING is a cancellation point, as waitForStateChange() is: a
+    // cancellation or an interrupt wakes it (qore#8883); a timeout of 0 does not wait, and a negative one waits
+    // without a limit, which waitForStateChange() takes as a timeout <= 0
+    if (timeout_ms && state.load(std::memory_order_acquire) == CONNECTING
+        && waitForStateChange(CONNECTING, timeout_ms < 0 ? 0 : timeout_ms, xsink) < 0) {
+        assert(*xsink);
+        return false;
+    }
+    return state.load(std::memory_order_acquire) == READY;
+}
+
 bool AbstractHttpPollConnectionPriv::registerReadyNotifier(QoreEventNotifier* notifier,
         QoreObject* notifier_obj) {
     AutoLocker al(lock);
@@ -214,10 +226,17 @@ nothing AbstractHttpPollConnection::onConnectionReady() {
 }
 
 //! Waits for the connection to become ready
-/** Blocks until the state leaves CONNECTING or the timeout expires.
+/** Blocks until the state leaves CONNECTING, the timeout expires, or the thread is cancelled.  The wait is a
+    cancellation point: it ends at once if the thread is cancelled (with @ref Qore::cancel_thread() "cancel_thread()"
+    or by the request of a @ref Qore::Thread::CancellationScope "CancellationScope") or its program is interrupted.
 
-    @param timeout_ms maximum time to wait (default 30s)
+    @param timeout_ms maximum time to wait (default 30s); 0 does not wait; a negative value means no timeout
     @return True if the connection is in READY state after the wait
+
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on an async I/O thread, which makes the state changes and so could
+    never see one
+    @throw THREAD-CANCELLED the thread was cancelled while it waited
+    @throw PROGRAM-INTERRUPTED the program was interrupted while it waited
 
     @note Does not throw on CLOSED — the caller should check isClosed()
     and getConnectionState() to determine the reason for a False return.
@@ -227,7 +246,7 @@ bool AbstractHttpPollConnection::waitForReady(timeout timeout_ms = 30s) [flags=N
     if (*xsink) {
         return false;
     }
-    return priv->waitForReady((int64_t)timeout_ms);
+    return priv->waitForReady(static_cast<int64_t>(timeout_ms), xsink);
 }
 
 //! Waits until the state of the connection changes

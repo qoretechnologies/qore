@@ -26,6 +26,7 @@
 
 #include "cppapiuser-module.h"
 #include <qore/OutputStream.h>
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreSocketObject.h>
@@ -53,6 +54,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -1598,6 +1602,31 @@ hash<auto> cpp_api_fd_write_and_close(int fd, string path, string data, *int ref
     return rv.release();
 }
 
+//! puts the file of a descriptor on another descriptor number with dup2(), as native code of a host could
+/** Lets tests put a file on a standard descriptor number without the number ever being free: dup2() replaces what is
+    open on \a target in one step, so that no other thread of the process can take the number meanwhile.
+
+    @param fd an open descriptor
+    @param target the descriptor number to put the file of \a fd on
+
+    @return \a target
+
+    @throw DUP2-ERROR the descriptor could not be duplicated
+*/
+int cpp_api_fd_dup2(int fd, int target) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX || target < 0 || target > INT_MAX) {
+        return xsink->raiseException("DUP2-ERROR", "cannot duplicate descriptor %lld to %lld: not a valid descriptor "
+            "number", fd, target);
+    }
+    int rc;
+    while ((rc = ::dup2(static_cast<int>(fd), static_cast<int>(target))) < 0 && errno == EINTR) {
+    }
+    if (rc < 0) {
+        return xsink->raiseErrnoException("DUP2-ERROR", errno, "dup2(%lld, %lld) failed", fd, target);
+    }
+    return rc;
+}
+
 //! returns the descriptor of a Socket object (QoreSocketObject::getPollableDescriptor()), which Qore code cannot get
 /** Lets tests check the number of the descriptor that a socket was given
 
@@ -1634,6 +1663,138 @@ int cpp_api_fd_flags(int fd) [dom=FILESYSTEM] {
         flags = ::fcntl(static_cast<int>(fd), F_GETFD);
     } while (flags < 0 && errno == EINTR);
     return flags;
+}
+
+//! returns the cancellation wakeup descriptor of the current thread (qore_cancel_wakeup_register())
+/** Lets tests check the number of the descriptor that the library created for the thread's wakeup channel
+
+    @return the descriptor, or -1 if the thread has none
+
+    @throw THREAD-CANCELLED a request is pending
+*/
+int cpp_api_wakeup_fd() {
+    QoreCancelWakeupHelper cwh(xsink, "cpp api wakeup fd");
+    if (*xsink) {
+        return QoreValue();
+    }
+    return cwh.fd();
+}
+
+//! returns the device, inode, type and link count of the file that a descriptor is open on, or nothing if it is not open
+/** @param fd the descriptor
+
+    @return a hash with \c dev and \c inode, \c type (\c "regular", \c "directory", \c "char", \c "block", \c "fifo",
+    \c "socket", \c "link" or \c "other") and \c nlink, or nothing if \a fd is not an open descriptor
+*/
+*hash<auto> cpp_api_fd_stat(int fd) [dom=FILESYSTEM] {
+    if (fd < 0 || fd > INT_MAX) {
+        return QoreValue();
+    }
+    struct stat st;
+    if (::fstat(static_cast<int>(fd), &st)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("dev", static_cast<int64>(st.st_dev), xsink);
+    rv->setKeyValue("inode", static_cast<int64>(st.st_ino), xsink);
+    const char* type = S_ISREG(st.st_mode) ? "regular" : (S_ISDIR(st.st_mode) ? "directory"
+        : (S_ISCHR(st.st_mode) ? "char" : (S_ISBLK(st.st_mode) ? "block" : (S_ISFIFO(st.st_mode) ? "fifo"
+        : (S_ISSOCK(st.st_mode) ? "socket" : (S_ISLNK(st.st_mode) ? "link" : "other"))))));
+    rv->setKeyValue("type", new QoreStringNode(type), xsink);
+    rv->setKeyValue("nlink", static_cast<int64>(st.st_nlink), xsink);
+    return rv.release();
+}
+
+//! returns the local and peer ports of an IPv4 or IPv6 socket descriptor
+/** Lets tests find the descriptor of a socket that the library created for itself by its address
+
+    @param fd the descriptor
+
+    @return a hash with \c local (the local port) and \c peer (the peer's port, if the socket is connected), or nothing
+    if \a fd is not an open IPv4 or IPv6 socket
+*/
+*hash<auto> cpp_api_fd_socket_ports(int fd) [dom=NETWORK] {
+    if (fd < 0 || fd > INT_MAX) {
+        return QoreValue();
+    }
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (::getsockname(static_cast<int>(fd), reinterpret_cast<struct sockaddr*>(&addr), &len)
+        || (addr.ss_family != AF_INET && addr.ss_family != AF_INET6)) {
+        return QoreValue();
+    }
+    auto port_of = [](const struct sockaddr_storage& a) -> int {
+        return a.ss_family == AF_INET ? ntohs(reinterpret_cast<const struct sockaddr_in&>(a).sin_port)
+            : ntohs(reinterpret_cast<const struct sockaddr_in6&>(a).sin6_port);
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("local", port_of(addr), xsink);
+    struct sockaddr_storage peer;
+    len = sizeof peer;
+    if (!::getpeername(static_cast<int>(fd), reinterpret_cast<struct sockaddr*>(&peer), &len)
+        && (peer.ss_family == AF_INET || peer.ss_family == AF_INET6)) {
+        rv->setKeyValue("peer", port_of(peer), xsink);
+    }
+    return rv.release();
+}
+
+
+//! moves a descriptor that the module creates off the standard descriptors with q_move_from_standard_descriptor()
+/** @param what \c "socket": a UDP socket is created and moved, and closed again; \c "fail": a UDP socket is created
+    while the limit of descriptors of the process is 3, so that no descriptor above 2 can be created, and moved
+
+    @return a hash with \c rc: 0 if the move succeeded, -1 if it failed; \c fd: the descriptor after the move
+    (\c "socket"), \c err: the name of the error of a failed move (\c EINVAL, \c EMFILE or the number), and
+    \c original_open: True if the descriptor that was created is still open after a failed move, and
+    \c valgrind: True if the process runs under valgrind (\c "fail")
+
+    @throw CPP-API-ERROR the socket or the limit of descriptors could not be changed
+*/
+hash<auto> cpp_api_std_move(string what) [dom=NETWORK,PROCESS] {
+    bool fail = *what == "fail";
+    struct rlimit old_rl;
+    if (fail) {
+        if (getrlimit(RLIMIT_NOFILE, &old_rl)) {
+            return xsink->raiseErrnoException("CPP-API-ERROR", errno, "getrlimit() failed");
+        }
+    }
+    int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return xsink->raiseErrnoException("CPP-API-ERROR", errno, "socket() failed");
+    }
+    int created = fd;
+    if (fail) {
+        // only descriptors below 3 can be created now; the other descriptors of the process stay open
+        struct rlimit rl = old_rl;
+        rl.rlim_cur = 3;
+        if (setrlimit(RLIMIT_NOFILE, &rl)) {
+            int err = errno;
+            ::close(fd);
+            return xsink->raiseErrnoException("CPP-API-ERROR", err, "setrlimit() failed");
+        }
+    }
+    int nfd = q_move_from_standard_descriptor(fd);
+    int err = errno;
+    if (fail) {
+        setrlimit(RLIMIT_NOFILE, &old_rl);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("rc", nfd < 0 ? -1 : 0, xsink);
+    if (nfd < 0) {
+        const char* name = err == EINVAL ? "EINVAL" : (err == EMFILE ? "EMFILE" : nullptr);
+        rv->setKeyValue("err", name ? new QoreStringNode(name) : new QoreStringNodeMaker("%d", err), xsink);
+        // the descriptor was created on a standard number, which no other descriptor has taken since
+        rv->setKeyValue("original_open", created <= 2 && ::fcntl(created, F_GETFD) >= 0, xsink);
+        // fcntl(F_DUPFD) fails with EINVAL when its minimum is not below the limit of descriptors; valgrind, which runs
+        // the call for the program, checks the minimum against the limit itself and fails it with EMFILE (its
+        // preload library is in LD_PRELOAD then)
+        QoreEnvironmentValue preload("LD_PRELOAD");
+        rv->setKeyValue("valgrind", preload && strstr(preload.c_str(), "vgpreload"), xsink);
+    } else {
+        rv->setKeyValue("fd", nfd, xsink);
+        ::close(nfd);
+    }
+    return rv.release();
 }
 
 //! returns whether the dynamic linker finds a symbol in the objects loaded into the process
@@ -3113,6 +3274,152 @@ bool cpp_api_add_class_copy(string name, string ns_name) {
     return true;
 }
 
+//! Adds a chain of namespaces created with short names under a namespace of the current Program (qore#8785)
+/** Creates a namespace for each name of \a chain with its short name (<tt>new QoreNamespace("b")</tt>, as the xml
+    module creates \c Xml::Option), adds each to the one before it (QoreNamespace::addInitialNamespace()) before the
+    first is attached, optionally adds a new class that inherits a class of the current Program (as
+    cpp_api_add_runtime_subclass() makes it) and a builtin hashdecl with an \c int member \c x (default @c 1) to the
+    last one, and then adds the first one to the namespace at \a parent_path of the current Program with
+    QoreNamespace::addNamespace(), holding the Program's parse lock, as a binary module does at runtime.
+
+    @param parent_path the path of a namespace of the current Program, created if it does not exist (\c "" for the root
+    namespace)
+    @param chain the names of the namespaces, outermost first
+    @param parent_class the path of a class of the current Program that a new class inherits, which is added to the
+    last namespace
+    @param class_name the name of the new class
+    @param hashdecl_name the name of the new hashdecl
+
+    @return @ref True "True" if the namespaces were added, @ref False "False" if the current Program could not be
+    owned for parsing because it is being deleted
+
+    @throw CLASS-NOT-FOUND the class does not exist
+*/
+bool cpp_api_add_nested_namespaces(string parent_path, list<string> chain, *string parent_class, *string class_name, *string hashdecl_name) {
+    if (chain->empty()) {
+        return true;
+    }
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    QoreNamespace* parent = pgm->getRootNS();
+    if (!parent_path->empty()) {
+        parent = parent->findCreateNamespacePathAll(parent_path->c_str());
+    }
+    const QoreClass* pcls = nullptr;
+    if (parent_class && class_name) {
+        pcls = pgm->findClass(parent_class->c_str(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (!pcls) {
+            xsink->raiseException("CLASS-NOT-FOUND", "class '%s' does not exist", parent_class->c_str());
+            return QoreValue();
+        }
+    }
+    QoreClassHolder cls(pcls
+        ? new QoreClass(class_name->c_str(), ("::" + std::string(class_name->c_str())).c_str())
+        : nullptr);
+    if (pcls) {
+        static_cast<QoreClass*>(cls)->addBaseClass(const_cast<QoreClass*>(pcls), false);
+    }
+    // the chain is built while it is not attached: each namespace keeps the short path of its name until the first
+    // one is added to the Program
+    std::unique_ptr<QoreNamespace> first;
+    QoreNamespace* last = nullptr;
+    ConstListIterator i(*chain);
+    while (i.next()) {
+        QoreNamespace* ns = new QoreNamespace(i.getValue().get<const QoreStringNode>()->c_str());
+        if (last) {
+            last->addInitialNamespace(ns);
+        } else {
+            first.reset(ns);
+        }
+        last = ns;
+    }
+    if (cls) {
+        last->addSystemClass(cls.release());
+    }
+    if (hashdecl_name) {
+        TypedHashDeclHolder hd(new TypedHashDecl(hashdecl_name->c_str(),
+            ("::" + std::string(hashdecl_name->c_str())).c_str()));
+        (*hd)->addMember("x", bigIntTypeInfo, QoreValue(1));
+        last->addSystemHashDecl(hd.release());
+    }
+    parent->addNamespace(first.release());
+    return true;
+}
+
+//! Adds a builtin enum to a namespace of the current Program that is attached to its root namespace (qore#8785)
+/** Creates an enum with the short path of its name (<tt>new QoreEnumDecl("E", "::E", ...)</tt>) with the members
+    \c One (\c 1) and \c Two (\c 2) and adds it with QoreNamespace::addSystemEnum() to the namespace at \a ns_path of
+    the current Program, holding the Program's parse lock, as a binary module does at runtime; the enum's member
+    namespace is created with the enum's name and added to that namespace.  The namespace must not have an enum or a
+    class with this name already (QoreNamespace::addSystemEnum() requires it).
+
+    @param ns_path the path of a namespace of the current Program, created if it does not exist (\c "" for the root
+    namespace)
+    @param enum_name the name of the enum
+
+    @return @ref True "True" if the enum was added, @ref False "False" if the current Program could not be owned for
+    parsing because it is being deleted
+*/
+bool cpp_api_add_system_enum(string ns_path, string enum_name) {
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    QoreNamespace* ns = pgm->getRootNS();
+    if (!ns_path->empty()) {
+        ns = ns->findCreateNamespacePathAll(ns_path->c_str());
+    }
+    QoreEnumDeclHolder ed(new QoreEnumDecl(enum_name->c_str(),
+        ("::" + std::string(enum_name->c_str())).c_str(), bigIntTypeInfo));
+    ed->addMember("One", 1ll);
+    ed->addMember("Two", 2ll);
+    ns->addSystemEnum(ed.release());
+    return true;
+}
+
+//! Adds a namespace created with a short name, with a builtin hashdecl in it, to a namespace of a Program (qore#8785)
+/** Creates a namespace with its short name (<tt>new QoreNamespace("N")</tt>) holding a builtin hashdecl with an
+    \c int member \c x (default @c 1), and adds it with QoreNamespace::addNamespace() to the namespace at
+    \a parent_path of \a program, holding that Program's parse lock, as a binary module does at runtime; unlike
+    cpp_api_add_nested_namespaces(), the Program need not have loaded this module (such as a Program created with
+    @ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API", whose \c Qore namespace this module's namespace initialization
+    does not reach once the module is loaded in its parent).
+
+    @param program the Program
+    @param parent_path the path of a namespace of the Program, created if it does not exist (\c "" for the root
+    namespace)
+    @param ns_name the name of the new namespace
+    @param hashdecl_name the name of the new hashdecl
+
+    @return @ref True "True" if the namespace was added, @ref False "False" if the Program could not be owned for
+    parsing because it is being deleted
+*/
+bool cpp_api_add_namespace_to_program(Program[QoreProgram] program, string parent_path, string ns_name, string hashdecl_name) {
+    QoreProgram* pgm = *program;
+    ProgramRuntimeExternalParseContextHelper pch(pgm);
+    if (!pch) {
+        return false;
+    }
+    QoreNamespace* parent = pgm->getRootNS();
+    if (!parent_path->empty()) {
+        parent = parent->findCreateNamespacePathAll(parent_path->c_str());
+    }
+    std::unique_ptr<QoreNamespace> ns(new QoreNamespace(ns_name->c_str()));
+    TypedHashDeclHolder hd(new TypedHashDecl(hashdecl_name->c_str(),
+        ("::" + std::string(hashdecl_name->c_str())).c_str()));
+    (*hd)->addMember("x", bigIntTypeInfo, QoreValue(1));
+    ns->addSystemHashDecl(hd.release());
+    parent->addNamespace(ns.release());
+    return true;
+}
+
 //! Stores a value in the key-value data of the class that cpp_api_class_key_value_release() is releasing
 /** @param key the key
     @param value the value to store
@@ -3293,6 +3600,233 @@ nothing cpp_api_parse_change_options(Program[QoreProgram] program, int po, bool 
     } else {
         program->parseDisableParseOptions(QoreParseOptions(po));
     }
+}
+
+//! exercises the runtime hashdecl API (qore#2152) through the exported C++ interface
+/** For the test of the seal and the ownership of TypedHashDecl::createRuntime(): every refusal is recorded by the name
+    of its exception, every acceptance by \c "ok"
+
+    @return a hash of what happened, by step
+*/
+hash<auto> cpp_api_runtime_hashdecl() [flags=RET_VALUE_ONLY] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    // records the outcome of one step: "ok", or the name of the exception that it raised
+    auto record = [&](const char* step, int rc, ExceptionSink& e) {
+        std::string res = "ok";
+        if (rc) {
+            // the exception owns the value of its err member: borrow it, do not release it
+            QoreValue err = e.getExceptionErr();
+            res = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "exception";
+        }
+        e.clear();
+        rv->setKeyValue(step, new QoreStringNode(res), xsink);
+    };
+    const uint64_t base = TypedHashDecl::getRuntimeCount();
+
+    TypedHashDecl* thd = TypedHashDecl::createRuntime("probe");
+    rv->setKeyValue("created", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    rv->setKeyValue("is_runtime", thd->isRuntime(), xsink);
+    {
+        ExceptionSink e;
+        record("add_a", thd->addRuntimeMember("a", bigIntTypeInfo, &e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_duplicate", thd->addRuntimeMember("a", stringTypeInfo, &e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_empty", thd->addRuntimeMember("", bigIntTypeInfo, &e), e);
+    }
+    // the old method refuses a runtime hashdecl in every build, also before it is sealed
+    thd->addMember("legacy_open", bigIntTypeInfo, QoreValue());
+    rv->setKeyValue("legacy_open_added", thd->findLocalMember("legacy_open") != nullptr, xsink);
+    {
+        ExceptionSink e;
+        record("seal", thd->sealRuntime(&e), e);
+    }
+    {
+        ExceptionSink e;
+        record("seal_twice", thd->sealRuntime(&e), e);
+    }
+    {
+        ExceptionSink e;
+        record("add_sealed", thd->addRuntimeMember("b", bigIntTypeInfo, &e), e);
+    }
+    rv->setKeyValue("b_added", thd->findLocalMember("b") != nullptr, xsink);
+    thd->addMember("legacy_sealed", bigIntTypeInfo, QoreValue());
+    rv->setKeyValue("legacy_sealed_added", thd->findLocalMember("legacy_sealed") != nullptr, xsink);
+    rv->setKeyValue("a_kept", thd->findLocalMember("a") != nullptr, xsink);
+
+    // a hashdecl that is not a runtime hashdecl
+    const TypedHashDecl* sys = getProgram()->getQoreNS()->findLocalTypedHash("StatInfo");
+    if (sys) {
+        TypedHashDecl* t = const_cast<TypedHashDecl*>(sys);
+        ExceptionSink e;
+        record("add_not_runtime", t->addRuntimeMember("zzz", bigIntTypeInfo, &e), e);
+        ExceptionSink e2;
+        record("seal_not_runtime", t->sealRuntime(&e2), e2);
+        rv->setKeyValue("zzz_added", t->findLocalMember("zzz") != nullptr, xsink);
+    }
+
+    // a second declaration with the same label and members
+    TypedHashDecl* other = TypedHashDecl::createRuntime("probe");
+    {
+        ExceptionSink e;
+        other->addRuntimeMember("a", bigIntTypeInfo, &e);
+        other->sealRuntime(&e);
+    }
+    other->deref();
+    rv->setKeyValue("after_one_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    thd->deref();
+    rv->setKeyValue("after_all_deref", (int64)(TypedHashDecl::getRuntimeCount() - base), xsink);
+    return rv.release();
+}
+
+//! Exercises QoreFdStreambuf / QoreFdIStream / QoreFdOStream while standard descriptors may be closed (qore#8639)
+hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
+#ifndef _QORE_HAS_FD_STREAMBUF
+#error "_QORE_HAS_FD_STREAMBUF must be defined by qore/QoreFdStreambuf.h"
+#endif
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    int write_fd = -1;
+    int read_fd = -1;
+    bool write_cloexec = false;
+    bool read_cloexec = false;
+    bool write_stdout_ebadf = false;
+    bool write_ok = false;
+    bool putback_ok = false;
+    bool tell_unsupported = false;
+    std::string read_back;
+
+    {
+        QoreFdOStream ofs(path->c_str());
+        if (!ofs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ofs.getErrno(),
+                "cannot open '%s' for writing", path->c_str());
+            return QoreValue();
+        }
+        write_fd = ofs.getFd();
+#ifndef _WIN32
+        int wflags = fcntl(write_fd, F_GETFD);
+        write_cloexec = (wflags >= 0) && ((wflags & FD_CLOEXEC) != 0);
+        // Attempt a direct write to fd 1 while ofs is open: when fd 1 was closed without sandbox,
+        // it must fail with EBADF (proving fd 1 is not aliasing the open output file).
+        errno = 0;
+        ssize_t wrc = ::write(1, "STDOUT_LEAK_MARKER", 18);
+        write_stdout_ebadf = (wrc < 0 && errno == EBADF);
+#else
+        write_cloexec = true;
+        write_stdout_ebadf = true;
+#endif
+        tell_unsupported = (ofs.tellp() == std::ostream::pos_type(-1));
+        // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
+        ofs << content->c_str();
+        ofs.close();
+        write_ok = static_cast<bool>(ofs);
+    }
+
+    {
+        QoreFdIStream ifs(path->c_str());
+        if (!ifs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", ifs.getErrno(),
+                "cannot open '%s' for reading", path->c_str());
+            return QoreValue();
+        }
+        read_fd = ifs.getFd();
+#ifndef _WIN32
+        int rflags = fcntl(read_fd, F_GETFD);
+        read_cloexec = (rflags >= 0) && ((rflags & FD_CLOEXEC) != 0);
+#else
+        read_cloexec = true;
+#endif
+        bool read_seek_ok = (ifs.tellg() == std::istream::pos_type(0));
+        if (content->size() > 0) {
+            int first = ifs.get();
+            ifs.unget();
+            int again = ifs.get();
+            putback_ok = (first == again);
+            ifs.unget();
+        } else {
+            putback_ok = true;
+        }
+        read_back.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        ifs.clear();
+        ifs.seekg(0, std::ios::beg);
+        read_seek_ok = read_seek_ok && static_cast<bool>(ifs) && (ifs.tellg() == std::istream::pos_type(0));
+        tell_unsupported = tell_unsupported && read_seek_ok;
+        ifs.close();
+    }
+
+    // verify all non-O_WRONLY access modes are rejected with EINVAL without creating or truncating files (qore#8639)
+    const int bad_ostream_flags[] = {
+        O_RDWR,
+        O_RDONLY | O_CREAT | O_TRUNC,
+        O_CREAT | O_TRUNC,
+        O_WRONLY | O_RDWR,
+    };
+    bool bad_flags_all_rejected = true;
+    bool bad_flags_none_created = true;
+    std::string bad_new = std::string(path->c_str()) + ".badflags.8639";
+    for (int bf : bad_ostream_flags) {
+        // existing file: must not open, errno == EINVAL
+        {
+            QoreFdOStream bad_existing(path->c_str(), bf);
+            if (bad_existing.is_open() || bad_existing.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+        }
+        // non-existent file: must not open, errno == EINVAL, and file must not be created
+        {
+            QoreFdOStream bad_create(bad_new.c_str(), bf | O_CREAT | O_TRUNC);
+            if (bad_create.is_open() || bad_create.getErrno() != EINVAL) {
+                bad_flags_all_rejected = false;
+            }
+            struct stat st{};
+            if (::stat(bad_new.c_str(), &st) == 0) {
+                bad_flags_none_created = false;
+            }
+        }
+    }
+    // verify QoreFdStreambuf::open() directly rejects O_RDWR and O_WRONLY | O_RDWR
+    for (int bf : {O_RDWR, O_WRONLY | O_RDWR}) {
+        QoreFdStreambuf sb;
+        if (sb.open(path->c_str(), bf) || sb.is_open() || sb.getErrno() != EINVAL) {
+            bad_flags_all_rejected = false;
+        }
+    }
+    // re-read existing file to verify none of the rejected opens truncated or modified it
+    std::string after_bad_flags;
+    {
+        QoreFdIStream verify_ifs(path->c_str());
+        if (verify_ifs.is_open()) {
+            after_bad_flags.assign((std::istreambuf_iterator<char>(verify_ifs)), std::istreambuf_iterator<char>());
+            verify_ifs.close();
+        }
+    }
+    bool bad_flags_content_unchanged = (after_bad_flags == read_back);
+
+    // verify error path on non-existent file records errno and leaves buffer closed
+    std::string missing = std::string(path->c_str()) + ".nonexistent.8639";
+    QoreFdIStream missing_ifs(missing.c_str());
+    bool missing_open = missing_ifs.is_open();
+    int missing_errno = missing_ifs.getErrno();
+
+    rv->setKeyValue("write_fd", static_cast<int64>(write_fd), xsink);
+    rv->setKeyValue("read_fd", static_cast<int64>(read_fd), xsink);
+    rv->setKeyValue("write_cloexec", write_cloexec, xsink);
+    rv->setKeyValue("read_cloexec", read_cloexec, xsink);
+    rv->setKeyValue("write_stdout_ebadf", write_stdout_ebadf, xsink);
+    rv->setKeyValue("tell_unsupported", tell_unsupported, xsink);
+    rv->setKeyValue("write_ok", write_ok, xsink);
+    rv->setKeyValue("putback_ok", putback_ok, xsink);
+    rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
+    rv->setKeyValue("bad_flags_all_rejected", bad_flags_all_rejected, xsink);
+    rv->setKeyValue("bad_flags_none_created", bad_flags_none_created, xsink);
+    rv->setKeyValue("bad_flags_content_unchanged", bad_flags_content_unchanged, xsink);
+    rv->setKeyValue("missing_open", missing_open, xsink);
+    rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
+    return rv.release();
 }
 
 ///@}

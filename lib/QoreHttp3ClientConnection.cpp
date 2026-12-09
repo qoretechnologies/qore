@@ -68,7 +68,8 @@ Http3ClientConnection::Http3ClientConnection(const char* target_host, int target
         QoreSSLPrivateKey* client_key,
         const std::string& ssl_ca_file,
         const std::string& ssl_ca_path,
-        QoreSSLTrustStore* ssl_trust_store)
+        QoreSSLTrustStore* ssl_trust_store,
+        const std::string& ssl_pinned_cert_der)
     : HttpClientConnectionBase(target_host, target_port, /* ssl_required (always for H3) */ true),
       max_concurrent_streams_(max_concurrent_streams),
       ssl_verify_mode_(ssl_verify_mode),
@@ -76,6 +77,7 @@ Http3ClientConnection::Http3ClientConnection(const char* target_host, int target
       ssl_ca_file_(ssl_ca_file),
       ssl_ca_path_(ssl_ca_path),
       ssl_trust_store_(ssl_trust_store),
+      ssl_pinned_cert_der_(ssl_pinned_cert_der),
       client_cert_(client_cert),
       client_key_(client_key) {
     // a reference of its own: the connection can outlive its manager
@@ -166,7 +168,9 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     //     accept_all_certs / cert / pk / the trust configuration from it for the TLS 1.3 handshake that is
     //     integrated into QUIC, for each connection attempt.  Without this, H3 auto-upgrade always handshakes with
     //     SSL_VERIFY_NONE, breaking mTLS (clientCertTest) and other verify-mode paths.
-    if (ssl_verify_mode_) {
+    // an explicit mode, also SSL_VERIFY_NONE, is set on the socket; without one, the connection follows the
+    // process-wide TLS verification mode (qore#8721)
+    if (ssl_verify_mode_ != QORE_SSL_VERIFY_MODE_UNSET) {
         sock_priv_raw->setSslVerifyMode(ssl_verify_mode_);
     }
     if (ssl_accept_all_certs_) {
@@ -175,6 +179,14 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     if (ssl_trust_store_) {
         // an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)
         qore_socket_object_private(sock_priv_raw).setSslTrustStoreForAsyncPoll(ssl_trust_store_, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    if (!ssl_pinned_cert_der_.empty()) {
+        // the certificate pinned for the server, which the QUIC session checks instead of the certificate chain and
+        // the host name (qore#8723); the socket is not submitted yet
+        qore_socket_object_private(sock_priv_raw).setSslPinnedCertForAsyncPoll(ssl_pinned_cert_der_, xsink);
         if (*xsink) {
             return -1;
         }

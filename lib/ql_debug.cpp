@@ -29,6 +29,8 @@
 */
 
 #include <qore/Qore.h>
+#include <qore/QoreEmbedding.h>
+#include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreFuture.h>
@@ -45,6 +47,8 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QC_Channel.h"
+#include "qore/intern/QoreChannel.h"
 #include "qore/intern/ql_file.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
@@ -65,6 +69,7 @@
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QuicSession.h"
+#include "qore/intern/QuicSessionTicketCache.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
@@ -142,6 +147,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QC_HostAttestation.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -171,6 +177,12 @@
 #include <sys/mman.h>
 #ifdef __linux__
 #include <dirent.h>
+#endif
+#ifndef _Q_WINDOWS
+#include <spawn.h>
+#ifdef DARWIN
+#include <crt_externs.h>
+#endif
 #endif
 
 #include <atomic>
@@ -988,6 +1000,26 @@ static QoreValue f_dbg_unowned_program_local_names(const QoreListNode* params, R
     return qore_dbg_unowned_program_local_names();
 }
 
+//! Returns the lists of the DBI option name rule (see q_dbi_option_name_rule_hash()) (qore#8811)
+static QoreValue f_dbg_dbi_option_name_rule(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return q_dbi_option_name_rule_hash();
+}
+
+//! Returns True if the option name names a credential under the DBI option name rule without the given entry of one
+//! of its lists (see q_dbi_option_name_is_sensitive_without()), for the test that each entry is needed (qore#8811)
+static QoreValue f_dbg_dbi_option_name_is_sensitive_without(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper name(get_hard_value_param(params, 0));
+    QoreStringValueHelper list(get_hard_value_param(params, 1));
+    QoreStringValueHelper entry(get_hard_value_param(params, 2));
+    int rc_val = q_dbi_option_name_is_sensitive_without(name->c_str(), list->c_str(), entry->c_str());
+    if (rc_val < 0) {
+        return xsink->raiseException("DBG-DBI-OPTION-NAME-RULE-ERROR", "the option name rule has no entry '%s' in a "
+            "list '%s'", entry->c_str(), list->c_str());
+    }
+    return rc_val > 0;
+}
+
 //! Makes an instance of the generic hashdecl DbgRtNs::DbgRtGen of the calling Program with the type argument of the
 //! name given (\c "string" or \c "float"); returns True if it took its references at once, or NOTHING if it could not
 //! be made because an allocation failed (\a fail: the take of its references fails) (qore#7680)
@@ -1420,16 +1452,6 @@ static QoreValue f_dbg_backquote_wait_held(const QoreListNode* params, RuntimeCo
     return h.release();
 #else
     return QoreValue();
-#endif
-}
-
-//! Makes q_pipe_cloexec() create pipes as on a system without pipe2() (True) or not (False); returns the previous
-//! setting (qore#8641)
-static QoreValue f_dbg_pipe2_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-#if defined(DEBUG) && !defined(_Q_WINDOWS)
-    return qore_dbg_pipe2_fallback.exchange(get_param_value(params, 0).getAsBool());
-#else
-    return false;
 #endif
 }
 
@@ -1977,6 +1999,38 @@ static QoreValue f_dbg_lazy_shared_wait_waiting(const QoreListNode* params, Runt
 static QoreValue f_dbg_type_wait_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
     return qore_type_dbg_wait_entries(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)));
+#else
+    return -1;
+#endif
+}
+
+//! Arms (\a arm True: returns 0) or disarms (returns the number counted meanwhile) the count of the entries into Qore
+//! code in a quiescent wait or while retired declarations are freed, which are then counted instead of asserted
+//! (qore#8758); returns -1 in a release build, which checks nothing
+static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_quiescent_wait_misuse(get_param_value(params, 0).getAsBool());
+#else
+    return -1;
+#endif
+}
+
+//! Arms (\a arm True) or disarms the setting of \c errno by every free of retired declarations, as a failing system
+//! call in the free would, so that a test can check that the callers that must keep \c errno do (qore#8758); returns
+//! the previous setting (0 or 1), -1 in a release build
+static QoreValue f_dbg_type_retirement_clobber_errno(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_type_retirement_clobber_errno(get_param_value(params, 0).getAsBool()));
+#else
+    return -1;
+#endif
+}
+
+//! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
+static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_quiescent_wait_depth());
 #else
     return -1;
 #endif
@@ -3299,6 +3353,80 @@ static void ut_qorefile_open_sandbox_policy(UnitTestCounters& c) {
     rmdir(inside_dir);
     rmdir(outside_dir);
 }
+
+#ifndef _Q_WINDOWS
+//! true if the descriptor is close-on-exec
+static bool ut_fd_is_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    return flags != -1 && (flags & FD_CLOEXEC);
+}
+
+// the files that the library opens for itself (sources, hosts files, AOT labels, the QORE_SCAN_STATS file) are opened
+// through qore_open_internal(): close-on-exec and never on a standard descriptor number (qore#8540, qore#8732)
+static void ut_internal_open_cloexec(UnitTestCounters& c) {
+    char dir_template[] = "/tmp/qore-ut-internal-open-XXXXXX";
+    char* dir = mkdtemp(dir_template);
+    UT_ASSERT(c, dir, "the test directory is created");
+    if (!dir) {
+        return;
+    }
+    std::string dir_str(dir);
+    std::string path = dir_str + "/file.txt";
+    // the directory and its file are removed however the test ends
+    struct Cleanup {
+        const std::string& dir;
+        const std::string& path;
+        ~Cleanup() {
+            unlink(path.c_str());
+            rmdir(dir.c_str());
+        }
+    };
+    Cleanup cleanup{dir_str, path};
+
+    int fd = qore_open_internal(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() creates the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() creates the file close-on-exec");
+        UT_ASSERT_EQ(c, 5, (int)write(fd, "8732\n", 5), "the file is written");
+        close(fd);
+    }
+
+    fd = qore_open_internal(path.c_str(), O_RDONLY);
+    UT_ASSERT(c, fd > 2, "qore_open_internal() opens the file above the standard descriptors");
+    if (fd >= 0) {
+        UT_ASSERT(c, ut_fd_is_cloexec(fd), "qore_open_internal() opens the file close-on-exec");
+        close(fd);
+    }
+
+    {
+        std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path.c_str(), "r"), fclose);
+        UT_ASSERT(c, (bool)f, "qore_fopen_internal() opens the file");
+        if (f) {
+            UT_ASSERT(c, fileno(f.get()) > 2, "qore_fopen_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(fileno(f.get())), "qore_fopen_internal() opens the file close-on-exec");
+        }
+    }
+    {
+        std::unique_ptr<DIR, int (*)(DIR*)> d(qore_opendir_internal(dir_str.c_str()), closedir);
+        UT_ASSERT(c, (bool)d, "qore_opendir_internal() opens the directory");
+        if (d) {
+            UT_ASSERT(c, dirfd(d.get()) > 2, "qore_opendir_internal() opens it above the standard descriptors");
+            UT_ASSERT(c, ut_fd_is_cloexec(dirfd(d.get())), "qore_opendir_internal() opens it close-on-exec");
+        }
+    }
+
+    std::string contents;
+    UT_ASSERT(c, qore_read_file_internal(path.c_str(), contents), "qore_read_file_internal() reads the file");
+    UT_ASSERT(c, contents == "8732\n", "qore_read_file_internal() reads the whole file");
+
+    errno = 0;
+    std::string missing = dir_str + "/missing";
+    int missing_fd = qore_open_internal(missing.c_str(), O_RDONLY);
+    int missing_errno = errno;
+    UT_ASSERT_EQ(c, -1, missing_fd, "qore_open_internal() fails for a missing file");
+    UT_ASSERT_EQ(c, ENOENT, missing_errno, "qore_open_internal() sets errno");
+}
+#endif
 
 #ifndef _Q_WINDOWS
 // the sandbox filesystem policy is checked for the file actually opened, which can differ from the one that the name
@@ -6401,6 +6529,82 @@ static void ut_closure_var_deref_rescan_reentry(UnitTestCounters& c) {
 }
 
 namespace {
+//! the name of the variable of ut_closure_var_deferred_scan_real_ref_taken()
+const char* const ut_cvv_defer_name = "ut_closure_var_deferred_scan_real_ref_taken";
+//! the variable of ut_closure_var_deferred_scan_real_ref_taken(), while its dereferences are tested
+ClosureVarValue* ut_cvv_defer = nullptr;
+//! true once the hook took the real reference
+bool ut_cvv_defer_real_taken = false;
+//! the number of scans that the dereferences of ut_cvv_defer made
+int ut_cvv_defer_scans = 0;
+
+//! takes a real reference to the variable when the frame's dereference has taken its count, once
+void ut_cvv_real_ref_on_decide(const char* name) {
+    if (!ut_cvv_defer || strcmp(name, ut_cvv_defer_name)) {
+        return;
+    }
+    qore_dbg_closure_var_decide_hook.store(nullptr);
+    // no code takes a real reference to a closure-bound variable after its frame's (see the test): it is taken here
+    // as realRef() takes one to an object, a reference with the real reference count raised
+    ut_cvv_defer->ref();
+    ut_cvv_defer->rrefs.fetch_add(1);
+    ut_cvv_defer_real_taken = true;
+}
+
+//! counts the scans made by the dereferences of the variable
+void ut_cvv_count_scan(ClosureVarValue* cvv, ExceptionSink* xsink) {
+    if (cvv == ut_cvv_defer) {
+        ++ut_cvv_defer_scans;
+    }
+}
+}
+
+//! Tests that a dereference of a closure-bound variable whose scan is deferred by a real reference stops
+/** The real reference of a closure-bound variable is its frame's, which the frame takes when it creates the variable
+    and releases once (ThreadClosureVariableStack::releaseEntry()); a dereference that may scan (RObject::doScan())
+    is one made with no real reference left, so no scan of such a dereference is deferred in the library.  The
+    dereference is still written as qore_object_private::customDeref() is: a scan deferred by a real reference taken
+    since the dereference took its count is recorded on the variable (RObject::checkDeferScan()), and the
+    dereference stops; the release of that real reference makes the scan.  The hook takes the real reference when
+    the frame's dereference has taken its count, as another thread takes one to an object.
+*/
+static void ut_closure_var_deferred_scan_real_ref_taken(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreValue nval;
+    ClosureVarValue* cvv = thread_instantiate_closure_var(ut_cvv_defer_name, autoTypeInfo, nval, false);
+    // the test's own reference, so that the variable can be checked once the frame's and the real reference are gone
+    cvv->ref();
+    // a write made while the frame holds the variable defers its scan to the frame's release
+    UT_ASSERT_EQ(c, -1, cvv->checkDeferScan(), "a scan is deferred while the frame holds the variable");
+
+    ut_cvv_defer = cvv;
+    ut_cvv_defer_real_taken = false;
+    ut_cvv_defer_scans = 0;
+    qore_dbg_closure_var_decide_hook.store(ut_cvv_real_ref_on_decide);
+    ClosureVarValue::dbg_after_rescan.store(ut_cvv_count_scan);
+    // the frame releases its entry; its dereference makes the deferred scan, which the real reference defers again
+    thread_uninstantiate_closure_var(&xsink);
+    qore_dbg_closure_var_decide_hook.store(nullptr);
+
+    UT_ASSERT(c, ut_cvv_defer_real_taken, "the real reference is taken while the frame's dereference decides");
+    UT_ASSERT_EQ(c, 0, ut_cvv_defer_scans, "the frame's dereference stops when its scan is deferred");
+    UT_ASSERT(c, cvv->deferred_scan.load(), "the deferred scan is recorded on the variable");
+    if (ut_cvv_defer_real_taken) {
+        // the release of the real reference makes the deferred scan
+        cvv->deref(&xsink, true);
+        UT_ASSERT_EQ(c, 1, ut_cvv_defer_scans, "the release of the real reference makes the deferred scan");
+        UT_ASSERT(c, !cvv->deferred_scan.load(), "no deferred scan is left on the variable");
+    }
+    ClosureVarValue::dbg_after_rescan.store(nullptr);
+    ut_cvv_defer = nullptr;
+    UT_ASSERT_EQ(c, 1, cvv->references.load(), "only the test's reference is left");
+    // the last reference
+    cvv->deref(&xsink);
+    UT_ASSERT(c, !xsink, "releasing the variable raises no exception");
+    xsink.clear();
+}
+
+namespace {
 //! the object whose other real reference is released in ut_fast_real_deref_releases_last()
 QoreObject* ut_fast_real_other_holder = nullptr;
 bool ut_fast_real_hook_ran = false;
@@ -6711,6 +6915,303 @@ static void ut_module_trust_keeps_locked_restrictions(UnitTestCounters& c) {
     }
 }
 
+//! the cases of ut_module_trust_relieves_own_code_only(), run in the module's Program \a lib entered in the host's
+//! Program; \a restricted is the Program that compiled the code that runs in the module's Program
+static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, ExceptionSink& xsink,
+        const QoreParseOptions fs, QoreProgram* host, QoreProgram* lib, QoreProgram* restricted) {
+    // the Program of the code running now as a call takes it, which the relief is decided for
+    auto caller_code_pgm = []() -> const QoreProgram* {
+        const QoreProgram* code_pgm = nullptr;
+        runtime_get_call_caller_parse_options(code_pgm);
+        return code_pgm;
+    };
+    // the Program of the code running now as the capture that a call makes takes it
+    // (runtime_take_call_caller_parse_options(), lib/Function.cpp); outside a callback made on behalf of a Program
+    // (QoreCallbackCallerHelper), which the take consumes, it takes nothing else
+    auto take_caller_code_pgm = []() -> const QoreProgram* {
+        const QoreProgram* code_pgm = nullptr;
+        runtime_take_call_caller_parse_options(code_pgm);
+        return code_pgm;
+    };
+    // true if the restriction of the declared domain is relieved for the code running now; the checks that take the
+    // calling code's Program from the current Program (variants found by argument types, fixed by the caller, listed
+    // for a call) decide it as the capture does (runtime_caller_code_program()), and so does the capture that a call
+    // takes
+    auto relieved = [&c, fs, lib, &caller_code_pgm, &take_caller_code_pgm]() -> bool {
+        const QoreProgram* code_pgm = caller_code_pgm();
+        UT_ASSERT(c, runtime_caller_code_program(lib) == code_pgm, "module relief: the Program of the calling code "
+            "taken from the current Program is decided as the capture decides it");
+        UT_ASSERT(c, take_caller_code_pgm() == code_pgm, "module relief: the capture that a call takes decides the "
+            "Program of the calling code as the capture that it reads");
+        return !qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs);
+    };
+    // the three checks that take the calling code's Program from the current Program (qore#8634), with a builtin
+    // function of the declared domain while the current options have its restriction: the variants listed for a call
+    // (QoreFunction::runtimeGetCallVariants()), the variant found by argument types (QoreFunction::runtimeFindVariant(),
+    // checked by QoreFunction::checkVariantDomain()) and the variant fixed by the caller
+    // (qore_check_fixed_call_variant_domains()); \a own: the code running now is the module's own code
+    const QoreFunction* is_file = reinterpret_cast<const QoreFunction*>(lib->findFunction("is_file"));
+    UT_ASSERT(c, is_file, "module relief: is_file() is found in the module's Program");
+    const AbstractQoreFunctionVariant* is_file_v = nullptr;
+    if (is_file) {
+        // the module's Program has no filesystem restriction of its own once it declares the domain
+        is_file_v = is_file->runtimeFindVariant(&xsink, type_vec_t{stringTypeInfo}, nullptr);
+        UT_ASSERT(c, is_file_v && !xsink, "module relief: is_file(string) is found for the module's own code");
+        xsink.clear();
+    }
+    auto check_sites = [&c, fs, lib, is_file, is_file_v](bool own, const char* state) {
+        if (!is_file || !is_file_v) {
+            return;
+        }
+        const QoreParseOptions po = runtime_get_parse_options();
+        UT_ASSERT(c, po.hasAny(fs), (std::string("module relief: the current options have the restriction: ")
+            + state).c_str());
+        ReferenceHolder<QoreListNode> l(is_file->runtimeGetCallVariants(), nullptr);
+        UT_ASSERT(c, own == (l && !l->empty()), (std::string("module relief: the variants listed for a call: ")
+            + state).c_str());
+        ExceptionSink vxsink;
+        const AbstractQoreFunctionVariant* v = is_file->runtimeFindVariant(&vxsink, type_vec_t{stringTypeInfo},
+            nullptr);
+        UT_ASSERT(c, own == (v != nullptr), (std::string("module relief: the variant found by argument types: ")
+            + state).c_str());
+        UT_ASSERT(c, own == !vxsink, (std::string("module relief: the variant found by argument types raises "
+            "no exception only for the module's own code: ") + state).c_str());
+        vxsink.clear();
+        int rc = qore_check_fixed_call_variant_domains(is_file, is_file_v, po, po, lib, lib, &vxsink);
+        UT_ASSERT(c, own == !rc, (std::string("module relief: the variant fixed by the caller: ") + state).c_str());
+        UT_ASSERT(c, own == !vxsink, (std::string("module relief: the variant fixed by the caller raises no "
+            "exception only for the module's own code: ") + state).c_str());
+        vxsink.clear();
+    };
+    UT_ASSERT(c, runtime_caller_code_program(host) == host, "module relief: a Program whose module declares no domain "
+        "is the calling code's Program as it is");
+    UT_ASSERT(c, runtime_caller_code_program(nullptr) == nullptr, "module relief: no Program gives no relief");
+    // the override of code compiled in another Program that runs in the current one: only the marker, which pins
+    // the marker's test, and with the restrictions of the code as a call of it sets them
+    auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+    auto foreign_call_override = [fs](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o;
+        o.mask = fs;
+        o.value = fs;
+        o.code_pgm = code_pgm;
+        return o;
+    };
+
+    // the override of a call of the module's code, made to keep a restriction of the declared domain: a synthetic
+    // state, as a real call of it takes the options of PO_NO_FILESYSTEM from the module's own Program (the override's
+    // replace mask, qore_set_module_call_runtime_po_override()), which does not have the restriction once its domains
+    // are declared; with it, what the checks allow depends on the decision alone, which reads the override's Program,
+    // mask and foreign-code marker and not its value (runtime_runs_library_own_code())
+    auto restricted_module_call_override = [fs, lib]() -> QoreCallParseOptionsOverride {
+        QoreCallParseOptionsOverride o = qore_get_module_call_runtime_po_override(lib, fs, lib);
+        o.value = o.value | fs;
+        return o;
+    };
+    UT_ASSERT(c, relieved(), "module relief: the module's own code is relieved");
+    {
+        // the code of the restricted Program runs in the module's Program, as a call of a user variant of a class
+        // that the module's code created from it runs it
+        ProgramThreadCountContextHelper foreign_ctx(&xsink, lib, true);
+        const int held = foreign_ctx.holdForeignCodeProgram(restricted, &xsink);
+        UT_ASSERT(c, !held, "module relief: the restricted Program is held as the Program of the foreign code");
+        if (held) {
+            return;
+        }
+        RuntimeParseOptionsOverrideHelper foreign_po(foreign_override(restricted));
+        UT_ASSERT(c, !relieved(), "module relief: code compiled in another Program is not relieved");
+        {
+            // that code calls the module's code: the call keeps the marker of its caller with the module's own
+            // override, and the module's code is relieved
+            QoreCallParseOptionsOverride mo = qore_get_module_call_runtime_po_override(lib, fs, lib);
+            UT_ASSERT(c, mo.code_pgm == restricted && mo.override_pgm == lib,
+                "module relief: the call of the module's code keeps the caller's marker");
+            RuntimeParseOptionsOverrideHelper module_po(mo);
+            UT_ASSERT(c, relieved(), "module relief: the module's code that foreign code calls is relieved");
+            {
+                // and the module's code runs code of the restricted Program again: not relieved
+                RuntimeParseOptionsOverrideHelper nested_po(foreign_override(restricted));
+                UT_ASSERT(c, !relieved(), "module relief: foreign code that the module's code calls is not "
+                    "relieved");
+            }
+            UT_ASSERT(c, relieved(), "module relief: relieved again in the module's code");
+        }
+        UT_ASSERT(c, !relieved(), "module relief: not relieved again in the foreign code");
+    }
+    UT_ASSERT(c, relieved(), "module relief: relieved again once the foreign code has been left");
+    {
+        // the restrictions of the foreign code as a call of it sets them
+        RuntimeParseOptionsOverrideHelper foreign_po(foreign_call_override(restricted));
+        UT_ASSERT(c, caller_code_pgm() == nullptr, "module relief: foreign code has no own Program as a caller");
+        UT_ASSERT(c, take_caller_code_pgm() == nullptr, "module relief: foreign code has no own Program as the "
+            "caller that a call takes");
+        UT_ASSERT(c, !relieved(), "module relief: foreign code with its restrictions is not relieved");
+        check_sites(false, "foreign code with its restrictions");
+        {
+            // that code calls the module's code, whose own override has the restriction of its caller
+            RuntimeParseOptionsOverrideHelper module_po(restricted_module_call_override());
+            UT_ASSERT(c, take_caller_code_pgm() == lib, "module relief: the module's code that foreign code calls "
+                "is the caller that a call takes");
+            check_sites(true, "the module's code called by foreign code with its restrictions");
+        }
+        check_sites(false, "foreign code with its restrictions, after the module's code returned");
+    }
+    {
+        // the module's own code makes a call that enters another Program and sets its override before the
+        // options taken for the caller are checked (a call resolved at run time): the decision taken with the
+        // options holds
+        const QoreProgram* code_pgm = nullptr;
+        QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
+        UT_ASSERT(c, code_pgm == lib, "module relief: the module's own code is the caller");
+        QoreCallParseOptionsOverride entered;
+        entered.mask = fs;
+        entered.value = fs;
+        entered.override_pgm = host;
+        RuntimeParseOptionsOverrideHelper entered_po(entered);
+        UT_ASSERT(c, !qore_relieve_module_declared_domains(caller_po | fs, code_pgm).hasAny(fs),
+            "module relief: the module's own call is relieved after it entered another Program");
+    }
+    {
+        // the options of an override that is not set for a call of the module's code (the restrictions of a
+        // reflection caller, of a call across Programs) are not the module's, without a foreign-code marker too
+        QoreCallParseOptionsOverride other;
+        other.mask = fs;
+        other.value = fs;
+        RuntimeParseOptionsOverrideHelper other_po(other);
+        UT_ASSERT(c, !relieved(), "module relief: the options of another override are not relieved");
+        check_sites(false, "another override");
+        {
+            // a call of the module's code in it sets the module's own override: relieved
+            RuntimeParseOptionsOverrideHelper module_po(qore_get_module_call_runtime_po_override(lib, fs, lib));
+            UT_ASSERT(c, relieved(), "module relief: the module's code called under another override is "
+                "relieved");
+        }
+        {
+            RuntimeParseOptionsOverrideHelper module_po(restricted_module_call_override());
+            check_sites(true, "the module's code called under another override");
+        }
+        UT_ASSERT(c, !relieved(), "module relief: not relieved again under the other override");
+    }
+    UT_ASSERT(c, relieved(), "module relief: relieved again once the other override has been left");
+    {
+        // the override of a reflection call check carries the restrictions of a caller in another Program: the
+        // module's code that the reflection API calls with it is not the module's own call
+        std::unique_ptr<QoreReflectionCaller> caller;
+        {
+            RuntimeParseOptionsOverrideHelper foreign_po(foreign_call_override(restricted));
+            caller.reset(new QoreReflectionCaller);
+        }
+        QoreParseOptions mask, value;
+        caller->getCallRestrictionOverride(mask, value);
+        UT_ASSERT(c, mask.hasAny(fs), "module relief: the reflection caller's override covers its restriction");
+        {
+            QoreReflectionCallCheckHelper check(*caller, lib);
+            UT_ASSERT(c, !relieved(), "module relief: a reflection call check's override is not relieved");
+            check_sites(false, "a reflection call check");
+        }
+        UT_ASSERT(c, relieved(), "module relief: relieved again once the reflection call check has been left");
+    }
+    {
+        // the loading of the module's own code (LoadTimeParseOptionsHelper) inside code compiled in another
+        // Program suspends that code's marker: the code loaded is the module's own; the marker is restored after it
+        RuntimeParseOptionsOverrideHelper foreign_po(foreign_override(restricted));
+        UT_ASSERT(c, !relieved(), "module relief: foreign code is not relieved before a load");
+        {
+            LoadTimeParseOptionsHelper load_po(qore_program_private::getParseOptions(*lib));
+            UT_ASSERT(c, relieved(), "module relief: the module's code loaded is relieved");
+        }
+        UT_ASSERT(c, !relieved(), "module relief: foreign code is not relieved again after a load");
+    }
+    {
+        // a callback that the runtime makes on behalf of the module's Program (QoreCallbackCallerHelper) from foreign
+        // code is a call of the module's Program, not of the foreign code: the helper suspends the foreign code's
+        // marker for its scope (as LoadTimeParseOptionsHelper), in which only the runtime's callback call is made,
+        // and the Program it is made for is the calling code's for that call
+        RuntimeParseOptionsOverrideHelper foreign_po(foreign_override(restricted));
+        UT_ASSERT(c, !relieved(), "module relief: foreign code is not relieved before a callback");
+        {
+            QoreCallbackCallerHelper cch(lib);
+            UT_ASSERT(c, caller_code_pgm() == lib, "module relief: a callback for the module's Program is its call");
+            UT_ASSERT(c, runtime_caller_code_program(lib) == lib, "module relief: the foreign code's marker is "
+                "suspended under a callback for the module's Program");
+            const QoreProgram* code_pgm = nullptr;
+            runtime_take_call_caller_parse_options(code_pgm);
+            UT_ASSERT(c, code_pgm == lib, "module relief: the callback's call is taken for the module's Program");
+        }
+        UT_ASSERT(c, !relieved(), "module relief: foreign code is not relieved again after a callback");
+    }
+    {
+        // the same callback made for another Program (the host's): not the module's call
+        RuntimeParseOptionsOverrideHelper foreign_po(foreign_override(restricted));
+        QoreCallbackCallerHelper cch(host);
+        UT_ASSERT(c, caller_code_pgm() == host, "module relief: a callback for another Program is that Program's");
+        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, caller_code_pgm()).hasAny(fs),
+            "module relief: a callback for another Program is not relieved by the module's domains");
+        // the capture that the callback's call takes (and consumes) gives the same Program
+        const QoreProgram* code_pgm = nullptr;
+        runtime_take_call_caller_parse_options(code_pgm);
+        UT_ASSERT(c, code_pgm == host, "module relief: a callback's call for another Program is taken for that "
+            "Program");
+        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs),
+            "module relief: a callback's call for another Program is not relieved by the module's domains");
+    }
+}
+
+// the domains that a library module declares relieve the restrictions of the module's own code only: code compiled in
+// another Program that runs in the module's Program (QoreRuntimePoState::code_pgm, qore#7202) keeps the restrictions
+// of its own Program, also inside a call of the module's code that it makes, and so do the options of an override that
+// is not set for a call of the module's code; the module's code that such code calls is the module's own code again
+// (qore#8634)
+static void ut_module_trust_relieves_own_code_only(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const QoreParseOptions fs(PO_NO_FILESYSTEM);
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    QoreProgram* lib = nullptr;
+    QoreProgram* restricted = nullptr;
+    {
+        ProgramThreadCountContextHelper tch(&xsink, host, true);
+        const bool host_entered = !xsink;
+        UT_ASSERT(c, host_entered, "module relief: the host Program is entered");
+        xsink.clear();
+
+        // a library module's Program, restricted from the filesystem, whose module declares the domain
+        lib = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE) | fs);
+        qore_program_private::get(*lib)->module_program.store(true, std::memory_order_release);
+        qore_program_private::get(*lib)->library_module = true;
+        qore_program_private::setModuleOwnDomains(*lib, QDOM_FILESYSTEM, true);
+        UT_ASSERT_EQ(c, (int64)QDOM_FILESYSTEM, qore_program_private::getModuleTrustedDomains(*lib) & QDOM_FILESYSTEM,
+            "module relief: the module's Program trusts the declared domain");
+        // the Program that compiled the code that runs in the module's Program
+        restricted = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS) | fs);
+
+        // the cases run only in the module's Program entered in the host's Program
+        ProgramThreadCountContextHelper lib_ctx(&xsink, lib, true);
+        const bool lib_entered = !xsink;
+        UT_ASSERT(c, lib_entered, "module relief: the module's Program is entered");
+        xsink.clear();
+        if (host_entered && lib_entered) {
+            ut_module_trust_relieves_own_code_only_cases(c, xsink, fs, host, lib, restricted);
+        }
+    }
+    {
+        // code of another Program, without an override, is not the module's own code
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        UT_ASSERT(c, !runtime_runs_library_own_code(lib), "module relief: the host's code is not the module's own");
+    }
+    UT_ASSERT(c, !xsink, "module relief: no exception");
+    xsink.clear();
+    for (QoreProgram* p : {restricted, lib, host}) {
+        if (p) {
+            p->waitForTerminationAndDeref(&xsink);
+            UT_ASSERT(c, !xsink, "module relief: a Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
+}
+
 static void ut_tld_save_existing_key(UnitTestCounters& c) {
     ut_tld_save_destroyed[0] = ut_tld_save_destroyed[1] = 0;
     int key = q_get_unique_thread_local_data_key();
@@ -6839,6 +7340,103 @@ static void ut_superseded_snapshot_lock_free_release(UnitTestCounters& c) {
 
     UT_ASSERT(c, ut_scan_hook_ran, "the other reference is released while the first dereference scans");
     UT_ASSERT(c, !obj->isValid(), "the Queue that only holds itself is collected");
+    if (obj->isValid()) {
+        // a failure leaks nothing: the cycle is broken with a reference of the test's own, which then goes
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "releasing the Queue raises no exception");
+    xsink.clear();
+    obj->tDeref();
+}
+
+namespace {
+//! the object of ut_deferred_scan_real_ref_taken(), while its dereference is tested
+QoreObject* ut_defer_obj = nullptr;
+//! the number of scans that the dereference of ut_defer_obj was about to make
+int ut_defer_scans = 0;
+//! true once the hook released the real reference that it took
+bool ut_defer_real_released = false;
+//! the number of scans after which the hook releases the real reference, so that a dereference that does not stop
+//! ends and the test reports it
+constexpr int UtDeferMaxScans = 100;
+
+void ut_real_ref_before_scan(RObject* o) {
+    if (!ut_defer_obj || o != qore_object_private::get(*ut_defer_obj)) {
+        return;
+    }
+    QoreObject* obj = ut_defer_obj;
+    ExceptionSink xsink;
+    if (++ut_defer_scans == 1) {
+        // another holder of a reference turns it into a real one (a thread that gets the object from a Queue into a
+        // local variable, for example): the count stays as the dereference took it, and the object has a real
+        // reference, so that the scan is deferred
+        obj->realRef();
+        obj->deref(&xsink);
+    } else if (ut_defer_scans == UtDeferMaxScans) {
+        // the dereference has not stopped: the real reference is released, which ends it
+        ut_defer_obj = nullptr;
+        ut_defer_real_released = true;
+        obj->realDeref(&xsink);
+    }
+    xsink.clear();
+}
+}
+
+//! Tests that a dereference whose scan is deferred by a real reference taken meanwhile stops
+/** A dereference that finds the recursive set of the object invalid scans; a real reference taken by another thread
+    after the dereference took its count defers the scan (RObject::checkDeferScan()), and the set stays invalid.  The
+    dereference decided again after the deferred scan, found the set invalid, scanned and was deferred again, for as
+    long as the real reference was held: a thread that released a local variable holding an SSE connection spun while
+    the thread that had got the connection from a Queue held it in a local variable.  The scan is made when the last
+    real reference is released, which decides then; the dereference stops.  The hook takes the real reference at
+    exactly that point, and releases it after a number of scans if the dereference does not stop.
+*/
+static void ut_deferred_scan_real_ref_taken(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // a weak reference keeps the object allocated, so the test can see that it was collected
+    obj->tRef();
+    // the other holder's reference
+    obj->ref();
+    // the Queue holds itself, and the push marks a scan due at the next dereference
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "the Queue takes the value");
+    // a dereference makes the scan, which gives the object its recursive set
+    obj->ref();
+    obj->deref(&xsink);
+    RSet* rs = qore_object_private::get(*obj)->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr, "the scan gives the Queue a recursive set");
+    // the graph changes: the set no longer describes it
+    if (rs) {
+        rs->invalidate();
+    }
+
+    qore_object_private* priv = qore_object_private::get(*obj);
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // the reference returned by the constructor
+    obj->deref(&xsink);
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "the dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "the object is held by the real reference");
+    if (!ut_defer_real_released) {
+        // the scan that the dereference did not make is recorded on the object, with the real reference that
+        // deferred it (RObject::checkDeferScan()), so that the release of the last real reference makes it
+        UT_ASSERT(c, priv->deferred_scan.load(), "the deferred scan is recorded on the object");
+        UT_ASSERT_EQ(c, 1, priv->rrefs.load(), "the object has the real reference that deferred the scan");
+        // the release of the last real reference makes the deferred scan, and collects the Queue that only holds
+        // itself; the hook counts the scan and does nothing else
+        obj->realDeref(&xsink);
+        UT_ASSERT_EQ(c, 2, ut_defer_scans, "the release of the real reference makes the deferred scan");
+    }
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+    UT_ASSERT(c, !obj->isValid(), "the Queue that only holds itself is collected when the real reference goes");
     if (obj->isValid()) {
         // a failure leaks nothing: the cycle is broken with a reference of the test's own, which then goes
         obj->ref();
@@ -19699,6 +20297,7 @@ public:
         runReadClose(c);
         runCancelDispatch(c);
         runConcurrentDeliveryAndExceptions(c);
+        runErrorEndsDispatch(c);
     }
 
     //! The close found by a read pass after the pass that buffered the response (qore#8200)
@@ -20289,6 +20888,163 @@ public:
         return out.release();
     }
 
+    //! An action whose first delivery of a response raises an exception after the response is recorded
+    class RaisingSequenceAction : public SequenceAction {
+    public:
+        DLLLOCAL virtual void execute(QoreValue output, ExceptionSink* xsink) override {
+            SequenceAction::execute(output, xsink);
+            if (raise_once) {
+                raise_once = false;
+                xsink->raiseException("TEST-DISPATCH-EXCEPTION", "raised by the test action");
+            }
+        }
+
+    private:
+        bool raise_once = true;
+    };
+
+    //! Returns true if the first exception in \a xsink has the error code \a err
+    DLLLOCAL static bool hasException(ExceptionSink& xsink, const char* err) {
+        if (!xsink) {
+            return false;
+        }
+        QoreStringValueHelper e(xsink.getExceptionErr());
+        return !strcmp(e->c_str(), err);
+    }
+
+    //! An error ends the dispatch of its stream, and a request whose delivery raised an exception ends once (qore#8527)
+    /** An error output that does not have end_stream set ended the stream for its consumer (executeError()), but the
+        stream stayed registered, so that the later outputs of the stream were delivered to the action after its end.
+        A delivery of buffered responses that raised an exception released the request's action without a result,
+        and a cancellation handed to the delivery was dropped, so that the request's consumer was left waiting.
+    */
+    DLLLOCAL static void runErrorEndsDispatch(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // buffered responses: an error without the end of the stream, data and the end; the error is the only result
+        {
+            const char* what = "H3: a buffered error without the end of the stream, then data and the end";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 60,
+                {{false, "QUIC-STREAM-RESET"}, {false, nullptr}, {true, nullptr}}, action, &xsink);
+            UT_ASSERT(c, dispatch_action, (std::string(what) + ": the registration takes the buffered responses")
+                .c_str());
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(60, dispatch_action, &xsink);
+            }
+            assertEvents(c, std::string("error:QUIC-STREAM-RESET"), action->getEvents(),
+                std::string(what) + ": the error is the only result");
+            UT_ASSERT(c, !xsink, (std::string(what) + ": no exception").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->stream_actions.count("60"), (std::string(what) + ": the stream is not "
+                    "registered after the error").c_str());
+                UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.count("60"), (std::string(what) + ": the dispatch has "
+                    "ended").c_str());
+            }
+            action->deref(&xsink);
+            xsink.clear();
+        }
+
+        // the I/O thread reads an error without the end of the stream for a registered request: it takes the action
+        // as the stream's last result, and a later output of the stream finds no action
+        {
+            const char* what = "H3: an error without the end of the stream read for a registered request";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 61, {}, action, &xsink);
+            UT_ASSERT(c, !dispatch_action, (std::string(what) + ": nothing is buffered").c_str());
+            ReferenceHolder<QoreHashNode> err(new QoreHashNode(autoTypeInfo), &xsink);
+            err->setKeyValue("stream_id", (int64)61, &xsink);
+            err->setKeyValue("end_stream", false, &xsink);
+            err->setKeyValue("err", new QoreStringNode("QUIC-STREAM-RESET"), &xsink);
+            bool buffered = false;
+            AbstractAsyncAction* taken = op->takeResponseAction("61", *err, buffered, &xsink);
+            UT_ASSERT(c, taken == action && !buffered, (std::string(what) + ": the I/O thread takes the action")
+                .c_str());
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->stream_actions.count("61"), (std::string(what) + ": the error is the "
+                    "stream's last result: the stream is not registered after it").c_str());
+                UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.count("61"), (std::string(what) + ": no dispatch is "
+                    "left in progress").c_str());
+            }
+            if (taken) {
+                taken->deref(&xsink);
+            }
+            ReferenceHolder<QoreHashNode> data(new QoreHashNode(autoTypeInfo), &xsink);
+            data->setKeyValue("stream_id", (int64)61, &xsink);
+            data->setKeyValue("end_stream", false, &xsink);
+            data->setKeyValue("status_code", 200, &xsink);
+            buffered = false;
+            taken = op->takeResponseAction("61", *data, buffered, &xsink);
+            UT_ASSERT(c, !taken && !buffered, (std::string(what) + ": data after the error finds no action").c_str());
+            if (taken) {
+                taken->deref(&xsink);
+            }
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+            UT_ASSERT(c, !xsink, (std::string(what) + ": no exception").c_str());
+            xsink.clear();
+        }
+
+        // the delivery of a buffered part of a response raises an exception: the request ends with it as its error
+        {
+            const char* what = "H3: a buffered delivery that raises an exception";
+            RaisingSequenceAction* action = new RaisingSequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 62,
+                {{false, nullptr}, {false, nullptr}, {true, nullptr}}, action, &xsink);
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(62, dispatch_action, &xsink);
+            }
+            assertEvents(c, std::string("data,error:TEST-DISPATCH-EXCEPTION"), action->getEvents(),
+                std::string(what) + ": the part, then the exception as the request's error, once");
+            UT_ASSERT(c, hasException(xsink, "TEST-DISPATCH-EXCEPTION"), (std::string(what) + ": the exception is "
+                "raised to the dispatching thread").c_str());
+            xsink.clear();
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+            xsink.clear();
+        }
+
+        // a cancellation from another thread during the delivery of a buffered part, which then raises an exception:
+        // the cancellation handed to the delivery is the request's result
+        {
+            const char* what = "H3: a cancel during a buffered delivery that raises an exception";
+            RaisingSequenceAction* action = new RaisingSequenceAction;
+            action->ref();
+            AbstractAsyncAction* dispatch_action = registerWithBuffered(op, 63,
+                {{false, nullptr}, {false, nullptr}, {true, nullptr}}, action, &xsink);
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled] () {
+                cancelled = cancelFromThread(op, 63);
+            };
+            if (dispatch_action) {
+                op->dispatchBufferedResponses(63, dispatch_action, &xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string("data,error:HTTP3-CANCELLED"), action->getEvents(),
+                std::string(what) + ": the part, then the cancel's error, once");
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": the cancel's error is not delivered "
+                "during the delivery of the part").c_str());
+            UT_ASSERT(c, hasException(xsink, "TEST-DISPATCH-EXCEPTION"), (std::string(what) + ": the exception is "
+                "raised to the dispatching thread").c_str());
+            xsink.clear();
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+            xsink.clear();
+        }
+
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
+        xsink.clear();
+    }
+
     //! Deterministic tests for qore#8220 (concurrent I/O responses during buffered partial dispatch + callback
     //! exceptions) and qore#8221 (cancelStream racing I/O thread delivery)
     DLLLOCAL static void runConcurrentDeliveryAndExceptions(UnitTestCounters& c) {
@@ -20390,7 +21146,8 @@ public:
             action->deref(&xsink);
         }
 
-        // #8220 Gap 1a: callback exception in execute() on non-final chunk stops further delivery and cleans up
+        // #8220 Gap 1a: callback exception in execute() on non-final chunk stops further delivery, ends the stream
+        // with the error and cleans up
         {
             const char* what = "H3 #8220: callback exception in execute() cleans up once";
             op->beginSubmit();
@@ -20421,8 +21178,10 @@ public:
                 UT_ASSERT(c, err == "TEST-CALLBACK-ERR", (std::string(what) + ": exact error code preserved").c_str());
                 xsink.clear();
             }
-            assertEvents(c, "chunk1", action->getEvents(),
-                (std::string(what) + ": stopped after chunk1; chunk2/chunk3 not delivered").c_str());
+            // the stream ends with the error that the delivery raised, so that its consumer is not left waiting
+            // (qore#8527)
+            assertEvents(c, "chunk1,error:TEST-CALLBACK-ERR", action->getEvents(),
+                (std::string(what) + ": stopped after chunk1 with its error; chunk2/chunk3 not delivered").c_str());
             UT_ASSERT_EQ(c, 1, action->reference_count(),
                 (std::string(what) + ": action released cleanly after exception").c_str());
             action->deref(&xsink);
@@ -26832,6 +27591,8 @@ public:
         }
         ExceptionSink xsink;
         QoreSocket socket;
+        // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+        socket.setSslVerifyMode(SSL_VERIFY_NONE);
         if (socket.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000)) {
             UT_ASSERT(c, false, "connect to loopback TLS peer");
             xsink.clear();
@@ -26929,6 +27690,8 @@ static void ut_tls_close_sends_close_notify(UnitTestCounters& c) {
             }
             ExceptionSink xsink;
             QoreSocket qs;
+            // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+            qs.setSslVerifyMode(SSL_VERIFY_NONE);
             int rc = qs.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000);
             UT_ASSERT(c, !rc && !xsink.isException(), (label + "the TLS connection is made").c_str());
             if (rc || xsink.isException()) {
@@ -26971,6 +27734,8 @@ static void ut_tls_close_full_send_buffer(UnitTestCounters& c) {
     }
     ExceptionSink xsink;
     QoreSocket qs;
+    // the peer's certificate is not verified: the test is not about peer verification (qore#8721)
+    qs.setSslVerifyMode(SSL_VERIFY_NONE);
     int rc = qs.connectINETSSL(&xsink, "127.0.0.1", peer.port, 5000);
     UT_ASSERT(c, !rc && !xsink.isException(), "the TLS connection is made");
     if (rc || xsink.isException()) {
@@ -28246,35 +29011,69 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]", "::1", 80},
             {"https://[2001:db8::1]", "2001:db8::1", 443},
             {"http://[2001:db8::1]:8080/path", "2001:db8::1", 8080},
+            // a zone after the first '%' is taken verbatim, as parse_url() and format_url_host() take it: the RFC
+            // 6874 "%25" delimiter is not decoded, since "%251" is the numeric zone 251 for them (qore#8789,
+            // qore#8674)
+            {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
+            {"http://[fe80::1%2]", "fe80::1%2", 80},
+            {"http://[fe80::1%251]", "fe80::1%251", 80},
+            {"http://[fe80::1%25]:3128", "fe80::1%25", 3128},
+            {"https://[fe80::1%25eth0]/p", "fe80::1%25eth0", 443},
+            {"http://[fe80::1%eth%0]", "fe80::1%eth%0", 80},
         };
+        int i = 0;
         for (auto& tc : ok_cases) {
+            ++i;
+            std::string label = "accepted IPv6 proxy URL case " + std::to_string(i) + ": ";
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = tc.url;
             ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-            UT_ASSERT(c, !xsink, "an IPv6 proxy URL parses");
-            UT_ASSERT(c, mgr->hasProxy(), "an IPv6 proxy URL gives a proxy");
+            UT_ASSERT(c, !xsink, (label + "the URL parses").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the URL gives a proxy").c_str());
             if (!xsink && mgr->hasProxy()) {
-                UT_ASSERT(c, mgr->proxyHost() == tc.host, "the IPv6 proxy host is kept without its brackets");
-                UT_ASSERT(c, mgr->proxyPort() == tc.port, "the IPv6 proxy port is the given or the default port");
+                UT_ASSERT(c, mgr->proxyHost() == tc.host,
+                    (label + "the host is kept without its brackets, with its zone after a single '%'").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == tc.port,
+                    (label + "the port is the given or the default port").c_str());
             }
             xsink.clear();
         }
     }
 
-    // a malformed IPv6 address literal, an empty one, or an empty port is refused
-    for (const char* url : {"http://[::1", "http://[::1]x", "http://[::1]3128", "http://[]:3128", "http://[]",
-            "http://[::1]:"}) {
-        HttpClientConnectionManagerBase::Options opts;
-        opts.proxy_url = url;
-        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
-            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
-        UT_ASSERT(c, xsink.isException(), "a malformed IPv6 proxy URL is refused");
-        if (xsink) {
-            QoreStringValueHelper err(xsink.getExceptionErr());
-            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                "a malformed IPv6 proxy URL raises HTTPCLIENT-OPTION-ERROR");
+    // a malformed IPv6 address literal, an empty one, an empty zone or an empty port is refused
+    {
+        struct {
+            const char* url;
+            const char* expect;
+        } bad_cases[] = {
+            {"http://[::1", "invalid IPv6 address literal"},
+            {"http://[::1]x", "invalid IPv6 address literal"},
+            {"http://[::1]3128", "invalid IPv6 address literal"},
+            {"http://[]:3128", "invalid IPv6 address literal"},
+            {"http://[]", "invalid IPv6 address literal"},
+            {"http://[fe80::1%]", "invalid IPv6 address literal"},
+            {"http://[fe80::1%]:3128", "invalid IPv6 address literal"},
+            {"http://[%eth0]", "invalid IPv6 address literal"},
+            {"http://[::1]:", "has an invalid port"},
+        };
+        int i = 0;
+        for (auto& tc : bad_cases) {
+            ++i;
+            std::string label = "malformed IPv6 proxy URL case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+            }
+            xsink.clear();
         }
-        xsink.clear();
     }
 
     // Valid http proxy URL with explicit port
@@ -28312,57 +29111,86 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
-    // a port that is not a decimal number from 1 to 65535 is refused; std::stoi() took a number at the start of the
-    // port and ignored the rest, and took a negative number or one too large for a port (qore#8705)
+    // an invalid scheme is quoted only up to 16 characters; a longer one is not given (qore#8674)
     {
         struct {
             const char* url;
-            //! the port text given in the message: only a number out of range is given
-            const char* port_text;
-        } bad_cases[] = {
-            {"http://proxy.example.com:port", nullptr},
-            {"http://proxy.example.com:3128abc", nullptr},
-            {"http://proxy.example.com:3128 ", nullptr},
-            {"http://proxy.example.com: 3128", nullptr},
-            {"http://proxy.example.com:+3128", nullptr},
-            {"http://proxy.example.com:-1", nullptr},
-            {"http://proxy.example.com:-3128", nullptr},
-            {"http://proxy.example.com:", nullptr},
-            {"http://proxy.example.com:0x50", nullptr},
-            {"http://proxy.example.com:0", "port '0'"},
-            {"http://proxy.example.com:65536", "port '65536'"},
-            {"http://proxy.example.com:99999999999999999999", "port '99999999999999999999'"},
-            {"http://[::1]:3128abc", nullptr},
-            {"http://[::1]:70000", "port '70000'"},
-            {"http://[::1]:-80", nullptr},
-            {"https://user:secret@proxy.example.com", nullptr},
+            const char* expect;
+        } scheme_cases[] = {
+            {"abcdefghij-12345://proxy.example.com", "scheme 'abcdefghij-12345'; must be http or https"},
+            {"abcdefghij-123456://proxy.example.com", "invalid proxy URL scheme; must be http or https"},
         };
-        for (auto& tc : bad_cases) {
+        for (auto& tc : scheme_cases) {
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = tc.url;
             ReferenceHolder<HttpClientConnectionManagerBase> mgr(
                 new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
-            UT_ASSERT(c, xsink.isException(), "an invalid proxy port is refused");
+            UT_ASSERT(c, xsink.isException(), "an invalid proxy scheme of 16 or 17 characters is refused");
             if (xsink) {
-                QoreStringValueHelper err(xsink.getExceptionErr());
-                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                    "an invalid proxy port raises HTTPCLIENT-OPTION-ERROR");
                 QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, strstr(desc->c_str(), "1 to 65535"), "an invalid proxy port message gives the range");
-                if (tc.port_text) {
-                    UT_ASSERT(c, strstr(desc->c_str(), tc.port_text),
-                        "a proxy port out of range is given in the message");
-                } else {
-                    // the port text can contain the password of the proxy URL
-                    UT_ASSERT(c, !strstr(desc->c_str(), "'"), "other proxy port text is not given in the message");
-                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"), "the proxy password is not given in the message");
-                }
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect),
+                    "an invalid proxy scheme is quoted only up to 16 characters");
             }
             xsink.clear();
         }
     }
 
-    // a valid port of a host name or an IPv6 address literal, at the ends of the range
+    // a port that is not a decimal number from 1 to 65535 is refused; std::stoi() took a number at the start of the
+    // port and ignored the rest, and took a negative number or one too large for a port (qore#8705); no port text is
+    // given in the message, not even a number out of range: a raw '/', '?' or '#' in a password ends the authority,
+    // and then the "port" is the start of the password, which can be all digits (qore#8674)
+    {
+        static constexpr const char* BadPort = "has an invalid port; a port is a decimal number from 1 to 65535";
+        struct {
+            const char* url;
+            //! the expected text of the message
+            const char* expect;
+        } bad_cases[] = {
+            {"http://proxy.example.com:port", BadPort},
+            {"http://proxy.example.com:3128abc", BadPort},
+            {"http://proxy.example.com:3128 ", BadPort},
+            {"http://proxy.example.com: 3128", BadPort},
+            {"http://proxy.example.com:+3128", BadPort},
+            {"http://proxy.example.com:-1", BadPort},
+            {"http://proxy.example.com:-3128", BadPort},
+            {"http://proxy.example.com:", BadPort},
+            {"http://proxy.example.com:0x50", BadPort},
+            {"http://proxy.example.com:0", BadPort},
+            {"http://proxy.example.com:65536", BadPort},
+            {"http://proxy.example.com:99999999999999999999", BadPort},
+            {"http://[::1]:3128abc", BadPort},
+            {"http://[::1]:70000", BadPort},
+            {"http://[::1]:-80", BadPort},
+            {"http://user:70000/x@proxy.example.com:3128", BadPort},
+            // user information is refused before the port is read (qore#8674)
+            {"https://user:secret@proxy.example.com", "has user information"},
+        };
+        int i = 0;
+        for (auto& tc : bad_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "invalid proxy port case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+                // the port text can contain the password of the proxy URL
+                UT_ASSERT(c, !strchr(desc->c_str(), '\''), (label + "no port text is given in the message").c_str());
+                UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "70000"),
+                    (label + "the proxy password is not given in the message").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // a valid port of a host name or an IPv6 address literal, at the ends of the range (qore#8705)
     {
         struct {
             const char* url;
@@ -28385,6 +29213,176 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             if (!xsink && mgr->hasProxy()) {
                 UT_ASSERT(c, mgr->proxyHost() == tc.host, "the proxy host is kept");
                 UT_ASSERT(c, mgr->proxyPort() == tc.port, "the proxy port is the given port");
+            }
+            xsink.clear();
+        }
+    }
+
+    // a raw '/' in a password ends the authority, so the password is the "port": it is not given in the error
+    // (qore#8674)
+    {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = "http://user:se/cret@proxy.example.com:3128";
+        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a proxy URL with a raw '/' in its password is refused");
+        if (xsink) {
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            // no text of the URL is quoted in the message, and neither the user nor the password is given
+            UT_ASSERT(c, !strchr(desc->c_str(), '\'') && !strstr(desc->c_str(), "user:")
+                    && !strstr(desc->c_str(), "cret"),
+                "the error for a raw '/' in the password does not give the user or the password");
+        }
+        xsink.clear();
+    }
+
+    // a missing "//" after the scheme gives an error that does not claim an IPv6 address (qore#8674)
+    {
+        HttpClientConnectionManagerBase::Options opts;
+        opts.proxy_url = "http:proxy.example.com:80";
+        ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+            new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+        UT_ASSERT(c, xsink.isException(), "a proxy URL without \"//\" after its scheme is refused");
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                "a proxy URL without \"//\" after its scheme raises HTTPCLIENT-OPTION-ERROR");
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            UT_ASSERT(c, strstr(desc->c_str(), "\"//\""),
+                "the error for a proxy URL without \"//\" after its scheme names the missing \"//\"");
+        }
+        xsink.clear();
+    }
+
+    // the authority ends at the first '/', '?' or '#' (RFC 3986 section 3.2): an '@' or a colon after it is part of
+    // the path, the query or the fragment and is accepted (qore#8674)
+    {
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } ok_cases[] = {
+            {"http://proxy.example.com:3128/a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128?u=a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128#a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com/p?x=a@b:1", "proxy.example.com", 80},
+            {"http://proxy.example.com?x=1", "proxy.example.com", 80},
+            {"https://proxy.example.com#f", "proxy.example.com", 443},
+            {"https://[::1]:3128/path@x", "::1", 3128},
+            {"http://[::1]?a=b@c", "::1", 80},
+            {"proxy.example.com:3128", "proxy.example.com", 3128},
+            {"http://proxy.example.com:65535", "proxy.example.com", 65535},
+            // a "://" after the authority of a URL without a scheme is not a scheme separator
+            {"proxy.example.com:3128/a://b", "proxy.example.com", 3128},
+            {"proxy.example.com?u=http://x", "proxy.example.com", 80},
+            // a trailing '/' only is an empty path
+            {"http://proxy.example.com/", "proxy.example.com", 80},
+            // a scheme is case-insensitive (RFC 3986 section 3.1)
+            {"HTTP://proxy.example.com:3128", "proxy.example.com", 3128},
+            {"Https://proxy.example.com", "proxy.example.com", 443},
+            {"HTTPS://[::1]", "::1", 443},
+            // the authority ends at the first '/' (RFC 3986 section 3.2), so this is the host "user", the port 1234
+            // and the path "/x@proxy.example.com"; a password with a raw '/' is not told from a path
+            {"http://user:1234/x@proxy.example.com", "user", 1234},
+            // an IPv6 address literal with a zone, as format_url_host() writes it; the zone is kept in the host
+            {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
+            {"https://[fe80::1%eth0]", "fe80::1%eth0", 443},
+            // an IPv4-mapped IPv6 address
+            {"http://[::ffff:192.0.2.1]:8080", "::ffff:192.0.2.1", 8080},
+        };
+        int i = 0;
+        for (auto& tc : ok_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "accepted proxy URL case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, (label + "the URL parses").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the URL gives a proxy").c_str());
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, (label + "the proxy host is the expected host").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, (label + "the proxy port is the expected port").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // user information in the authority (also an empty one), a password with a raw '/', '?' or '#' (which ends the
+    // authority, so the password is taken as the port), an unbracketed IPv6 address, a scheme without "//", an empty
+    // host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give the
+    // password or any other text of the URL (qore#8674)
+    {
+        // the expected text of each message: the messages are fixed and give no text of the URL
+        static constexpr const char* UserInfo = "has user information";
+        static constexpr const char* NoHost = "has no host";
+        static constexpr const char* BadPort = "has an invalid port";
+        static constexpr const char* Colons = "has more than one colon; a scheme must be followed by \"//\"";
+        static constexpr const char* BadIpv6 = "invalid IPv6 address literal";
+        struct {
+            const char* url;
+            const char* expect;
+        } bad_cases[] = {
+            {"http://user:secret@[::1]:3128", UserInfo},
+            {"http://user:secret@proxy.example.com:3128", UserInfo},
+            {"https://user@proxy.example.com", UserInfo},
+            {"http://@proxy.example.com", UserInfo},
+            {"http://@[::1]:3128", UserInfo},
+            {"user:secret@proxy.example.com:3128", UserInfo},
+            {"http://proxy.example.com@other.example.com/", UserInfo},
+            {"user:secret@proxy.example.com:3128/x://y", UserInfo},
+            {"user:secret@proxy.example.com?u=http://x", UserInfo},
+            {"http://::1", Colons},
+            {"http://::1:3128", Colons},
+            {"http://2001:db8::1", Colons},
+            {"https://fe80::1:443/path", Colons},
+            {"::1", Colons},
+            {"http:proxy.example.com:80", Colons},
+            {"HTTP:proxy.example.com:80", Colons},
+            {"http://:3128", NoHost},
+            {"http://:3128/", NoHost},
+            {"http://[::1]:31:28", BadPort},
+            {"http://proxy.example.com:3128x", BadPort},
+            {"http://proxy.example.com:+80", BadPort},
+            {"http://proxy.example.com:-1", BadPort},
+            {"http://proxy.example.com: 80", BadPort},
+            {"http://proxy.example.com:0", BadPort},
+            {"http://proxy.example.com:65536", BadPort},
+            {"http://proxy.example.com:99999999999999999999", BadPort},
+            {"http://user:secret/x@proxy.example.com:3128", BadPort},
+            {"http://user:secret?x@proxy.example.com", BadPort},
+            {"http://user:secret#x@proxy.example.com", BadPort},
+            // brackets that do not hold an IPv6 address, and an empty zone
+            {"http://[zzz]", BadIpv6},
+            {"http://[1.2.3.4]", BadIpv6},
+            {"http://[a[b]", BadIpv6},
+            {"http://[fe80::1%]:3128", BadIpv6},
+            {"http://[%eth0]", BadIpv6},
+            {"http://[::1::2]", BadIpv6},
+        };
+        int i = 0;
+        for (auto& tc : bad_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "refused proxy URL case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+                UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
+                    (label + "the message does not give the password").c_str());
+                // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
+                // URLs has)
+                UT_ASSERT(c, !strchr(desc->c_str(), '\''),
+                    (label + "the message does not give any text of the URL").c_str());
+            } else if (mgr->hasProxy()) {
+                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
             }
             xsink.clear();
         }
@@ -29895,6 +30893,17 @@ static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, Runti
     return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
 }
 
+/** The keys of the QUIC session tickets cached by the clients of the process (qore#8723).  DEBUG builds only.
+*/
+static QoreValue f_dbg_quic_ticket_cache_keys(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<std::string> keys = QuicSessionTicketCache::instance().keys();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& key : keys) {
+        rv->push(new QoreStringNode(key), xsink);
+    }
+    return rv.release();
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -30111,6 +31120,77 @@ static QoreValue f_dbg_module_cleanup_wait_handles(const QoreListNode* params, R
     QoreStringDataHelper where(get_param_value(params, 2));
     return qore_dbg_module_cleanup_wait_handles(count < 0 ? 0 : static_cast<size_t>(count),
         where ? where.c_str() : nullptr, get_param_value(params, 1).getAsBigInt());
+}
+
+//! Debug-only: starts a foreign thread that registers, sets its name and ends without deregistering (qore#8714)
+/** @return NOTHING if the thread could not be started or could not register, otherwise a hash: \c tid (the TID of
+    the thread, whose entry stays active) and \c watched (true if the end of the thread was watched while it ran)
+*/
+static QoreValue f_dbg_foreign_thread_end_unregistered(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
+    bool reserved = get_param_value(params, 1).getAsBool();
+    bool reuse_ids = get_param_value(params, 2).getAsBool();
+    bool watched;
+    int tid = qore_dbg_foreign_thread_end_unregistered(name.c_str(), reserved, reuse_ids, watched);
+    if (tid < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("tid", tid, xsink);
+    h->setKeyValue("watched", watched, xsink);
+    return h.release();
+}
+
+//! Debug-only: true if the thread with the given TID is active and its end is watched (qore#8714)
+static QoreValue f_dbg_thread_end_watched(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_thread_end_watched(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+//! Debug-only: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given (qore#8692)
+/** @return NOTHING if the thread does not exist or on a platform other than Linux, otherwise a hash: \c name, \c fd
+    (the descriptor of the read, or -1 if none was opened), \c cloexec (true if it is close-on-exec) and \c out (the
+    standard output and error of the child, or the error of its start; empty if no child ran)
+*/
+static QoreValue f_dbg_thread_name_query_child(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(__linux__) && defined(QORE_HAVE_THREAD_NAME)
+    int tid = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreListNode* args = get_param_value(params, 1).get<const QoreListNode>();
+    if (!args->size()) {
+        xsink->raiseException("DBG-THREAD-NAME-QUERY-CHILD-ERROR", "the argument list of the child is empty");
+        return QoreValue();
+    }
+    std::vector<std::string> strs;
+    for (size_t i = 0; i < args->size(); ++i) {
+        QoreStringValueHelper str(args->retrieveEntry(i), QCS_DEFAULT, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        strs.push_back(str->c_str());
+    }
+    std::vector<const char*> argv;
+    for (const std::string& str : strs) {
+        argv.push_back(str.c_str());
+    }
+    argv.push_back(nullptr);
+    QoreString name;
+    int fd;
+    bool cloexec;
+    std::string out;
+    if (qore_dbg_thread_name_query_child(tid, argv.data(), name, fd, cloexec, out)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("name", new QoreStringNode(name), xsink);
+    h->setKeyValue("fd", fd, xsink);
+    h->setKeyValue("cloexec", cloexec, xsink);
+    h->setKeyValue("out", new QoreStringNode(out), xsink);
+    return h.release();
+#else
+    return QoreValue();
+#endif
 }
 
 //! Debug-only: the number of handles of handed-over module cleanup work that are held (qore#7239)
@@ -31859,6 +32939,385 @@ private:
     QoreDbgStandardRefillPlan* old;
 };
 
+#ifndef _Q_WINDOWS
+//! returns the environment of the process for posix_spawn()
+static char** dbg_environ() {
+#ifdef DARWIN
+    return *_NSGetEnviron();
+#else
+    return environ;
+#endif
+}
+
+//! the directory of the listings of dbg_event_notifier_inherit_check(); set only while it runs; never destroyed
+static QoreNeverDestroyed<std::string> dbg_notifier_inherit_dir_storage;
+static std::string& dbg_notifier_inherit_dir = dbg_notifier_inherit_dir_storage.value;
+
+//! Starts a shell that lists its descriptors in \a path with posix_spawn(), which gives it every descriptor of the
+//! process that is not close-on-exec, and waits for it; returns 0 or an errno value
+static int dbg_spawn_list_fds(const std::string& path) {
+    std::string cmd = "ls /dev/fd > '" + path + "'";
+    const char* argv[] = {"sh", "-c", cmd.c_str(), nullptr};
+    pid_t pid;
+    int rc;
+    {
+        // the child gets a copy of the environment: it must not change while it is copied
+        QoreEnvironmentReadLock env_lock;
+        rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, const_cast<char* const*>(argv), dbg_environ());
+    }
+    if (rc) {
+        return rc;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return errno;
+        }
+    }
+    return 0;
+}
+
+//! the hook of the creation of the descriptor of an event notifier: a program is started while it is not set up
+static void dbg_notifier_inherit_hook(int fd) {
+    dbg_spawn_list_fds(dbg_notifier_inherit_dir + "/during");
+}
+
+//! Starts a program while an event notifier's descriptor has been created and is not set up yet (qore#8568)
+/** The program lists its descriptors in the file \c during in \a dir; the same program is started before the notifier
+    is created and lists them in \c before.  The notifier is destroyed before the function returns.  A descriptor
+    that the notifier creates is inherited by the program if it is not close-on-exec when it is created (a pipe on
+    macOS made close-on-exec only after it was created), and then shows in \c during but not in \c before.
+*/
+static QoreValue f_dbg_event_notifier_inherit_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringDataHelper dir(get_param_value(params, 0));
+    std::string d(dir ? dir.c_str() : "");
+    if (int err = dbg_spawn_list_fds(d + "/before")) {
+        return xsink->raiseErrnoException("DBG-NOTIFIER-INHERIT-ERROR", err, "cannot start the listing");
+    }
+    dbg_notifier_inherit_dir = d;
+    QoreEventNotifier::dbg_create_hook.store(dbg_notifier_inherit_hook, std::memory_order_release);
+    {
+        ReferenceHolder<QoreEventNotifier> n(new QoreEventNotifier(xsink), xsink);
+    }
+    QoreEventNotifier::dbg_create_hook.store(nullptr, std::memory_order_release);
+    dbg_notifier_inherit_dir.clear();
+    return QoreValue();
+}
+#endif
+
+//! Returns the last move of a standard descriptor that the library made in this thread, and resets it (qore#8540)
+/** Returns a hash with \c count (the number of moves since the last call), \c from (the standard descriptor that the
+    last move freed, -1 if none) and \c to (the descriptor above 2 that it was moved to, -1 if the move failed or none)
+*/
+static QoreValue f_dbg_std_descriptor_move_last(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreDbgStdMoveRecord rec = qore_dbg_std_move_take();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("count", static_cast<int64>(rec.count), xsink);
+    rv->setKeyValue("from", rec.from, xsink);
+    rv->setKeyValue("to", rec.to, xsink);
+    return rv.release();
+}
+
+//! Creates the descriptors that the library creates for itself in an object, and returns their numbers (qore#8540)
+/** \a what is \c "event-loop": the descriptors of a new event loop of the async I/O controller (its epoll or kqueue
+    descriptor, and the eventfd and the ring of its io_uring, if it has one), or \c "io-uring": the eventfd and the
+    ring of an io_uring alone (Linux; an empty list if io_uring cannot be used), or \c "io-uring-race": the same,
+    with descriptor 2 closed after the eventfd is created and before the ring is set up, as another thread can; the
+    object is destroyed before the function returns
+*/
+static QoreValue f_dbg_internal_descriptors(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper what(get_param_value(params, 0));
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+#if defined(DARWIN) || defined(__linux__)
+    if (what && !strcmp(what.c_str(), "event-loop")) {
+        QoreEventLoop loop(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(loop.getEventFd(), xsink);
+#if defined(__linux__) && defined(HAVE_IO_URING)
+        if (QoreIoUring* u = loop.getIoUring()) {
+            rv->push(u->getEventFd(), xsink);
+            rv->push(u->getRingFd(), xsink);
+        }
+#endif
+        return rv.release();
+    }
+#endif
+#if defined(__linux__) && defined(HAVE_IO_URING)
+    if (what && (!strcmp(what.c_str(), "io-uring") || !strcmp(what.c_str(), "io-uring-race"))) {
+        // an io_uring alone: its eventfd and its ring; an empty list if io_uring cannot be used; with "io-uring-race",
+        // descriptor 2 is closed after the eventfd is created, as another thread can, so that the ring takes it
+        if (what.c_str()[8]) {
+            QoreIoUring::dbg_close_after_eventfd = 2;
+        }
+        ExceptionSink uring_xsink;
+        QoreIoUring u(8, &uring_xsink);
+        QoreIoUring::dbg_close_after_eventfd = -1;
+        if (uring_xsink) {
+            uring_xsink.clear();
+            return rv.release();
+        }
+        rv->push(u.getEventFd(), xsink);
+        rv->push(u.getRingFd(), xsink);
+        return rv.release();
+    }
+#else
+    if (what && (!strcmp(what.c_str(), "io-uring") || !strcmp(what.c_str(), "io-uring-race"))) {
+        // io_uring is not built in: an empty list, as where it cannot be used
+        return rv.release();
+    }
+#endif
+    return xsink->raiseException("DBG-INTERNAL-DESCRIPTORS-ERROR", "unknown object %s", what ? what.c_str() : "");
+}
+
+//! Returns the number of moves of a descriptor off each standard descriptor number in the process so far
+//! (qore#8540)
+/** A list of three integers, for descriptors 0, 1 and 2: once a sandbox was activated, the null device was put on a
+    number each time a descriptor was moved off it
+*/
+static QoreValue f_dbg_std_descriptor_move_counts(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    for (int i = 0; i < 3; ++i) {
+        rv->push(static_cast<int64>(qore_dbg_std_move_counts[i].load(std::memory_order_relaxed)), xsink);
+    }
+    return rv.release();
+}
+
+//! Makes a move off a standard descriptor after a sandbox activation close the number instead of putting the null
+//! device on it (True), or not (False); returns the previous setting (qore#8540)
+/** A descriptor that code opens while a standard descriptor is closed then gets the number even when a descriptor of
+    the library (a policy pin, for example) was created and moved off it first, so that the rule that moves the code's
+    descriptor is seen.
+*/
+static QoreValue f_dbg_std_heal_off(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_std_heal_off.exchange(get_param_value(params, 0).getAsBool());
+}
+
+#ifndef _Q_WINDOWS
+//! Makes qore_pipe_cloexec() and q_pipe_cloexec() create pipes as on a system without pipe2() (\a on), or as the
+//! running system allows, process-wide; returns the previous setting (qore#8540, qore#8641)
+static QoreValue f_dbg_pipe2_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_pipe2_fallback.exchange(get_param_value(params, 0).getAsBool());
+}
+
+//! Creates a pipe with qore_pipe_cloexec(), returns the flags of its ends and closes it (qore#8540)
+/** Returns a hash with \c read and \c write (the descriptors), and \c read_cloexec, \c write_cloexec,
+    \c read_nonblock and \c write_nonblock (the flags of each end)
+*/
+static QoreValue f_dbg_pipe_cloexec(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    bool nonblock = get_param_value(params, 0).getAsBool();
+    int fds[2];
+    if (qore_pipe_cloexec(fds, nonblock)) {
+        return xsink->raiseErrnoException("DBG-PIPE-ERROR", errno, "qore_pipe_cloexec() failed");
+    }
+    int fdfl[2], fl[2];
+    for (int i = 0; i < 2; ++i) {
+        fdfl[i] = fcntl(fds[i], F_GETFD);
+        fl[i] = fcntl(fds[i], F_GETFL);
+    }
+    ::close(fds[0]);
+    ::close(fds[1]);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("read", fds[0], xsink);
+    rv->setKeyValue("write", fds[1], xsink);
+    rv->setKeyValue("read_cloexec", fdfl[0] >= 0 && (fdfl[0] & FD_CLOEXEC), xsink);
+    rv->setKeyValue("write_cloexec", fdfl[1] >= 0 && (fdfl[1] & FD_CLOEXEC), xsink);
+    rv->setKeyValue("read_nonblock", fl[0] >= 0 && (fl[0] & O_NONBLOCK), xsink);
+    rv->setKeyValue("write_nonblock", fl[1] >= 0 && (fl[1] & O_NONBLOCK), xsink);
+    return rv.release();
+}
+#endif
+
+#ifndef _Q_WINDOWS
+namespace {
+//! the state of dbg_cloexec_window_check() (qore#8595)
+struct DbgCloexecWindowState {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the thread whose pipe is held in its close-on-exec window
+    std::thread::id holder;
+    //! true once the holder's pipe is in its window
+    bool entered = false;
+    //! true to let the holder's pipe leave its window
+    bool release = false;
+    //! the number of threads that started waiting for the window exclusively
+    int waiting = 0;
+    //! true once the program of the other thread was started and has ended
+    bool started = false;
+    //! true once the holder has created its pipe, or failed to
+    bool done = false;
+};
+
+//! the state of the running check, or nullptr
+std::atomic<DbgCloexecWindowState*> dbg_cloexec_window_state{nullptr};
+
+//! holds the pipe of the holder thread in its close-on-exec window until it is released
+void dbg_cloexec_window_hold(const int* fds) {
+    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
+    if (!s) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(s->m);
+    if (std::this_thread::get_id() != s->holder) {
+        return;
+    }
+    s->entered = true;
+    s->cv.notify_all();
+    s->cv.wait(l, [s] () { return s->release; });
+}
+
+//! counts the threads that start waiting for the window exclusively
+void dbg_cloexec_window_waiting(bool waiting) {
+    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
+    if (!s || !waiting) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(s->m);
+    ++s->waiting;
+    s->cv.notify_all();
+}
+
+//! starts a shell that lists its descriptors in \a path, with fork() and execl() (\a method \c "fork") or as the
+//! library starts programs (\c "spawn": posix_spawn() with the window held), and waits for it; returns 0 or an errno
+//! value
+int dbg_cloexec_window_list_fds(const std::string& method, const std::string& path) {
+    std::string cmd = "ls /dev/fd > '" + path + "'";
+    pid_t pid;
+    if (method == "fork") {
+        pid = fork();
+        if (!pid) {
+            execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        if (pid < 0) {
+            return errno;
+        }
+    } else {
+        const char* argv[] = {"sh", "-c", cmd.c_str(), nullptr};
+        int rc;
+        {
+            QoreEnvironmentReadLock env_lock;
+            QoreCloexecWindowSpawnHelper cloexec_window;
+            rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, const_cast<char* const*>(argv), dbg_environ());
+        }
+        if (rc) {
+            return rc;
+        }
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return errno;
+        }
+    }
+    return 0;
+}
+}
+
+//! Starts a program while another thread holds a pipe in its close-on-exec window (qore#8595)
+/** The pipe is created with qore_pipe_cloexec() as on a system without pipe2() (macOS before 27); a debug hook holds
+    it between pipe() and fcntl(), with the window held shared.  Another thread then starts a shell that lists its
+    descriptors in the file \c during in \a dir, with \a method \c "fork" (fork() and execl(): the fork handler waits
+    for the window) or \c "spawn" (posix_spawn() as the library starts programs, with the window held exclusively);
+    once that thread waits for the window, the pipe is released, and the shell is started after the ends are
+    close-on-exec.  The same shell started before lists its descriptors in \c before.  Returns a hash with \c entered
+    (the pipe was held in its window) and \c waited (the other thread waited for the window); no thread that holds
+    the window waits for anything that the starting thread holds, so the start cannot deadlock.
+*/
+static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper dir_arg(get_param_value(params, 0));
+    QoreStringDataHelper method_arg(get_param_value(params, 1));
+    std::string dir(dir_arg ? dir_arg.c_str() : "");
+    std::string method(method_arg ? method_arg.c_str() : "");
+    if (method != "fork" && method != "spawn") {
+        return xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "unknown method '%s'", method.c_str());
+    }
+    if (int err = dbg_cloexec_window_list_fds(method, dir + "/before")) {
+        return xsink->raiseErrnoException("DBG-CLOEXEC-WINDOW-ERROR", err, "cannot start the listing");
+    }
+    DbgCloexecWindowState s;
+    bool old_fallback = qore_dbg_pipe2_fallback.exchange(true);
+    dbg_cloexec_window_state.store(&s, std::memory_order_release);
+    qore_dbg_cloexec_window_hook.store(dbg_cloexec_window_hold, std::memory_order_release);
+    qore_dbg_cloexec_window_wait_hook.store(dbg_cloexec_window_waiting, std::memory_order_release);
+    int fds[2] = {-1, -1};
+    int list_err = 0;
+    bool entered = false;
+    bool waited = false;
+    std::thread holder;
+    std::thread starter;
+    try {
+        holder = std::thread([&s, &fds] () {
+            {
+                std::lock_guard<std::mutex> l(s.m);
+                s.holder = std::this_thread::get_id();
+            }
+            int f[2];
+            if (!qore_pipe_cloexec(f, false)) {
+                fds[0] = f[0];
+                fds[1] = f[1];
+            }
+            // the holder is done also if the pipe could not be created
+            std::lock_guard<std::mutex> l(s.m);
+            s.done = true;
+            s.cv.notify_all();
+        });
+        {
+            std::unique_lock<std::mutex> l(s.m);
+            s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.entered || s.done; });
+            entered = s.entered;
+        }
+        starter = std::thread([&s, &method, &dir, &list_err] () {
+            list_err = dbg_cloexec_window_list_fds(method, dir + "/during");
+            std::lock_guard<std::mutex> l(s.m);
+            s.started = true;
+            s.cv.notify_all();
+        });
+        {
+            // the bound only ends a failed check: the starting thread waits for the window, or starts the program
+            std::unique_lock<std::mutex> l(s.m);
+            s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.waiting > 0 || s.started; });
+            waited = s.waiting > 0 && !s.started;
+            s.release = true;
+            s.cv.notify_all();
+        }
+    } catch (const std::system_error& e) {
+        std::lock_guard<std::mutex> l(s.m);
+        s.release = true;
+        s.cv.notify_all();
+        xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "cannot start a thread: %s", e.what());
+    }
+    if (holder.joinable()) {
+        holder.join();
+    }
+    if (starter.joinable()) {
+        starter.join();
+    }
+    qore_dbg_cloexec_window_hook.store(nullptr, std::memory_order_release);
+    qore_dbg_cloexec_window_wait_hook.store(nullptr, std::memory_order_release);
+    dbg_cloexec_window_state.store(nullptr, std::memory_order_release);
+    qore_dbg_pipe2_fallback.store(old_fallback);
+    for (int fd : fds) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (list_err) {
+        return xsink->raiseErrnoException("DBG-CLOEXEC-WINDOW-ERROR", list_err, "cannot start the listing");
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("entered", entered, xsink);
+    rv->setKeyValue("waited", waited, xsink);
+    return rv.release();
+}
+#endif
+
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
 //! (qore#8347)
 static QoreValue f_dbg_standard_refill_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -32005,6 +33464,58 @@ static QoreValue f_dbg_sandbox_unresolve_program(const QoreListNode* params, Run
         qore_sandbox_dbg_set_unresolved_program(old);
     });
     return call->invoke(nullptr, xsink);
+}
+
+//! Holds a read of the file-system and network rules of a sandbox manager while a call changes them (qore#8727)
+/** Returns a hash with the denied paths and ranges that the held reads see before (\c held_paths_before,
+    \c held_ranges_before) and after the call (\c held_paths_after, \c held_ranges_after), those of a new read after
+    the call (\c new_paths, \c new_ranges), \c held_intact (the held sets kept their contents), \c retired (the
+    rule sets retired during the call), \c pending (the retired sets not freed at its end) and \c batch (the number
+    of retired sets that starts a reclamation pass)
+*/
+static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    QoreSandboxComposition::HeldRuleReadInfo info;
+    if (QoreSandboxComposition::dbgHeldRuleRead(**sm, [call, xsink] () {
+            ValueHolder rv(call->invoke(nullptr, xsink), xsink);
+        }, info)) {
+        xsink->raiseException("DBG-SANDBOX-ERROR", "the rules could only be read under the lock of their changes");
+        return QoreValue();
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("held_paths_before", static_cast<int64>(info.held_paths_before), xsink);
+    h->setKeyValue("held_paths_after", static_cast<int64>(info.held_paths_after), xsink);
+    h->setKeyValue("held_ranges_before", static_cast<int64>(info.held_ranges_before), xsink);
+    h->setKeyValue("held_ranges_after", static_cast<int64>(info.held_ranges_after), xsink);
+    h->setKeyValue("new_paths", static_cast<int64>(info.new_paths), xsink);
+    h->setKeyValue("new_ranges", static_cast<int64>(info.new_ranges), xsink);
+    h->setKeyValue("held_intact", info.held_intact, xsink);
+    h->setKeyValue("retired", static_cast<int64>(info.retired), xsink);
+    h->setKeyValue("pending", static_cast<int64>(info.pending), xsink);
+    h->setKeyValue("batch", static_cast<int64>(info.batch), xsink);
+    return h.release();
+}
+
+//! Returns the accesses of published sandbox rule sets by the checks since the process started (qore#8727)
+/** Returns a hash with \c checked (the accesses) and \c unprotected (those made outside a read section of the rules,
+    each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
+    section
+*/
+static QoreValue f_dbg_sandbox_rule_read_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreSandboxComposition::RuleReadStats stats = QoreSandboxComposition::dbgRuleReadStats();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("checked", static_cast<int64>(stats.checked), xsink);
+    h->setKeyValue("unprotected", static_cast<int64>(stats.unprotected), xsink);
+    return h.release();
 }
 
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
@@ -34811,6 +36322,12 @@ static QoreValue f_dbg_run_reference_type_cache_tests(const QoreListNode* params
     UnitTestCounters c;
     ut_reference_type_cache(c);
     return make_unit_test_result(c, xsink);
+}
+
+//! Debug-only: returns the number of instructions that the IR pass that releases the reads of locals before their
+//! writes has visited in the process (qore_ir_dbg_release_reads_steps(), #8812)
+static QoreValue f_dbg_ir_release_reads_steps(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_ir_dbg_release_reads_steps();
 }
 
 //! Debug-only: returns the numbers of the recorded IR inline call sites that inline their calls and of those that a
@@ -38457,6 +39974,84 @@ static void ut_ir_redundant_phi_release_dropped(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, (size_t)0, value_releases, "the Phi's release is dropped, not made a release of the value");
 }
 
+//! QoreString::convertEncoding() of a string in a generic Unicode encoding to its own encoding (qore#8709)
+/** A string that starts with a byte order mark is converted: the mark gives the byte order and is removed, and the
+    result is big-endian without a mark; any other string, and a string with a mark in an explicit-endian encoding,
+    is copied unchanged.  No Qore-level function reaches this path: QoreStringNode::convertEncoding() handles the
+    string values.
+*/
+static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
+    // converts the bytes in the encoding to the same encoding; the result, or nullptr with the exception in xsink
+    auto conv = [](const char* bytes, size_t len, const QoreEncoding* enc, ExceptionSink& xsink)
+            -> std::unique_ptr<QoreString> {
+        QoreString s(bytes, len, enc);
+        return std::unique_ptr<QoreString>(s.convertEncoding(enc, &xsink));
+    };
+    // true if the string has the given bytes and encoding
+    auto is = [](const std::unique_ptr<QoreString>& s, const char* bytes, size_t len, const QoreEncoding* enc)
+            -> bool {
+        return s && s->getEncoding() == enc && s->size() == len && !memcmp(s->c_str(), bytes, len);
+    };
+    ExceptionSink xsink;
+
+    // UTF-16 with a byte order mark in either byte order: big-endian text without the mark
+    std::unique_ptr<QoreString> r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 LE BOM to UTF-16");
+    r = conv("\xfe\xff\x00\x41", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 BE BOM to UTF-16");
+    // a string that is only a byte order mark is empty
+    r = conv("\xff\xfe", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "", 0, QCS_UTF16), "UTF-16 BOM alone to UTF-16");
+    // without a byte order mark, the string is copied unchanged
+    r = conv("\x00\x41", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 without a BOM to UTF-16");
+    // a byte order mark in an explicit-endian encoding is a character, and the string is copied unchanged
+    r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16LE, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\xff\xfe\x41\x00", 4, QCS_UTF16LE), "UTF-16LE with a BOM to UTF-16LE");
+    // a byte order mark and an odd byte: the conversion fails
+    r = conv("\xff\xfe\x41", 3, QCS_UTF16, xsink);
+    bool conv_error = false;
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        conv_error = !strcmp(err->c_str(), "ENCODING-CONVERSION-ERROR");
+    }
+    xsink.clear();
+    UT_ASSERT(c, !r && conv_error, "UTF-16 LE BOM and an odd byte: ENCODING-CONVERSION-ERROR");
+
+    // UTF-32, an encoding created on the fly
+    const QoreEncoding* utf32 = QEM.findCreate("UTF-32");
+    r = conv("\xff\xfe\x00\x00\x41\x00\x00\x00", 8, utf32, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x00\x00\x41", 4, utf32), "UTF-32 LE BOM to UTF-32");
+    xsink.clear();
+
+    // the value helpers with the encoding of a string with a byte order mark convert it too; one without a mark is
+    // used as it is
+    SimpleRefHolder<QoreStringNode> le(new QoreStringNode("\xff\xfe\x41\x00", 4, QCS_UTF16));
+    QoreValue lev(static_cast<const AbstractQoreNode*>(*le));
+    {
+        QoreStringValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    {
+        QoreStringNodeValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringNodeValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    SimpleRefHolder<QoreStringNode> nb(new QoreStringNode("\x00\x41", 2, QCS_UTF16));
+    QoreValue nbv(static_cast<const AbstractQoreNode*>(*nb));
+    {
+        QoreStringNodeValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == *nb, "QoreStringNodeValueHelper: UTF-16 without a BOM is not converted");
+    }
+    {
+        QoreStringValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
+            "QoreStringValueHelper: UTF-16 without a BOM is not converted");
+    }
+    xsink.clear();
+}
+
 static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_local_discard(c);
@@ -38472,10 +40067,12 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_program_system_option_changes(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
+    ut_generic_bom_same_encoding(c);
     ut_qorefile_timed_read_contract(c);
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -40234,12 +41831,14 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_tld_save_existing_key(c);
     ut_program_system_option_changes(c);
     ut_module_trust_keeps_locked_restrictions(c);
+    ut_module_trust_relieves_own_code_only(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
     ut_qorefile_timed_read_contract(c);
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS
     ut_opened_file_policy(c);
+    ut_internal_open_cloexec(c);
 #endif
     ut_rsection_try_notify_does_not_block_on_writer(c);
     ut_dgc_scan_generation(c);
@@ -40403,6 +42002,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     Http3ServerPollStateTest::run(c);
     ut_fast_real_deref_releases_last(c);
     ut_superseded_snapshot_lock_free_release(c);
+    ut_deferred_scan_real_ref_taken(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);
@@ -40496,6 +42096,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_asyncio_stop_clear(c);
 #ifdef DEBUG
     ut_closure_var_deref_rescan_reentry(c);
+    ut_closure_var_deferred_scan_real_ref_taken(c);
     ut_deref_wait_reentrant_wakeup(c);
     ut_asyncio_exec_rejects_io_thread(c);
     ut_asyncio_wait_for_processing_rejects_io_thread(c);
@@ -47463,6 +49064,281 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock; an operation holds a
+//! reference of its own, so that a concurrent dbg_pinned_path_free() frees the path only after it
+// never destroyed: code run at exit can use them (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_pins_lock_storage;
+static std::mutex& dbg_pins_lock = dbg_pins_lock_storage.value;
+typedef std::shared_ptr<QorePinnedPath> dbg_pin_ptr_t;
+static QoreNeverDestroyed<std::map<int64, dbg_pin_ptr_t>> dbg_pins_storage;
+static std::map<int64, dbg_pin_ptr_t>& dbg_pins = dbg_pins_storage.value;
+static int64 dbg_pins_next = 1;
+
+//! returns the value of a list of names of flags; raises an exception for an unknown name; sets \a unsupported for a
+//! flag that the system does not have
+static int dbg_pin_flags(const QoreListNode* l, const std::map<std::string, int>& names, bool& unsupported,
+        ExceptionSink* xsink) {
+    int rv = 0;
+    if (!l) {
+        return rv;
+    }
+    ConstListIterator i(l);
+    while (i.next()) {
+        QoreStringValueHelper str(i.getValue());
+        auto it = names.find(str->c_str());
+        if (it == names.end()) {
+            xsink->raiseException("DBG-PIN-ERROR", "unknown flag '%s'", str->c_str());
+            return -1;
+        }
+        if (it->second < 0) {
+            unsupported = true;
+        } else {
+            rv |= it->second;
+        }
+    }
+    return rv;
+}
+
+// the name tables are never destroyed: code run at exit can use them (qore#8450)
+static const std::map<std::string, int>& dbg_pin_qsec_names() {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
+        {"read", QSEC_READ}, {"write", QSEC_WRITE}, {"create", QSEC_CREATE}, {"delete", QSEC_DELETE},
+        {"execute", QSEC_EXECUTE}, {"pin-query", 1 << 30},
+    });
+    return names.value;
+}
+
+static const std::map<std::string, int>& dbg_pin_open_names() {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
+        {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR}, {"O_CREAT", O_CREAT},
+        {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC}, {"O_APPEND", O_APPEND},
+#ifndef _Q_WINDOWS
+        {"O_NONBLOCK", O_NONBLOCK}, {"O_NOFOLLOW", O_NOFOLLOW}, {"O_DIRECTORY", O_DIRECTORY},
+        {"O_SYNC", O_SYNC},
+#endif
+#ifdef O_PATH
+        {"O_PATH", O_PATH},
+#else
+        {"O_PATH", -1},
+#endif
+#ifdef O_TMPFILE
+        {"O_TMPFILE", O_TMPFILE},
+#else
+        {"O_TMPFILE", -1},
+#endif
+#ifdef O_ASYNC
+        {"O_ASYNC", O_ASYNC},
+#endif
+    });
+    return names.value;
+}
+
+//! Debug-only: checks a path with the filesystem policy of the calling code and pins it with qore_pin_path()
+//! (qore#8548); returns a hash with the ID of the pinned path ("id"), or the error of the operating system ("errno")
+static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper path(get_param_value(params, 0));
+    bool unsupported = false;
+    int mode = dbg_pin_flags(get_param_value(params, 1).get<const QoreListNode>(), dbg_pin_qsec_names(),
+        unsupported, xsink);
+    if (mode < 0) {
+        return QoreValue();
+    }
+    int flags = get_param_value(params, 2).getAsBool() ? QORE_PIN_RESOLVE_LEAF_LINK : 0;
+    flags |= (int)get_param_value(params, 3).getAsBigInt();
+    errno = 0;
+    QorePinnedPath* pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    if (!pin) {
+        if (*xsink) {
+            return QoreValue();
+        }
+        h->setKeyValue("errno", (int64)errno, xsink);
+        return h.release();
+    }
+    dbg_pin_ptr_t ptr(pin, qore_pinned_path_free);
+    std::lock_guard<std::mutex> lock(dbg_pins_lock);
+    int64 id = dbg_pins_next++;
+    dbg_pins[id] = std::move(ptr);
+    h->setKeyValue("id", id, xsink);
+    return h.release();
+}
+
+//! returns the type of a file as a string
+static const char* dbg_pin_file_type(mode_t m) {
+#ifndef _Q_WINDOWS
+    if (S_ISLNK(m)) {
+        return "link";
+    }
+    if (S_ISFIFO(m)) {
+        return "fifo";
+    }
+#endif
+    if (S_ISREG(m)) {
+        return "file";
+    }
+    if (S_ISDIR(m)) {
+        return "dir";
+    }
+    return "other";
+}
+
+//! Debug-only: makes an operation with a path pinned with dbg_pin_path() (qore#8548)
+/** @param id the ID of the pinned path
+    @param op "open", "unlink", "rename", "access", "stat", "dirfd" or "leaf"
+    @param args the arguments: "name" (another file of the directory), "to" (rename), "flags" (open: a list of the
+    names of the flags), "mode" (open), "amode" (access: a list of "R_OK", "W_OK"), "data" (open: written to the file,
+    which is then closed), "read" (open: the file is read), "sink" (default True: a denial is raised; False: errno)
+
+    @return a hash: "rc", "errno" for an error, "data" (read), "type", "dev", "ino" and "size" (stat, and of the file
+    opened), "leaf", "fd" (open: the descriptor, closed when the function returns; dirfd: the descriptor held)
+*/
+static QoreValue f_dbg_pinned_path_op(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 id = get_param_value(params, 0).getAsBigInt();
+    QoreStringDataHelper op(get_param_value(params, 1));
+    const QoreHashNode* args = get_param_value(params, 2).get<const QoreHashNode>();
+    dbg_pin_ptr_t pin_ref;
+    {
+        std::lock_guard<std::mutex> lock(dbg_pins_lock);
+        auto i = dbg_pins.find(id);
+        if (i == dbg_pins.end()) {
+            xsink->raiseException("DBG-PIN-ERROR", "no pinned path %lld", (long long)id);
+            return QoreValue();
+        }
+        pin_ref = i->second;
+    }
+    const QorePinnedPath* pin = pin_ref.get();
+    auto get_str = [&](const char* key, std::string& str) -> bool {
+        QoreValue v = args ? args->getKeyValue(key) : QoreValue();
+        if (v.isNothing()) {
+            return false;
+        }
+        QoreStringValueHelper s(v);
+        str = s->c_str();
+        return true;
+    };
+    std::string name_str, to_str;
+    const char* name = get_str("name", name_str) ? name_str.c_str() : nullptr;
+    const char* to = get_str("to", to_str) ? to_str.c_str() : nullptr;
+    QoreValue sinkv = args ? args->getKeyValue("sink") : QoreValue();
+    ExceptionSink* opsink = (sinkv.isNothing() || sinkv.getAsBool()) ? xsink : nullptr;
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    auto add_stat = [&](const struct stat& sbuf) {
+        h->setKeyValue("type", new QoreStringNode(dbg_pin_file_type(sbuf.st_mode)), xsink);
+        h->setKeyValue("dev", (int64)sbuf.st_dev, xsink);
+        h->setKeyValue("ino", (int64)sbuf.st_ino, xsink);
+        h->setKeyValue("size", (int64)sbuf.st_size, xsink);
+    };
+    errno = 0;
+    int rv;
+    if (op == "open") {
+        bool unsupported = false;
+        int flags = dbg_pin_flags(args ? args->getKeyValue("flags").get<const QoreListNode>() : nullptr,
+            dbg_pin_open_names(), unsupported, xsink);
+        if (flags < 0) {
+            return QoreValue();
+        }
+        if (unsupported) {
+            h->setKeyValue("unsupported", true, xsink);
+            return h.release();
+        }
+        int mode = args && args->existsKey("mode") ? (int)args->getKeyValue("mode").getAsBigInt() : 0644;
+        int fd = qore_pinned_path_open(pin, name, flags, mode, opsink);
+        rv = fd < 0 ? -1 : 0;
+        if (fd >= 0) {
+            ON_BLOCK_EXIT(close, fd);
+            h->setKeyValue("fd", (int64)fd, xsink);
+            struct stat sbuf;
+            if (!fstat(fd, &sbuf)) {
+                add_stat(sbuf);
+            }
+            QoreValue data = args ? args->getKeyValue("data") : QoreValue();
+            if (!data.isNothing()) {
+                QoreStringValueHelper str(data);
+                if (write(fd, str->c_str(), str->size()) != (ssize_t)str->size()) {
+                    rv = -1;
+                }
+            }
+            if (args && args->getKeyValue("read").getAsBool()) {
+                QoreStringNode* str = new QoreStringNode;
+                h->setKeyValue("data", str, xsink);
+                char buf[4096];
+                ssize_t n;
+                while ((n = read(fd, buf, sizeof buf)) > 0) {
+                    str->concat(buf, n);
+                }
+                if (n < 0) {
+                    rv = -1;
+                }
+            }
+        }
+    } else if (op == "unlink") {
+        rv = qore_pinned_path_unlink(pin, name, opsink);
+    } else if (op == "rename") {
+        rv = qore_pinned_path_rename(pin, name, to, opsink);
+    } else if (op == "access") {
+        int amode = F_OK;
+        const QoreListNode* l = args ? args->getKeyValue("amode").get<const QoreListNode>() : nullptr;
+        if (l) {
+            ConstListIterator i(l);
+            while (i.next()) {
+                QoreStringValueHelper s(i.getValue());
+                if (!strcmp(s->c_str(), "R_OK")) {
+                    amode |= R_OK;
+                } else if (!strcmp(s->c_str(), "W_OK")) {
+                    amode |= W_OK;
+                } else if (!strcmp(s->c_str(), "X_OK")) {
+                    amode |= X_OK;
+                }
+            }
+        }
+        rv = qore_pinned_path_access(pin, name, amode, opsink);
+    } else if (op == "stat") {
+        struct stat sbuf;
+        rv = qore_pinned_path_stat(pin, name, &sbuf, opsink);
+        if (!rv) {
+            add_stat(sbuf);
+        }
+    } else if (op == "dirfd") {
+        int dfd = qore_pinned_path_dirfd(pin);
+        rv = dfd >= 0 ? 0 : -1;
+        if (dfd >= 0) {
+            h->setKeyValue("fd", (int64)dfd, xsink);
+        }
+    } else if (op == "leaf") {
+        h->setKeyValue("leaf", new QoreStringNode(qore_pinned_path_leaf(pin)), xsink);
+        rv = 0;
+    } else {
+        xsink->raiseException("DBG-PIN-ERROR", "unknown operation '%s'", op.c_str());
+        return QoreValue();
+    }
+    int err = errno;
+    if (*xsink) {
+        return QoreValue();
+    }
+    h->setKeyValue("rc", (int64)rv, xsink);
+    if (rv) {
+        h->setKeyValue("errno", (int64)err, xsink);
+    }
+    return h.release();
+}
+
+//! Debug-only: frees a path pinned with dbg_pin_path() (qore#8548)
+static QoreValue f_dbg_pinned_path_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 id = get_param_value(params, 0).getAsBigInt();
+    // the path is freed when the last operation that uses it ends
+    dbg_pin_ptr_t pin;
+    {
+        std::lock_guard<std::mutex> lock(dbg_pins_lock);
+        auto i = dbg_pins.find(id);
+        if (i != dbg_pins.end()) {
+            pin = std::move(i->second);
+            dbg_pins.erase(i);
+        }
+    }
+    return (bool)pin;
+}
+
 //! Debug-only: the next request submitted on an HTTP/2 client session fails as when the session has no stream ID left
 //! (NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE, raised as HTTP2-ERROR; qore#7443)
 static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -47813,6 +49689,50 @@ bool qore_dbg_h3_client_take_bodiless_items() {
 }
 
 namespace {
+//! set by dbg_http3_client_inject_error_before_end(); read without the lock first, as it is checked for each output
+std::atomic<bool> dbg_h3_client_error_before_end{false};
+//! serializes the arming and the taking of the injection with its Counter; never destroyed: code run at exit can use
+//! it (qore#8450)
+QoreNeverDestroyed<std::mutex> dbg_h3_client_error_before_end_m_storage;
+std::mutex& dbg_h3_client_error_before_end_m = dbg_h3_client_error_before_end_m_storage.value;
+//! the Counter decremented once the output that took the injection was handled (referenced), if any
+Counter* dbg_h3_client_error_before_end_done = nullptr;
+//! the Counter of the injection taken, until the output that took it was handled (referenced), if any
+Counter* dbg_h3_client_error_before_end_taken = nullptr;
+}
+
+bool qore_dbg_h3_client_take_error_before_end() {
+    if (!dbg_h3_client_error_before_end.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> l(dbg_h3_client_error_before_end_m);
+    // one output takes the injection at a time: while one that took it is being handled, another output (of another
+    // connection) does not take it
+    if (dbg_h3_client_error_before_end_taken
+            || !dbg_h3_client_error_before_end.exchange(false, std::memory_order_acq_rel)) {
+        return false;
+    }
+    dbg_h3_client_error_before_end_taken = dbg_h3_client_error_before_end_done;
+    dbg_h3_client_error_before_end_done = nullptr;
+    return true;
+}
+
+void qore_dbg_h3_client_error_before_end_handled() {
+    Counter* c;
+    {
+        std::lock_guard<std::mutex> l(dbg_h3_client_error_before_end_m);
+        c = dbg_h3_client_error_before_end_taken;
+        dbg_h3_client_error_before_end_taken = nullptr;
+    }
+    if (c) {
+        ExceptionSink xsink;
+        c->dec(&xsink);
+        c->deref(&xsink);
+        xsink.clear();
+    }
+}
+
+namespace {
 //! the calls of Socket::isHttp2() off the I/O thread that queried the TLS state with a poll operation (qore#7223)
 std::atomic<int64_t> dbg_is_http2_polls{0};
 }
@@ -47860,6 +49780,43 @@ static QoreValue f_dbg_http3_client_hide_error(const QoreListNode* params, Runti
 static QoreValue f_dbg_http3_client_inject_bodiless_items(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return dbg_h3_client_bodiless_items.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes an HTTP/3 client poll operation give the next body data of a streamed response that does not end it a
+//! stream reset, without the end of the stream (one-shot)
+/** For a test that nothing reaches the consumer of a stream after the stream ended with an error (qore#8527): the
+    output that carries the data gets the error \c QUIC-STREAM-RESET while its \c end_stream stays \c False, so the
+    data that the server sends after it, and the end of the stream, are outputs of a stream that has ended for its
+    consumer.  The QUIC session gives an error only with the end of its stream, so only this makes such an output.
+
+    @param on True to arm it, False to disarm it
+    @param handled if given with \c on, it is decremented once the output that took the injection was handled: its
+    response was dispatched, or kept for a request that is not registered yet
+
+    @return the previous setting
+*/
+static QoreValue f_dbg_http3_client_inject_error_before_end(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool on = HARD_QORE_VALUE_BOOL(params, 0);
+    ReferenceHolder<Counter> handled(xsink);
+    if (on && get_param_value(params, 1).getType() == NT_OBJECT) {
+        handled = get_counter_arg(params, 1, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    Counter* old;
+    bool prev;
+    {
+        std::lock_guard<std::mutex> l(dbg_h3_client_error_before_end_m);
+        old = dbg_h3_client_error_before_end_done;
+        dbg_h3_client_error_before_end_done = handled.release();
+        prev = dbg_h3_client_error_before_end.exchange(on, std::memory_order_acq_rel);
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+    return prev;
 }
 
 //! returns True if dbg_http3_client_hide_error() hides the errors of the HTTP/3 client poll operations
@@ -48229,18 +50186,23 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     client ping poll operation) has taken it, and is about to use it; \c "stream-end-dispatched": an HTTP/1.1 or
     HTTP/3 client poll operation dispatched the end of a request's response and released the reference to the
     request's action that the dispatch held, on the I/O thread or, for an HTTP/3 response that arrived before its
-    request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
+    request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it;
+    with another, it holds the thread with no lock held: on the I/O thread, as described below, and on the registering
+    thread of a request submitted through an HTTP/3 client connection, a close of the connection waits for the release,
+    as it waits for the call in flight; qore#8819);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
     after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
     \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
-    registered yet and kept it for the registration (with a release Counter of 0, it only reports it);
+    registered yet and kept it for the registration (with a release Counter of 0, it only reports it; with another, it
+    holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
-    it; qore#8200); \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took
-    buffered responses and released stream_lock, right before dispatching them on the registering thread, so that a
-    later response or a reset of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
+    it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819);
+    \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took buffered responses and
+    released stream_lock, right before dispatching them on the registering thread, so that a later response or a reset
+    of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
     \c "h3-io-dispatch": an HTTP/3 client poll operation's I/O thread took a stream's action in handleReading() and
     is about to dispatch the response outside stream_lock (qore#8221); \c "h3-race-winner": the address family race
     of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it over
@@ -48249,9 +50211,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     and is about to wait for it to drain (qore#7465); \c "send-drain-after-timeout": an HTTP/2 or HTTP/3 client
     connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
     post-wait progress counter (qore#8418); \c "connection-closed": an HTTP client poll connection was marked closed
-    in AbstractHttpPollConnectionPriv::setClosed() (with a release Counter of 0, it only reports it; qore#8418);
-    \c "client-stream-closed": an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (with
-    a release Counter of 0, it only reports it; qore#8418);
+    in AbstractHttpPollConnectionPriv::setClosed() (to be armed only with a release Counter of 0, so that it only
+    reports it; qore#8418); \c "client-stream-closed": an HTTP/2 or HTTP/3 client session closed a stream and erased
+    its progress record (to be armed only with a release Counter of 0, so that it only reports it; qore#8418);
     \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
@@ -48280,17 +50242,35 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h1-io-dispatch" and \c "h2-io-dispatch": the I/O thread of an HTTP/1.1 or HTTP/2
     client poll operation took the action of a request for a delivery that does not end its response (the response
     header or a part of its body, or for HTTP/1.1 the end of the response of a protocol switch, after which the
-    connection keeps the request) and released its lock, before it delivers it (qore#8552)
+    connection keeps the request) and released its lock, before it delivers it (qore#8552);
+    \c "channel-error-delivered": the action of a streamed request delivered the request's error to its Channel and
+    closed the Channel with it, before it does anything else (the thread that delivered the error, with the action's
+    lock, armed for the Channel; qore#8675);
+    \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
+    (with an error or a cancellation) and released the stream (the polling thread, within its poll pass; with a
+    release Counter of 0, it only reports it; with another, it holds the I/O thread with no lock held, as described
+    below; qore#8527, qore#8819)
+
+    A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
+    at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
+    thread: a close or a cancellation through the controller waits for the release, while the calls that do not wait
+    for the I/O thread (abort(), the cancellation or registration of a stream) do not; a test that holds such a point
+    releases it before it waits for such a close.  The points that are reached with a lock held, or whose hold
+    would keep the operation that a test performs there from completing, can only report: they are refused with a
+    release Counter that is not 0 (see the exception below; qore#8819).
+
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
-    \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points, and the server poll operation
-    of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice" points, and the client
-    poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points (the object is compared, not
-    referenced)
+    \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
+    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll" and \c "h3-end-unclaimed" points, the
+    server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
+    points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
+    the \c "channel-error-delivered" point (the object is compared, not referenced)
 
-    @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
+    @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
+    (\c "create-wait", \c "connection-closed", \c "client-stream-closed" or \c "quic-streaming-response-full") was
+    given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -48375,6 +50355,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1IoDispatch);
     } else if (!strcmp(name->c_str(), "h2-io-dispatch")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2IoDispatch);
+    } else if (!strcmp(name->c_str(), "channel-error-delivered")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
+    } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -48387,10 +50371,13 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if (*xsink) {
         return QoreValue();
     }
-    // report-only points run on the I/O thread or under a lock and must never block
+    // the points that can only report are reached with a lock held, or where a hold would keep the operation that a
+    // test performs there from completing (see the documentation above; qore#8819); the other points may hold the
+    // thread that reaches them, including an I/O thread
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
-            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed))
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
             "Counter must be 0", name->c_str());
@@ -48407,6 +50394,22 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     h.release = release.release();
     QoreValue target = get_param_value(params, 3);
     h.target = target.getType() == NT_OBJECT ? static_cast<const void*>(target.get<const QoreObject>()) : nullptr;
+    if (h.target && point == static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered)) {
+        // the action that reaches the point knows the Channel's private data, not its object; compared only
+        ReferenceHolder<QoreChannel> ch(static_cast<QoreChannel*>(const_cast<QoreObject*>(
+            target.get<const QoreObject>())->getReferencedPrivateData(CID_CHANNEL, xsink)), xsink);
+        if (!ch) {
+            h.reached->deref(xsink);
+            h.release->deref(xsink);
+            h = DbgHttpHold();
+            if (!*xsink) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be a "
+                    "Channel", name->c_str());
+            }
+            return QoreValue();
+        }
+        h.target = *ch;
+    }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
     }
@@ -50068,6 +52071,17 @@ static QoreValue f_dbg_wait_thread_counter_at_most(const QoreListNode* params, R
         static_cast<int>(timeout_ms));
 }
 
+//! Waits until every native thread reaper that was started has named itself; returns False on timeout (qore#8598)
+static QoreValue f_dbg_wait_thread_reapers_named(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    if (timeout_ms <= 0 || timeout_ms > INT_MAX) {
+        return xsink->raiseException("DBG-ERROR", "dbg_wait_thread_reapers_named(): timeout_ms must be positive; got "
+            "%lld", (long long)timeout_ms);
+    }
+    return qore_dbg_wait_thread_reapers_named(static_cast<int>(timeout_ms));
+}
+
 //! Holds the next thread that is started, before it registers, for up to the given milliseconds or until
 //! dbg_release_thread_start() (qore#6469)
 static QoreValue f_dbg_hold_next_thread_start(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -50114,6 +52128,11 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
     // (qore#8452)
     if (min_size == -7) {
         qore_dbg_fail_allocation_in_exception_construction(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
+    // -8 makes a step of the creation of a closure or of a call reference fail instead (qore#8942)
+    if (min_size == -8) {
+        qore_dbg_fail_closure_creation(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
@@ -50255,6 +52274,30 @@ static QoreValue f_dbg_background_start_failures(const QoreListNode* params, Run
     return h.release();
 }
 
+//! Reads a value of a constant of the current Program through a constant path reference (qore#8741)
+/** constant: the name of the constant; keys: the path in its value, strings for hash keys and non-negative integers
+    for list indexes.  AOT code holds such a reference when it was compiled with a reference into the value of a
+    constant whose initializer had not run yet; a test reads one at the teardown of a Program, when the values of
+    its constants were released (qore_dbg_read_constant_path())
+*/
+static QoreValue f_dbg_read_constant_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the name can be an inline short string, which has no QoreStringNode
+    QoreStringDataHelper name(get_param_value(params, 0));
+    const QoreListNode* keys = HARD_QORE_VALUE_LIST(params, 1);
+    return qore_dbg_read_constant_path(name.c_str(), keys, xsink);
+}
+
+//! Converts a constant of the current Program to a string, in both ways, through a reference to a constant that was
+//! not initialized yet, as AOT code holds one (qore#8741)
+/** constant: the name of the constant; returns a list of the two strings (qore_dbg_read_constant_as_strings())
+*/
+static QoreValue f_dbg_read_constant_as_strings(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the name can be an inline short string, which has no QoreStringNode
+    QoreStringDataHelper name(get_param_value(params, 0));
+    return qore_dbg_read_constant_as_strings(name.c_str(), xsink);
+}
+
 //! Makes the n-th instantiation of a local variable in the current thread fail with std::bad_alloc (qore#8447)
 /** n: the instantiation that fails from now on, 1 for the next one; 0 disarms the hook.  The instantiations of local
     and closure-bound variables are counted (LocalVar::instantiate()), as when the thread's stack of local or closure
@@ -50380,6 +52423,263 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     qore_sandbox_dbg_fail_next_budgets(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+namespace {
+//! a stack location of an external module, as the language modules push when their code calls Qore code (qore#8257)
+class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
+public:
+    const std::string& getCallName() const override {
+        // never destroyed: code that runs at exit can still read it (qore#8450)
+        static const QoreNeverDestroyed<std::string> name("dbg-foreign-frame");
+        return name.value;
+    }
+    qore_call_t getCallType() const override {
+        return CT_BUILTIN;
+    }
+    const QoreProgramLocation& getLocation() const override {
+        return loc_builtin;
+    }
+};
+}
+
+//! Calls code with a stack location of an external module on the stack (qore#8257)
+/** Tests that the host attestation fails closed while foreign-language code is on the thread's stack
+*/
+static QoreValue f_dbg_attest_call_with_external_frame(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    DbgForeignStackLocation loc;
+    return call->invoke(nullptr, xsink);
+}
+
+//! Calls code with a foreign-runtime frame of the given defining Program, or of an unknown one (qore#8257)
+static QoreValue f_dbg_attest_call_with_foreign_runtime_frame(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    QoreObject* pobj = get_param_value(params, 1).getType() == NT_OBJECT
+        ? get_param_value(params, 1).get<QoreObject>() : nullptr;
+    ReferenceHolder<QoreProgram> pgm(pobj
+        ? static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink)) : nullptr, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // with \a current: the Program of the calling code
+    QoreForeignRuntimeFrameHelper frame(get_param_value(params, 2).getAsBool() ? getProgram() : *pgm);
+    return call->invoke(nullptr, xsink);
+}
+
+namespace {
+struct DbgEmbedderThreadArg {
+    const ResolvedCallReferenceNode* call;
+    bool mark;
+    int register_rc = -1;
+    int mark_rc = -1;
+    int mark_after_rc = -1;
+    //! 1 if the code returned True, 0 if False, -1 otherwise
+    int result = -1;
+    std::string error;
+};
+
+// internal linkage: a function with C language linkage is external even in an unnamed namespace, so it would be
+// exported from libqore; pthread_create() takes a function with C++ linkage here as everywhere in the library
+static void* dbg_embedder_thread(void* arg) {
+    DbgEmbedderThreadArg* a = static_cast<DbgEmbedderThreadArg*>(arg);
+    a->register_rc = q_register_foreign_thread();
+    if (a->register_rc != QFT_OK) {
+        return nullptr;
+    }
+    if (a->mark) {
+        a->mark_rc = qore_embedder_mark_thread_clean();
+    }
+    {
+        ExceptionSink xsink;
+        ValueHolder rv(a->call->invoke(nullptr, &xsink), &xsink);
+        if (rv->getType() == NT_BOOLEAN) {
+            a->result = rv->getAsBool() ? 1 : 0;
+        }
+        if (xsink) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            a->error = err->c_str();
+            xsink.clear();
+        }
+        // Qore code has run on the thread: it can no longer be marked clean
+        a->mark_after_rc = qore_embedder_mark_thread_clean();
+        xsink.clear();
+    }
+    q_deregister_foreign_thread();
+    return nullptr;
+}
+}
+
+//! Runs code on a new native thread of the "embedding application", registered as a foreign thread, optionally
+//! marked clean before any Qore code runs on it (qore_embedder_mark_thread_clean(); qore#8257)
+/** Returns a hash: \c register_rc, \c mark_rc (of the call before any Qore code ran, if \a mark), \c mark_after_rc
+    (of a second call after the code ran), \c result (the code's return value if it is a string or bool) and \c error
+*/
+static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    DbgEmbedderThreadArg a;
+    a.call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    a.mark = get_param_value(params, 1).getAsBool();
+    pthread_t t;
+    if (pthread_create(&t, nullptr, dbg_embedder_thread, &a)) {
+        xsink->raiseException("DBG-ERROR", "cannot create a thread");
+        return QoreValue();
+    }
+    pthread_join(t, nullptr);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("register_rc", a.register_rc, xsink);
+    h->setKeyValue("mark_rc", a.mark_rc, xsink);
+    h->setKeyValue("mark_after_rc", a.mark_after_rc, xsink);
+    h->setKeyValue("result", a.result < 0 ? QoreValue() : QoreValue(a.result == 1), xsink);
+    h->setKeyValue("error", a.error.empty() ? QoreValue() : QoreValue(new QoreStringNode(a.error)), xsink);
+    return h.release();
+}
+
+//! Returns the facts of the current thread's origin (qore_get_thread_origin_facts(); qore#8256, qore#8257)
+static QoreValue f_dbg_thread_origin_facts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreThreadOriginFacts facts;
+    qore_get_thread_origin_facts(facts, true);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("untrusted_context", facts.untrusted_context, xsink);
+    h->setKeyValue("restricted_context", facts.restricted_context, xsink);
+    h->setKeyValue("caller_restrictions", !!facts.caller_restrictions, xsink);
+    h->setKeyValue("under_barrier", facts.under_barrier, xsink);
+    return h.release();
+}
+
+//! Returns the facts of the current thread's origin while it has the sandbox of a Program as the sandbox that it
+//! inherited from the code that started it, as a thread that the Program's code started has (qore#8257)
+/** The code of a thread that a tenant with a restricting sandbox started cannot call a debug hook (its sandbox refuses
+    uncontrolled APIs), so the inherited context is applied here instead
+*/
+static QoreValue f_dbg_thread_origin_facts_inherited(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* pobj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreThreadOriginFacts facts;
+    {
+        // a context that the host's code captures has no sandbox; it gets the Program's
+        QoreSandboxContext ctx(false);
+        ctx.manager = qore_program_private::get(**pgm)->getSandboxManagerRef();
+        QoreInheritedSandboxHelper helper(&ctx);
+        qore_get_thread_origin_facts(facts, true);
+        helper.reset();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("untrusted_context", facts.untrusted_context, xsink);
+    h->setKeyValue("restricted_context", facts.restricted_context, xsink);
+    h->setKeyValue("caller_restrictions", !!facts.caller_restrictions, xsink);
+    h->setKeyValue("under_barrier", facts.under_barrier, xsink);
+    return h.release();
+}
+
+namespace {
+struct DbgLibraryThreadMark {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    bool done = false;
+    int rc = -2;
+};
+
+void dbg_library_thread_mark(ExceptionSink* xsink, void* arg) {
+    DbgLibraryThreadMark* m = static_cast<DbgLibraryThreadMark*>(arg);
+    // before any Qore code runs on the thread
+    const int rc = qore_embedder_mark_thread_clean();
+    AutoLocker al(m->lock);
+    m->rc = rc;
+    m->done = true;
+    m->cond.signal();
+}
+}
+
+//! Returns the result of qore_embedder_mark_thread_clean() called on a thread that the library starts with
+//! q_start_thread() for the calling code, before any Qore code runs on it: always refused (qore#8257)
+static QoreValue f_dbg_attest_mark_library_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    DbgLibraryThreadMark m;
+    if (q_start_thread(xsink, dbg_library_thread_mark, &m) < 0) {
+        return QoreValue();
+    }
+    AutoLocker al(m.lock);
+    while (!m.done) {
+        m.cond.wait(m.lock);
+    }
+    return m.rc;
+}
+
+//! Waits for a child process that the calling process forked to end, and reaps it (qore#8257)
+/** For tests that fork() and must not leave a child unreaped; returns the child's exit status, the negative number of
+    the signal that ended it, or -1 if it ended otherwise; raises DBG-WAITPID-ERROR if it cannot be waited for
+*/
+static QoreValue f_dbg_waitpid(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const int64 arg = get_param_value(params, 0).getAsBigInt();
+    // a child of this process only: no process group or any child, and no value that pid_t cannot hold (which the
+    // conversion would turn into another PID)
+    if (arg <= 0 || arg > static_cast<int64>(std::numeric_limits<pid_t>::max())) {
+        xsink->raiseException("DBG-WAITPID-ERROR", "dbg_waitpid() takes the PID of a child process; got " QLLD,
+            arg);
+        return QoreValue();
+    }
+    const pid_t pid = static_cast<pid_t>(arg);
+    int status = 0;
+    pid_t rc_pid;
+    while ((rc_pid = ::waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
+    }
+    if (rc_pid < 0) {
+        xsink->raiseErrnoException("DBG-WAITPID-ERROR", errno, "waitpid(%d) failed", static_cast<int>(pid));
+        return QoreValue();
+    }
+    if (WIFEXITED(status)) {
+        return static_cast<int64>(WEXITSTATUS(status));
+    }
+    return WIFSIGNALED(status) ? -static_cast<int64>(WTERMSIG(status)) : static_cast<int64>(-1);
+}
+
+//! Makes the next creation of a host attestation call code at a stage of the creation (qore#8257)
+/** See qore_dbg_attest_set_creation_hook(); a stage of -1 or no code removes the hook
+*/
+static QoreValue f_dbg_attest_set_creation_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int stage = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreValue c = get_param_value(params, 1);
+    if (stage < QACS_INDEX_RESERVED || stage > QACS_USED_SET || c.isNothing()) {
+        qore_dbg_attest_set_creation_hook(-1, nullptr, xsink);
+        return QoreValue();
+    }
+    qore_dbg_attest_set_creation_hook(stage, c.get<const ResolvedCallReferenceNode>(), xsink);
+    return QoreValue();
+}
+
+//! Returns the state of the publication of a host attestation that is being created (qore#8257)
+/** For the creation hook (dbg_attest_set_creation_hook()): \c tagged: the lookup gives the call reference the host
+    attestation's tag (qore_get_call_reference_provenance()); \c mask: the attestation mask of the current Program;
+    \c used: qore_host_attestation_used
+*/
+static QoreValue f_dbg_attest_publication_state(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* ref = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    bool tagged = false;
+    if (QoreSandboxContext* context = qore_get_call_reference_provenance(ref)) {
+        tagged = context->attest_untrusted.load(std::memory_order_relaxed);
+        context->deref();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("tagged", tagged, xsink);
+    rv->setKeyValue("mask", static_cast<int64>(qore_program_private::get(*getProgram())->attestation_mask.load(
+        std::memory_order_acquire)), xsink);
+    rv->setKeyValue("used", qore_host_attestation_used.load(std::memory_order_acquire), xsink);
+    return rv.release();
+}
+
+//! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
+static QoreValue f_dbg_attest_mark_current_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_embedder_mark_thread_clean();
+}
+
 //! Makes the next count resolutions of the sandbox that governs the thread fail as if no memory could be allocated
 /** Tests that code that marks what trusted code creates as shared fails closed (qore#6843)
 */
@@ -50978,6 +53278,69 @@ static QoreValue f_dbg_call_with_sandboxed_caller_record(const QoreListNode* par
     return call->invoke(nullptr, xsink);
 }
 
+//! Runs a call in the code context of a class of another Program, while the thread's Program stays the current one
+//! (qore#8257)
+/** Enters the user code context of class \a cls of Program \a p (the current Program if not given), as code of the
+    class does (its current class), without a switch of the Program, so that no frame of the call chain is \a p's,
+    and invokes \a call there: a builtin method that \a call references then has the class as its calling class
+    (qore_calling_class_is_restricted()).  Qore code cannot reach this state with a class of another Program (the code
+    of a class runs in its source Program, qore#7202); it pins the check of the calling class in the host
+    attestation's walk of the call chain.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // no Program: the current Program
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(pgm_obj
+        ? static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink))
+        : getProgram()->programRefSelf(), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    // the name can be an inline short string
+    QoreStringDataHelper name(get_param_value(params, 1));
+    const QoreClass* cls = pgm->findClass(name.c_str(), xsink);
+    if (!cls) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-CALL-IN-CLASS-CONTEXT-ERROR", "class '%s' not found", name.c_str());
+        }
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_class_context", nullptr,
+        qore_class_private::get(*cls));
+    return call->invoke(nullptr, xsink);
+}
+
+//! Calls a code value in the class context of the class of an object, as dbg_call_in_class_context() does for a class
+//! named in a Program; for a class that no Program can name any more: one whose source Program released it (qore#8257)
+/** Returns a hash: "released": True if the class's source Program released it (it has none, and a released ID), read
+    before the call is made; "result": the call's value.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_object_class_context(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    bool released;
+    {
+        // the state that getReferencedSourceProgram() reads, under the same lock
+        std::lock_guard<std::mutex> al(cls->dataLock());
+        released = !cls->spgm.load() && cls->released_spgm_id.load();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ValueHolder result(xsink);
+    {
+        CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_object_class_context", nullptr, cls);
+        result = call->invoke(nullptr, xsink);
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("released", released, xsink);
+    rv->setKeyValue("result", result.release(), xsink);
+    return rv.release();
+}
+
 //! Observes a live policy change of a test-owned sandbox while two library initializers are active.
 static QoreValue f_dbg_native_load_init_revocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreSandboxManager> manager(new QoreSandboxManager, nullptr);
@@ -51386,6 +53749,43 @@ static QoreValue f_dbg_socket_invoke_ssl_verify_callback(const QoreListNode* par
         xsink);
     return h.release();
 }
+
+//! Debug-only: verifies the peer's certificate chain again with the current parameters of a live TLS Socket (qore#8721)
+/** Returns NOTHING if the peer gave no certificate, else a hash: \c ok: True if the chain is valid, \c code: the
+    X509 verification result (\c X509_V_OK = 0, \c X509_V_ERR_IP_ADDRESS_MISMATCH = 64, ...), \c desc: its
+    description from OpenSSL
+*/
+static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        if (!*xsink) {
+            xsink->raiseException("DEBUG-ERROR", "expected a Socket object");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    AutoLocker al(sp.priv->m);
+    if (sp.priv->checkValid(xsink)) {
+        return QoreValue();
+    }
+    qore_socket_private::SslRef ssl = qore_socket_private::get(*sp.priv->socket)->getSsl();
+    if (!ssl) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "socket does not have an active SSL session");
+        return QoreValue();
+    }
+    int verify_error = X509_V_OK;
+    int rv = ssl->dbgReverifyPeer(verify_error, xsink);
+    if (*xsink || rv < 0) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("ok", rv == 1, xsink);
+    h->setKeyValue("code", static_cast<int64>(verify_error), xsink);
+    h->setKeyValue("desc", new QoreStringNode(X509_verify_cert_error_string(verify_error)), xsink);
+    return h.release();
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -51515,8 +53915,6 @@ void init_debug_functions(QoreNamespace& qns) {
         autoHashOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_backquote_release", f_dbg_backquote_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
-    qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
-        boolTypeInfo, QORE_PARAM_NO_ARG, "fallback");
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -51535,6 +53933,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_clobber_errno", f_dbg_type_retirement_clobber_errno, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
@@ -51595,6 +53999,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_rt_gen_instance", f_dbg_rt_gen_instance, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "arg", boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
     qns.addBuiltinVariant("run_debug_unit_tests", f_run_debug_unit_tests, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_rule", f_dbg_dbi_option_name_rule, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_dbi_option_name_is_sensitive_without", f_dbg_dbi_option_name_is_sensitive_without,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "list", stringTypeInfo, QORE_PARAM_NO_ARG, "entry");
 #ifdef DEBUG
     qns.addBuiltinVariant("dbg_run_datasource_pending_tests", f_dbg_run_datasource_pending_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
@@ -51684,6 +54093,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
     qns.addBuiltinVariant("dbg_ir_inline_site_states", f_dbg_ir_inline_site_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_release_reads_steps", f_dbg_ir_release_reads_steps, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_run_reference_type_cache_tests", f_dbg_run_reference_type_cache_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_module_init_barrier_records", f_dbg_fail_next_module_init_barrier_records,
@@ -51700,6 +54111,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_call_with_sandboxed_caller_record", f_dbg_call_with_sandboxed_caller_record,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "caller",
         codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_class_context", f_dbg_call_in_class_context, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "cls", codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_object_class_context", f_dbg_call_in_object_class_context, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "call");
     qns.addBuiltinVariant("dbg_inherited_member_initializer", f_dbg_inherited_member_initializer, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "resolve");
     qns.addBuiltinVariant("dbg_sandbox_cpu_used", f_dbg_sandbox_cpu_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -51721,6 +54138,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_finish_hold", f_dbg_release_thread_finish_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
@@ -51755,6 +54174,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");
     qns.addBuiltinVariant("dbg_background_start_failures", f_dbg_background_start_failures, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_read_constant_path", f_dbg_read_constant_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "constant", listTypeInfo, QORE_PARAM_NO_ARG, "keys");
+    qns.addBuiltinVariant("dbg_read_constant_as_strings", f_dbg_read_constant_as_strings, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "constant");
     qns.addBuiltinVariant("dbg_fail_local_var_instantiation", f_dbg_fail_local_var_instantiation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_local_var_instantiation_failures", f_dbg_local_var_instantiation_failures,
@@ -51826,6 +54249,30 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_registered_caller_decision", f_dbg_registered_caller_decision, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_attest_call_with_external_frame", f_dbg_attest_call_with_external_frame,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_attest_call_with_foreign_runtime_frame", f_dbg_attest_call_with_foreign_runtime_frame,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 3, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "defining_pgm", boolTypeInfo, QoreValue(false),
+        "current");
+    qns.addBuiltinVariant("dbg_attest_embedder_thread", f_dbg_attest_embedder_thread,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
+    qns.addBuiltinVariant("dbg_attest_mark_current_thread_clean", f_dbg_attest_mark_current_thread_clean,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_attest_mark_library_thread_clean", f_dbg_attest_mark_library_thread_clean,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_waitpid", f_dbg_waitpid, QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_PROCESS,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "pid");
+    qns.addBuiltinVariant("dbg_attest_publication_state", f_dbg_attest_publication_state, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "ref");
+    qns.addBuiltinVariant("dbg_attest_set_creation_hook", f_dbg_attest_set_creation_hook,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_thread_origin_facts_inherited", f_dbg_thread_origin_facts_inherited, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -51970,6 +54417,17 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "where");
+    qns.addBuiltinVariant("dbg_foreign_thread_end_unregistered", f_dbg_foreign_thread_end_unregistered,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 3,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reserved",
+        softBoolTypeInfo, QORE_PARAM_NO_ARG, "reuse_ids");
+    qns.addBuiltinVariant("dbg_thread_end_watched", f_dbg_thread_end_watched, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_thread_name_query_child", f_dbg_thread_name_query_child, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 2,
+        softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid",
+        listTypeInfo, QORE_PARAM_NO_ARG, "argv");
     qns.addBuiltinVariant("dbg_module_cleanup_handle_count", f_dbg_module_cleanup_handle_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_async_io_wait_held_module_cleanup_work", f_dbg_async_io_wait_held_module_cleanup_work,
@@ -52250,6 +54708,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_quic_ticket_cache_keys", f_dbg_quic_ticket_cache_keys,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 0);
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -52833,6 +55293,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
+    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 4,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
+        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags");
+    qns.addBuiltinVariant("dbg_pinned_path_op", f_dbg_pinned_path_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
+        3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id", stringTypeInfo, QORE_PARAM_NO_ARG, "op", hashOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "args");
+    qns.addBuiltinVariant("dbg_pinned_path_free", f_dbg_pinned_path_free, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
     qns.addBuiltinVariant("dbg_quic_server_retry_counts", f_dbg_quic_server_retry_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_responses_on_closed_streams", f_dbg_quic_responses_on_closed_streams,
@@ -52868,6 +55336,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_http3_client_inject_bodiless_items", f_dbg_http3_client_inject_bodiless_items,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_http3_client_inject_error_before_end", f_dbg_http3_client_inject_error_before_end,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "on",
+        QC_COUNTER->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "handled");
     qns.addBuiltinVariant("dbg_is_http2_poll_count", f_dbg_is_http2_poll_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_async_io_registered_qore_ops", f_dbg_async_io_registered_qore_ops, QCF_NO_FLAGS,
@@ -53030,6 +55501,26 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_sandbox_deny_all_fail_set_manager", f_dbg_sandbox_deny_all_fail_set_manager,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_event_notifier_inherit_check", f_dbg_event_notifier_inherit_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "dir");
+#endif
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_pipe2_fallback", f_dbg_pipe2_fallback, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_cloexec_window_check", f_dbg_cloexec_window_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "dir", stringTypeInfo, QORE_PARAM_NO_ARG, "method");
+    qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
+#endif
+    qns.addBuiltinVariant("dbg_std_descriptor_move_counts", f_dbg_std_descriptor_move_counts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo);
+    qns.addBuiltinVariant("dbg_std_heal_off", f_dbg_std_heal_off, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "off");
+    qns.addBuiltinVariant("dbg_std_descriptor_move_last", f_dbg_std_descriptor_move_last, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_internal_descriptors", f_dbg_internal_descriptors, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_standard_refill_fail", f_dbg_standard_refill_fail, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_standard_refill_set_manager", f_dbg_standard_refill_set_manager, QCF_NO_FLAGS,
@@ -53040,6 +55531,11 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "plan");
     qns.addBuiltinVariant("dbg_standard_refill_last", f_dbg_standard_refill_last, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         listTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
@@ -53211,6 +55707,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_invoke_ssl_verify_callback", f_dbg_socket_invoke_ssl_verify_callback,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QoreValue(true), "preverify_ok");
+    qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
 #endif
 }
 

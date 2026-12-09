@@ -1062,6 +1062,12 @@ public class FileLocationHandler {
         #! The connection filter, if any; see setConnectionFilter()
         static *code<bool(string, bool)> connection_filter;
 
+        #! The connections allowed by the \c QORE_FILE_LOCATION_CONNECTIONS environment variable, if set
+        /** Kept as data, not as a filter closure: a closure created for the caller that initializes it would record
+            the sandbox of that caller (qore#8808)
+        */
+        static *hash<string, bool> env_allowed_connections;
+
         #! Flag for connection filter initialization from the environment
         static bool connection_filter_init;
     }
@@ -1502,6 +1508,7 @@ getHandlerNames
         };
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the location handler registered for the given scheme
     /** @param scheme the scheme to return the handler for
 
@@ -1585,7 +1592,20 @@ getHandlerNames
 
         @return the normalized options
 
-        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option
+        An option of type \c bool accepts a \c bool, an \c int (converted with @ref Qore::boolean() "boolean()") or a
+        string, which is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a string that is
+        not a boolean value, including an empty or whitespace-only string, and a value of any other type (such as a
+        list, a hash, a float, a binary, a date or @ref NULL) raise \c LOCATION-ERROR, which names the option and the
+        type but not the value
+
+        Unlike a \c bool connection option of the ConnectionProvider module, which refuses an \c int, a \c bool
+        location option accepts an \c int, as the options of a location string are parsed with
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
+        @ref NULL is a value of another type and raises, while an option that is left out takes its default value
+
+        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
+        a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
+        nor a string
 
         @since FileLocationHandler 3.0
     */
@@ -1612,7 +1632,36 @@ getHandlerNames
                         opts{i.key} = opts{i.key}.toInt();
                         break;
                     case "bool":
-                        opts{i.key} = parse_boolean(opts{i.key});
+                        switch (opts{i.key}.typeCode()) {
+                            case NT_BOOLEAN:
+                                break;
+                            case NT_INT:
+                                opts{i.key} = boolean(opts{i.key});
+                                break;
+                            case NT_STRING: {
+                                # only the spellings of a boolean value are accepted; any other string, including an
+                                # empty one, raises an error: taking it as False would, for example, turn off the TLS
+                                # verification of an ssl_verify_cert option (qore#8857)
+                                *bool b = parse_boolean_strict(opts{i.key});
+                                if (!exists b) {
+                                    # the value is not given, as for a value of another type below
+                                    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
+                                        "string that is not a boolean value; expecting for example \"true\", "
+                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
+                                        i.key);
+                                }
+                                opts{i.key} = b;
+                                break;
+                            }
+                            default:
+                                # any other type, such as a list, a hash, a float, a binary or a date, is refused: the
+                                # lax conversion took an empty list or hash or 0.0 as False, which turned off the TLS
+                                # verification of an ssl_verify_cert option (qore#8897)
+                                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value "
+                                    "of type %y, which is not a boolean value; expecting a bool, an int or a string "
+                                    "such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
+                                    get_masked_url(location), i.key, opts{i.key}.type());
+                        }
                         break;
                 }
             } else {
@@ -1635,9 +1684,11 @@ getHandlerNames
         Named-connection locations widen what a location string can reach; location strings are frequently derived
         from user or partner data.  Applications that accept untrusted location strings should set a filter here.
 
-        If no filter is set, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used instead; when set, it
-        provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep" characters.  If neither
-        is set, all connections are allowed.
+        If this method has not been called, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used
+        instead; when set, it provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep"
+        characters, without the whitespace around each name.  If neither is set, all connections are allowed.  A
+        filter set or removed with this method replaces the list of the environment variable for good: after the
+        filter is removed (with @ref nothing), all connections are allowed.
 
         @since FileLocationHandler 3.0
     */
@@ -1650,18 +1701,34 @@ getHandlerNames
         connection_filter = filter;
         # a filter set in code supersedes the environment variable
         connection_filter_init = True;
+        remove env_allowed_connections;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the current connection filter, if any
-    /** @return the current connection filter, if any
+    /** @return the current connection filter, if any; for the \c QORE_FILE_LOCATION_CONNECTIONS environment
+        variable, a new filter that allows the connections it lists; @ref nothing for code that a sandbox governs,
+        also a trusted (governed) sandbox, for restricted code or code that acts for it, and for code restricted
+        from process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL"), which cannot set the
+        filter either: the filter is the code of the Program that set it, which runs with that Program's access (see
+        @ref sandbox_process_wide_registries)
 
         @since FileLocationHandler 3.0
     */
     static *code<bool(string, bool)> getConnectionFilter() {
+        # the filter is not handed to code that a sandbox governs, that is restricted or that may not set it
+        # (qore#8802)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
+            || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            return;
+        }
         handler_lock.lock();
         on_exit handler_lock.unlock();
 
         FileLocationHandler::checkConnectionFilterInit();
+        if (exists env_allowed_connections) {
+            return FileLocationHandler::getEnvironmentFilter(env_allowed_connections);
+        }
         return connection_filter;
     }
 
@@ -1680,6 +1747,10 @@ getHandlerNames
             on_exit handler_lock.unlock();
 
             FileLocationHandler::checkConnectionFilterInit();
+            # a list with no names allows no connection
+            if (exists env_allowed_connections) {
+                return env_allowed_connections{name} ?? False;
+            }
             filter = connection_filter;
         }
         # NOTE: the filter is called outside the lock; it is user code and may do I/O or call back into this class
@@ -1698,9 +1769,16 @@ getHandlerNames
             return;
         }
 
-        hash<string, bool> allow_map = map {$1: True}, allowed.split(PathSep), $1.val();
-        connection_filter = bool sub (string name, bool write) {
-            return allow_map{name} ?? False;
+        # the list is data: no code is created for the caller that initializes it, which can be code that a sandbox
+        # governs (qore#8808)
+        # names are trimmed: a blank entry names no connection
+        env_allowed_connections = map {$1: True}, (map trim($1), allowed.split(PathSep)), $1.val();
+    }
+
+    #! Returns a filter that allows the given connections, for the caller of getConnectionFilter()
+    private static code<bool(string, bool)> getEnvironmentFilter(hash<string, bool> allowed) {
+        return bool sub (string name, bool write) {
+            return allowed{name} ?? False;
         };
     }
 
@@ -1761,7 +1839,7 @@ getHandlerNames
         }
         # remove option string from location string on exit
         on_exit {
-            splice location, -opt_str.size();
+            splice location, -opt_str.length();
         }
         auto v = parse_to_qore_value(opt_str);
         if (v.typeCode() != NT_HASH) {

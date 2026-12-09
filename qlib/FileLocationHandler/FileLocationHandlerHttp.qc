@@ -79,8 +79,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         if (client instanceof HTTPClient) {
             HTTPClient hc = cast<HTTPClient>(client);
             hash<auto> config = hc.getHttpConfig();
-            hash<auto> mgr_opts = config{"http_version", "ssl_verify_cert", "ssl_cert_data", "ssl_key_data",
-                "ssl_key_password", "max_response_body_size"} + {
+            # the pinned certificate of the client, if any, takes precedence over ssl_verify_cert (qore#8723)
+            hash<auto> mgr_opts = config{"http_version", "ssl_verify_cert", "ssl_pinned_cert", "ssl_cert_data",
+                "ssl_key_data", "ssl_key_password", "max_response_body_size"} + {
                 "timeout": hc.getTimeout(),
                 "connect_timeout": hc.getConnectTimeout(),
                 "proxy": hc.getProxyURL(),
@@ -187,6 +188,13 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             "ssl_key_password": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "the password to the private key given with `ssl_key_path`",
+            },
+            "ssl_pinned_cert": <FileHandlerOptionInfo>{
+                "type": "data",
+                "desc": "the X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                    "(binary); if set, the server is accepted if and only if its certificate is this certificate, "
+                    "without verifying the certificate chain and the host name; the pin takes precedence over "
+                    "`ssl_verify_cert`",
             },
             "ssl_verify_cert": <FileHandlerOptionInfo>{
                 "type": "bool",
@@ -472,6 +480,9 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
 
         @return an input stream of the file's contents, if it can be retrieved
 
+        @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
+        stacks more than 5 codings (unless \c encoding_passthru is set)
+
         @note This method can throw any exception related to making an HTTP call
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
@@ -509,6 +520,30 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 HttpIoSupport::checkResponse(resp + {"body": body});
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
+            }
+            op.abort();
+            if (!bound_mgr) {
+                mgr.closeAll();
+            }
+            rethrow;
+        }
+        list<string> codings;
+        try {
+            codings = HttpIoSupport::getContentCodings(resp.headers."content-encoding", info.encoding_passthru);
+        } catch (hash<ExceptionInfo> ex) {
+            if (resp.stream) {
+                try {
+                    resp.stream.cancel();
+                } catch () {
+                    # ignore cleanup errors so the original exception and remaining cleanup are not masked
+                }
+            }
             op.abort();
             if (!bound_mgr) {
                 mgr.closeAll();
@@ -517,14 +552,16 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         }
         Qore::InputStream rv = new HttpIoInputStream(resp.stream, resp.initial_body, resp.complete, info.timeout,
             bound_mgr ? NOTHING : mgr);
-        *string coding = HttpIoSupport::getContentCoding(resp.headers."content-encoding");
-        if (coding && !info.encoding_passthru) {
-            rv = new TransformInputStream(rv, get_decompressor(HttpIoSupport::CodingAlgorithms{coding}));
+        if (codings && !info.encoding_passthru) {
+            # RFC 9110 section 8.4: wrap decompressors in reverse order (innermost stream decodes the outer coding)
+            for (int i = codings.size() - 1; i >= 0; --i) {
+                rv = new TransformInputStream(rv, get_decompressor(HttpIoSupport::CodingAlgorithms{codings[i]}));
+            }
         }
         return {
             "stream": rv,
             "headers": resp.headers,
-            "decoded": !coding || !info.encoding_passthru,
+            "decoded": !codings || !info.encoding_passthru,
         };
     }
 
@@ -710,7 +747,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "max_redirects": HttpIoSupport::DefaultMaxRedirects,
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
-                    "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path", "ssl_key_password"},
+                    "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
+                    "ssl_key_password"},
             }, url_info.username, url_info.password);
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
@@ -886,11 +924,12 @@ class HttpIoSupport {
         @ref HttpIoRequestPollOperation, and cookies are not stored
 
         @param opts location options: \c connect_timeout, \c timeout, \c http_version, \c proxy,
-        \c ssl_verify_cert, and the client certificate and key options
+        \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key options
 
         @return an \c HttpClientIo::HttpClientConnectionManager object
 
-        @throw LOCATION-ERROR invalid \c http_version value
+        @throw LOCATION-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (a \c bool, an
+        \c int or a boolean string, as for \c HttpClientIo::http_client_bool_option())
     */
     static object createManager(*hash<auto> opts) {
         load_module(ModuleName);
@@ -901,11 +940,21 @@ class HttpIoSupport {
         }
         hash<auto> mgr_opts = {
             "protocol": protocol,
-            # like HTTPClient, server certificates are only verified if requested
-            "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
             "redirect_passthru": True,
             "enable_cookies": False,
         };
+        # like HTTPClient, without ssl_verify_cert the process-wide TLS verification mode applies (qore#8721); the
+        # callers give options that checkOptions() has made strict (qore#8857, qore#8897), and the value is read
+        # with the rule of the other HTTP clients too, so that a bool option of another form never turns
+        # verification off whatever the caller (qore#8875)
+        if (exists opts.ssl_verify_cert) {
+            mgr_opts.ssl_verify_mode = call_function(ModuleName + "::http_client_bool_option", "ssl_verify_cert",
+                opts.ssl_verify_cert, "LOCATION-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
+        if (exists opts.ssl_pinned_cert) {
+            mgr_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
+        }
         if (opts.connect_timeout) {
             mgr_opts.connect_timeout = opts.connect_timeout;
         }
@@ -1005,17 +1054,15 @@ class HttpIoSupport {
         return HttpRedirectFollower::encodeTarget(target);
     }
 
+    #! Returns all content codings of a \c Content-Encoding value in header order (order applied)
+    static list<string> getContentCodings(auto content_encoding, bool allow_unsupported = False) {
+        return call_static_method("HttpClientIo::HttpClientStreamHandle", "getContentCodings", content_encoding,
+            allow_unsupported);
+    }
+
     #! Returns the first content coding of a \c Content-Encoding value if the body is to be decoded
     static *string getContentCoding(auto content_encoding) {
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
-            return;
-        }
-        string coding = trim(content_encoding.split(",")[0]).lwr();
-        coding =~ s/^x-//;
-        return CodingAlgorithms{coding} ? coding : NOTHING;
+        return call_static_method("HttpClientIo::HttpClientStreamHandle", "getContentCoding", content_encoding);
     }
 
     #! Returns the reason phrase of a response

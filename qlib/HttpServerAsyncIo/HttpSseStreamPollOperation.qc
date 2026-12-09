@@ -72,11 +72,20 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         #! Notifier signaled when events are queued
         EventNotifier notifier();
 
-        #! Error info if state is ERROR
+        #! The error of the send that ended the stream, if any
+        /** A send that fails ends the stream (its state is then @ref STATE_DISCONNECTED) and keeps the error here; it
+            is reported in the \c error_info key of @ref getOutput()
+        */
         *hash<ExceptionInfo> error_info;
 
-        #! Current data being written (partial write support)
-        *string pending_data;
+        #! The UTF-8 bytes of the data being written (partial write support)
+        /** An event stream is always UTF-8: the data is converted when it is queued (see
+            @ref SseEventFormat::toUtf8()), and its bytes are sent as they are, whatever the encoding of the socket
+            (which Socket::readHTTPHeader() sets to the encoding of the text of each request that it reads: its
+            \c Content-Type charset, or ISO-8859-1, the default of HTTP), so that no conversion can fail in the I/O
+            thread (qore#8793)
+        */
+        *binary pending_data;
 
         #! Active non-blocking send operation for pending_data
         *AbstractPollOperation send_op;
@@ -84,8 +93,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         #! Heartbeat interval in milliseconds; 0 disables the heartbeat
         int heartbeat_ms = DefaultSseHeartbeatIntervalMs;
 
-        #! Heartbeat payload sent when the interval expires with no outbound traffic
-        string heartbeat_msg = DefaultSseHeartbeatMsg;
+        #! The UTF-8 bytes of the heartbeat payload sent when the interval expires with no outbound traffic
+        binary heartbeat_msg = binary(DefaultSseHeartbeatMsg);
 
         #! Monotonic-clock microseconds of the last successful send (or construction)
         int last_send_us = clock_get_monotonic_us();
@@ -137,15 +146,18 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         by default; call this method with \a interval_ms set to \c 0 to opt out.
 
         @param interval_ms heartbeat interval in milliseconds; 0 disables the heartbeat
-        @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n")
+        @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n"); sent in UTF-8
+
+        @throw SSE-EVENT-ERROR the message cannot be converted to UTF-8; see @ref SseEventFormat::toUtf8()
     */
     setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+        binary bytes = SseEventFormat::toUtf8(msg);
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex m_pin = m;
         lockState("setHeartbeat");
         on_exit m_pin.unlock();
         heartbeat_ms = interval_ms;
-        heartbeat_msg = msg;
+        heartbeat_msg = bytes;
     }
 
     #! Sets the wake callback used to notify the I/O controller after queuing data
@@ -283,10 +295,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 break;
             }
 
-            # String values are pre-formatted; hash values need SSE formatting
-            pending_data = result.value.typeCode() == NT_STRING
-                ? result.value
-                : formatSseEvent(result.value);
+            # the UTF-8 bytes of a formatted frame (see queueIntern())
+            pending_data = result.value;
             pending_counted = pending_data.size();
         }
 
@@ -333,6 +343,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         Mutex qm_pin = qm;
         try {
             if (!send_op) {
+                # the bytes are sent as they are: the encoding of the socket does not apply (qore#8793)
                 send_op = sock.startPollSend(pending_data);
             }
 
@@ -356,9 +367,33 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             last_send_us = clock_get_monotonic_us();
             return NOTHING;
         } catch (hash<ExceptionInfo> ex) {
+            # the stream ends; the reason is kept (see getOutput()), and an error that is not the end of the
+            # connection (the client went away) is logged, so that a stream never ends silently (qore#8793)
+            error_info = ex;
             state = STATE_DISCONNECTED;
             remove send_op;
+            if (!ex.err.startsWith("SOCKET-")) {
+                logSendError(ex);
+            }
             return NOTHING;
+        }
+    }
+
+    #! Logs an error that ended the stream through the warning callback, if any
+    private logSendError(hash<ExceptionInfo> ex) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex qm_pin = qm;
+        *code<nothing(string)> cb;
+        {
+            AutoLock al(qm);
+            cb = warning_callback;
+        }
+        if (cb) {
+            try {
+                cb(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err, ex.desc));
+            } catch (hash<ExceptionInfo> ex1) {
+                # logging must not change the outcome
+            }
         }
     }
 
@@ -387,8 +422,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
         @param event hash with optional keys: type, data, id, retry
 
-        @throw SSE-EVENT-ERROR the event type or ID contains a NUL, CR or LF character, or the retry value is not a
-        non-negative integer; see @ref HttpServerAsyncIo::SseEventFormat "SseEventFormat"
+        @throw SSE-EVENT-ERROR the event type or ID contains a NUL, CR or LF character, the retry value is not a
+        non-negative integer, or the event cannot be converted to UTF-8; see
+        @ref HttpServerAsyncIo::SseEventFormat "SseEventFormat"
         @throw SSE-CLIENT-OVERFLOW the event would take the queued data over its bound; see @ref queueRawString()
         @throw SSE-CLOSED the client was dropped because its queued data would have exceeded the bound
     */
@@ -402,8 +438,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         the client: a warning is logged through the warning callback, the connection is closed, the end of the
         stream is reported through the close callback, and \c SSE-CLIENT-OVERFLOW is raised.
 
-        @param data already-formatted SSE text (e.g., from ServerSentEventHandler::encodeMessage())
+        @param data already-formatted SSE text (e.g., from ServerSentEventHandler::encodeMessage()); it is sent in
+        UTF-8, the encoding of an event stream, whatever the encoding of the socket
 
+        @throw SSE-EVENT-ERROR the data cannot be converted to UTF-8; it is not queued, and the stream stays open (see
+        @ref SseEventFormat::toUtf8())
         @throw SSE-CLIENT-OVERFLOW the data would take the queued data over its bound; it is not queued, and the
         client has been dropped
         @throw SSE-CLOSED the client was dropped because its queued data would have exceeded the bound
@@ -475,7 +514,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
     }
 
     #! Queues data unless it would take the queued data over the bound, in which case the client is dropped
-    private queueIntern(string data) {
+    private queueIntern(string str) {
+        # the bytes of the frame in UTF-8, which are queued and sent as they are (qore#8793); a UTF-8 string, the usual
+        # case, is not given to SseEventFormat::toUtf8(), whose call costs more than the copy
+        binary data = str.encoding() == "UTF-8" ? binary(str) : SseEventFormat::toUtf8(str);
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex m_pin = m;
         Mutex qm_pin = qm;

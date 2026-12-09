@@ -276,8 +276,12 @@ try {
         TmpDir tmp("dataframe-csv-atomic-fifo");
         string fifo = tmp.path + DirSep + "out.fifo";
         assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File f();
+        f.open2(fifo, O_RDWR);
         Queue result();
-        # the writer opens the FIFO, which waits for the reader, and writes much more than a pipe holds
+        # the writer opens the FIFO and writes much more than a pipe holds
         background sub () {
             try {
                 makeLargeFrame().writeCSV(fifo);
@@ -286,12 +290,9 @@ try {
                 result.push(ex.err + ": " + ex.desc);
             }
         }();
-        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more; it opens the
-        # FIFO for reading and writing, which does not wait for the writer, so that the test does not block if the
-        # writer fails before it opens the FIFO, and each wait has a time limit
+        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more; each wait has
+        # a time limit
         {
-            File f();
-            f.open2(fifo, O_RDWR);
             *binary b;
             try {
                 b = f.readBinary(16, FifoTimeout);
@@ -361,6 +362,10 @@ try {
         assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
         Queue result();
         DataFrame::DataFrame df = makeLargeFrame(120000);
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File rw();
+        rw.open2(fifo, O_RDWR);
         int writer = background sub () {
             try {
                 df.writeCSV(fifo);
@@ -371,10 +376,7 @@ try {
         }();
         int total = 0;
         {
-            # the FIFO is first opened for reading and writing, which does not wait for the writer, so that the test
-            # does not block if the writer fails before it opens the FIFO; each read has a time limit
-            File rw();
-            rw.open2(fifo, O_RDWR);
+            # each read has a time limit
             *binary b;
             try {
                 b = rw.readBinary(16, FifoTimeout);

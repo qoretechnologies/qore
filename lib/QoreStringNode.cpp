@@ -40,6 +40,13 @@
 
 #include <cstdarg>
 
+// returns true if the string is in a generic Unicode encoding (ex: "UTF-16") and starts with a byte order mark:
+// such a string is converted even to its own encoding, which resolves the mark (qore#8709)
+static bool q_generic_bom_start(const QoreString& s) {
+    const qore_encoding_private* ep = qore_encoding_private::get(*s.getEncoding());
+    return ep->isGenericUnicode() && ep->startsWithBom(s.c_str(), s.size());
+}
+
 QoreStringNodeMaker::QoreStringNodeMaker(const char* fmt, ...) {
     va_list args;
 
@@ -181,6 +188,80 @@ bool qore_string_get_as_bool(const char* str, size_t len) {
     return len > 0;
 }
 
+// returns the ASCII lower-case form of the given character; other characters are returned unchanged
+static char q_ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// returns true if the given character is an ASCII letter
+static bool q_ascii_alpha(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+// returns true if the string starts with the given lower-case word (compared without regard to ASCII case) and, if
+// any_letters is true, continues with ASCII letters only, or, if not, ends after the word
+static bool q_bool_word_match(const char* str, size_t len, const char* word, bool any_letters) {
+    size_t wlen = strlen(word);
+    if (len < wlen || (!any_letters && len != wlen)) {
+        return false;
+    }
+    for (size_t i = 0; i < wlen; ++i) {
+        assert(word[i] == q_ascii_lower(word[i]));
+        if (q_ascii_lower(str[i]) != word[i]) {
+            return false;
+        }
+    }
+    for (size_t i = wlen; i < len; ++i) {
+        if (!q_ascii_alpha(str[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int qore_string_parse_bool_strict(const char* str, size_t len, bool& rv) {
+    assert(str || !len);
+    if (!len) {
+        return -1;
+    }
+    for (const char* w : {"true", "on", "yes", "y"}) {
+        if (q_bool_word_match(str, len, w, false)) {
+            rv = true;
+            return 0;
+        }
+    }
+    if (q_bool_word_match(str, len, "enable", true)) {
+        rv = true;
+        return 0;
+    }
+    for (const char* w : {"false", "off", "no", "n"}) {
+        if (q_bool_word_match(str, len, w, false)) {
+            rv = false;
+            return 0;
+        }
+    }
+    if (q_bool_word_match(str, len, "disable", true)) {
+        rv = false;
+        return 0;
+    }
+    // a decimal integer of any size with an optional sign
+    size_t i = (str[0] == '-' || str[0] == '+') ? 1 : 0;
+    if (i == len) {
+        return -1;
+    }
+    bool nonzero = false;
+    for (; i < len; ++i) {
+        if (str[i] < '0' || str[i] > '9') {
+            return -1;
+        }
+        if (str[i] != '0') {
+            nonzero = true;
+        }
+    }
+    rv = nonzero;
+    return 0;
+}
+
 bool QoreStringNode::getAsBoolImpl() const {
     return QoreAsciiCompatStringHelper::withText(*this, [] (const char* p, size_t len) -> bool {
         return qore_string_get_as_bool(p, len);
@@ -196,7 +277,10 @@ QoreString* QoreStringNode::getStringRepresentation(bool& del) const {
 QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, ExceptionSink* xsink) const {
     printd(5, "QoreStringNode::convertEncoding() from '%s' to '%s'\n", getEncoding()->getCode(), nccs->getCode());
 
-    if (nccs == priv->encoding) {
+    // text in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding too
+    // (qore#8709)
+    if (nccs == priv->encoding && (!qore_encoding_private::get(*nccs)->isGenericUnicode()
+            || !qore_encoding_private::get(*nccs)->startsWithBom(priv->effective_buf(), priv->len))) {
         ref();
         return const_cast<QoreStringNode*>(this);
     }
@@ -634,7 +718,7 @@ void QoreStringValueHelper::setup(ExceptionSink* xsink, const QoreValue n, const
         } else {
             str = n.get<const AbstractQoreNode>()->getStringRepresentation(del);
         }
-        if (xsink && enc && str->getEncoding() != enc) {
+        if (xsink && enc && (str->getEncoding() != enc || q_generic_bom_start(*str))) {
             QoreString* t = str->convertEncoding(enc, xsink);
             if (!t)
                 return;
@@ -756,7 +840,7 @@ void QoreStringNodeValueHelper::setup(ExceptionSink* xsink, const QoreValue n, c
             str = new QoreStringNode;
             n.get<const AbstractQoreNode>()->getStringRepresentation(*str);
         }
-        if (xsink && enc && str->getEncoding() != enc) {
+        if (xsink && enc && (str->getEncoding() != enc || q_generic_bom_start(*str))) {
             QoreStringNode* t = str->convertEncoding(enc, xsink);
             if (!t)
                 return;

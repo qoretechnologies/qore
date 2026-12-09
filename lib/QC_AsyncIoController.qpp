@@ -1025,9 +1025,12 @@ static bool AsyncIoController::getAutostop() {
     - \c threads: a list with one hash per running I/O thread, ordered by index, with the keys \c index (the
       thread's index), \c tid (its thread ID), \c cache_keys (the keys of the operations on that thread),
       \c timeouts (the number of entries in the thread's timeout heap), \c extra_fds (the number of extra descriptors
-      registered for the operations on that thread) and \c orphan_registrations (the number of event registrations
+      registered for the operations on that thread), \c orphan_registrations (the number of event registrations
       that the thread has removed because nothing was running for them; not 0 only if an operation left a registration
-      behind, which is a bug in %Qore); called from an I/O thread, only that thread is listed
+      behind, which is a bug in %Qore), \c polls (the number of times that the thread has waited for events since it
+      started) and \c immediate_polls (those of the \c polls that had a timeout of 0, as the thread ran work that
+      was ready at once; a thread that waits for an operation's socket adds none); called from an I/O thread, only
+      that thread is listed
     - \c io_threads: the number of I/O threads the controller runs (see @ref setMaxIoThreads())
 
     @note code that is sandboxed or acts for sandboxed code, and library code that acts for code restricted from
@@ -1096,6 +1099,7 @@ static nothing AsyncIoController::setLogger(*LoggerInterfaceBase logger) [flags=
     ctrl->setLogger(const_cast<QoreObject*>(logger), xsink);
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns the logger of the global singleton
 /** @return the logger set with @ref setLogger(), or @ref nothing "NOTHING" if none is set or if the caller is code
     that is restricted or acts for restricted code, which does not get the logger of the process (see

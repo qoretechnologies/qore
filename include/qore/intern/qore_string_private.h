@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_encoding_private.h"
+#include "qore/intern/QoreUtf8.h"
 
 #include <atomic>
 #include <memory>
@@ -297,6 +298,73 @@ public:
             return 0;
         }
         return rc;
+    }
+
+    //! Counts UTF-8 characters in [p, end), advancing \a p past the consumed bytes and setting \a invalid on
+    //! malformed UTF-8. When \a Bounded is true, stops after at most \a max_chars characters (qore#8757).
+    template <bool Bounded = false>
+    DLLLOCAL static inline size_t countUtf8Chars(const char*& p, const char* end, size_t max_chars, bool& invalid) {
+        size_t count = 0;
+        while (p < end) {
+            if constexpr (Bounded) {
+                if (count == max_chars) {
+                    break;
+                }
+            }
+            if (static_cast<unsigned char>(*p) < 0x80) {
+                ++p;
+            } else {
+                long bl = q_utf8_char_len(p, static_cast<size_t>(end - p));
+                if (bl <= 0) {
+                    invalid = true;
+                    return count;
+                }
+                p += bl;
+            }
+            ++count;
+        }
+        invalid = false;
+        return count;
+    }
+
+    //! Returns the byte length of up to \a chars UTF-8 characters from byte offset 0, storing the exact number of
+    //! characters consumed in \a out_chars and the ASCII prefix length in \a out_prefix (qore#8757)
+    DLLLOCAL size_t getUtf8ByteLenWithChars(const char* b, size_t chars, size_t& out_chars, size_t& out_prefix,
+            ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        size_t need = chars < len ? chars : len;
+        size_t prefix = getAsciiPrefix(b, need);
+        out_prefix = prefix;
+        if (chars <= prefix) {
+            out_chars = chars;
+            return chars;
+        }
+        const char* p = b + prefix;
+        const char* end = b + len;
+        bool invalid = false;
+        size_t counted = countUtf8Chars<true>(p, end, chars - prefix, invalid);
+        if (invalid) {
+            raiseInvalidEncoding(xsink);
+            return 0;
+        }
+        size_t blen = static_cast<size_t>(p - b);
+        QORE_DBG_STRING_SCAN(blen - prefix);
+        out_chars = prefix + counted;
+        return blen;
+    }
+
+    //! Validates the trailing bytes [start, len) not yet walked, raising INVALID-ENCODING if invalid (qore#8830)
+    DLLLOCAL int validateTail(const char* b, size_t start, ExceptionSink* xsink) const {
+        if (start >= len) {
+            return 0;
+        }
+        bool invalid = false;
+        getLengthFrom(b, start, invalid);
+        if (invalid) {
+            raiseInvalidEncoding(xsink);
+            return -1;
+        }
+        return 0;
     }
 
     //! Returns the number of characters from byte offset \a start to the end of the string
@@ -1083,8 +1151,9 @@ public:
         }
 
         const char* b = effective_buf();
-        // do simple index
-        if (!getEncoding()->isMultiByte()) {
+        // do simple index (single-byte encodings and UTF-8 strings known to be pure ASCII; qore#8830)
+        if (!getEncoding()->isMultiByte()
+                || (getEncoding() == QCS_UTF8 && getAsciiPrefix(b, 0) == len)) {
             if (pos < 0) {
                 pos = len + pos;
                 if (pos < 0) {
@@ -1097,23 +1166,74 @@ public:
             return index_simple(b, len, needle->c_str(), needle->size(), pos, getCharAlignment());
         }
 
-        // do multibyte index()
-        if (findByteOffset(pos, xsink))
-            return -1;
-        if (pos < 0)
-            pos = 0;
-        else if (pos >= (qore_offset_t)len)
-            return -1;
-
-        qore_offset_t ind = index_simple(b + pos, len - pos, needle->c_str(), needle->size(), 0,
-            getCharAlignment(), pos);
-        if (ind != -1) {
-            ind = getCharPosTo(b, pos + ind, xsink);
-            if (*xsink)
+        // do multibyte index() in a single prefix walk: keep char_pos at byte_pos so only [byte_pos, match_byte)
+        // is scanned when converting the match back to a character index (qore#8830)
+        const bool is_utf8 = (getEncoding() == QCS_UTF8);
+        size_t char_pos;
+        size_t byte_pos;
+        if (pos < 0) {
+            size_t clen;
+            if (getCharLength(clen, xsink)) {
                 return -1;
+            }
+            pos += clen;
+            if (pos <= 0) {
+                char_pos = 0;
+                byte_pos = 0;
+            } else {
+                char_pos = static_cast<size_t>(pos);
+                if (is_utf8 && clen == len) {
+                    return index_simple(b, len, needle->c_str(), needle->size(), pos, 1);
+                }
+                byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+            }
+        } else if (pos == 0) {
+            char_pos = 0;
+            byte_pos = 0;
+        } else {
+            char_pos = static_cast<size_t>(pos);
+            byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        if (byte_pos >= len) {
+            return -1;
         }
 
-        return ind;
+        qore_offset_t ind = index_simple(b + byte_pos, len - byte_pos, needle->c_str(), needle->size(), 0,
+            getCharAlignment(), byte_pos);
+        if (ind == -1) {
+            return -1;
+        }
+        if (ind == 0) {
+            return static_cast<qore_offset_t>(char_pos);
+        }
+        if (is_utf8) {
+            size_t match_byte = byte_pos + static_cast<size_t>(ind);
+            size_t prefix = getAsciiPrefix(b, match_byte);
+            if (match_byte <= prefix) {
+                return static_cast<qore_offset_t>(match_byte);
+            }
+            size_t scan_start = byte_pos >= prefix ? byte_pos : prefix;
+            size_t base_chars = byte_pos >= prefix ? char_pos : prefix;
+            bool invalid;
+            QORE_DBG_STRING_SCAN(match_byte - scan_start);
+            size_t delta = QCS_UTF8->getCharPos(b + scan_start, b + match_byte, invalid);
+            if (invalid) {
+                raiseInvalidEncoding(xsink);
+                return -1;
+            }
+            return static_cast<qore_offset_t>(base_chars + delta);
+        }
+        size_t delta = getEncoding()->getCharPos(b + byte_pos, b + byte_pos + ind, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        return static_cast<qore_offset_t>(char_pos + delta);
     }
 
     DLLLOCAL qore_offset_t bindex(const QoreString& needle, qore_offset_t pos) const {
@@ -1225,11 +1345,13 @@ public:
         }
 
         const char* b = effective_buf();
-        if (!getEncoding()->isMultiByte()) {
+        if (!getEncoding()->isMultiByte()
+                || (getEncoding() == QCS_UTF8 && getAsciiPrefix(b, 0) == len)) {
             if (pos < 0) {
                 pos = len + pos;
-                if (pos < 0)
-                return -1;
+                if (pos < 0) {
+                    return -1;
+                }
             }
 
             return rindex_simple(b, len, needle->c_str(), needle->size(), pos, getCharAlignment());
@@ -1237,6 +1359,7 @@ public:
 
         // do multi-byte rindex: as with a single-byte encoding, the search covers the characters from the start up
         // to and including the character at pos, so the byte range ends after that character, not at its first byte
+        const bool is_utf8 = (getEncoding() == QCS_UTF8);
         size_t clen = 0;
         if (pos < 0) {
             if (getCharLength(clen, xsink)) {
@@ -1246,12 +1369,27 @@ public:
             if (pos < 0) {
                 return -1;
             }
+            if (is_utf8 && clen == len) {
+                return rindex_simple(b, len, needle->c_str(), needle->size(), pos, 1);
+            }
         }
         // the number of bytes in the characters up to and including the one at pos; the default position (-1, the
-        // last character) needs no second scan
-        size_t blen = (clen && (size_t)pos + 1 == clen)
-            ? len
-            : getEncoding()->getByteLen(b, b + len, (size_t)pos + 1, xsink);
+        // last character) needs no second scan; for UTF-8, getUtf8ByteLenWithChars() also returns the exact character
+        // count consumed at blen (including when blen == len) and the ASCII prefix length (qore#8757)
+        size_t target_chars = (size_t)pos < len ? (size_t)pos + 1 : len;
+        size_t char_end = 0;
+        size_t prefix = 0;
+        bool have_prefix = false;
+        size_t blen;
+        if (clen && (size_t)pos + 1 == clen) {
+            blen = len;
+            char_end = clen;
+        } else if (is_utf8) {
+            blen = getUtf8ByteLenWithChars(b, target_chars, char_end, prefix, xsink);
+            have_prefix = true;
+        } else {
+            blen = getByteLenFrom(b, 0, target_chars, xsink);
+        }
         if (*xsink) {
             return -1;
         }
@@ -1264,9 +1402,41 @@ public:
 
         // calculate character position from byte position
         if (ind && ind != -1) {
+            if (is_utf8) {
+                size_t uind = static_cast<size_t>(ind);
+                if (!have_prefix) {
+                    prefix = getAsciiPrefix(b, uind);
+                }
+                if (uind <= prefix) {
+                    return ind;
+                }
+                // char_end is always the exact character offset at blen (including when blen == len for pos >= l - 1).
+                // Count whichever interval is shorter: backward tail [uind, blen) or forward [prefix, uind).
+                bool invalid = false;
+                if ((blen - uind) < (uind - prefix)) {
+                    const char* p = b + uind;
+                    size_t tail_chars = countUtf8Chars<false>(p, b + blen, 0, invalid);
+                    if (invalid) {
+                        raiseInvalidEncoding(xsink);
+                        return -1;
+                    }
+                    QORE_DBG_STRING_SCAN(blen - uind);
+                    assert(tail_chars <= char_end);
+                    return static_cast<qore_offset_t>(char_end - tail_chars);
+                }
+                const char* p = b + prefix;
+                size_t head_chars = prefix + countUtf8Chars<false>(p, b + uind, 0, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
+                    return -1;
+                }
+                QORE_DBG_STRING_SCAN(uind - prefix);
+                return static_cast<qore_offset_t>(head_chars);
+            }
             ind = getCharPosTo(b, ind, xsink);
-            if (*xsink)
-                return 0;
+            if (*xsink) {
+                return -1;
+            }
         }
 
         return ind;
@@ -1856,7 +2026,8 @@ public:
     }
 
     DLLLOCAL static int getHex(const char*& p) {
-        if (*p == '%' && isxdigit(*(p + 1)) && isxdigit(*(p + 2))) {
+        if (*p == '%' && qore_isxdigit(*(p + 1))
+                && qore_isxdigit(*(p + 2))) {
             char x[3] = { *(p + 1), *(p + 2), '\0' };
             p += 3;
             return strtol(x, 0, 16);
@@ -1956,6 +2127,27 @@ DLLLOCAL T* binary_to_string(BinaryNode* bin, const QoreEncoding* qe) {
     @param len the length of the string in bytes
 */
 DLLLOCAL bool qore_string_get_as_bool(const char* str, size_t len);
+
+//! Parses a string strictly as a boolean value, with the same spellings as Util::parse_boolean_strict()
+/** Accepts only (ASCII letters compared without regard to case; the string is not trimmed):
+    - exactly \c "true", \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex:
+      \c "enabled"): true
+    - exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by ASCII letters only
+      (ex: \c "disabled"): false
+    - only \c "enable" and \c "disable" may be followed by more letters: \c "yess" or \c "trueish" is not a
+      boolean value
+    - a decimal integer of any size with an optional sign: true if any digit is not zero, otherwise false
+
+    Any other string, including an empty or whitespace-only string, a string with any other character (also a NUL
+    byte or a non-ASCII character) and a number in another format, is not a boolean value.
+
+    @param str the string content in an ASCII-compatible encoding
+    @param len the length of the string in bytes
+    @param rv the value, set only if the string is a boolean value
+
+    @return 0 if the string is a boolean value, -1 if not
+*/
+DLLLOCAL int qore_string_parse_bool_strict(const char* str, size_t len, bool& rv);
 
 //! Returns true if the string is valid in its encoding; never raises an exception
 /** A UTF-8 string is checked strictly (RFC 3629: no overlong forms, surrogates, values above U+10FFFF or unexpected

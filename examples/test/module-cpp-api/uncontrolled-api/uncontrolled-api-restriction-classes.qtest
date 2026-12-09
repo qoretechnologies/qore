@@ -603,10 +603,20 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
             mode + ": reflection objects of a library's Program: refused");
         assertEq("[3, 3, 42]", res."first-load"."library-module-refl-none",
             mode + ": reflection objects of a library's Program: allowed to unrestricted code");
+        # a class that the module's code creates by name for a sandboxed caller is decided as a call that its code
+        # resolves at run time (call_function(), below): the domains that the module declares are lifted from the
+        # caller's restrictions (qore#8643), so a PO_NO_UNCONTROLLED_APIS caller under a sandbox that allows
+        # uncontrolled APIs gets the module's object, while the class that a PO_NO_EXTERNAL_PROCESS caller imposes
+        # still refuses the uncontrolled API, which the module's declaration of the uncontrolled-API domain does not
+        # lift (qore#7832; the library relief covers only the classes of the module's own Program)
+        assertEq("42", res."first-load"."library-module-ext-dynamic-sandboxed-baseline-trusting",
+            mode + ": PO_NO_UNCONTROLLED_APIS caller, run time, trusting sandbox: the module's declaration relieves");
         foreach string sb in (("trusting", "refusing")) {
-            assertEq(res."first-load"{"library-module-ext-dynamic-sandboxed-baseline-" + sb},
-                res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
-                mode + ": PO_NO_EXTERNAL_PROCESS loader, run time, " + sb + " sandbox: as PO_NO_UNCONTROLLED_APIS");
+            assertRegex("^\"[A-Z-]+\"$", res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
+                mode + ": PO_NO_EXTERNAL_PROCESS caller, run time, " + sb + " sandbox: the caller's class refuses");
+            assertRegex("^\"[A-Z-]+\"$", res."first-load"{"library-module-ext-call-function-sandboxed-" + sb},
+                mode + ": PO_NO_EXTERNAL_PROCESS caller, call_function(), " + sb + " sandbox: the caller's class "
+                "refuses");
         }
         assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
             mode + ": a refusing sandbox refuses");

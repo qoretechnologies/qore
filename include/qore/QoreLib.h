@@ -142,6 +142,10 @@ typedef std::vector<int> sig_vec_t;
 //! defined for qore_cancellable_poll() and the cancellation wakeup descriptor API (qore_cancel_wakeup_register())
 #define _QORE_HAS_CANCELLABLE_POLL 1
 
+//! defined for QoreQuiescentWaitHelper, which makes the blocking waits of binary modules quiescent points of the
+//! retirement of types (qore#8758)
+#define _QORE_HAS_QUIESCENT_WAIT_HELPER 1
+
 //! defined for QoreClass::addBuiltinMemberWithAccessors()
 #define _QORE_HAS_BUILTIN_MEMBER_ACCESSORS 1
 
@@ -520,10 +524,26 @@ static inline char* strnchr(const char* str, int len, char c) {
    return 0;
 }
 
+//! Safe ctype wrappers taking unsigned char to avoid UB on negative plain char values (qore#8767)
+//! Note: qore_isblank(a) is already defined in <qore/support.h>.
+static inline bool qore_isalnum(unsigned char c) { return std::isalnum(c) != 0; }
+static inline bool qore_isalpha(unsigned char c) { return std::isalpha(c) != 0; }
+static inline bool qore_iscntrl(unsigned char c) { return std::iscntrl(c) != 0; }
+static inline bool qore_isdigit(unsigned char c) { return std::isdigit(c) != 0; }
+static inline bool qore_isgraph(unsigned char c) { return std::isgraph(c) != 0; }
+static inline bool qore_islower(unsigned char c) { return std::islower(c) != 0; }
+static inline bool qore_isprint(unsigned char c) { return std::isprint(c) != 0; }
+static inline bool qore_ispunct(unsigned char c) { return std::ispunct(c) != 0; }
+static inline bool qore_isspace(unsigned char c) { return std::isspace(c) != 0; }
+static inline bool qore_isupper(unsigned char c) { return std::isupper(c) != 0; }
+static inline bool qore_isxdigit(unsigned char c) { return std::isxdigit(c) != 0; }
+static inline char qore_tolower(unsigned char c) { return static_cast<char>(std::tolower(c)); }
+static inline char qore_toupper(unsigned char c) { return static_cast<char>(std::toupper(c)); }
+
 //! convert a string to lower-case in place
 static inline void strtolower(char* str) {
    while (*(str)) {
-      (*str) = tolower(*str);
+      (*str) = qore_tolower(*str);
       str++;
    }
 }
@@ -532,7 +552,7 @@ static inline void strtolower(char* str) {
 static inline char* strtoupper(char* str) {
    char* p = str;
    while (*(p)) {
-      *p = toupper(*p);
+      *p = qore_toupper(*p);
       p++;
    }
    return str;
@@ -828,6 +848,54 @@ struct qore_option_s {
 DLLEXPORT QoreStringNode* q_strerror(int errnum);
 //! concatenates the error string to the given string
 DLLEXPORT void q_strerror(QoreString &str, int errnum);
+
+//! Moves a descriptor numbered 0, 1 or 2 above the standard descriptors; called by q_move_from_standard_descriptor()
+/** @param fd a descriptor that the caller has just created, numbered 0, 1 or 2 (another number is returned as it is)
+
+    @return see q_move_from_standard_descriptor()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int q_move_from_standard_descriptor_intern(int fd);
+
+//! Moves a descriptor that a module has just created for its own use off the standard descriptor numbers 0, 1 and 2
+/** A descriptor numbered 0, 1 or 2 is a standard stream of the process, whatever holds it: a process that has a
+    standard descriptor closed gives its number to the next descriptor that it creates, and the standard I/O objects,
+    C stdio and the programs that the process starts would then use the module's descriptor as a standard stream.  A
+    binary module calls this function with each descriptor that it creates for itself (a socket, a file, a directory,
+    a pipe, an event descriptor) right after creating it; descriptors that a library creates inside its own code can
+    often be reached through the library's hooks (a socket-creation callback, for example).  A descriptor numbered 0,
+    1 or 2 is duplicated above 2 and closed; once a sandbox was activated in the process, the null device is put on
+    the standard descriptor instead of leaving it closed.  The duplicate is always close-on-exec: a descriptor that
+    was created inheritable on 0, 1 or 2 is not inherited by the programs that the process starts after the move (a
+    module that wants to pass it to a program makes it inheritable again).  See
+    @ref sandbox_standard_descriptors and @ref interruptible_io_descriptors.
+
+    The common case (a descriptor above 2, or a negative number) costs one comparison.  POSIX only: on Windows the
+    descriptor is returned as it is.
+
+    @param fd the descriptor just created, or a negative number, which is returned as it is with errno unchanged
+
+    @return the descriptor to use; -1 if it could not be duplicated, with errno set and \a fd closed (the creation
+    fails closed)
+
+    @par Example:
+    @code{.cpp}
+int fd = q_move_from_standard_descriptor(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+if (fd < 0) {
+    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static inline int q_move_from_standard_descriptor(int fd) {
+    // one comparison: a negative number is above 2 as unsigned
+    if (static_cast<unsigned>(fd) > 2u) {
+        return fd;
+    }
+    return q_move_from_standard_descriptor_intern(fd);
+}
 
 //! list of qore options
 DLLEXPORT extern const qore_option_s* qore_option_list;

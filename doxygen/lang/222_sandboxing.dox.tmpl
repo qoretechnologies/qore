@@ -767,6 +767,13 @@ authenticate();
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO":
     - <b>created with the restriction</b>: also when the %Program inherits it, as a child of restricted code does,
       or takes it from the code that creates it (see @ref Qore::Program::constructor() "Program::constructor()")
+    - <b>of a module</b>: a module that is not library code and inherits the restriction from the %Program that loads
+      it first, and a library module to which a module parse option mask adds it (see
+      @ref module_parse_option_masks), have empty variables; a library module that declares the \c EXTERNAL_INFO
+      @ref function_domains "functional domain" (the \c domains key under @ref user_module_declarations) does not:
+      the declared domain removes the restriction before the module's code runs, its initialization included, and
+      the variables get the process's values, the same for every caller whichever %Program loads the module first
+      (qore#6954, qore#8766)
     - <b>restricted later</b>: a %Program whose own options get the restriction after it was created
       (@ref Qore::Program::setParseOptions() "Program::setParseOptions()",
       @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()", the
@@ -1416,9 +1423,17 @@ authenticate();
     keeps its descriptor table this way while sandboxed code runs: native code of the host (an embedding application or
     a binary module) that no longer needs a standard descriptor makes it refer to the null device (for example with
     \c dup2()) instead of closing it.  Should it close one all the same, the sockets that %Qore creates and the pipes
-    and files that restricted code opens (see @ref Qore::File "File") still never take the number, but the descriptors
-    that binary modules create themselves can (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue
-    8347</a>, <a href="https://github.com/qoretechnologies/qore/issues/8533">issue 8533</a>).
+    and files that restricted code opens (see @ref Qore::File "File") still never take the number.  Nor do the
+    descriptors that %Qore creates for its own use (wakeup channels, event notifiers and loops, the pipes of commands,
+    the resolver's sockets, and the files and directories that it reads while it works), whether a sandbox was
+    activated or not, so that none of them can hold a closed standard number across the activation and free it
+    afterwards; binary modules apply the same rule to their own descriptors with \c q_move_from_standard_descriptor()
+    (see @ref interruptible_io_descriptors).  Once a sandbox was activated, the standard descriptor that such a
+    descriptor would have taken is opened on the null device again, as at the activation.  The descriptors that the C library and third-party libraries create
+    inside their own code can still take the number
+    (<a href="https://github.com/qoretechnologies/qore/issues/8347">issue 8347</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8533">issue 8533</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8540">issue 8540</a>).
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
@@ -1601,8 +1616,14 @@ authenticate();
       registers them or the registry caches them (qore#7683)
     - the release schemas of the process-wide registry of the \c EdifactUtil module, marked when trusted code places
       them in the registry (qore#7685)
-    - the process-wide async I/O controller wrapper of the \c AsyncSocketIo module, marked when the module creates it;
-      it has no logger for code that is sandboxed or acts for sandboxed code (qore#7666)
+    - the two process-wide async I/O controller wrappers of the \c AsyncSocketIo module, marked when the module
+      creates them; \c getGlobalAsyncIoController() gives trusted code the one with the logger that trusted code sets
+      and code that is sandboxed or acts for sandboxed code a second wrapper created without a logger that refuses
+      \c setLogger(), so that such code, which can read the private members of a shared object under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", can neither read a host logger from it nor set one on it
+      (trusted code is not prevented from writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member
+      directly through Reflection or a subclass; if trusted code sets a logger without \c setLogger(), restricted
+      callers can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 
@@ -1740,7 +1761,7 @@ authenticate();
     object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
     sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
     that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
-    of its objects itself, the data of an object cannot be read now, such as a logger that another thread uses, memory
+    of its objects itself, the data of an object cannot be read now, memory
     runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
     says why; the objects marked before stay marked, and code that a sandbox governs cannot use them as registered
     objects, and changes one only once its contents are read (its builtin methods and member writes read them on
@@ -1748,7 +1769,7 @@ authenticate();
     refuse; a store of host code that reaches the object marks it then, such as assigning the same value to the
     member that holds it again; an object whose graph holds the private data of an I/O object other than a file,
     which no walk can read, cannot be marked in full, so the governed changes of it stay refused).  A host should not store into a registered
-    graph an object that a tenant can lock, such as a logger that it uses: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
+    graph an object that a tenant can keep locked: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
     budget and the memory limit of the governed code that called the host code do not stop it, while a cancellation
     or an interrupt of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.
     It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  To find out which
@@ -2000,6 +2021,8 @@ authenticate();
     @ref Qore::get_thread_name() "get_thread_name()" returns @ref nothing "NOTHING" for its TID,
     @ref Qore::thread_join() "thread_join()" returns @ref True "True" at once, and
     @ref Qore::cancel_thread() "cancel_thread()" returns @ref False "False" and delivers no request.
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" raises \c SANDBOX-ACCESS-DENIED,
+    because OS threads cannot be mapped to visible %Qore TIDs.
 
     Of the async I/O controller it gets only the settings
     (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises
@@ -3325,11 +3348,12 @@ sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     The functions that change settings that every %Program of the process shares are refused to restricted code in
     the same way, with \c PROCESS-ACCESS-DENIED: the environment (setenv(), unsetenv()), the file mode creation mask
     (umask()), the working directory (chdir()), the seed of the random number generator (srand()), the library
-    options (qore_set_library_options()) and the HTTP/2 mode of new connections (set_global_http2_mode()).  The
-    process-wide registries refuse code that is restricted or acts for restricted code; trusted code that a trusting
-    sandbox governs registers only values that record no sandbox provenance there, so it may remove a signal handler
-    but not register one that it created (see @ref sandbox_process_wide_registries).  The module parse option masks
-    refuse every caller that is sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
+    options (qore_set_library_options()), the HTTP/2 mode of new connections (set_global_http2_mode()) and the TLS
+    verification mode of new client connections (set_global_tls_verify_mode()).  The process-wide registries refuse
+    code that is restricted or acts for restricted code; trusted code that a trusting sandbox governs registers only
+    values that record no sandbox provenance there, so it may remove a signal handler but not register one that it
+    created (see @ref sandbox_process_wide_registries).  The module parse option masks refuse every caller that is
+    sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
 
     system(), exec(), backquote() and the @ref backquote_operator "backquote operator" are governed by the filesystem
     policy instead, which must allow the program that they run to be executed (see @ref sandbox_fs_shell).
@@ -3710,9 +3734,10 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     \c PO_NO_FILESYSTEM and \c PO_NO_NETWORK in its restrictions, so its replay is refused as well and the module
     sees those classes as parse options then (and \c PO_NO_UNCONTROLLED_APIS, if the sandbox refuses uncontrolled
     APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program
-    records only options; only unsandboxed code compiles a program, so no recorded command has them now).  A module that runs a foreign runtime checks the sandbox of the code
-    that calls it with \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro
-    \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES), which refuses on a thread that %Qore does not know.
+    records only options; only unsandboxed code compiles a program, so no recorded command has them now).  A module
+    that runs a foreign runtime checks the sandbox of the code that calls it with
+    \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES),
+    which refuses on a thread that %Qore does not know.
 
     @subsection sandbox_uncontrolled_api Uncontrolled APIs and Trusted Code That a Sandbox Governs
 

@@ -64,6 +64,7 @@
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <algorithm>
 #include <atomic>
@@ -74,6 +75,8 @@
 #include <climits>
 #include <clocale>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -594,7 +597,7 @@ bool q_get_option_constant_value(const char* opt) {
 // reads a field width or a precision; a number larger than INT_MAX is INT_MAX
 static int get_number(char** param) {
     int num = 0;
-    while (isdigit(**param)) {
+    while (qore_isdigit(**param)) {
         int digit = **param - '0';
         num = num > (INT_MAX - digit) / 10 ? INT_MAX : num * 10 + digit;
         ++(*param);
@@ -972,7 +975,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
         case ' ': opts |= P_SPACE_FILL; opts &= ~P_ZERO_FILL; goto loop;
         case '0': opts |= P_ZERO_FILL; opts &= ~P_SPACE_FILL; goto loop;
     }
-    if (isdigit(*param)) {
+    if (qore_isdigit(*param)) {
         width = get_number(&param);
     }
     if ((*param) == '.') {
@@ -1629,7 +1632,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
 
         // find the conversion character; flags, the field width, and the precision precede it
         size_t j = i + 1;
-        while (j < len && pstr[j] != '%' && !isalpha(static_cast<unsigned char>(pstr[j]))) {
+        while (j < len && pstr[j] != '%' && !qore_isalpha(pstr[j])) {
             ++j;
         }
         if (j == len) {
@@ -1650,7 +1653,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
             // the value is rendered here in the format given by the conversion and subject to the bounds; the
             // conversion is replaced by "%s" taking the string rendered
             const char* wstr = &pstr[i + 1];
-            int width = isdigit(static_cast<unsigned char>(*wstr))
+            int width = qore_isdigit(*wstr)
                 ? get_number(const_cast<char**>(&wstr))
                 : -1;
             SimpleRefHolder<QoreStringNode> val(q_format_bounded(args->retrieveEntry(arg_offset++),
@@ -2078,7 +2081,7 @@ BinaryNode* parseBase64(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 int get_nibble(char c, ExceptionSink* xsink) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -2125,7 +2128,7 @@ BinaryNode* parseHex(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 static int parse_get_nibble(const QoreProgramLocation* loc, char c) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -3628,8 +3631,9 @@ bool q_path_is_readable(const char* path) {
     if ((rc = stat(path, &sbuf)))
         return false;
 
+    // the descriptors of the checks never take a standard descriptor number (qore#8540)
     if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-        DIR* dp = opendir(path);
+        DIR* dp = qore_opendir_internal(path);
         if (dp != NULL) {
             closedir(dp);
             return true;
@@ -3637,8 +3641,7 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-    rc = open(path, O_RDONLY | O_CLOEXEC);
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3660,8 +3663,9 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-    rc = open(path, O_RDONLY | O_CLOEXEC);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641); never on
+    // a standard descriptor number (qore#8540)
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3870,7 +3874,7 @@ bool q_absolute_path_windows(const char* path) {
     // note that '\' and '/' are both accepted as path separator characters on Windows
     if (path[0] == '\\' || path[0] == '/')
         return true;
-    if (isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+    if (qore_isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
         return true;
     return false;
 }
@@ -3898,7 +3902,7 @@ int q_get_root_path(QoreString& root, const char* cwd = 0) {
         return -1;
 
     // see if we have a drive letter + ':'
-    if (isalpha(Cwd[0])) {
+    if (qore_isalpha(Cwd[0])) {
         root.concat(Cwd[0]);
         root.concat(':');
         return 0;
@@ -4374,59 +4378,6 @@ int q_fstatvfs(const char* filepath, struct statvfs* buf) {
 }
 #endif
 
-#ifndef _Q_WINDOWS
-#ifdef DEBUG
-std::atomic<bool> qore_dbg_pipe2_fallback{false};
-#endif
-
-//! creates the pipe with pipe2() if the running system has it; returns 1 if it has not (nothing is created then), else
-//! 0 or -1 (errno set) as pipe2() does
-static int q_pipe2_cloexec(int fds[2]) {
-#ifdef DEBUG
-    if (qore_dbg_pipe2_fallback.load(std::memory_order_relaxed)) {
-        return 1;
-    }
-#endif
-#ifdef HAVE_PIPE2
-#ifdef DARWIN
-#ifdef __clang__
-    // pipe2() is weakly linked when the deployment target is below macOS 27 (see the declaration of q_pipe_cloexec())
-    if (__builtin_available(macOS 27.0, *)) {
-        return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-    }
-#endif
-    return 1;
-#else
-    return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-#endif
-#else
-    return 1;
-#endif
-}
-
-int q_pipe_cloexec(int fds[2]) {
-    int rc = q_pipe2_cloexec(fds);
-    if (rc <= 0) {
-        return rc;
-    }
-    // not atomic: a program that another thread starts before the flag is set inherits the ends (see the declaration)
-    if (pipe(fds)) {
-        return -1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        int flags = fcntl(fds[i], F_GETFD);
-        if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
-            int err = errno;
-            close(fds[0]);
-            close(fds[1]);
-            errno = err;
-            return -1;
-        }
-    }
-    return 0;
-}
-#endif
-
 // call to get a node with reference count 1 (copy on write)
 void ensure_unique(AbstractQoreNode* *v, ExceptionSink* xsink) {
     assert(*v);
@@ -4892,7 +4843,7 @@ int q_env_subst(QoreString& str) {
                 return -1;
             continue;
         }
-        while (*ep && (*ep == '_' || isalnum(*ep)))
+        while (*ep && (*ep == '_' || qore_isalnum(*ep)))
             ++ep;
         do_subst(str, i, ep, 0);
     }
@@ -4961,7 +4912,8 @@ QoreStringNode* q_remove_bom(QoreStringNode* str, const QoreEncoding*& enc) {
 
 QoreStringNode* q_read_string_all(ExceptionSink* xsink, const QoreEncoding* enc, f_read_t my_read,
         qore_encoding_errors_t mode, const char* cls, const char* meth, const QoreEncoding** text_enc,
-        bool remove_bom) {
+        bool remove_bom, const QoreEncoding* name_enc) {
+    const QoreEncoding* const read_enc = enc;
     size_t size = 0;
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(enc));
     while (true) {
@@ -4990,7 +4942,7 @@ QoreStringNode* q_read_string_all(ExceptionSink* xsink, const QoreEncoding* enc,
         *text_enc = enc;
     }
     // the text is checked in the encoding of the byte order found, without the byte order mark
-    if (q_check_read_text(**str, mode, cls, meth, "text read", xsink)) {
+    if (q_check_read_text(**str, enc == read_enc ? name_enc : nullptr, mode, cls, meth, "text read", xsink)) {
         return nullptr;
     }
     return str.release();
@@ -5197,6 +5149,11 @@ qore_offset_t q_string_invalid_offset(const QoreString& str, bool allow_cut_end)
 
 int q_check_read_text(QoreString& str, qore_encoding_errors_t mode, const char* cls, const char* meth,
         const char* what, ExceptionSink* xsink, int64 line, bool allow_cut_end) {
+    return q_check_read_text(str, nullptr, mode, cls, meth, what, xsink, line, allow_cut_end);
+}
+
+int q_check_read_text(QoreString& str, const QoreEncoding* name_enc, qore_encoding_errors_t mode, const char* cls,
+        const char* meth, const char* what, ExceptionSink* xsink, int64 line, bool allow_cut_end) {
     if (mode == qore_encoding_errors_t::KEEP) {
         return 0;
     }
@@ -5208,7 +5165,7 @@ int q_check_read_text(QoreString& str, qore_encoding_errors_t mode, const char* 
         str.setEncoding(QCS_ISO_8859_1);
         return 0;
     }
-    q_raise_invalid_read_text(xsink, cls, meth, what, str.getEncoding(), off, line);
+    q_raise_invalid_read_text(xsink, cls, meth, what, name_enc ? name_enc : str.getEncoding(), off, line);
     return -1;
 }
 
@@ -5642,17 +5599,22 @@ static size_t q_sat_add(size_t a, size_t b) {
 
 QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncoding* enc, f_read_t my_read,
         qore_encoding_errors_t mode, const char* cls, const char* meth, const QoreEncoding** text_enc,
-        bool remove_bom, std::string* leftover) {
+        bool remove_bom, std::string* leftover, const QoreEncoding* name_enc) {
     if (!size)
         return nullptr;
     if (size < 0)
-        return q_read_string_all(xsink, enc, my_read, mode, cls, meth, text_enc, remove_bom);
+        return q_read_string_all(xsink, enc, my_read, mode, cls, meth, text_enc, remove_bom, name_enc);
     if (q_check_char_read_encoding(enc, xsink)) {
         return nullptr;
     }
     if (text_enc) {
         *text_enc = enc;
     }
+    // the encoding that an exception names: name_enc while the text is read in the encoding given (qore#8779)
+    const QoreEncoding* const read_enc = enc;
+    auto name = [&]() -> const QoreEncoding* {
+        return name_enc && enc == read_enc ? name_enc : enc;
+    };
 
     // the number of characters requested
     const size_t want = size;
@@ -5736,7 +5698,7 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
             if (mode == qore_encoding_errors_t::RAISE) {
                 // the bytes after the invalid code unit are given back for the next read
                 give_back(**str, last_char + QORE_MIN((size_t)mw, str->size() - last_char));
-                q_raise_invalid_read_text(xsink, cls, meth, "text read", enc, last_char);
+                q_raise_invalid_read_text(xsink, cls, meth, "text read", name(), last_char);
                 return nullptr;
             }
             // it is read as a character of its own, so that the characters after it are found at code unit
@@ -5758,11 +5720,11 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
             qore_offset_t off = q_text_invalid_offset(str->c_str(), str->size(), enc);
             if (off >= 0) {
                 give_back(**str, off + 1);
-                q_raise_invalid_read_text(xsink, cls, meth, "text read", enc, off);
+                q_raise_invalid_read_text(xsink, cls, meth, "text read", name(), off);
                 return nullptr;
             }
         }
-        if (q_check_read_text(**str, mode, cls, meth, "text read", xsink)) {
+        if (q_check_read_text(**str, name(), mode, cls, meth, "text read", xsink)) {
             return nullptr;
         }
         return str.release();
@@ -5772,7 +5734,7 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
         if (eof) {
             // the bytes of a character cut off by the end of the data, which are read as one character
             if (mode == qore_encoding_errors_t::RAISE) {
-                q_raise_invalid_read_text(xsink, cls, meth, "text read", enc, last_char);
+                q_raise_invalid_read_text(xsink, cls, meth, "text read", name(), last_char);
                 return nullptr;
             }
             invalid = true;
@@ -6165,6 +6127,7 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_module_option(std::string mod, std::string opt) {
     AutoLocker al(mod_opt_lock);
     mod_opt_map_t::const_iterator i = mod_opt_map.find(mod);
@@ -6199,6 +6162,7 @@ void qore_set_app_registry(std::string key, QoreValue val) {
     old.discard(&xsink);
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_app_registry(std::string key) {
     AutoLocker al(app_reg_lock);
     app_reg_map_t::const_iterator i = app_reg_map.find(key);
@@ -6472,4 +6436,128 @@ void qore_dbg_fail_runtime_config_copy(int64 n) {
 bool qore_dbg_runtime_config_copy_fails() {
     return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
+
+//! the steps of the creation of closures and call references left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_closure_creation_fail_countdown = 0;
+
+void qore_dbg_fail_closure_creation(int64 n) {
+    qore_dbg_closure_creation_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_closure_creation_fails() {
+    return qore_dbg_closure_creation_fail_countdown && !--qore_dbg_closure_creation_fail_countdown;
+}
 #endif
+
+namespace {
+//! holds the lock of stderr, so that a write is not split by those of other threads' stdio calls
+class QoreStderrLockHelper {
+public:
+    QoreStderrLockHelper() noexcept {
+        flockfile(stderr);
+    }
+
+    ~QoreStderrLockHelper() {
+        funlockfile(stderr);
+    }
+
+    QoreStderrLockHelper(const QoreStderrLockHelper&) = delete;
+    QoreStderrLockHelper& operator=(const QoreStderrLockHelper&) = delete;
+};
+}
+
+void qore_stderr_write(const char* buf, size_t len) noexcept {
+    if (!len) {
+        return;
+    }
+    const int saved_errno = errno;
+    {
+        // one fwrite() of an unbuffered stream is one write()
+        QoreStderrLockHelper lock;
+        fwrite(buf, 1, len, stderr);
+    }
+    errno = saved_errno;
+}
+
+void qore_stderr_vprintf(const char* fmt, va_list args) noexcept {
+    const int saved_errno = errno;
+    char sbuf[512];
+    va_list args2;
+    va_copy(args2, args);
+    int n = vsnprintf(sbuf, sizeof(sbuf), fmt, args);
+    if (n >= 0 && static_cast<size_t>(n) < sizeof(sbuf)) {
+        qore_stderr_write(sbuf, static_cast<size_t>(n));
+    } else if (n >= 0) {
+        std::unique_ptr<char, QoreFreeDeleter> big(static_cast<char*>(malloc(static_cast<size_t>(n) + 1)));
+        if (big) {
+            n = vsnprintf(big.get(), static_cast<size_t>(n) + 1, fmt, args2);
+            if (n > 0) {
+                qore_stderr_write(big.get(), static_cast<size_t>(n));
+            }
+        } else {
+            // the line is still written, if not in one write
+            vfprintf(stderr, fmt, args2);
+        }
+    }
+    va_end(args2);
+    errno = saved_errno;
+}
+
+void qore_stderr_printf(const char* fmt, ...) noexcept {
+    va_list args;
+    va_start(args, fmt);
+    qore_stderr_vprintf(fmt, args);
+    va_end(args);
+}
+
+void QoreDiagnosticLine::printf(const char* fmt, ...) noexcept {
+    if (truncated) {
+        return;
+    }
+    const int saved_errno = errno;
+    char sbuf[256];
+    va_list args;
+    va_start(args, fmt);
+    va_list args2;
+    va_copy(args2, args);
+    int n = vsnprintf(sbuf, sizeof(sbuf), fmt, args);
+    va_end(args);
+    try {
+        if (n >= 0 && static_cast<size_t>(n) < sizeof(sbuf)) {
+            line.append(sbuf, static_cast<size_t>(n));
+        } else if (n >= 0) {
+            size_t start = line.size();
+            line.resize(start + static_cast<size_t>(n) + 1);
+            n = vsnprintf(&line[start], static_cast<size_t>(n) + 1, fmt, args2);
+            line.resize(start + (n > 0 ? static_cast<size_t>(n) : 0));
+        }
+    } catch (std::exception&) {
+        // the memory for the part cannot be allocated: the line is written as it is, marked as truncated
+        truncated = true;
+    }
+    va_end(args2);
+    errno = saved_errno;
+}
+
+void QoreDiagnosticLine::write() noexcept {
+    // no call below allocates: the line only shrinks or grows within its capacity
+    if (truncated) {
+        static const char t[] = " <truncated>";
+        // the room for the marker and the newline is made by replacing the end of the line if needed
+        size_t keep = line.capacity() >= sizeof(t) ? std::min(line.size(), line.capacity() - sizeof(t)) : 0;
+        line.resize(keep);
+        if (line.capacity() - line.size() >= sizeof(t)) {
+            line.append(t, sizeof(t) - 1);
+        }
+    }
+    if (line.size() < line.capacity()) {
+        line.push_back('\n');
+        qore_stderr_write(line.data(), line.size());
+    } else {
+        // no room for the newline: it is written in a write of its own
+        qore_stderr_write(line.data(), line.size());
+        qore_stderr_write("\n", 1);
+    }
+    line.clear();
+    truncated = false;
+}

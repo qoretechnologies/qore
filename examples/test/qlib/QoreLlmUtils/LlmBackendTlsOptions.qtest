@@ -1,0 +1,795 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS chain, host name, pinned and client certificate checks of LLM provider clients
+# test-loopback: localhost - TLS host name verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+
+/*  LlmBackendTlsOptions.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+
+    LlmBackendConfig::tls_options reaches every REST client that an LLM backend's provider creates for its service: the
+    clients of the non-streaming, streaming and asynchronous requests, for each distinct client construction path of
+    the providers; a client for another server (an OAuth2 token endpoint, the AWS STS AssumeRole exchange) takes only
+    the trust options (qoretechnologies/qore#8724)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Mime
+%requires json
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
+# test talks only to its own local TLS servers
+%requires ../../LiveProviderTest.qm
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires QoreRagUtils
+%requires OpenAiRestClient
+%requires OllamaRestClient
+%requires AzureOpenAiRestClient
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires VertexAiRestClient
+%requires BedrockRestClient
+%requires CohereRestClient
+%requires GcpAuth
+%requires AzureAuth
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class LlmBackendTlsOptionsTest
+
+#! A local TLS endpoint that stands for an LLM service, an OAuth2 token endpoint and the AWS STS endpoint
+/** The kinds of endpoint:
+    - \c "trusted": a certificate of the test CA for \c localhost
+    - \c "other": a certificate of the test CA for \c other.invalid only
+    - \c "unknown": the self-signed certificate of @ref TestCertificates (an unknown issuer)
+    - \c "mtls": the \c "trusted" certificate, and the client must present a certificate
+
+    A token request (path \c /token) gets an access token, an STS \c AssumeRole request temporary credentials, and
+    every other request a \c 400 error, so that a request that reached the server ends at once.
+*/
+class LlmTlsEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string kind;
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+        list<hash<auto>> log = ();
+    }
+
+    constructor(string kind, ServiceTlsPki pki) {
+        self.kind = kind;
+        # the options have values of different types, so the hash must not take the type of its first value
+        hash<auto!> opts;
+        switch (kind) {
+            case "trusted":
+                opts = {"cert": new SSLCertificate(pki.localhost_cert), "key": new SSLPrivateKey(pki.localhost_key)};
+                break;
+            case "other":
+                opts = {"cert": new SSLCertificate(pki.other_cert), "key": new SSLPrivateKey(pki.other_key)};
+                break;
+            case "unknown":
+                opts = {"cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem)};
+                break;
+            case "mtls":
+                opts = {"cert": new SSLCertificate(pki.localhost_cert), "key": new SSLPrivateKey(pki.localhost_key),
+                    "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+                    "ssl_accept_all_certs": True};
+                break;
+            default:
+                throw "TEST-ENDPOINT-ERROR", sprintf("unknown endpoint kind %y", kind);
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("llm-tls-" + kind, LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        # the test checks TLS options, not HTTP/3: the server has no QUIC listener, so that the outcome of a request
+        # does not depend on the race of HTTP/3 and HTTP/2 connections that a client in the default protocol mode
+        # makes (its HTTP/3 connection to the port fails at once)
+        opts.enable_h3 = False;
+        int port = add_loopback_listeners(server, opts);
+        url = sprintf("https://localhost:%d", port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string text = body.typeCode() == NT_BINARY ? body.toString() : (body ?? "");
+        bool token = hdr.path =~ /token/;
+        bool sts = text =~ /Action=AssumeRole/;
+        {
+            AutoLock al(m);
+            log += {"path": hdr.path, "service": !token && !sts};
+        }
+        if (token) {
+            return makeResponse(200, make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (sts) {
+            string exp = format_date("YYYY-MM-DDTHH:mm:SS", gmtime() + 1h) + "Z";
+            return makeResponse(200, sprintf("<AssumeRoleResponse><AssumeRoleResult><Credentials>"
+                "<AccessKeyId>ASIATEST</AccessKeyId><SecretAccessKey>secret</SecretAccessKey>"
+                "<SessionToken>session</SessionToken><Expiration>%s</Expiration></Credentials></AssumeRoleResult>"
+                "</AssumeRoleResponse>", exp), {"Content-Type": "text/xml"});
+        }
+        return makeResponse(400, make_json({"error": {"message": "test endpoint", "type": "invalid_request_error"}}),
+            {"Content-Type": MimeTypeJson});
+    }
+
+    #! Returns the number of requests answered: of the service (not token or STS requests), or of all
+    int count(bool service_only) {
+        AutoLock al(m);
+        return service_only ? (select log, $1.service).size() : log.size();
+    }
+}
+
+#! Gives the tests the TLS options of the Entra token exchange of the Azure OpenAI provider
+class AzureEntraProbe inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : AzureOpenAiLlmProvider(config) {
+    }
+
+    *hash<auto> tokenTls() {
+        return AzureOpenAiLlmProvider::getEntraTokenTlsOptions();
+    }
+
+    #! Makes the auth header of a request: the Entra token exchange is stopped by @ref getEntraTokenTlsOptions()
+    *hash<auto> authHeader() {
+        return buildAuthHeader();
+    }
+
+    #! Records the TLS options that the token exchange gets, and stops it before it connects to Entra
+    private *hash<auto> getEntraTokenTlsOptions() {
+        *hash<auto> tls = AzureOpenAiLlmProvider::getEntraTokenTlsOptions();
+        throw "TEST-ENTRA-TOKEN-TLS", "the token exchange is not made by the test", tls;
+    }
+}
+
+#! Gives the tests the options of the client of the Bedrock provider
+class BedrockProbe inherits BedrockRestClient::BedrockLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : BedrockLlmProvider(config) {
+    }
+
+    #! Returns the options of the client, which is created by a request
+    hash<auto> clientOptions() {
+        try {
+            complete("s", "u");
+        } catch (hash<ExceptionInfo> ex) {
+            # the request fails: there is no server
+        }
+        return rest_client.getConstructorOptions();
+    }
+}
+
+#! Gives the tests the options of the client of the Cohere provider
+class CohereProbe inherits CohereRestClient::CohereLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : CohereLlmProvider(config) {
+    }
+
+    hash<auto> clientOptions() {
+        ensureRestClient();
+        return rest_client.getConstructorOptions();
+    }
+}
+
+class LlmBackendTlsOptionsTest inherits QUnit::Test {
+    public {
+        #! AWS credentials of the tests: no request reaches AWS
+        const AwsOpts = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_imds_disabled": True,
+        };
+
+        const Messages = (<ChatMessage>{"role": "user", "content": "hi"},);
+
+        #! The error of a server that requires a client certificate the client does not have
+        /** With TLS 1.3 the server checks the client certificate after the client has completed the handshake: the
+            server sends the alert \c certificate_required and closes the connection.  The client reads the alert,
+            or, when it writes its request after the server has closed the connection, its write fails with
+            \c EPIPE: the server's TCP reset makes the kernel drop the alert that the client has not read yet.
+        */
+        const NoClientCertError = "SSL_read\\(\\): .*alert certificate required|"
+            "SSL_write\\(\\): .*Broken pipe";
+    }
+
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, LlmTlsEndpoint> ep;
+        #! service-account credential files whose token endpoint is the endpoint of the given kind
+        hash<string, string> sa_files;
+        #! the sites: one for each distinct construction path of a provider client
+        /** each has a \c name, a \c config closure that returns the backend configuration for the service endpoint
+            and the token endpoint, \c token if the provider makes a request to another server first, and
+            \c legacy if the provider took TLS options from \c provider_options before \c tls_options existed
+        */
+        list<hash<auto>> sites;
+        *LlmThreadPoolExecutor executor;
+    }
+
+    constructor() : Test("LlmBackendTlsOptionsTest", "1.0", \ARGV) {
+        addTestCase("a private CA is accepted", \privateCaTest());
+        addTestCase("an untrusted server is refused", \untrustedTest());
+        addTestCase("ssl_verify_cert False", \verifyOffTest());
+        addTestCase("a pinned certificate", \pinnedCertTest());
+        addTestCase("a client certificate", \clientCertTest());
+        addTestCase("streaming and asynchronous requests", \streamingTest());
+        addTestCase("a token endpoint verified under the Tolerant mode with ssl_verify_cert True",
+            \tolerantTokenTest());
+        addTestCase("the TLS options of the Entra token exchange", \otherOriginTest());
+        addTestCase("the protocol reaches the clients of the providers", \protocolTest());
+        addTestCase("invalid options are refused", \invalidOptionsTest());
+        addTestCase("without tls_options the behaviour is unchanged", \absentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # no ambient credentials are used
+        setenv("QORE_GCP_ADC_DISABLED", "1");
+        executor = new LlmThreadPoolExecutor(2);
+        # globalTearDown() is not called when the setup fails: the threads of the executor and the servers are
+        # stopped here then, so that the process ends
+        on_error {
+            executor.shutdown();
+            ep = {};
+        }
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("llm-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        foreach string kind in (("trusted", "other", "unknown", "mtls")) {
+            ep{kind} = new LlmTlsEndpoint(kind, pki);
+            string file = sprintf("%s/sa-%s.json", tmp.path, kind);
+            File f();
+            f.open2(file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(make_json({"type": "service_account", "client_email": "sa@example.invalid",
+                "private_key": pki.rsa_key, "token_uri": ep{kind}.url + "/token"}));
+            f.close();
+            sa_files{kind} = file;
+        }
+
+        sites = (
+            # OpenAiLlmProvider::ensureRestClient(): the OpenAI-compatible providers
+            {"name": "http", "legacy": True, "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "http", "url": url, "api_key": "k", "model": "m"};
+            }},
+            {"name": "ollama", "legacy": True, "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "ollama", "url": url, "model": "m"};
+            }},
+            {"name": "azure-openai", "legacy": True,
+                "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "azure-openai", "url": url, "api_key": "k", "model": "m",
+                    "provider_options": {"azure_deployment": "d"}};
+            }},
+            # AnthropicLlmProvider::ensureRestClient()
+            {"name": "anthropic", "legacy": True,
+                "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "anthropic", "url": url, "api_key": "k",
+                    "model": "claude-sonnet-4-5"};
+            }},
+            # GeminiLlmProvider::createRestClient()
+            {"name": "gemini", "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "gemini", "url": url, "api_key": "k", "model": "gemini-2.5-flash"};
+            }},
+            # VertexAiLlmProvider::createRestClient() and the GcpAuth token exchange
+            # GcpAuth reports a failed token exchange without its cause
+            {"name": "vertex-ai", "legacy": True, "token": True,
+                "opaque_token_error": "^GCP-AUTH-ERROR: service-account token exchange failed",
+                "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "vertex-ai", "url": url, "model": "gemini-2.0-flash",
+                    "provider_options": {"gcp_project_id": "p", "gcp_sa_json_path": sa_files{token_kind}}};
+            }},
+            # BedrockLlmProvider::ensureRestClient()
+            {"name": "bedrock", "legacy": True, "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "bedrock", "url": url,
+                    "model": "anthropic.claude-3-haiku-20240307-v1:0", "provider_options": AwsOpts};
+            }},
+            # ... and its STS AssumeRole exchange
+            {"name": "bedrock-sts", "legacy": True, "token": True,
+                "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "bedrock", "url": url,
+                    "model": "anthropic.claude-3-haiku-20240307-v1:0", "provider_options": AwsOpts + {
+                        "aws_role_arn": "arn:aws:iam::123456789012:role/r",
+                        "aws_sts_endpoint": ep{token_kind}.url,
+                    }};
+            }},
+            # CohereLlmProvider::ensureRestClient()
+            # Cohere has no streaming
+            {"name": "cohere", "no_stream": True, "config": hash<LlmBackendConfig> sub (string url, string token_kind) {
+                return <LlmBackendConfig>{"mode": "cohere", "url": url, "api_key": "k",
+                    "model": "command-a-03-2025"};
+            }},
+        );
+    }
+
+    globalTearDown() {
+        executor.shutdown();
+        # the servers are stopped before their files are removed
+        ep = {};
+        delete pki;
+        delete tmp;
+    }
+
+    privateCaTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode());
+        foreach hash<auto> trust in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()}) {
+            string what = trust.firstKey();
+            checkAccepted("trusted", trust, NOTHING, what);
+            checkAccepted("trusted", trust, NOTHING, what + " (stream)", "stream");
+        }
+    }
+
+    untrustedTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the process-wide mode is the default: the server is verified when the options do not opt out
+        assertEq(TlsVerifyMode::Strict, get_global_tls_verify_mode());
+        # an unknown issuer, also with the private CA
+        checkRefused("unknown", {"ssl_ca_file": pki.ca_file}, NOTHING, "unknown issuer", TlsVerifySelfSigned);
+        checkRefused("unknown", {"ssl_verify_cert": True}, NOTHING, "unknown issuer, verify",
+            TlsVerifySelfSigned);
+        # a certificate of the private CA for another host name
+        checkRefused("other", {"ssl_ca_file": pki.ca_file}, NOTHING, "other host name", TlsVerifyHostMismatch);
+        # the service of a provider with a token request is refused also when its token endpoint is trusted
+        code token = bool sub (hash<auto> site) { return exists site.token; };
+        GcpAuth::clearTokenCache();
+        checkRefused("unknown", {"ssl_ca_file": pki.ca_file}, token, "unknown issuer, trusted token endpoint",
+            TlsVerifySelfSigned, "trusted");
+        GcpAuth::clearTokenCache();
+        checkRefused("other", {"ssl_ca_file": pki.ca_file}, token, "other host name, trusted token endpoint",
+            TlsVerifyHostMismatch, "trusted");
+        # the trusted server is not trusted without the private CA: the options without trust give no trust
+        checkRefused("trusted", {"ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem}, NOTHING, "no trust option", 20);
+    }
+
+    verifyOffTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the opt-out is that of the service: a provider without a token request reaches the untrusted server
+        code no_token = bool sub (hash<auto> site) { return !exists site.token; };
+        code token = bool sub (hash<auto> site) { return exists site.token; };
+        checkAccepted("unknown", {"ssl_verify_cert": False}, no_token, "unknown issuer, verify off");
+        checkAccepted("other", {"ssl_verify_cert": False}, no_token, "other host name, verify off");
+        checkAccepted("unknown", {"ssl_verify_cert": False}, no_token, "unknown issuer, verify off (stream)",
+            "stream");
+        # ... while a token endpoint, another server, is always verified: the opt-out is not given to its client
+        GcpAuth::clearTokenCache();
+        checkRefused("unknown", {"ssl_verify_cert": False}, token, "token endpoint, verify off", TlsVerifySelfSigned,
+            "unknown", False);
+        # with a trusted token endpoint, the service is reached with the opt-out
+        GcpAuth::clearTokenCache();
+        checkAccepted("unknown", {"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file}, token,
+            "trusted token endpoint, verify off", NOTHING, "trusted");
+    }
+
+    pinnedCertTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        SSLCertificate unknown_cert(TestCertificates::CertPem);
+        code no_token = bool sub (hash<auto> site) { return !exists site.token; };
+        code token = bool sub (hash<auto> site) { return exists site.token; };
+        # the pin of the server's certificate is accepted without trust, in every form
+        foreach hash<auto> i in ({"what": "PEM", "pin": TestCertificates::CertPem},
+                {"what": "DER", "pin": unknown_cert.getDER()}, {"what": "object", "pin": unknown_cert}) {
+            checkAccepted("unknown", {"ssl_pinned_cert": i.pin}, no_token, "pin " + i.what);
+        }
+        checkAccepted("unknown", {"ssl_pinned_cert": unknown_cert}, no_token, "pin (stream)", "stream");
+        # the pin takes precedence over the trust: a trusted server with another certificate is refused
+        checkRefused("trusted", {"ssl_pinned_cert": unknown_cert, "ssl_ca_file": pki.ca_file}, no_token,
+            "pin mismatch, trusted", NOTHING, NOTHING, True);
+        # ... and over the opt-out
+        checkRefused("unknown", {"ssl_pinned_cert": pki.localhost_cert, "ssl_verify_cert": False}, no_token,
+            "pin mismatch, verify off", NOTHING, NOTHING, True);
+        checkRefused("unknown", {"ssl_pinned_cert": pki.localhost_cert, "ssl_verify_cert": False}, no_token,
+            "pin mismatch, verify off (stream)", NOTHING, NOTHING, True, "stream");
+
+        # the pin of a provider with a token request is checked on its service, with a trusted token endpoint
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", {"ssl_pinned_cert": unknown_cert, "ssl_ca_file": pki.ca_file}, token,
+            "pin mismatch, trusted token endpoint", NOTHING, "trusted", True);
+        GcpAuth::clearTokenCache();
+        checkRefused("unknown", {"ssl_pinned_cert": pki.localhost_cert, "ssl_verify_cert": False,
+            "ssl_ca_file": pki.ca_file}, token, "pin mismatch, verify off, trusted token endpoint", NOTHING,
+            "trusted", True);
+        # the pin is that of the service: a token endpoint with the pinned certificate is not accepted by the pin
+        GcpAuth::clearTokenCache();
+        checkRefused("unknown", {"ssl_pinned_cert": unknown_cert}, token, "pin, token endpoint",
+            TlsVerifySelfSigned, "unknown", False);
+        # ... and a trusted token endpoint does not have to match the pin of the service
+        GcpAuth::clearTokenCache();
+        checkAccepted("unknown", {"ssl_pinned_cert": unknown_cert, "ssl_ca_file": pki.ca_file}, token,
+            "pin, trusted token endpoint", NOTHING, "trusted");
+    }
+
+    clientCertTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        string cert_file = tmp.path + "/client.pem";
+        string key_file = tmp.path + "/client.key";
+        foreach list<string> i in ((cert_file, TestCertificates::CertPem), (key_file, TestCertificates::KeyPem)) {
+            File f();
+            f.open2(i[0], O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(i[1]);
+            f.close();
+        }
+        # the token endpoints are trusted servers without client certificates
+        checkAccepted("mtls", {"ssl_ca_file": pki.ca_file, "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem}, NOTHING, "client certificate data", NOTHING, "trusted");
+        checkAccepted("mtls", {"ssl_ca_file": pki.ca_file, "ssl_cert_path": cert_file, "ssl_key_path": key_file},
+            NOTHING, "client certificate files", NOTHING, "trusted");
+        checkAccepted("mtls", {"ssl_ca_file": pki.ca_file, "ssl_cert_path": cert_file, "ssl_key_path": key_file},
+            NOTHING, "client certificate files (stream)", "stream", "trusted");
+        # without a client certificate, the server refuses the client
+        checkRefused("mtls", {"ssl_ca_file": pki.ca_file}, NOTHING, "no client certificate", NOTHING, "trusted",
+            False, NOTHING, NoClientCertError);
+    }
+
+    streamingTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach string how in (("stream", "async", "stream-async")) {
+            checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, NOTHING, "private CA " + how, how);
+            checkRefused("unknown", {"ssl_ca_file": pki.ca_file}, NOTHING, "unknown issuer " + how,
+                TlsVerifySelfSigned, NOTHING, False, how);
+        }
+    }
+
+    otherOriginTest() {
+        # the rule of a credential exchange: the trust options and a setting that turns verification on
+        SSLCertificate pin(TestCertificates::CertPem);
+        assertEq({"ssl_ca_file": "/ca.pem"}, RestClient::rest_credential_tls_options({"ssl_ca_file": "/ca.pem",
+            "ssl_pinned_cert": pin, "ssl_verify_cert": False, "accept_all_certs": True,
+            "ssl_cert_data": TestCertificates::CertPem, "ssl_key_data": TestCertificates::KeyPem}));
+        assertEq({"ssl_ca_path": "/ca", "ssl_verify_cert": True},
+            RestClient::rest_credential_tls_options({"ssl_ca_path": "/ca", "ssl_verify_mode": SSL_VERIFY_PEER}));
+        assertEq({"ssl_verify_cert": True}, RestClient::rest_credential_tls_options({"ssl_verify_cert": True,
+            "ssl_pinned_cert": pin}));
+        assertEq(NOTHING, RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE}));
+        assertEq(NOTHING, RestClient::rest_credential_tls_options());
+        # the Entra token exchange of Azure OpenAI (its endpoint is fixed, so the options it gets are checked):
+        # the trust options and ssl_verify_cert True, never the pin, the client certificate or an opt-out
+        hash<LlmBackendConfig> az = <LlmBackendConfig>{"mode": "azure-openai", "url": "https://localhost:1",
+            "model": "m", "provider_options": {"azure_deployment": "d",
+                "azure_auth_mode": AzureOpenAiRestClient::AuthModeEntraClientCredentials,
+                "azure_tenant_id": "t", "azure_client_id": "c", "azure_client_secret": "s"}};
+        SSLCertificate cert(TestCertificates::CertPem);
+        AzureEntraProbe probe(with(az, {"tls_options": {"ssl_verify_cert": True, "ssl_ca_file": "/ca.pem",
+            "ssl_pinned_cert": cert, "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem, "ssl_key_password": "x"}}));
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, probe.tokenTls());
+        probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_verify_cert": False, "ssl_ca_path": "/ca",
+            "ssl_pinned_cert": cert}}));
+        assertEq({"ssl_ca_path": "/ca"}, probe.tokenTls());
+        probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_pinned_cert": cert}}));
+        assertEq(NOTHING, probe.tokenTls());
+        # the auth header of a request makes the token exchange with these options
+        probe = new AzureEntraProbe(with(az, {"tls_options": {"ssl_verify_cert": True, "ssl_ca_file": "/ca.pem",
+            "ssl_pinned_cert": cert, "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem}}));
+        try {
+            probe.authHeader();
+            fail("the token exchange was made without its TLS options");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ENTRA-TOKEN-TLS", ex.err, get_exception_string(ex));
+            assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, ex.arg);
+        }
+        # ... and of the TLS options of provider_options without tls_options
+        hash<auto!> po = az.provider_options;
+        po += {"ssl_ca_file": "/ca.pem", "accept_all_certs": True, "ssl_verify_cert": False};
+        az.provider_options = po;
+        assertEq({"ssl_ca_file": "/ca.pem"}, (new AzureEntraProbe(az)).tokenTls());
+        po.ssl_verify_cert = True;
+        az.provider_options = po;
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, (new AzureEntraProbe(az)).tokenTls());
+        remove po{"ssl_verify_cert", "accept_all_certs"};
+        po.ssl_verify_mode = SSL_VERIFY_PEER;
+        az.provider_options = po;
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, (new AzureEntraProbe(az)).tokenTls());
+    }
+
+    tolerantTokenTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # under the Tolerant process-wide mode, a token endpoint that is not verified is accepted unless the
+        # options turn verification on
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        on_exit set_global_tls_verify_mode(mode);
+        code token = bool sub (hash<auto> site) { return exists site.token; };
+        GcpAuth::clearTokenCache();
+        checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, token, "Tolerant, untrusted token endpoint", NOTHING,
+            "unknown");
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}, token,
+            "Tolerant, verify on, untrusted token endpoint", TlsVerifySelfSigned, "unknown");
+        # ... the same for the token exchange of the Vertex AI embedder, which takes them from its options
+        foreach bool verify in ((False, True)) {
+            GcpAuth::clearTokenCache();
+            int token_before = ep.unknown.count(False);
+            hash<auto!> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown,
+                "ssl_ca_file": pki.ca_file};
+            if (verify) {
+                opts.ssl_verify_cert = True;
+            }
+            *hash<ExceptionInfo> err;
+            try {
+                VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": ep.trusted.url,
+                    "model": "text-embedding-005", "options": opts});
+                emb.encode("x");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            string label = sprintf("VertexAiEmbedder, Tolerant, ssl_verify_cert %y", verify);
+            if (verify) {
+                assertEq(token_before, ep.unknown.count(False), label + ": the token endpoint is refused");
+                assertRegex("^GCP-AUTH-ERROR", err ? tls_error_text(err) : "", label);
+            } else {
+                assertEq(token_before + 1, ep.unknown.count(False), label + ": the token endpoint is accepted");
+            }
+        }
+        # ... the same for the Entra token exchange
+        LlmTlsEndpoint e = ep.unknown;
+        int before = e.count(False);
+        string tok = AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope",
+            {"base_url": e.url, "force_refresh": True}, {"ssl_ca_file": pki.ca_file});
+        assertEq("tok", tok);
+        assertEq(before + 1, e.count(False));
+        assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
+            AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope2",
+                {"base_url": e.url, "force_refresh": True}, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
+        });
+        assertEq(before + 1, e.count(False), "no request reached the untrusted Entra endpoint");
+    }
+
+    protocolTest() {
+        # the clients of the Vertex AI, Bedrock and Cohere providers take LlmBackendConfig::protocol, as those of the
+        # other providers do
+        hash<auto> tls = {"ssl_ca_file": "/ca.pem"};
+        VertexAiRestClient::VertexAiLlmProvider vx(with(<LlmBackendConfig>{"mode": "vertex-ai",
+            "url": "https://localhost:1", "model": "gemini-2.0-flash", "protocol": "h2",
+            "provider_options": {"gcp_project_id": "p"}}, {"tls_options": tls}));
+        hash<auto> opts = vx.createRestClient().getConstructorOptions();
+        assertEq("h2", opts.protocol, "vertex-ai");
+        assertEq("/ca.pem", opts.ssl_ca_file, "vertex-ai");
+        BedrockProbe br(with(<LlmBackendConfig>{"mode": "bedrock", "url": "https://localhost:1",
+            "model": "anthropic.claude-3-haiku-20240307-v1:0", "protocol": "h2", "max_retries": 0,
+            "provider_options": AwsOpts}, {"tls_options": tls}));
+        opts = br.clientOptions();
+        assertEq("h2", opts.protocol, "bedrock");
+        assertEq("/ca.pem", opts.ssl_ca_file, "bedrock");
+        CohereProbe co(with(<LlmBackendConfig>{"mode": "cohere", "url": "https://localhost:1", "api_key": "k",
+            "protocol": "h2"}, {"tls_options": tls}));
+        opts = co.clientOptions();
+        assertEq("h2", opts.protocol, "cohere");
+        assertEq("/ca.pem", opts.ssl_ca_file, "cohere");
+        # without the option, no protocol is set: the client's default applies
+        co = new CohereProbe(<LlmBackendConfig>{"mode": "cohere", "url": "https://localhost:1", "api_key": "k"});
+        assertFalse(co.clientOptions().hasKey("protocol"), "cohere without protocol");
+    }
+
+    invalidOptionsTest() {
+        hash<LlmBackendConfig> config = <LlmBackendConfig>{"mode": "http", "url": "https://localhost:1",
+            "api_key": "k", "model": "m"};
+        # an unknown key
+        assertThrows("LLM-CONFIG-ERROR", "unknown TLS option \"ssl_verify_mode\"",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_verify_mode": SSL_VERIFY_NONE}})); });
+        assertThrows("LLM-CONFIG-ERROR", "unknown TLS option \"accept_all_certs\"",
+            sub () { new LlmBackend(with(config, {"tls_options": {"accept_all_certs": True}})); });
+        assertThrows("LLM-CONFIG-ERROR", "unknown TLS option \"ssl_ca_fle\"",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_ca_fle": "/x"}})); });
+        # a value of the wrong type
+        assertThrows("LLM-CONFIG-ERROR", "\"ssl_verify_cert\".*type",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_verify_cert": "false"}})); });
+        assertThrows("LLM-CONFIG-ERROR", "\"ssl_pinned_cert\".*type",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_pinned_cert": 1}})); });
+        assertThrows("LLM-CONFIG-ERROR", "\"ssl_trust_store\".*type",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_trust_store": "/x"}})); });
+        # the TLS options are not combined with those of provider_options
+        assertThrows("LLM-CONFIG-ERROR", "provider_options",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_ca_file": "/x"},
+                "provider_options": {"ssl_verify_cert": False}})); });
+        assertThrows("LLM-CONFIG-ERROR", "provider_options",
+            sub () { new LlmBackend(with(config, {"tls_options": {"ssl_ca_file": "/x"},
+                "provider_options": {"accept_all_certs": True}})); });
+        # also a provider created without the backend checks them
+        assertThrows("LLM-CONFIG-ERROR", "unknown TLS option",
+            sub () { new OpenAiLlmProvider(with(config, {"tls_options": {"x": 1}})); });
+        # a provider that creates no client of its own cannot apply them
+        hash<LlmBackendConfig> cb = <LlmBackendConfig>{"mode": "callback",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) { return {}; }};
+        assertThrows("LLM-CONFIG-ERROR", "does not support",
+            sub () { new LlmBackend(with(cb, {"tls_options": {"ssl_ca_file": "/x"}})); });
+        # every supported option is accepted, and an empty hash is no options
+        LlmBackend llm(with(cb, {"tls_options": {}}));
+        assertEq("callback", llm.getMode());
+        llm = new LlmBackend(with(config, {"tls_options": {
+            "ssl_verify_cert": True,
+            "ssl_ca_file": "/x",
+            "ssl_ca_path": "/x",
+            "ssl_cert_path": "/x",
+            "ssl_cert_data": binary("x"),
+            "ssl_cert_der": True,
+            "ssl_key_path": "/x",
+            "ssl_key_data": "x",
+            "ssl_key_der": False,
+            "ssl_key_password": "x",
+            "ssl_pinned_cert": "x",
+        }}));
+        assertEq("http", llm.getMode());
+        # every built-in provider of the sites supports the options
+        foreach hash<auto> site in (sites) {
+            LlmBackend b(site.config("https://localhost:1", "trusted"));
+            assertTrue(b.getProvider().supportsTlsOptions(), site.name);
+        }
+    }
+
+    absentTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # without tls_options, the server is verified with the system's CA certificates
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", NOTHING, NOTHING, "no options", 20);
+        checkRefused("unknown", NOTHING, NOTHING, "no options", TlsVerifySelfSigned);
+        # ... and the providers that took TLS options from provider_options still do
+        code legacy = bool sub (hash<auto> site) { return exists site.legacy; };
+        GcpAuth::clearTokenCache();
+        checkAccepted("trusted", NOTHING, legacy, "provider_options", NOTHING, NOTHING, {"ssl_ca_file": pki.ca_file});
+        checkAccepted("unknown", NOTHING, bool sub (hash<auto> site) { return site.legacy && !site.token; },
+            "provider_options opt-out", NOTHING, NOTHING, {"ssl_verify_cert": False});
+        # an empty tls_options is no options
+        GcpAuth::clearTokenCache();
+        checkAccepted("trusted", {}, legacy, "empty tls_options", NOTHING, NOTHING, {"ssl_ca_file": pki.ca_file});
+    }
+
+    #! Returns the configuration with the given members added
+    private static hash<LlmBackendConfig> with(hash<LlmBackendConfig> config, hash<auto> add) {
+        config += add;
+        return config;
+    }
+
+    #! Makes one request of a site
+    /** @return the number of requests that reached the service endpoint, the number of all requests that reached
+        the token endpoint (the service endpoint unless \a token_kind is given), and the error, if any
+    */
+    private list<auto> attempt(hash<auto> site, string kind, *hash<auto> tls, *string how, *string token_kind,
+            *hash<auto> legacy) {
+        LlmTlsEndpoint e = ep{kind};
+        LlmTlsEndpoint te = ep{token_kind ?? kind};
+        hash<LlmBackendConfig> config = site.config(e.url, token_kind ?? kind);
+        config.max_retries = 0;
+        # the clients of the providers use HTTP/2 only, without the race of HTTP/3 and HTTP/2 connections (the
+        # servers have no QUIC listener), so that each request has one connection and one outcome
+        config.protocol = "h2";
+        config.timeout_ms = 20000;
+        config.connect_timeout_ms = 20000;
+        if (exists tls) {
+            # added as a hash, so that the test also runs where the hashdecl has no such member
+            config += {"tls_options": tls};
+        }
+        if (legacy) {
+            config.provider_options = (config.provider_options ?? {}) + legacy;
+        }
+        int before = e.count(True);
+        int token_before = te.count(False);
+        *hash<ExceptionInfo> err;
+        try {
+            LlmBackend llm(config);
+            switch (how) {
+                case "stream":
+                    llm.chatStream(Messages, sub (hash<ChatStreamEvent> event) {});
+                    break;
+                case "async":
+                    llm.chatAsync(Messages, NOTHING, NOTHING, <LlmAsyncCallOptions>{"executor": executor}).get(60s);
+                    break;
+                case "stream-async":
+                    llm.chatStreamAsync(Messages, sub (hash<ChatStreamEvent> event) {}, NOTHING, NOTHING,
+                        <LlmAsyncCallOptions>{"executor": executor}).get(60s);
+                    break;
+                default:
+                    llm.complete("s", "u");
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        return (e.count(True) - before, te.count(False) - token_before, err);
+    }
+
+    #! Returns True if the site is skipped for the given kind of request
+    private static bool skip(hash<auto> site, *string how) {
+        return how && how != "async" && site.no_stream;
+    }
+
+    #! Checks that the service endpoint of every site of the filter is reached
+    private checkAccepted(string kind, *hash<auto> tls, *code filter, string what, *string how,
+            *string token_kind, *hash<auto> legacy) {
+        foreach hash<auto> site in (sites) {
+            if ((filter && !filter(site)) || skip(site, how)) {
+                continue;
+            }
+            int hits;
+            int token_hits;
+            *hash<ExceptionInfo> ex;
+            (hits, token_hits, ex) = attempt(site, kind, tls, how, token_kind, legacy);
+            string label = sprintf("%s: %s", site.name, what);
+            assertTrue(hits > 0, sprintf("%s: %s", label, ex ? tls_error_text(ex) : "no request"));
+            if (ex) {
+                assertNothing(tls_verify_error(ex), sprintf("%s: %s", label, tls_error_text(ex)));
+                assertFalse(tls_error_text(ex) =~ /pinned/, label);
+            }
+        }
+    }
+
+    #! Checks that no request of a site of the filter reaches the service endpoint, and why
+    /** The reason is checked with \a pin_mismatch (the pinned certificate does not match), \a verify_error (the
+        OpenSSL verification error) or \a err_regex (the text of the error and its chained errors); one of them is
+        required.  A provider whose credential exchange reports a failure of the token endpoint without its cause
+        (\c opaque_token_error of the site) is checked by that error and by the token endpoint having received no
+        request: the connection to it was refused.
+    */
+    private checkRefused(string kind, *hash<auto> tls, *code filter, string what, *int verify_error,
+            *string token_kind, bool pin_mismatch = False, *string how, *string err_regex) {
+        if (!pin_mismatch && !verify_error && !err_regex) {
+            fail(sprintf("%s: no reason of the refusal is checked", what));
+            return;
+        }
+        foreach hash<auto> site in (sites) {
+            if ((filter && !filter(site)) || skip(site, how)) {
+                continue;
+            }
+            int hits;
+            int token_hits;
+            *hash<ExceptionInfo> ex;
+            (hits, token_hits, ex) = attempt(site, kind, tls, how, token_kind);
+            string label = sprintf("%s: %s", site.name, what);
+            assertEq(0, hits, sprintf("%s: no request reached the %s endpoint", label, kind));
+            if (!ex) {
+                fail(sprintf("%s: the %s endpoint was accepted", label, kind));
+                continue;
+            }
+            string text = tls_error_text(ex);
+            if (pin_mismatch) {
+                assertRegex("does not match the pinned certificate", text, label);
+            } else if (verify_error) {
+                if (*int err = tls_verify_error(ex)) {
+                    assertEq(verify_error, err, sprintf("%s: %s", label, text));
+                } else if (site.opaque_token_error && !token_hits) {
+                    assertRegex(site.opaque_token_error, text, label);
+                } else {
+                    fail(sprintf("%s: the error gives no TLS verification error: %s", label, text));
+                }
+            } else {
+                assertRegex(err_regex, text, label);
+            }
+        }
+    }
+}

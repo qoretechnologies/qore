@@ -102,6 +102,23 @@ ds.vselectRows("select * from schema.table where type = %v order by type offset 
     fetch next %v rows only", ("user", 200, 100));
     @endcode
 
+    A select with \c limit and without \c orderby is limited with \c ROWNUM in its where clause before 12c (and with
+    the \c forupdate option, as <tt>FETCH NEXT ... ROWS ONLY</tt> cannot be combined with <tt>FOR UPDATE</tt>):
+    @code{.py}
+*list<auto> rows = table.selectRows({"where": {"type": "user"}, "limit": 100});
+    @endcode
+    gives:
+    @code{.py}
+ds.vselectRows("select /*+ first_rows(100) *<!--%%-->/ * from schema.table where (type = %v) and rownum <= %v",
+    ("user", 100));
+    @endcode
+    and such a select with \c groupby or \c having is limited by a select from it, as \c ROWNUM in its where clause
+    would limit the rows that are grouped:
+    @code{.py}
+ds.vselectRows("select /*+ first_rows(100) *<!--%%-->/ * from (select type, count(*) as n from schema.table
+    group by type) where rownum <= %v", (100,));
+    @endcode
+
     @section ora_in_operator IN Operator on Oracle
 
     In order to avoid dynamic SQL and better manage the server's shared pool (in particular, the number of parsed
@@ -392,6 +409,11 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
+      their parts, so a value or a quoted name with an SQL keyword in the select list is given as in the select list;
+      a select with \c groupby or \c having is limited by a select from it
+    - fixed multi-byte UTF-8 character offset handling when parsing Oracle database link names
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref OracleSqlUtilBase::OracleDatabase::OracleDatabaseOptions "base_tables_only" limits table listings and
       lookups to directly named base tables (<a href="https://github.com/qoretechnologies/qore/issues/1681">issue 1681</a>)
     - @ref OracleSqlUtilBase::OracleIndex "OracleIndex" supports creating, describing, and aligning reverse-key
@@ -753,6 +775,18 @@ public class OracleNumberDataType inherits SqlUtil::AbstractNumericDataType {
 
 #! represents an Oracle column
 public class OracleColumn inherits SqlUtil::AbstractColumn {
+
+    #! Classifies native timestamp types whose conversion changes the meaning of existing values
+    private *bool timestampHasZone() {
+        if (native_type =~ /^\s*(date|timestamp(\s*\(\s*[0-9]\s*\))?)\s*$/i) {
+            return False;
+        }
+        if (native_type =~ /^\s*timestamp(\s*\(\s*[0-9]\s*\))?\s+with\s+(local\s+)?time\s+zone\s*$/i) {
+            return True;
+        }
+        return NOTHING;
+    }
+
     public {
         #! the column uses character semantics
         bool char_used;
@@ -2331,7 +2365,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         *string sstr = (name =~ x/^(\w+)\.\w+/)[0];
         if (sstr) {
             schema = sstr;
-            splice name, 0, schema.size() + 1;
+            splice name, 0, schema.length() + 1;
         }
         else
             schema = ds.getUserName();
@@ -2572,7 +2606,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
                 type, name, type, src.substr(0, 50));
 
         # remove the type name from the beginning of the string
-        splice src, 0, type.size() + 1;
+        splice src, 0, type.length() + 1;
 
         checkSource(type, name, \src);
         return src;
@@ -3058,7 +3092,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         #! The column of the page view holding the \c ROWID of each row of the page
         const ForUpdatePageRowidColumn = "qore_fu_rid";
 
-        #! The join predicate that identifies a locked page query; see doForUpdate()
+        #! The join predicate of a locked page query, which joins the base table to the page view; see
+        #! doSelectForUpdateWithLimitSqlIntern()
         const ForUpdatePageJoin = " where " + ForUpdatePageTableAlias + ".rowid = " + ForUpdatePageViewAlias + "."
             + ForUpdatePageRowidColumn + " order by ";
 
@@ -4232,7 +4267,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         if (dbl) {
             # the database link is part of SQL without quotes
             dblink = oracle_check_dblink(dbl.upr());
-            splice nname, nname.size() - (dbl.size() + 1);
+            splice nname, nname.length() - (dbl.length() + 1);
             name = nname;
             setDblinkSchema();
         } else {
@@ -4240,7 +4275,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             *string sstr = (nname =~ x/^(\w+)\.\w+/)[0];
             if (sstr) {
                 schema = sstr;
-                splice nname, 0, schema.size() + 1;
+                splice nname, 0, schema.length() + 1;
                 name = nname;
             } else {
                 schema = ds.getUserName();
@@ -4749,7 +4784,38 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         # /*+ first_rows(n) */ is an optimizer hint that we want the first rows as fast as possible
         # NOTE: an optimizer hint is only recognized directly after the leading SQL keyword; when placed anywhere
         # else (such as after the "from" clause) Oracle silently treats it as a plain comment and ignores it
-        splice sql, SelectKeyword.size(), 0, sprintf(" /*+ first_rows(%d) */", qh.limit);
+        # the select generated here starts with the select keyword
+        @assert(sql.substr(0, SelectKeyword.size()) == SelectKeyword);
+        sql = sprintf("%s /*+ first_rows(%d) */%s", SelectKeyword, qh.limit, sql.substr(SelectKeyword.size()));
+    }
+
+    #! Returns @ref True if the rows of a select are limited with \c ROWNUM in its where clause
+    /** A select with \c limit and without \c orderby, when the limit cannot be given with
+        <tt>FETCH NEXT ... ROWS ONLY</tt> (see optimizedLimit()); a select with \c groupby or \c having is limited
+        by a select from it instead, as \c ROWNUM in its where clause would limit the rows that are grouped
+    */
+    private bool rownumInWhere(*hash<auto> qh) {
+        return qh.limit && !qh.orderby && !optimizedLimit(qh) && !qh.groupby && !qh.having;
+    }
+
+    #! Returns @ref True if a select is a locked page: a select with \c forupdate, \c orderby and \c limit or
+    #! \c offset, whose rows are locked through a join to a page view (see doSelectForUpdateWithLimitSqlIntern())
+    private bool lockedPage(*hash<auto> qh) {
+        return qh.forupdate && qh.orderby && (qh.limit || qh.offset) && !optimizedLimit(qh);
+    }
+
+    #! Writes the where clause of a select; with a limit given by \c ROWNUM, the limit is in the where clause
+    private getSelectWhereSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql) {
+        if (!rownumInWhere(info.query_hash)) {
+            AbstractTable::getSelectWhereSqlIntern(\info, \sql);
+            return;
+        }
+        # the arguments of the condition are added first, as its placeholders come first
+        *string cond = getWhereConditionIntern(\info, info.query_hash."where");
+        sql += exists cond
+            ? " where (" + cond + ") and rownum <= %v"
+            : " where rownum <= %v";
+        info.args += info.query_hash.limit.toInt();
     }
 
     #! Oracle accepts non-unique orderby + offset/limit at the SQL level;
@@ -4859,10 +4925,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     */
     private doSelectForUpdateWithLimitSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql, string sort,
             softint limit, softint offset) {
-        int fpos = sql.find(FromKeyword);
-        if (fpos < 0) {
-            throw "ORACLE-SELECT-ERROR", sprintf("cannot generate a 'for update' query with 'limit' or 'offset' "
-                "from %y; no 'from' clause found", sql);
+        # the select generated so far is the select keyword, the select list and the rest of the select from the
+        # from clause on
+        string select_prefix = SelectKeyword + " " + info.select_list;
+        if (sql.substr(0, select_prefix.size()) != select_prefix) {
+            throw "ORACLE-SELECT-ERROR", sprintf("%s: cannot generate a 'for update' query with 'limit' or 'offset': "
+                "the select does not start with its select list", getDesc());
         }
         if (info.query_hash.join) {
             throw "ORACLE-SELECT-ERROR", sprintf("%s: 'forupdate' cannot be combined with 'limit' or 'offset' in a "
@@ -4874,11 +4942,10 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         # any bind arguments they contain keep the same relative order as the arguments added for limit / offset;
         # the page view's only column has a reserved name, so unqualified column references still resolve to the
         # base table, except for a bare "*", which would also return the page view's column
-        string collist = sql.substr(0, fpos);
-        if (collist =~ /^select\s+\*\s*$/) {
-            collist = SelectKeyword + " " + ForUpdatePageTableAlias + ".*";
-        }
-        string from = sql.substr(fpos);
+        string collist = info.select_list == "*"
+            ? SelectKeyword + " " + ForUpdatePageTableAlias + ".*"
+            : select_prefix;
+        string from = sql.substr(select_prefix.size());
 
         sql = sprintf("%s from %s %s, (select %s from (select /*+ first_rows(%d) */ %s, rownum rnum from "
             "(select rowid %s%s order by %s) where rownum <= %v) where rnum > %v) %s%s%s",
@@ -4893,11 +4960,6 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         info.args += offset;
     }
 
-    #! Appends the \c FOR UPDATE clause to a select query
-    /** A locked page (see doSelectForUpdateWithLimitSqlIntern()) joins the base table to an inline view, which
-        a plain \c FOR UPDATE would also try to lock (\c ORA-02014), so only the base table's rows are locked
-        with <tt>FOR UPDATE OF</tt> there.
-    */
     #! NOWAIT and WAIT n are supported by every version; SKIP LOCKED needs Oracle 11g
     /** @since OracleSqlUtilBase 1.7
     */
@@ -4919,12 +4981,17 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return True;
     }
 
-    private doForUpdate(reference<string> sql) {
-        if (sql.find(ForUpdatePageJoin) >= 0) {
+    #! Appends the \c FOR UPDATE clause to a select query
+    /** A locked page (see doSelectForUpdateWithLimitSqlIntern()) joins the base table to an inline view, which
+        a plain \c FOR UPDATE would also try to lock (\c ORA-02014), so only the base table's rows are locked
+        with <tt>FOR UPDATE OF</tt> there.
+    */
+    private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
+        if (lockedPage(info.query_hash)) {
             sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias, getColumnSqlName(describe().keys()[0]));
             return;
         }
-        sql += " for update";
+        doForUpdate(\sql);
     }
 
     #! processes a string for use in SQL select statements when there is a "limit" argument, but no "orderby" or "offset" arguments
@@ -4939,18 +5006,14 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             return;
         }
 
-        if (!info.query_hash."where") {
-            sql += " where ";
-        } else {
-            int i = sql.find(" where ");
-            splice sql, i + 7, 0, "(";
-            sql += ") and ";
+        # the limit of a select without groupby and having is in its where clause (see getSelectWhereSqlIntern());
+        # a select with them is limited by a select from it, as ROWNUM in its where clause would limit the rows that
+        # are grouped
+        if (!rownumInWhere(info.query_hash)) {
+            sql = sprintf("select * from (%s) where rownum <= %%v", sql);
+            info.args += info.query_hash.limit.toInt();
         }
-        sql += "rownum <= %v";
-        info.args += info.query_hash.limit.toInt();
-        if (sql.find(" /*+ first_rows(") == -1) {
-            insertLimitOptimizerHint(info.query_hash, \sql);
-        }
+        insertLimitOptimizerHint(info.query_hash, \sql);
     }
 
     #! returns the types that the "delete_others" upsert option converts the values of numeric, date, time and fixed-length character key columns to (issues #6635, #6675)

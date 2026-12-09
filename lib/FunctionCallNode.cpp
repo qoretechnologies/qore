@@ -1417,6 +1417,66 @@ QoreValue SelfFunctionCallNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, E
     return evalCommon<false>({}, rc, needs_deref, xsink);
 }
 
+// documented in FunctionCallNode.h; the steps of AbstractQoreNode::eval(bool&), evalCommon<false>(),
+// AbstractMethodCallNode::execImpl<false>() and execByNameImpl<false>() for a copy of this node with the arguments
+// (tmp_args, not reusable_tmp_args): a change there must be made here too
+bool SelfFunctionCallNode::tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv, ExceptionSink* xsink) const {
+    // evalCommon(): only an unqualified call (ns.size() == 1), which goes to execImpl(); not copy() (issue #5917)
+    // and not a named call resolved at run time by parameter name
+    if (is_copy || ns.size() != 1 || runtime_arg_names || !strcmp(ns.ostr, "copy")) {
+        return false;
+    }
+    // as AbstractQoreNode::eval()
+    if (qore_eval_check_stack(*this, xsink)) {
+        rv = QoreValue();
+        return true;
+    }
+    RuntimeConfig& rc = rc_get_current_ref();
+    QoreObject* self = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
+    assert(self);
+    const qore_class_private* ctx = class_ctx ? class_ctx : (rc.getClass() ? rc.getClass() : runtime_get_class());
+    assert(ctx);
+    // execImpl(): the location of this call is the location of the call stack frame of the called code
+    QoreRcCallSiteHelper call_site(rc, loc);
+    const QoreTypeParamInstantiation* explicit_inst = getExplicitTypeParamInstantiation();
+    const QoreMethod* call_method = method;
+    if (qc && method && (self->getClass() == qc || self->getClass() == method->getClass() || method->isStatic()
+            || (call_method = get_same_class_copy_method(self, qc, method)))) {
+        if (!self->isValid()) {
+            raise_method_call_deleted_object(xsink, qc, method, variant);
+            rv = QoreValue();
+            return true;
+        }
+        rv = qore_eval_resolve_weakref(qore_method_private::evalTmpArgsWithPolicy<false>({}, *call_method, xsink, rc,
+            self, call_args, ctx, variant, nullptr, explicit_inst), true, xsink);
+        return true;
+    }
+    // execByNameImpl(): an object that has been deleted raises the error that names the class of the object before
+    // the method is looked up (issue #6168)
+    if (!self->isValid()) {
+        qore_raise_deleted_method_call(xsink, self, ns.ostr, nullptr, nullptr, nullptr);
+        rv = QoreValue();
+        return true;
+    }
+    const qore_class_private* priv = qore_class_private::get(*self->getClass());
+    // a call that needs a cross-Program dispatch entry, or of a method that is not found (whose error
+    // evalMethodWithPolicy() raises), is made by the copy of the node
+    if (priv->mayNeedCrossProgramDispatchEntry(self->getProgram())) {
+        return false;
+    }
+    const QoreMethod* w = priv->getMethodForEval(ns.ostr, self->getProgram(), ctx, xsink);
+    if (*xsink) {
+        rv = QoreValue();
+        return true;
+    }
+    if (!w) {
+        return false;
+    }
+    rv = qore_eval_resolve_weakref(qore_method_private::evalTmpArgsWithPolicy<false>({}, *w, xsink, rc, self,
+        call_args, ctx, nullptr, nullptr, explicit_inst), true, xsink);
+    return true;
+}
+
 QoreValue SelfFunctionCallNode::evalImpl(LexicalSemanticPolicy policy, RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     return evalCommon<true>(policy, rc, needs_deref, xsink);
 }
@@ -2376,7 +2436,8 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                 // the domains that the parse options deny, and the options that deny them (qore#152), with the
                 // restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
                 parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' "
-                    "class; functional domain: %s%s", oc->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+                    "class; functional domain: %s%s", oc->getName(),
+                    qore_describe_source_domains(denied.getLo()).c_str(),
                     qore_uncontrolled_api_denial_note(denied.getLo() & ~cflags).c_str());
                 err = -1;
             }

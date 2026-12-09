@@ -26,7 +26,7 @@ static std::string escapeLiteral(const std::string& lit) {
     std::string out;
     out.reserve(lit.size() * 2);
     for (unsigned char c : lit) {
-        if (c < 0x80 && !(std::isalnum(c) || c == '_')) {
+        if (c < 0x80 && !(qore_isalnum(c) || c == '_')) {
             out.push_back('\\');
         }
         out.push_back(static_cast<char>(c));

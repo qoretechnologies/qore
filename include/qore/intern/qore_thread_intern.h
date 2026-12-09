@@ -52,6 +52,7 @@ class RuntimeConfig;
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/QoreSandboxManager.h"
+#include "qore/intern/QoreChainOrigin.h"
 
 #ifndef QORE_THREAD_STACK_SIZE
 #define QORE_THREAD_STACK_SIZE 1024*512
@@ -466,6 +467,11 @@ DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xs
 
 // updates the active exception count
 DLLLOCAL void inc_active_exceptions(int diff);
+
+//! returns the number of exceptions active on the current thread (the count that backs q_active_exception())
+/** q_active_exception() is true exactly when this count is greater than 0; used by active_exception_count()
+*/
+DLLLOCAL unsigned q_active_exception_count();
 
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
@@ -922,6 +928,10 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
+/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+    is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
+    relieve nothing for it (qore_relieve_module_declared_domains())
+*/
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
 //! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
@@ -2087,6 +2097,39 @@ public:
         work that code hands off acts for the application that the code acted for when it handed it off
     */
     qore_program_id_t app_id = 0;
+    //! The origin of the call chain of the capturing code, for work that the context continues (qore#8257)
+    /** Set by the captures of work (a ThreadPool task, an asynchronous I/O operation or timer) and applied with
+        QoreChainOriginScope where the work runs; QCO_UNKNOWN unless set (also before the first host attestation)
+    */
+    QoreChainOrigin chain_origin;
+    //! True for the provenance of a call reference or closure to code that is not a module's, created by untrusted
+    //! code or by code on a thread whose chain origin is not clean (qore#8257)
+    /** Counted only by the host attestation's walk of the call chain: it restricts nothing and is governed by no
+        manager, so the other rules that look at provenance frames are unaffected
+    */
+    std::atomic<bool> attest_untrusted{false};
+    //! The ID of the Program whose code created a call reference to the code of another Program that is not a
+    //! module's, when the creating Program is not in every allowed set of a host attestation that the code's Program
+    //! is in, or 0 (qore#8257)
+    /** Counted only by the host attestation's walk, as a frame of that Program: a reference that an unrestricted
+        Program outside an attestation's allowed set created to the host's code is not attested when the host calls it
+    */
+    qore_program_id_t attest_creator_id = 0;
+    //! The attestation mask of the chain origin of a thread on which a reference or closure to the code of a Program
+    //! that is not a module's was created, when it lacks bits of that Program's mask; all bits otherwise (qore#8257)
+    /** Counted only by the host attestation's walk: a host closure created on a thread that an unrestricted Program
+        outside an attestation's allowed set started is not attested when the host calls it later
+    */
+    uint64_t attest_origin_mask = ~static_cast<uint64_t>(0);
+
+    //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
+    //! the attestation treat it as no context
+    DLLLOCAL bool isAttestTagOnly() const {
+        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask)
+            && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
+            && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
+            && !program_creation.carries();
+    }
 };
 
 //! Makes the sandbox manager lookups of the current thread return a captured context while the object exists
@@ -2244,6 +2287,12 @@ struct QoreThreadOriginFacts {
     //! true if a sandbox context of the thread (of an operation or task that it continues, or the one that it inherited
     //! from the code that started it) is untrusted (qore_sandbox_context_is_untrusted())
     bool untrusted_context = false;
+    //! true if such a context is also restricted (qore_sandbox_context_is_restricted(), the #7737 classification that
+    //! counts only code that a restricting sandbox governs or that runs for restricted code), as opposed to a context
+    //! that is only untrusted (code of a sandbox that trusts it with uncontrolled APIs, or that sandboxed code
+    //! captured); implies \a untrusted_context; computed only on request (see qore_get_thread_origin_facts()), as no
+    //! rule of the library uses it yet (qore#8257)
+    bool restricted_context = false;
     //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
     //! it runs (ThreadData::thread_caller_restrictions)
     QoreParseOptions caller_restrictions;
@@ -2253,7 +2302,10 @@ struct QoreThreadOriginFacts {
 };
 
 //! Returns what the current thread runs for below the start of the thread or of its work (qore#8256)
-DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts);
+/** @param with_restricted if true, QoreThreadOriginFacts::restricted_context is computed as well (the debug hooks
+    that report the facts); false otherwise
+*/
+DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted = false);
 
 //! The caller Program of the code that submits work that runs later on another thread (qore#6852)
 /** Captured where a thread is started (the \c background operator, q_start_thread()) or a task is submitted (a
@@ -2387,6 +2439,11 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
     (qore#6433)
 */
 DLLLOCAL bool qore_dbg_wait_thread_counter_at_most(int count, int timeout_ms);
+//! Waits until every native thread reaper that was started has named itself; returns false on timeout (qore#8598)
+/** The reapers name themselves when they start, so that the library does not name another thread, which opens a
+    file of the thread on Linux
+*/
+DLLLOCAL bool qore_dbg_wait_thread_reapers_named(int timeout_ms);
 //! Holds the next thread that is started, before it registers, for up to \a ms milliseconds or until
 //! qore_dbg_release_thread_start() (qore#6469)
 DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
@@ -2847,6 +2904,30 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
+//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
+//! module that declares functional domains and the code running is not the module's own (qore#8634)
+/** For the checks of the functional domains of a call that take the Program of the calling code from the current
+    Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
+    (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
+    functions decide it: the domains that the module declares relieve only its own code (see
+    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+*/
+DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+
+//! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
+/** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
+    must be those of a call of the module's code (an override set for \a lib_pgm) or, without an override, those of
+    \a lib_pgm running its code; and code compiled in another Program that runs in it (the foreign-code marker,
+    QoreRuntimePoState::code_pgm, qore#7202) is not the module's, unless the call is of the module's own code, which
+    keeps the marker of its foreign caller with the override that it sets for the module's Program
+    (QoreRuntimePoState::override_pgm).  False without thread data.  Decided with the thread's state as it is when
+    the options of the code making a call are taken (runtime_take_call_caller_parse_options()), not after the call has
+    entered another Program or set its override
+*/
+DLLLOCAL bool runtime_runs_library_own_code(const QoreProgram* lib_pgm);
+//! as runtime_runs_library_own_code(const QoreProgram*), with the data of the current thread
+DLLLOCAL bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm);
+
 //! Returns the Program that compiled the nearest code on the stack that is not a module's when that code runs in
 //! another Program and counts as the calling code (no module initialization barrier hides it), or nullptr (qore#7202)
 /** The trust tests of the calling code that look at the current Program (sandboxed or restricted code) look at this
@@ -2999,6 +3080,21 @@ public:
         restrictions keeps their generation otherwise
     */
     DLLLOCAL void set(ThreadData* td, const QoreCallParseOptionsOverride& o, bool new_gen = false);
+
+    //! sets the override of a reflection call into another Program for a helper created without one; may be called
+    //! once
+    /** Sets \a mask and \a value, the restrictions of the reflection caller, as the override, and keeps the state of a
+        sandboxed caller that the thread has: the sandboxed flag, the caller's application, the restrictions of the
+        caller (and their generation) and the Program of foreign code; the code that the call runs is not the code of
+        the module whose call set that state, so the module call state (the module Program, the Program of the override
+        and the replacement of the module's own options) is cleared, and with it the relief of the module's declared
+        domains (qore#8670)
+
+        The restrictions of the caller are then kept without a module Program: they count as restrictions of the
+        calling code (qore_get_calling_code_restrictions()), and the checks of the module's own code, which need the
+        module Program, do not apply them.
+    */
+    DLLLOCAL void setReflectionCall(const QoreParseOptions& mask, const QoreParseOptions& value);
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
@@ -3558,6 +3654,14 @@ DLLLOCAL bool qore_program_code_is_restricted_or_untrusted(const QoreProgram* pg
     issues a module command, and passing such an API what a sandboxed caller supplied is that code's responsibility.
 */
 DLLLOCAL bool qore_calling_code_is_untrusted();
+
+//! Returns qore_calling_code_is_untrusted() for a caller that knows that the code of \a trusted is trusted
+/** Skips the test of a Program of the calling code that is \a trusted (the common case of the host attestation's
+    capture of a closure or call reference created by the code of its own Program, qore#8257).
+
+    @param trusted a Program whose code the caller tested with qore_program_code_is_untrusted() and found trusted
+*/
+DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted);
 
 //! Returns true if the code that calls the current builtin is the code of a sandboxed Program (qore#6749)
 /** For a builtin that returns process-wide state that the host configures, such as the application registry: the
@@ -4687,9 +4791,9 @@ private:
     closed)
 
     Not inlined: called once for each builtin variant made, from the member initializers of many constructors, and once
-    for each builtin class made (QoreClass.cpp), in module initialization, not a hot path; inlined there, its copies took GCC's unit growth budget of the single
-    compilation unit (--param inline-unit-growth) from hot inline candidates (qore#7832: qore_var_rwlock_priv::unlock()
-    into AutoVLock::del(), +5 Ir on a member write)
+    for each builtin class made (QoreClass.cpp), in module initialization, not a hot path; inlined there, its copies
+    took GCC's unit growth budget of the single compilation unit (--param inline-unit-growth) from hot inline candidates
+    (qore#7832: qore_var_rwlock_priv::unlock() into AutoVLock::del(), +5 Ir on a member write)
 */
 DLLLOCAL QORE_INTERN_NOINLINE int64 qore_module_take_ambient_enforced_domains();
 
@@ -5234,18 +5338,23 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
-    grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value
+    if the stack cannot grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_try_instantiate_lvar() noexcept;
+DLLLOCAL LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept;
 //! raises MEMORY-ALLOCATION-ERROR for a self variable that could not be instantiated (LocalVar::instantiateSelf(),
 //! qore#8470) and returns -1
 DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept;
 //! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
 /** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
     (thread_discard_unbound_value(), qore#8324)
+
+    @param nval the value of the variable
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local);
 //! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
 /** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
     the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs
@@ -5290,7 +5399,51 @@ DLLLOCAL const QoreClosureBase* thread_set_runtime_closure_env(const QoreClosure
 DLLLOCAL bool thread_has_runtime_closure_env();
 
 typedef std::vector<ClosureVarValue*> cvv_vec_t;
+//! returns the closure-bound variables of \a vlist, each referenced, or nullptr if it has none
+/** @throw std::bad_alloc nothing is then referenced (qore#8942)
+*/
 DLLLOCAL cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist);
+//! releases the references of the closure-bound variables of \a cv and deletes it (see ClosureVarVecHolder)
+DLLLOCAL void thread_release_closure_vars(cvv_vec_t* cv);
+
+//! holds the referenced closure-bound variables of a closure that is created until the closure takes them (qore#8942)
+/** The closure's constructor leaves them to the caller if it fails (see QoreClosureBase)
+*/
+class ClosureVarVecHolder {
+public:
+    DLLLOCAL explicit ClosureVarVecHolder(cvv_vec_t* cv = nullptr) : cv(cv) {
+    }
+
+    DLLLOCAL ~ClosureVarVecHolder() {
+        if (cv) {
+            thread_release_closure_vars(cv);
+        }
+    }
+
+    ClosureVarVecHolder(const ClosureVarVecHolder&) = delete;
+    ClosureVarVecHolder& operator=(const ClosureVarVecHolder&) = delete;
+
+    //! returns the variables held, which the holder keeps
+    DLLLOCAL cvv_vec_t* operator*() const {
+        return cv;
+    }
+
+    //! holds \a n; nothing must be held
+    DLLLOCAL void reset(cvv_vec_t* n) {
+        assert(!cv);
+        cv = n;
+    }
+
+    //! returns the variables held, which the caller then owns
+    DLLLOCAL cvv_vec_t* release() {
+        cvv_vec_t* rv = cv;
+        cv = nullptr;
+        return rv;
+    }
+
+private:
+    cvv_vec_t* cv;
+};
 
 DLLLOCAL void thread_push_frame_boundary();
 DLLLOCAL void thread_pop_frame_boundary();
@@ -6023,15 +6176,46 @@ private:
 */
 class QoreTypeQuiescentWaitHelper {
 public:
-    DLLLOCAL QoreTypeQuiescentWaitHelper();
+    DLLLOCAL QoreTypeQuiescentWaitHelper() noexcept;
     DLLLOCAL ~QoreTypeQuiescentWaitHelper();
 
     DLLLOCAL QoreTypeQuiescentWaitHelper(const QoreTypeQuiescentWaitHelper&) = delete;
     DLLLOCAL QoreTypeQuiescentWaitHelper& operator=(const QoreTypeQuiescentWaitHelper&) = delete;
 
 private:
-    std::atomic<uint64_t>* slot = nullptr;
+    //! the state that qore_quiescent_wait_enter() returned
+    void* state;
 };
+
+//! Enters a quiescent wait: the one implementation of QoreTypeQuiescentWaitHelper and of the public
+//! QoreQuiescentWaitHelper (qore#8758)
+/** Counts the wait in the thread's ThreadData::quiescent_wait_depth and clears its epoch unless it runs a frame that
+    holds a type read through a derived type or is quiescent already
+
+    @return the state that qore_quiescent_wait_leave() takes, or nullptr in a thread that %Qore does not know
+*/
+DLLLOCAL void* qore_quiescent_wait_enter() noexcept;
+
+//! Leaves a quiescent wait entered with qore_quiescent_wait_enter(), in the same thread
+/** Publishes the epoch again if the wait cleared it, then frees the retired declarations that can be freed
+*/
+DLLLOCAL void qore_quiescent_wait_leave(void* state) noexcept;
+
+#ifdef DEBUG
+//! Asserts that the thread is in no quiescent wait and frees no retired declarations where Qore code is entered
+/** With dbg_quiescent_wait_misuse() armed, a misuse is counted instead (qore#8758)
+*/
+DLLLOCAL void qore_quiescent_wait_check_entry(const char* what);
+//! Returns the number of quiescent waits that the current thread is in (debug checks)
+DLLLOCAL unsigned qore_quiescent_wait_depth();
+//! Arms (\a arm true: returns 0) or disarms (returns the misuses counted meanwhile) the count of misuses
+DLLLOCAL int64 qore_dbg_quiescent_wait_misuse(bool arm);
+//! Returns true while the current thread frees retired declarations (qore_type_retirement_free())
+DLLLOCAL bool qore_type_retirement_is_freeing();
+//! Arms (\a arm true) or disarms the debug setting of errno by every free of retired declarations; returns the
+//! previous setting (dbg_type_retirement_clobber_errno())
+DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
+#endif
 
 //! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
 /** The waits of the thread are not quiescent while it lives (see QoreTypeQuiescentWaitHelper)
@@ -7706,11 +7890,40 @@ DLLLOCAL extern thread_local constinit int qore_tp_thread_counter_share;
 DLLLOCAL extern thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish;
 #endif
 
+#ifdef DEBUG
+//! Test hook: starts a foreign thread that registers (with a reserved TID if \a reserved), sets its name (where the
+//! platform has thread names) and ends without deregistering, which leaves its entry active (qore#8714)
+/** @param reuse_ids if true, the IDs saved in the entry of the thread that has ended are then given to the calling
+    thread, as when the system gives them to a new thread (QoreThreadList::dbgReuseThreadIds())
+    @param watched set to true if the end of the thread was watched while it ran
+
+    @return the TID of the thread, or -1 if it could not be started or could not register
+
+    @note the entry of the thread is never released: the thread ended without deregistering
+*/
+DLLLOCAL int qore_dbg_foreign_thread_end_unregistered(const char* name, bool reserved, bool reuse_ids,
+        bool& watched);
+//! Test hook: true if the thread with the TID is active and its end is watched (qore#8714)
+DLLLOCAL bool qore_dbg_thread_end_watched(int tid);
+#endif
+
 #ifdef QORE_HAVE_THREAD_NAME
 DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+#if defined(__linux__) && defined(DEBUG)
+//! Test hook: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given and reads its standard output and error (qore#8692)
+/** @param fd set to the descriptor of the read, or -1 if no descriptor was opened (the calling thread's own name)
+    @param cloexec set to true if that descriptor is close-on-exec
+    @param out set to the output of the child, or the error of its start
+
+    @return as q_get_thread_name(int, QoreString&)
+*/
+DLLLOCAL int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd,
+        bool& cloexec, std::string& out);
+#endif
 //! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
 #ifdef DEBUG

@@ -36,6 +36,10 @@ module HttpClientIo {
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
+    # the module's own code defers thread cancellation while it ends a request's submission or the start of a stream
+    # whose wait for its connection a cancellation ended, and while it releases the claim of the creation of a
+    # connection (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
     init = sub () {
         # Module initialization
     };
@@ -705,7 +709,11 @@ public namespace HttpClientIo {
         int max_request_retries = DefaultMaxRequestRetries;
 
         #! SSL/TLS verification mode
-        /** @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
+        /** If not set, the connections follow the process-wide TLS verification mode (see
+            set_global_tls_verify_mode()), which verifies the certificate chain and the host name of the server by
+            default; an explicit mode, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", takes precedence
+
+            @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
         */
         *int ssl_verify_mode;
 
@@ -731,6 +739,31 @@ public namespace HttpClientIo {
             given; see @ref Qore::SSLTrustStore "SSLTrustStore" (since %Qore 3.0, qoretechnologies/qore#7248)
         */
         *SSLTrustStore ssl_trust_store;
+
+        #! The certificate pinned for the servers: an SSLCertificate object or a certificate in PEM or DER format
+        /** If set, every HTTP/1.1, HTTP/2 and HTTP/3 connection of the manager accepts its server if and only if the
+            server's leaf certificate is this certificate (the same DER bytes): no certificate chain and no host name
+            is verified, and any other certificate is refused, also one that is valid for its CA and the host name;
+            the pin takes precedence over \c ssl_verify_mode, \c accept_all_certs, the trust options and the
+            process-wide TLS verification mode (see set_global_tls_verify_mode()).  It applies to the TLS connection
+            to the target server through a proxy, and not to the TLS connection to an HTTPS proxy.  It applies to every
+            server that the manager connects to: a redirect followed with the manager (ex: by \c RestClientIo) to a
+            server whose certificate is not the pinned certificate fails with the pinned certificate mismatch, also a
+            redirect to another origin, and a client that shares the manager and gives a pin of its own must give
+            this one (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()").
+
+            A PEM string is accepted so that the option can be passed in option hashes, also between processes; the
+            manager keeps it as an @ref Qore::SSLCertificate "SSLCertificate" object.  A value that is not a
+            certificate raises \c HTTPCLIENT-OPTION-ERROR when the manager is created; the exception does not show
+            the value.
+
+            @see @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
+
+            @since %HttpClientIo 1.0 (qore#8723)
+        */
+        auto ssl_pinned_cert;
 
         #! Logger for connection manager
         *LoggerInterface logger;
@@ -884,6 +917,64 @@ public namespace HttpClientIo {
         bool redirect_passthru = False;
     }
 
+    #! Returns the boolean value of an option of a client, such as a TLS option
+    /** The value must be a boolean value (qore#8875):
+        - a \c bool is returned as it is
+        - an \c int is converted with @ref Qore::boolean() "boolean()": \c 0 is @ref False "False", any other value
+          @ref True "True"
+        - a string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string,
+          including an empty or whitespace-only string, raises an exception
+        - a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object or
+          @ref NULL) raises an exception; before, it was converted as with \c toBool(), so that, for example, an
+          empty list or hash or \c 0.0 turned the TLS verification of an \c ssl_verify_cert option off
+
+        This is the rule of a \c bool location option of the FileLocationHandler module
+        (\c FileLocationHandler::checkOptions(), qore#8897).  The exception names the option and, for a value of
+        another type, the type, but never the value, as the value can be a credential.  The callers give no value
+        (@ref nothing) for an option that is not set, which they leave unset
+
+        @param opt the name of the option, for the exception
+        @param val the value of the option
+        @param err the code of the exception raised for a value that is not a boolean value
+
+        @return the boolean value of the option
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) \a val is a string that is not a boolean value or a value that is
+        neither a \c bool, an \c int nor a string; the exception names the option but not the value
+
+        @par Example:
+        @code{.py}
+bool verify = http_client_bool_option("ssl_verify_cert", "yes");    # True
+verify = http_client_bool_option("ssl_verify_cert", 0);             # False
+verify = http_client_bool_option("ssl_verify_cert", "");            # raises HTTPCLIENT-OPTION-ERROR
+verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTTPCLIENT-OPTION-ERROR
+        @endcode
+
+        @since HttpClientIo 1.0
+    */
+    public bool sub http_client_bool_option(string opt, auto val, string err = "HTTPCLIENT-OPTION-ERROR") {
+        switch (val.typeCode()) {
+            case NT_BOOLEAN:
+                return val;
+            case NT_INT:
+                return boolean(val);
+            case NT_STRING: {
+                *bool b = parse_boolean_strict(val);
+                if (!exists b) {
+                    # only the name of the option, as the value can be a credential
+                    throw err, sprintf("option %y was passed with a string that is not a boolean value; expecting "
+                        "for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt);
+                }
+                return b;
+            }
+        }
+        # any other type is refused: the lax conversion took an empty list or hash or 0.0 as False, which turned off
+        # the TLS verification of an ssl_verify_cert option (qore#8875, as for location options in qore#8897)
+        throw err, sprintf("option %y was passed with a value of type %y, which is not a boolean value; expecting a "
+            "bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt,
+            val.type());
+    }
+
     #! Returns the TLS options of a connection manager from the TLS options of a client
     /** The clients that take the TLS options of @ref Qore::HTTPClient "HTTPClient" and of the connection manager
         (ex: @ref restclientiointro "RestClientIo" and @ref WebSocketClient::WebSocketClient "WebSocketClient") give
@@ -892,7 +983,11 @@ public namespace HttpClientIo {
           @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" (@ref True "True") or
           @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" (@ref False "False")
         - a true \c accept_all_certs is passed on
-        - \c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store are passed on
+        - \c ssl_verify_cert and \c accept_all_certs are converted with
+          @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()": each must be a \c bool, an \c int
+          or a string that is a boolean value
+        - \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert (the certificate pinned for the
+          server, an @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) are passed on
 
         Options that are not given are not set, so that the manager's defaults apply to them.
 
@@ -900,6 +995,9 @@ public namespace HttpClientIo {
         @return the TLS options of the connection manager that the client's options give, as a hash with only the
         members of @ref HttpClientConnectionManagerOptions that the client's options set, to be added to the
         manager's options
+
+        @throw HTTPCLIENT-OPTION-ERROR \c ssl_verify_cert or \c accept_all_certs is not a boolean value (see
+        @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
 
         @par Example:
         @code{.py}
@@ -912,13 +1010,18 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
     */
     public hash<auto> sub http_client_tls_manager_options(hash<auto> opts) {
         hash<auto> rv = {};
+        # the value must be a boolean value, also when ssl_verify_mode is given (qore#8875)
+        if (exists opts.ssl_verify_cert) {
+            bool verify = http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+            if (!exists opts.ssl_verify_mode) {
+                rv.ssl_verify_mode = verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+            }
+        }
         if (exists opts.ssl_verify_mode) {
             rv.ssl_verify_mode = opts.ssl_verify_mode;
-        } else if (exists opts.ssl_verify_cert) {
-            rv.ssl_verify_mode = opts.ssl_verify_cert.toBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
         }
-        if (opts.accept_all_certs) {
-            rv.accept_all_certs = opts.accept_all_certs.toBool();
+        if (exists opts.accept_all_certs && http_client_bool_option("accept_all_certs", opts.accept_all_certs)) {
+            rv.accept_all_certs = True;
         }
         if (opts.ssl_ca_file) {
             rv.ssl_ca_file = opts.ssl_ca_file;
@@ -929,7 +1032,39 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
         if (opts.ssl_trust_store) {
             rv.ssl_trust_store = opts.ssl_trust_store;
         }
+        if (exists opts.ssl_pinned_cert) {
+            rv.ssl_pinned_cert = opts.ssl_pinned_cert;
+        }
         return rv;
+    }
+
+    #! Returns the certificate pinned for the servers from the value of the \c ssl_pinned_cert option (qore#8723)
+    /** @param v an @ref Qore::SSLCertificate "SSLCertificate" object, or a certificate in PEM format (string) or DER
+        format (binary)
+
+        @return the certificate
+
+        @throw HTTPCLIENT-OPTION-ERROR the value is not a certificate; the value is not shown
+    */
+    public SSLCertificate sub http_client_ssl_pinned_cert(auto v) {
+        switch (v.typeCode()) {
+            case NT_OBJECT:
+                if (v instanceof SSLCertificate) {
+                    return v;
+                }
+                break;
+            case NT_STRING:
+            case NT_BINARY:
+                try {
+                    return new SSLCertificate(v);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the value can be any text, such as a private key given by mistake: it is not shown
+                    throw "HTTPCLIENT-OPTION-ERROR", sprintf("the \"ssl_pinned_cert\" option: the %s value is not an "
+                        "X.509 certificate in %s format", v.type(), v.typeCode() == NT_STRING ? "PEM" : "DER");
+                }
+        }
+        throw "HTTPCLIENT-OPTION-ERROR", sprintf("the \"ssl_pinned_cert\" option: expecting an SSLCertificate object "
+            "or a certificate in PEM format (string) or DER format (binary); got type %y instead", v.fullType());
     }
 
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain
@@ -1107,7 +1242,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 continue;
             }
             # the host itself, or a host in the domain
-            if (host == entry || (host.size() > entry.size() && host.substr(-(entry.size() + 1)) == "." + entry)) {
+            if (host == entry || (host.length() > entry.length() && host.substr(-(entry.length() + 1)) == "." + entry)) {
                 return True;
             }
         }

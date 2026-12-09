@@ -62,6 +62,10 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
         @param ssl_trust_store an in-memory trust store to verify the server with instead of the CA locations (since
             %HttpClientIo 1.0, qoretechnologies/qore#7248)
+        @param ssl_pinned_cert the certificate pinned for the server (since %HttpClientIo 1.0, qore#8723): the
+            connection accepts the server if and only if its leaf certificate is this certificate, without verifying
+            the certificate chain and the host name; see
+            @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
         \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
         @ref httpclientio_caller_domains)
@@ -101,10 +105,11 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
             *LoggerInterface logger, *int ssl_verify_mode, bool accept_all_certs = False,
             *hash<auto> proxy_info, HttpClientConnection connection,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
-            *SSLTrustStore ssl_trust_store) :
+            *SSLTrustStore ssl_trust_store, *SSLCertificate ssl_pinned_cert) :
             Http1ClientPollOperationBase(
                 Http1ClientPollOperation::createAndConfigureSocket(url_info, ssl_verify_mode,
-                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store),
+                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store,
+                    proxy_info.ssl ? True : False, ssl_pinned_cert),
                 Http1ClientPollOperation::computeConnectTarget(url_info, proxy_info),
                 url_info.host, url_info.port,
                 url_info.protocol == "https",
@@ -192,15 +197,20 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
 
     #! Internal: creates and configures a TCP socket for HTTP/1.1
     /** No ALPN is set — HTTP/1.1 is the default protocol.
+
+        The verification and trust settings apply to every TLS connection of the socket: to the target server, and to
+        an HTTPS proxy, also when the request to the target is plain HTTP (qore#8721); a pinned certificate applies to
+        the TLS connection to the target server only (qore#8723)
     */
     private static Socket createAndConfigureSocket(hash<auto> url_info, *int ssl_verify_mode,
             bool accept_all_certs, *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file,
-            *string ssl_ca_path, *SSLTrustStore ssl_trust_store) {
+            *string ssl_ca_path, *SSLTrustStore ssl_trust_store, bool proxy_ssl = False,
+            *SSLCertificate ssl_pinned_cert) {
         # the caller check of the operation, which this method runs first (qore#6981)
         HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path);
         bool ssl_required = url_info.protocol == "https";
         Socket sock = ssl_required ? http_client_tls_socket(url_info, client_cert, client_pk) : new Socket();
-        if (ssl_required) {
+        if (ssl_required || proxy_ssl) {
             if (exists ssl_verify_mode) {
                 sock.setSslVerifyMode(ssl_verify_mode);
             }
@@ -214,6 +224,10 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
             if (ssl_trust_store) {
                 sock.setSslTrustStore(ssl_trust_store);
             }
+        }
+        # the certificate pinned for the target server; the TLS connection to an HTTPS proxy does not check it
+        if (ssl_required && ssl_pinned_cert) {
+            sock.setSslPinnedCertificate(ssl_pinned_cert);
         }
         return sock;
     }

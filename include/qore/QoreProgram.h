@@ -1664,6 +1664,14 @@ public:
     of another Program must enter it with this helper (or a full context entry); QoreProgramContextHelper is not an
     entry (qore#6185).
 
+    An entry made for code that may not read external information (see Qore::PO_NO_EXTERNAL_INFO) into another
+    Program (one without Qore::PO_NO_EXTERNAL_INFO, or one with it and without a temporary directory of its own) is
+    recorded as a lent Program call, as a call of a method of the Program's Program object that runs its code is:
+    while the entry lasts, the code of the Program answers the questions of external information as the code that
+    entered it would.  The record is decided in the context of the code that makes the entry, before the entry; if the
+    record cannot be made (no memory could be allocated), the process ends, so no entry is made without it
+    (qore#8670).
+
     @since %Qore 0.9
 */
 class QoreExternalProgramContextHelper {
@@ -1675,7 +1683,89 @@ public:
     DLLEXPORT ~QoreExternalProgramContextHelper();
 
 private:
-    class ProgramThreadCountContextHelper* priv;
+    class QoreExternalProgramContextPriv* priv;
+};
+
+//! the Qore library provides QoreExternalProgramHold
+#define _QORE_HAS_EXTERNAL_PROGRAM_HOLD 1
+
+//! holds a Program against its deletion without entering it, until the destructor runs
+/** A Program frees its namespaces, classes, functions, constants and global variables when it is deleted, also while
+    an object of a module still refers to them: a reference to the Program (QoreProgram::ref()) keeps only the
+    Program object itself.  Native code that reads such data of a Program must therefore keep the Program from being
+    deleted while it reads it.  QoreExternalProgramContextHelper does so by entering the Program, which also makes it
+    the thread's current Program; this helper does so without entering it, for checks that must still be made in the
+    context of the calling code (for example its restrictions, see Qore::PO_NO_EXTERNAL_INFO), before the code enters
+    the Program with QoreExternalProgramContextHelper.
+
+    While the hold lasts, the thread is counted in the Program, so that a deletion of the Program by another thread
+    waits for the hold to be released; the thread's current Program, its call context, runtime parse options and
+    sandbox are unchanged.  A thread that runs in the Program already, or that is deleting it, needs no hold, and none
+    is taken.  The hold can be taken while the thread is in the Program, and QoreExternalProgramContextHelper can be
+    used while the hold lasts.
+
+    If the Program cannot be held, an exception is raised in \a xsink and nothing is held:
+    - \c PROGRAM-ERROR: the Program's deletion has started (or it has been deleted), it is the Program of a module
+      and the modules are being deleted at the end of the process, or the thread could not be counted in it (no
+      memory could be allocated, or its teardown by another thread has started)
+
+    The helper does not report whether it holds the Program: as with QoreExternalProgramContextHelper, the caller
+    checks \a xsink, which must therefore hold no exception when the helper is created.  If the helper's own state
+    cannot be allocated, std::bad_alloc is thrown by the constructor.
+
+    A thread that is deleting the Program (whose destructors run) is not refused and takes no hold: the Program's data
+    is then being destroyed by the thread itself, and code that runs in its destructors must not rely on the
+    declarations that they read still existing.
+
+    The hold must be taken by a %Qore thread (see is_valid_qore_thread()), as for QoreExternalProgramContextHelper: it
+    counts the thread in the Program, and an exception raised in \a xsink reads the thread's %Qore data, which a thread
+    that is not a %Qore thread does not have.
+
+    If the thread deletes the Program while it holds it, the deletion is completed when the hold is released; the
+    exceptions raised then (by the destructors of the Program's objects) are raised in \a xsink, which must therefore
+    outlive the hold.
+
+    @par Example:
+    @code{.cpp}
+// the checks that read the variable's declaration run in the calling code's context
+QoreExternalProgramHold hold(xsink, pgm);
+if (*xsink) {
+    return QoreValue();
+}
+if (check_access(var, xsink)) {
+    return QoreValue();
+}
+QoreExternalProgramContextHelper tch(xsink, pgm);
+if (*xsink) {
+    return QoreValue();
+}
+return var->getReferencedValue();
+    @endcode
+
+    @since %Qore 3.0 (qore#8856)
+*/
+class QoreExternalProgramHold {
+public:
+    //! holds the given Program; if it cannot be held, an exception is raised in \a xsink
+    /** @param xsink the exception sink for the exception raised if the Program cannot be held, and for the
+        exceptions of a deletion of the Program by the current thread that is completed when the hold is released;
+        must not be null, must hold no exception and must outlive the hold
+        @param pgm the Program to hold; the caller must keep the QoreProgram object allocated while the helper exists,
+        with a strong reference (QoreProgram::ref()) or a weak one (QoreProgram::depRef(), as reflection objects keep
+        the Program of their declarations); if null, \c PROGRAM-ERROR is raised
+
+        @pre the current thread is a %Qore thread (is_valid_qore_thread())
+    */
+    DLLEXPORT QoreExternalProgramHold(ExceptionSink* xsink, QoreProgram* pgm);
+
+    //! releases the Program if it was held
+    DLLEXPORT ~QoreExternalProgramHold();
+
+private:
+    class QoreExternalProgramHoldPriv* priv;
+
+    QoreExternalProgramHold(const QoreExternalProgramHold&) = delete;
+    QoreExternalProgramHold& operator=(const QoreExternalProgramHold&) = delete;
 };
 
 //! the Qore library provides qore_program_thread_entry_pending()

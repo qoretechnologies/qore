@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - per-thread OS CPU time via Mach proc_pidinfo/thread_info and qore-jit-bg exclusion
+# TestCpuTime.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Unit tests for examples/test/TestCpuTime.qm and per-thread CPU time builtins (qore#8734, qore#8776).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../qlib"
+%requires QUnit
+%requires ./TestCpuTime.qm
+
+%exec-class TestCpuTimeTest
+
+class TestCpuTimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TestCpuTime", "1.0") {
+        addTestCase("JIT background compile thread CPU is excluded while worker CPU is counted",
+            \testJitBgThreadExcluded());
+        addTestCase("get_thread_cpu_time_ns and get_process_thread_cpu_times basic contracts",
+            \testBuiltinsBasic());
+        addTestCase("OS thread IDs are stable unique IDs matching cpuSnapshot keys (qore#8776)",
+            \testTidStabilityAndSnapshotKeys());
+        addTestCase("sandbox and QDOM_THREAD_INFO restrictions",
+            \testSandboxAndDomainRestrictions());
+        set_return_value(main());
+    }
+
+    #! runs a background thread named @p thread_name that burns at least @p target_cpu_ms of CPU and returns the
+    #! process CPU time measured over that window
+    private int measureBusyThreadCpuMs(string thread_name, int target_cpu_ms) {
+        Counter started(1);
+        Counter go(1);
+        Counter burned(1);
+        Counter stop(1);
+        Counter done(1);
+        bool go_timed_out = False;
+        bool stop_timed_out = False;
+        on_exit {
+            if (go.getCount() > 0) {
+                go.dec();
+            }
+            if (stop.getCount() > 0) {
+                stop.dec();
+            }
+            done.waitForZero(30s);
+        }
+        background sub () {
+            on_exit done.dec();
+            set_thread_name(thread_name);
+            started.dec();
+            if (go.waitForZero(30s) != 0) {
+                go_timed_out = True;
+                burned.dec();
+                return;
+            }
+            int start_ns = TestCpuTime::currentThreadCpuTimeNs();
+            int target_ns = target_cpu_ms * 1000000;
+            int deadline = clock_get_monotonic_us() + 15000000;
+            int x = 0;
+            while (TestCpuTime::currentThreadCpuTimeNs() - start_ns < target_ns
+                    && clock_get_monotonic_us() < deadline) {
+                for (int i = 0; i < 10000; ++i) {
+                    x += i;
+                }
+            }
+            burned.dec();
+            if (stop.waitForZero(30s) != 0) {
+                stop_timed_out = True;
+            }
+        }();
+        assertEq(0, started.waitForZero(30s), sprintf("worker thread %y started before timeout", thread_name));
+        hash<string, int> start_cpu = TestCpuTime::cpuSnapshot();
+        assertFalse(start_cpu.hasKey("ps"), "per-thread CPU source must be used instead of ps(1) fallback");
+        assertTrue(start_cpu.size() > 0, "per-thread CPU snapshot must contain at least one thread");
+        go.dec();
+        assertEq(0, burned.waitForZero(30s), sprintf("worker thread %y finished burning CPU before timeout",
+            thread_name));
+        int cpu = (TestCpuTime::cpuTimeSince(start_cpu) * 1000.0).toInt();
+        stop.dec();
+        assertEq(0, done.waitForZero(30s), sprintf("worker thread %y exited before timeout", thread_name));
+        assertFalse(go_timed_out, sprintf("worker thread %y did not time out waiting for go signal", thread_name));
+        assertFalse(stop_timed_out, sprintf("worker thread %y did not time out waiting for stop signal", thread_name));
+        return cpu;
+    }
+
+    testJitBgThreadExcluded() {
+        if (!Option::HAVE_THREAD_NAME) {
+            testSkip("requires Option::HAVE_THREAD_NAME");
+        }
+        try {
+            list<hash<ThreadCpuTimeInfo>> probe_all = get_process_thread_cpu_times();
+            int probe_self = get_thread_cpu_time_ns();
+            assertTrue(probe_all.size() > 0 && probe_self >= 0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("per-thread CPU time builtins unsupported on this platform");
+            }
+            rethrow;
+        }
+        # Warm up TestCpuTime so first-call JIT/Valgrind translation cost is not charged to the measurement window
+        TestCpuTime::cpuTimeSince(TestCpuTime::cpuSnapshot());
+
+        int jit_cpu = measureBusyThreadCpuMs("qore-jit-bg", 200);
+        assertLt(50, jit_cpu, sprintf("qore-jit-bg thread CPU should be excluded (got %d ms)", jit_cpu));
+
+        int worker_cpu = measureBusyThreadCpuMs("test-busy", 200);
+        assertGe(150, worker_cpu, sprintf("non-JIT worker thread CPU must still be counted (got %d ms)", worker_cpu));
+    }
+
+    testBuiltinsBasic() {
+        int t0;
+        list<hash<ThreadCpuTimeInfo>> threads;
+        try {
+            t0 = get_thread_cpu_time_ns();
+            threads = get_process_thread_cpu_times();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("per-thread CPU time builtins unsupported on this platform");
+            }
+            rethrow;
+        }
+        assertGe(0, t0, "get_thread_cpu_time_ns returns non-negative nanoseconds");
+        int acc = 0;
+        for (int i = 0; i < 50000; ++i) {
+            acc += i;
+        }
+        int t1 = get_thread_cpu_time_ns();
+        assertGe(t0, t1, sprintf("get_thread_cpu_time_ns is monotonic (t0=%d, t1=%d, acc=%d)", t0, t1, acc));
+
+        assertTrue(threads.size() > 0, "get_process_thread_cpu_times returns at least one thread");
+        foreach hash<ThreadCpuTimeInfo> th in (threads) {
+            assertTrue(th.tid > 0, sprintf("OS tid %d > 0", th.tid));
+            assertEq(NT_STRING, th.name.typeCode(), "thread name is a string");
+            assertGe(0, th.cpu_ns, sprintf("thread %d cpu_ns %d >= 0", th.tid, th.cpu_ns));
+        }
+    }
+
+    testTidStabilityAndSnapshotKeys() {
+        if (!Option::HAVE_THREAD_NAME) {
+            testSkip("requires Option::HAVE_THREAD_NAME");
+        }
+        try {
+            list<hash<ThreadCpuTimeInfo>> probe = get_process_thread_cpu_times();
+            assertTrue(probe.size() > 0, "initial get_process_thread_cpu_times probe");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("per-thread CPU time builtins unsupported on this platform");
+            }
+            rethrow;
+        }
+
+        # Verify all live threads have distinct OS tids and match cpuSnapshot() "tid:%d" keys
+        list<int> seen_sequential_tids = ();
+        for (int iter = 0; iter < 5; ++iter) {
+            string tname = sprintf("tid-stab-%d", iter);
+            Counter started(1);
+            Counter stop(1);
+            Counter done(1);
+            int qtid = background sub () {
+                on_exit done.dec();
+                set_thread_name(tname);
+                started.dec();
+                stop.waitForZero(30s);
+            }();
+            on_exit {
+                if (stop.getCount() > 0) {
+                    stop.dec();
+                }
+                done.waitForZero(30s);
+                thread_join(qtid, 30s);
+            }
+            assertEq(0, started.waitForZero(30s), sprintf("thread %s started", tname));
+
+            list<hash<ThreadCpuTimeInfo>> threads = get_process_thread_cpu_times();
+            hash<string, bool> live_tids();
+            *int found_tid;
+            foreach hash<ThreadCpuTimeInfo> th in (threads) {
+                string k = sprintf("tid:%d", th.tid);
+                assertFalse(live_tids.hasKey(k), sprintf("OS tid %d is unique among live threads", th.tid));
+                live_tids{k} = True;
+                if (th.name == tname) {
+                    found_tid = th.tid;
+                }
+            }
+            assertTrue(exists found_tid, sprintf("found thread %s in get_process_thread_cpu_times()", tname));
+            assertTrue(found_tid > 0, sprintf("thread %s OS tid %d > 0", tname, found_tid));
+
+            hash<string, int> snap = TestCpuTime::cpuSnapshot();
+            assertFalse(snap.hasKey("ps"), "cpuSnapshot uses per-thread keys, not ps");
+            assertTrue(snap.hasKey(sprintf("tid:%d", found_tid)),
+                sprintf("cpuSnapshot contains tid:%d for %s", found_tid, tname));
+
+            # Verify OS tid is stable while the thread stays alive
+            list<hash<ThreadCpuTimeInfo>> threads2 = get_process_thread_cpu_times();
+            *int found_tid2;
+            foreach hash<ThreadCpuTimeInfo> th in (threads2) {
+                if (th.name == tname) {
+                    found_tid2 = th.tid;
+                    break;
+                }
+            }
+            assertEq(found_tid, found_tid2, sprintf("OS tid for live thread %s is stable", tname));
+
+            # Verify OS tid is not reused across sequential thread lifetimes (on macOS, PROC_PIDLISTTHREADS
+            # returned reused pthread_t addresses instead of unique 64-bit kernel thread IDs)
+            assertFalse(inlist(found_tid, seen_sequential_tids),
+                sprintf("OS tid %d for %s was not reused from an earlier exited thread (%y)",
+                    found_tid, tname, seen_sequential_tids));
+            seen_sequential_tids += found_tid;
+
+            stop.dec();
+            assertEq(0, done.waitForZero(30s), sprintf("thread %s exited", tname));
+        }
+    }
+
+    testSandboxAndDomainRestrictions() {
+        # 1. PO_NO_THREAD_INFO blocks both builtins at parse time
+        {
+            Program p1(PO_NEW_STYLE | PO_NO_THREAD_INFO);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_THREAD_INFO|THREAD_INFO", sub () {
+                p1.parse("int sub f() { return get_thread_cpu_time_ns(); }", "no-ti-1");
+            });
+            Program p2(PO_NEW_STYLE | PO_NO_THREAD_INFO);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_THREAD_INFO|THREAD_INFO", sub () {
+                p2.parse("auto sub f() { return get_process_thread_cpu_times(); }", "no-ti-2");
+            });
+        }
+
+        # 2. Sandboxed code (with THREAD_INFO allowed):
+        #    - get_process_thread_cpu_times() is refused (SANDBOX-ACCESS-DENIED)
+        #    - get_thread_cpu_time_ns() is allowed (reads only the calling thread)
+        {
+            Program sb(PO_NEW_STYLE);
+            SandboxManager sm();
+            sb.setSandboxManager(sm);
+            sb.parse("
+%modern
+int sub own_cpu() { return get_thread_cpu_time_ns(); }
+auto sub all_cpu() { return get_process_thread_cpu_times(); }
+", "sb-cpu-time");
+            try {
+                int ns = sb.callFunction("own_cpu");
+                assertGe(0, ns, "sandboxed code may read its own thread CPU time");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "UNSUPPORTED-OPERATION-ERROR") {
+                    rethrow;
+                }
+            }
+            assertThrows("SANDBOX-ACCESS-DENIED", sub () {
+                sb.callFunction("all_cpu");
+            });
+        }
+    }
+}

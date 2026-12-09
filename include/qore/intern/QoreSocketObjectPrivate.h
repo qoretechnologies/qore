@@ -170,6 +170,19 @@ public:
     //! Sets the in-memory trust store from the async I/O thread; see setSslTrustStore()
     DLLLOCAL void setSslTrustStoreForAsyncPoll(QoreSSLTrustStore* ts, ExceptionSink* xsink);
 
+    //! Sets or clears (with an empty string) the certificate pinned for the TLS client connections (qore#8723)
+    /** @param der the DER bytes of the certificate
+
+        On the async I/O thread it is set directly, otherwise with a TLS state poll operation
+    */
+    DLLLOCAL void setSslPinnedCert(std::string der, ExceptionSink* xsink);
+
+    //! Sets or clears the pinned certificate from the async I/O thread or on a socket not yet in use (qore#8723)
+    DLLLOCAL void setSslPinnedCertForAsyncPoll(std::string der, ExceptionSink* xsink);
+
+    //! Returns the DER bytes of the certificate pinned for the TLS client connections, or nullptr (qore#8723)
+    DLLLOCAL BinaryNode* getSslPinnedCertDer(ExceptionSink* xsink) const;
+
     DLLLOCAL QoreStringNode* getAlpnProtocol(ExceptionSink* xsink) const;
 
     DLLLOCAL QoreStringNode* getAlpnProtocolForAsyncPoll() const;
@@ -443,6 +456,9 @@ public:
 
     //! Sets the SSL verification mode, raising SOCKET-SSL-ERROR if a live TLS session cannot apply it (qore#8538)
     DLLLOCAL void setSslVerifyMode(int mode, ExceptionSink* xsink);
+
+    //! Returns the verification mode set on the socket, or QORE_SSL_VERIFY_MODE_UNSET if none is set (qore#8721)
+    DLLLOCAL int getSslVerifyModeSetting(ExceptionSink* xsink);
 
     //! Sets whether all peer certificates are accepted, raising SOCKET-SSL-ERROR if a live TLS session cannot apply
     //! verification settings when disabling accept-all (qore#8538)

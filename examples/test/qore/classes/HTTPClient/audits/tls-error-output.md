@@ -45,7 +45,10 @@ to libnss_sss/c-ares service lookup in the HTTP persistence audit. These warning
 are not counted as a clean environment gate.
 
 Run `python3 examples/test/qore/classes/HTTPClient/test_tls_error_output.py -v`
-with the intended Debug Qore in PATH and its library in LD_LIBRARY_PATH. Set
+with `QORE_TEST_BUILD_DIR` set to the intended Debug build (or unset `QORE_TEST_BUILD_DIR`
+and set `QORE_BINARY` to the intended Debug Qore): it runs the Qore that
+examples/test/runner/qore_executable.py selects (QORE_TEST_BUILD_DIR, else QORE_BINARY,
+else the build of the source tree; never the qore on PATH). Set
 `QORE_EXEC_MODE` for a specific mode; `QORE_TEST_VALGRIND_DIR` enables Valgrind and
 puts its diagnostics in separate files without filtering Qore stderr.
 

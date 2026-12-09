@@ -91,9 +91,14 @@ module CohereRestClient {
     \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
-    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
-    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
-    environment variables.
+    of a connection; a client or connection that does not set verification itself follows the process-wide TLS
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
+    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
+    and \c SSL_CERT_DIR environment variables.
+
+    @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" gives its client the TLS options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
+    certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
 
@@ -417,6 +422,15 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         return "cohere";
     }
 
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    /** @note A subclass that overrides \c ensureRestClient() must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client that it
+        creates, or override this method to return @ref False, or the TLS options are silently dropped
+    */
+    bool supportsTlsOptions() {
+        return True;
+    }
+
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,
             string user_prompt, *hash<auto> output_schema,
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
@@ -619,17 +633,31 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         };
     }
 
+    #! Lazy-initializes the underlying REST client
+    /** @note An override must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client, as this
+        provider supports @ref QoreLlmUtils::LlmBackendConfig::tls_options (see @ref supportsTlsOptions()), or the
+        TLS options are silently dropped
+    */
     private ensureRestClient() {
         if (!rest_client) {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                hash<auto> opts = {
+                # the options have values of different types (the TLS options), so the hash must not take the narrow
+                # type of its initial value
+                hash<auto!> opts = {
                     "apikey": config_h.api_key,
                 };
                 if (config_h.url.val()) {
                     opts.url = config_h.url;
                 }
+                if (config_h.protocol.val()) {
+                    opts.protocol = config_h.protocol;
+                }
+                # the TLS options of LlmBackendConfig::tls_options; the server's TLS certificate and host name are
+                # verified unless they opt out
+                opts += getClientTlsOptions();
                 rest_client = new CohereRestClient::CohereRestClientIo(opts);
             }
         }

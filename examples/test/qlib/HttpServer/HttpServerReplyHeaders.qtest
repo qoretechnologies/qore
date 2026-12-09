@@ -877,6 +877,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
         Socket s();
         s.connect(sprintf("127.0.0.1:%d", h2_port), 30s);
         on_exit s.close();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.upgradeClientToSSL(30s);
         list<string> l = getHeaderLines(s, "GET /h/alt-svc", "tls alt-svc");
         assertEq(("Alt-Svc: clear",), (select l, $1 =~ /^alt-svc:/i), "tls alt-svc");
@@ -1062,6 +1063,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
             s.connect(sprintf("127.0.0.1:%d", port), 30s);
             on_exit s.close();
             if (tls) {
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
                 s.upgradeClientToSSL(30s);
             }
             list<string> l = getHeaderLines(s, e.key, label);

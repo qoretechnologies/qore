@@ -277,6 +277,12 @@ auto AbstractConstant::getValue() [flags=RET_VALUE_ONLY] {
     if (reflection_check_program_access(caller, c->pgm, "read or write the values of", xsink)) {
         return QoreValue();
     }
+    // hold the Program without entering it: the checks below read its declarations, which it frees when it is
+    // deleted, and decide as the calling code, in its context (qore#8856)
+    ReflectionProgramHold hold(xsink, c->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     int64 domain = c->ce->getDomain();
     if (domain && !caller.allowsDomain(domain, c->pgm)) {
         xsink->raiseException("REFLECTION-ACCESS-ERROR", "parse options do not allow access to constant '%s' "

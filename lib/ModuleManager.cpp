@@ -121,7 +121,7 @@ FILE* qore_open_regular_file(const char* path) {
     // without blocking, in case the file was replaced by a FIFO since, and then only if it is still a regular file:
     // not necessarily the one stat() saw, as a build replaces a module or a depfile atomically by renaming a new file
     // over it, which must be read like the old one (refusing it would load an out-of-date module without a warning)
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = qore_move_internal_descriptor(open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC));
     if (fd < 0) {
         return nullptr;
     }
@@ -975,8 +975,7 @@ bool qore_aot_write_module_source_fingerprints(const std::string& depfile, const
     std::string path = depfile + QORE_AOT_MODULE_FINGERPRINT_SUFFIX;
     std::string tmp = path + ".tmp." + std::to_string(static_cast<long long>(getpid()));
     {
-        // close-on-exec where the C library supports it: compiler processes can be started meanwhile (qore#8641)
-        std::unique_ptr<FILE, int (*)(FILE*)> fp(fopen(tmp.c_str(), "wb" QORE_FOPEN_CLOEXEC), fclose);
+        std::unique_ptr<FILE, int (*)(FILE*)> fp(qore_fopen_internal(tmp.c_str(), "wb"), fclose);
         if (!fp) {
             error = "cannot open '" + tmp + "' for writing: " + strerror(errno);
             return false;
@@ -1188,7 +1187,7 @@ static const QoreOwnBuildTree& qore_own_build_tree() {
         }
         // read without blocking on a FIFO with the name of the file, and not inherited by a child process
         std::string cache_path = *qore_libqore_dir + "/CMakeCache.txt";
-        int fd = open(cache_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        int fd = qore_move_internal_descriptor(open(cache_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
         if (fd < 0) {
             return rv.release();
         }
@@ -1573,7 +1572,7 @@ static bool qore_build_aot_module_is_stale(const char* qmod_path, const std::str
     if (!allowed(module_dir)) {
         return false;
     }
-    DIR* dir = opendir(module_dir.c_str());
+    DIR* dir = qore_opendir_internal(module_dir.c_str());
     if (!dir) {
         return false;
     }
@@ -2603,7 +2602,7 @@ void UniqueDirectoryList::addDirList(const char* str) {
     while (char* p = (char*)strchrs(str, sep_chars)) {
 #ifdef _Q_WINDOWS
         // don't match ':' as the second character in a path as a path separator
-        if (*p == ':' && isalpha(*str) && (p == (str + 1))) {
+        if (*p == ':' && qore_isalpha(*str) && (p == (str + 1))) {
             p = (char*)strchrs(p + 1, sep_chars);
             if (!p) {
                 break;
@@ -2873,7 +2872,7 @@ bool qore_module_load_is_trusted() {
 //! lists the source files of a separated library module as library code: without a sandbox policy (qore#7518)
 static QoreListNode* list_library_module_sources(const char* dir, ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
-    DIR* d = opendir(dir);
+    DIR* d = qore_opendir_internal(dir);
     if (!d) {
         int err = errno;
         xsink->raiseErrnoException("DIR-READ-ERROR", err, "cannot list the sources of module directory '%s'",
@@ -4099,7 +4098,7 @@ static void qore_append_unsupported_api_modules(QoreString& desc, const std::vec
                 auto parse_num = [] (const char*& p, unsigned& n) -> bool {
                     n = 0;
                     const char* start = p;
-                    while (isdigit(static_cast<unsigned char>(*p))) {
+                    while (qore_isdigit(*p)) {
                         if (p - start == 9) {
                             return false;
                         }
@@ -9990,8 +9989,8 @@ void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char
         po |= outer->getParseOptions();
         sandboxed = sandboxed || outer->isSandboxed();
     }
-    // an issuer restricted from a class that the module's runtime does not enforce is refused what PO_NO_UNCONTROLLED_APIS
-    // refuses (qore#7832)
+    // an issuer restricted from a class that the module's runtime does not enforce is refused what
+    // PO_NO_UNCONTROLLED_APIS refuses (qore#7832)
     // the restriction classes of a sandbox that governs the issuer count as well; a compiled program records them
     // with the options of the directive, so that its replay recomputes the augmentation (decision D4)
     const int64 sandbox_classes = qore_command_sandbox_classes();
@@ -10265,7 +10264,7 @@ char version_list_t::set(const char* v) {
             //printd(5, "this=%p a=%s\n", this, a);
             *p = save;
             a = p + 1;
-        } else if (!isdigit(*p))
+        } else if (!qore_isdigit(*p))
             return *p;
         ++p;
     }

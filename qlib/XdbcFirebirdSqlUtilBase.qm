@@ -237,6 +237,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 
 
     @section xdbcfirebirdsqlutilbasev_0_2 XdbcFirebirdSqlUtilBase Module v0.2
+    - fixed unquoting non-ASCII string column defaults so the closing quote is not retained
+      (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a string given in an SQL string literal (a default value, a comment, a value of the \c "in" operator, of a
       column operator or of an update operator) whose encoding is invalid or that has a NUL character is refused
       with \c VALUE-ERROR, and its quotes are doubled without a regular expression
@@ -715,6 +717,18 @@ public namespace XdbcFirebirdSqlUtilBase {
 
     #! represents a XdbcFirebird-specific column
     public class XdbcFirebirdColumn inherits SqlUtil::AbstractColumn {
+
+        #! Classifies native timestamp types whose conversion changes the meaning of existing values
+        private *bool timestampHasZone() {
+            if (native_type =~ /^\s*(date|(time|timestamp)(\s+without\s+time\s+zone)?)\s*$/i) {
+                return False;
+            }
+            if (native_type =~ /^\s*(time|timestamp)\s+with\s+time\s+zone\s*$/i) {
+                return True;
+            }
+            return NOTHING;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
@@ -2647,7 +2661,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         return;
                     }
                     Columns cols = t.describe();
-                    string col = name.substr(alias.size() + 1);
+                    string col = name.substr(alias.length() + 1);
                     if (cols.hasKey(col)) {
                         c = cols{col};
                     }
@@ -2898,6 +2912,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         break;
                     }
                     case 27: typename = "double"; remove row.length; break;
+                    case 28: typename = "time with time zone"; remove row.length; break;
                     case 29: typename = "timestamp with time zone"; remove row.length; break;
                     case 35: typename = "timestamp"; remove row.length; break;
                     case 37: typename = typename = row.subtype == 1 ? "varbinary" : "varchar"; break;
@@ -2954,7 +2969,7 @@ string sql = db.getSqlIdentifier("Order Date");
                         }
                         case Type::String: {
                             if (defval =~ /^'.*'$/) {
-                                defval = defval[1..(defval.size() - 2)];
+                                defval = substr(defval, 1, defval.length() - 2);
                                 defval =~ s/''/'/g;
                             }
                             break;
@@ -3439,37 +3454,6 @@ string str = table.getSqlValue(date);
 
         private *hash<auto> doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {
             throw "RETURNING-ERROR", sprintf("table %s: returning not yet implemented for Firebird", getSqlName());
-        }
-
-        private list<auto> getGroupOrderByListUnlocked(hash<QueryInfo> info, string key, list<auto> coll) {
-            list<auto> ce = ();
-            foreach auto cv in (info.query_hash{key}) {
-                switch (cv.typeCode()) {
-                    case NT_STRING: {
-                        if (cv.toInt() == cv) {
-                            ce += cv;
-                        } else {
-                            ce += getColumnNameIntern(info, cv);
-                        }
-                        break;
-                    }
-
-                    case NT_HASH: {
-                        ce += doColumnOperatorIntern(\info, cv);
-                        break;
-                    }
-
-                    case NT_INT: {
-                        ce += cv.toString();
-                        break;
-                    }
-
-                    default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "%s list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv, key);
-                }
-            }
-            return ce;
         }
 
         #! returns @ref True "True" if the current database driver supports the \c "returning" clause in insert statements, @ref False "False" if not

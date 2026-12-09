@@ -4142,6 +4142,15 @@ sock.connectUNIXSSL("/tmp/socket"); @endcode
     @par Events:
     @ref EVENT_CONNECTING, @ref EVENT_CONNECTED, @ref EVENT_START_SSL, @ref EVENT_SSL_ESTABLISHED
 
+    @par TLS Verification
+    The connection has no target host name, so the host name of the server cannot be verified: a socket that does not
+    set verification itself is refused with a \c SOCKET-SSL-ERROR exception under the process-wide
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (the default; see set_global_tls_verify_mode()); with
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" set with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", only the certificate chain of the server is
+    verified, and with @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" or
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()", the server is not verified
+
     @param path The socket will try to connect to a UNIX domain socket file on the local filesystem with the given name
     @param socket_type The type of socket; see @ref socket_type_constants; typically @ref SOCK_STREAM for TCP sockets
     @param protocol The protocol number for the socket (if not sure leave this 0)
@@ -7602,6 +7611,18 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     If there is no SSL connection in place, then the mode is saved and will be used automatically
     for future SSL sessions automatically.
 
+    A mode set with this method, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", is an explicit setting of the
+    socket, which takes precedence over the process-wide TLS verification mode (see set_global_tls_verify_mode()) in
+    the TLS client connections of the socket; a socket that does not set a mode follows the process-wide mode, which
+    verifies the certificate and host name of the server by default (since %Qore 3.0); see
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+
+    A TLS client connection without a target host name (for example with
+    @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()") cannot verify the host name of the server: with
+    @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" set with this method, it verifies only the certificate chain of the
+    server, while a socket that does not set a mode is refused under the process-wide
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" with a \c SOCKET-SSL-ERROR exception
+
     @param mode the SSL verfication mode, see @ref ssl_mode_constants for more information
 
     @throw SOCKET-SSL-ERROR if an SSL connection is already established and the peer host name or CA verification
@@ -7615,11 +7636,71 @@ sock.setSslVerifyMode(SSL_VERIFY_PEER|SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
     - @ref Qore::Socket::getAcceptAllCertificates() "Socket::getAcceptAllCertificates()"
     - @ref Qore::Socket::getSslVerifyMode() "Socket::getSslVerifyMode()"
     - @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()"
+    - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+    - set_global_tls_verify_mode()
 
     @since %Qore 0.8.13
 */
 Socket::setSslVerifyMode(int mode) [flags=NAMED_ARGS] {
+    if (mode < 0) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslVerifyMode(): invalid SSL verification mode %lld; "
+            "use Socket::resetSslVerifyMode() to follow the process-wide TLS verification mode", (long long)mode);
+        return QoreValue();
+    }
     qore_socket_object_private(s).setSslVerifyMode((int)mode, xsink);
+}
+
+//! Removes the SSL verification mode set on the socket, so that its TLS client connections follow the process-wide TLS verification mode
+/** @par Example:
+    @code{.py}
+sock.resetSslVerifyMode();
+    @endcode
+
+    A socket that does not set a verification mode with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" follows the process-wide TLS verification mode
+    (see set_global_tls_verify_mode()) in its TLS client connections; an established TLS client connection applies
+    the process-wide mode as a connection set up now would, and an established server connection stops verifying its
+    client, as the process-wide mode applies to client connections only.  The "accept all certificates" flag
+    (@ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()") is not changed.
+
+    @throw SOCKET-SSL-ERROR if an SSL client connection is already established and the peer host name or CA
+    verification configuration cannot be applied, or the connection has no target host name for the verification of
+    the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"; the session fails closed on any subsequent
+    certificate verification
+
+    @see
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - @ref Qore::Socket::isSslVerifyModeSet() "Socket::isSslVerifyModeSet()"
+    - set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+nothing Socket::resetSslVerifyMode() {
+    qore_socket_object_private(s).setSslVerifyMode(QORE_SSL_VERIFY_MODE_UNSET, xsink);
+}
+
+//! Returns @ref True if an SSL verification mode is set on the socket
+/** @par Example:
+    @code{.py}
+bool b = sock.isSslVerifyModeSet();
+    @endcode
+
+    @return @ref True if a verification mode was set with
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", @ref False if the TLS client connections of the
+    socket follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @see
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()"
+
+    @since %Qore 3.0
+*/
+bool Socket::isSslVerifyModeSet() [flags=CONSTANT] {
+    int rc = qore_socket_object_private(s).getSslVerifyModeSetting(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rc != QORE_SSL_VERIFY_MODE_UNSET;
 }
 
 //! returns the current SSL verification mode
@@ -7651,9 +7732,17 @@ sock.acceptAllCertificates();
 
     @param accept_all if @ref True "True", then self-signed certificates are accepted, if @ref False "False", then they are not
 
+    A socket that accepts all certificates does not fail on the certificate of the server in its TLS client
+    connections, whatever the process-wide TLS verification mode (see set_global_tls_verify_mode()); this is an
+    explicit opt-out from the verification of the server (since %Qore 3.0)
+
+    An established TLS client connection of a socket that sets no mode applies the process-wide mode as a connection
+    set up now would; an established server connection applies only the mode set on the socket
+
     @throw SOCKET-SSL-ERROR if an SSL connection is already established, \a accept_all is @ref False "False", and
-    the peer host name or CA verification configuration cannot be applied; the session fails closed on any subsequent
-    certificate verification
+    the peer host name or CA verification configuration cannot be applied, or the client connection has no target
+    host name for the verification of the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"; the
+    session fails closed on any subsequent certificate verification
 
     @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
     socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is
@@ -7693,7 +7782,8 @@ bool Socket::getAcceptAllCertificates() [guard=none; flags=CONSTANT] {
 /** When set, the certificate of the peer is verified against the given CA certificates instead of the default CA
     certificates of the system in any TLS handshake started afterwards, so that, for example, a server with a
     certificate issued by a private CA can be verified; certificates are only verified if verification is enabled
-    with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", or, in a client connection of a socket
+    that sets no mode, by the process-wide TLS verification mode (see set_global_tls_verify_mode())
 
     @par Example:
     @code{.py}
@@ -7779,6 +7869,132 @@ sock.setSslTrustStore(SSLTrustStore::getDefault());
 nothing Socket::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) {
     // the socket takes a reference of its own; the holder releases the one from the argument
     qore_socket_object_private(s).setSslTrustStore(store ? *store : nullptr, xsink);
+}
+
+//! Sets or clears the certificate pinned for the TLS client connections of the socket
+/** A TLS client connection of a socket with a pinned certificate accepts the server if and only if the server's leaf
+    certificate is the pinned certificate: the two certificates must have the same DER encoding.  No certificate
+    chain and no host name is verified, so a pinned certificate is accepted whatever its issuer, also a self-signed
+    certificate, and for any host name or address that the socket connects to; any other certificate is refused, also
+    one that is valid for its CA and the host name.
+
+    The pin takes precedence over the verification settings of the socket
+    (@ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()",
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" and the trust settings) and over the
+    process-wide TLS verification mode (see set_global_tls_verify_mode()); a connection without a target host name
+    (ex: @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()") is accepted with a pin under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" as well, as no host name is verified.
+
+    A TLS handshake with a server whose certificate is not the pinned certificate fails with a
+    \c SOCKET-SSL-ERROR exception whose description says that the certificate of the peer does not match the pinned
+    certificate, without the contents of either certificate, and whose argument is a hash with the key
+    \c ssl_verify_error set to \c 50 (\c X509_V_ERR_APPLICATION_VERIFICATION).
+
+    The pin applies to the TLS client connections set up afterwards, including a TLS connection to a target server
+    that is carried by the TLS connection to an HTTPS proxy; it does not apply to the TLS connection to an HTTPS proxy
+    made by the HTTP clients, nor to server connections (@ref Qore::Socket::acceptSSL() "Socket::acceptSSL()", for
+    example).
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(new SSLCertificate(ReadOnlyFile::readTextFile("/etc/pki/server.pem")));
+sock.connectSSL("server.example.com:8443");
+    @endcode
+
+    @param cert the certificate to pin; @ref nothing (or no argument) clears the pin, and the connections are then
+    verified as without it
+
+    @see
+    - @ref Qore::Socket::getSslPinnedCertificate() "Socket::getSslPinnedCertificate()"
+    - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
+    - set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(*SSLCertificate[QoreSSLCertificate] cert) [flags=NAMED_ARGS] {
+    std::string der;
+    if (cert && q_ssl_get_cert_der((*cert)->getData(), der)) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslPinnedCertificate(): the SSLCertificate object has "
+            "no valid certificate");
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+}
+
+//! Sets the certificate pinned for the TLS client connections of the socket from a certificate in PEM format
+/** See @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate(*SSLCertificate)"
+    for the effect of a pinned certificate
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(ReadOnlyFile::readTextFile("/etc/pki/server.pem"));
+    @endcode
+
+    @param pem the certificate to pin in PEM format; if the string has more than one certificate, the first one is
+    pinned
+
+    @throw SOCKET-SSL-ERROR the string is not an X.509 certificate in PEM format; the pin of the socket is not changed,
+    and the exception does not show the string
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(string pem) [flags=NAMED_ARGS] {
+    std::string der;
+    if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<QoreStringNode*>(pem)), der, "SOCKET-SSL-ERROR",
+            "Socket::setSslPinnedCertificate()", xsink)) {
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+}
+
+//! Sets the certificate pinned for the TLS client connections of the socket from a certificate in DER format
+/** See @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate(*SSLCertificate)"
+    for the effect of a pinned certificate
+
+    @par Example:
+    @code{.py}
+sock.setSslPinnedCertificate(ReadOnlyFile::readBinaryFile("/etc/pki/server.der"));
+    @endcode
+
+    @param der the certificate to pin in DER format
+
+    @throw SOCKET-SSL-ERROR the value is not an X.509 certificate in DER format; the pin of the socket is not changed,
+    and the exception does not show the value
+
+    @since %Qore 3.0
+*/
+nothing Socket::setSslPinnedCertificate(binary der) [flags=NAMED_ARGS] {
+    std::string der_bytes;
+    if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<BinaryNode*>(der)), der_bytes, "SOCKET-SSL-ERROR",
+            "Socket::setSslPinnedCertificate()", xsink)) {
+        return QoreValue();
+    }
+    qore_socket_object_private(s).setSslPinnedCert(std::move(der_bytes), xsink);
+}
+
+//! Returns the certificate pinned for the TLS client connections of the socket, if any
+/** @par Example:
+    @code{.py}
+*SSLCertificate cert = sock.getSslPinnedCertificate();
+    @endcode
+
+    @return a new @ref Qore::SSLCertificate "SSLCertificate" object with the pinned certificate, or @ref nothing if
+    no certificate is pinned
+
+    @see @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
+
+    @since %Qore 3.0
+*/
+*SSLCertificate Socket::getSslPinnedCertificate() [flags=RET_VALUE_ONLY] {
+    SimpleRefHolder<BinaryNode> der(qore_socket_object_private(s).getSslPinnedCertDer(xsink));
+    if (*xsink || !der) {
+        return QoreValue();
+    }
+    SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(*der, xsink));
+    if (*xsink) {
+        return QoreValue();
+    }
+    return new QoreObject(QC_SSLCERTIFICATE, getProgram(), cert.release());
 }
 
 //! Sets the flag for capturing remote X.509 certificates; by default no capture of remote certificates is performed
