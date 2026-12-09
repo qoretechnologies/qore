@@ -511,6 +511,8 @@ public class SalesforceRestClientBase {
             # AbstractRestClient::copyWithUrl() requires.
             "url": opts.url ?? (opts.token ? opts.instance_url : NOTHING)
                 ?? opts.oauth2_auth_url ?? Defaults.oauth2_auth_url,
+            "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
+                "X-SFDC-Session"),
         };
     }
 }

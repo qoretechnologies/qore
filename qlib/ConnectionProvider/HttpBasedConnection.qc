@@ -67,6 +67,9 @@ public hashdecl HttpClientIoPollOptions {
         @ref Qore::HTTPClient "HTTPClient"
     */
     string assume_encoding = "ISO-8859-1";
+
+    #! Additional credential-bearing header names stripped on cross-origin redirects
+    *list<string> sensitive_headers;
 }
 
 #! A non-blocking HTTP request made with an HttpClientIo connection manager
@@ -172,6 +175,17 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         }
         if (exists max_connect_retries) {
             rv.max_connect_retries = max_connect_retries;
+        }
+        if (exists http_opts.sensitive_headers) {
+            list<string> sh = ();
+            foreach auto h in (http_opts.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    sh += h;
+                }
+            }
+            if (sh) {
+                rv.sensitive_headers = sh;
+            }
         }
         return rv;
     }
@@ -333,6 +347,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         };
         if (exists opts.max_connect_retries) {
             rv.max_connect_retries = opts.max_connect_retries;
+        }
+        if (opts.sensitive_headers) {
+            rv.sensitive_headers = opts.sensitive_headers;
         }
         return rv;
     }

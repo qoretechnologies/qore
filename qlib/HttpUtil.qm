@@ -608,9 +608,11 @@ public string sub compute_default_path(string request_path) {
     - a 303 redirect is retrieved with \c GET (a \c HEAD request stays \c HEAD), a \c POST redirected with 301 or
       302 is changed to \c GET, and 307 and 308 repeat the request; a request that changes to \c GET is sent without
       its body and content headers
-    - the \c Authorization, \c Cookie, and \c Host request headers are sent only to the origin (scheme, host, and
-      port) of the original request; origins are compared case-insensitively and with default ports applied, so
-      \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
+    - the \c Host request header and every request header that carries credentials (see
+      @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()"), as well as the headers
+      declared sensitive, are sent only to the origin (scheme, host, and port) of the original request;
+      \c Proxy-Authorization belongs to the proxy and is kept; origins are compared case-insensitively and with
+      default ports applied, so \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
     - user information in a redirect location is never used as credentials
     - only \c http and \c https locations are followed, and only a request on a UNIX domain socket can be
       redirected to a UNIX domain socket
@@ -658,6 +660,8 @@ public class HttpRedirectFollower {
         string original_key;
         #! Origin-bound headers of the original request
         hash<auto> origin_headers = {};
+        #! Additional lower-case names of sensitive headers bound to the original origin
+        hash<string, bool> extra_origin_headers = {};
         #! The maximum number of redirects to follow
         int max_redirects;
         #! If redirects are returned to the caller instead of being followed
@@ -679,12 +683,15 @@ public class HttpRedirectFollower {
         @param max_redirects the maximum number of redirects to follow; with 0, any redirect that would be followed
         raises an exception
         @param redirect_passthru if @ref True, redirects are not followed; see @ref isFollowed()
+        @param sensitive_headers optional list of additional header names carrying credentials, compared
+        case-insensitively, that are bound to the original origin alongside the headers for which
+        @ref isOriginBoundHeader() returns @ref True; \c Proxy-Authorization is never origin-bound
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
         @throw HTTP-CLIENT-REDIRECT-ERROR \a max_redirects is negative
     */
     constructor(string url, string path, string method, *hash<auto> headers, *data body, int max_redirects = 5,
-            bool redirect_passthru = False) {
+            bool redirect_passthru = False, *softlist<string> sensitive_headers) {
         if (max_redirects < 0) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("invalid maximum number of redirects %d", max_redirects);
         }
@@ -698,8 +705,19 @@ public class HttpRedirectFollower {
         self.method = method;
         self.headers = headers;
         self.body = body;
+        if (sensitive_headers) {
+            foreach string h in (sensitive_headers) {
+                if (h.val()) {
+                    string lh = h.lwr();
+                    # Proxy-Authorization authenticates the proxy, not the origin server (RFC 9110 section 11.7.2)
+                    if (lh != "proxy-authorization") {
+                        extra_origin_headers{lh} = True;
+                    }
+                }
+            }
+        }
         origin_headers = (map {$1.key: $1.value}, headers.pairIterator(),
-            HttpRedirectFollower::isOriginBoundHeader($1.key)) ?? {};
+            HttpRedirectFollower::isOriginBoundHeader($1.key, extra_origin_headers)) ?? {};
         self.max_redirects = max_redirects;
         self.redirect_passthru = redirect_passthru;
     }
@@ -782,6 +800,13 @@ public class HttpRedirectFollower {
     #! Returns the maximum number of redirects to follow
     int getMaxRedirects() {
         return max_redirects;
+    }
+
+    #! Returns the lower-case names of the additional sensitive headers bound to the original origin
+    /** @since HttpUtil 1.0
+    */
+    list<string> getSensitiveHeaders() {
+        return keys extra_origin_headers;
     }
 
     #! Returns @ref True if a response with the given status code is a redirect to follow
@@ -906,7 +931,7 @@ public class HttpRedirectFollower {
         }
 
         # origin-bound headers are sent only to the origin of the original request
-        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1));
+        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1, extra_origin_headers));
         if (HttpRedirectFollower::getOriginKey(next_info) == original_key && origin_headers) {
             headers += origin_headers;
         }
@@ -934,13 +959,19 @@ public class HttpRedirectFollower {
     }
 
     #! Returns @ref True if the given request header is bound to the origin of the request
-    /** \c Authorization, \c Cookie, and \c Host name or authenticate the origin of a request; when a redirect leads
-        to another origin, they are not sent there
+    /** Origin-bound headers name or authenticate the origin of a request: \c Host and every header that carries
+        credentials except \c Proxy-Authorization (see @ref Qore::HTTPClient::isOriginBoundHeader()
+        "HTTPClient::isOriginBoundHeader()"); when a redirect leads to another origin, they are not sent there.  When
+        \a extra is given, header names in that lower-case set are treated as origin-bound as well.
 
         @param name the header name, compared case-insensitively
+        @param extra optional set of lower-case names of additional sensitive headers bound to the origin
     */
-    static bool isOriginBoundHeader(string name) {
-        return name =~ /^(authorization|cookie|host)$/i;
+    static bool isOriginBoundHeader(string name, *hash<string, bool> extra) {
+        if (HTTPClient::isOriginBoundHeader(name)) {
+            return True;
+        }
+        return extra ? (extra{name.lwr()} ?? False) : False;
     }
 
     #! Returns the parsed origin of a URL with the default scheme and port applied

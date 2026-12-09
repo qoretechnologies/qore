@@ -663,9 +663,8 @@ public class RestDiagnostics {
         @since RestClient 2.7
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
+        return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
     }
 
     #! Returns a set of lower-case header names
@@ -687,6 +686,25 @@ public class RestDiagnostics {
             rv{name.lwr()} = True;
         }
         return rv;
+    }
+
+    #! Merges additional sensitive header names into an existing \c sensitive_headers option value
+    /** Returns a deduplicated list of lower-case header names; calling this method again with its own output
+        produces the same list.
+
+        @param existing existing \c sensitive_headers option value, if any
+        @param extra additional header names to include
+
+        @return a deduplicated list of lower-case header names
+
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+        @since RestClient 2.7
+    */
+    static list<string> mergeSensitiveHeaders(*softlist<auto> existing, softlist<string> extra) {
+        hash<string, bool> seen = existing ? RestDiagnostics::normalizeHeaderNames(existing) : {};
+        seen += RestDiagnostics::normalizeHeaderNames(extra);
+        return keys seen;
     }
 
     #! Returns a copy of headers suitable for diagnostics
@@ -2872,6 +2890,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             token_api_key_header = opts.token_api_key_header;
             # the header that carries the token is a credential
             sensitive_headers{token_api_key_header.lwr()} = True;
+            HTTPClient::addSensitiveHeaders(token_api_key_header);
         }
         if (opts.rest_body_auth_error_check) {
             rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -3223,7 +3242,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.7
     */
     addSensitiveHeaders(softlist<auto> names) {
-        sensitive_headers += RestDiagnostics::normalizeHeaderNames(names);
+        hash<string, bool> normalized = RestDiagnostics::normalizeHeaderNames(names);
+        sensitive_headers += normalized;
+        if (normalized) {
+            HTTPClient::addSensitiveHeaders(keys normalized);
+        }
     }
 
     #! Returns the names of the headers declared sensitive for this client
@@ -4861,6 +4884,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.2
     */
     setAltTokenSigner(code signer, string signer_header) {
+        # the signature authenticates the token request to its origin
+        HTTPClient::addSensitiveHeaders(signer_header);
         alt_token_signer = signer;
         alt_token_signer_header = signer_header;
     }
@@ -5761,6 +5786,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             try {
                 maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
                 if (signer && shdr.val()) {
+                    # the signature authenticates the request to its origin
+                    HTTPClient::addSensitiveHeaders(shdr);
                     hdr{shdr} = signer({
                         "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,

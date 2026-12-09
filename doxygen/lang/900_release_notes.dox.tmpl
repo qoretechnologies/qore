@@ -1815,6 +1815,15 @@
     case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
+    @par Cross-Origin Redirects Do Not Forward Credential Headers
+    When @ref Qore::HTTPClient "HTTPClient" and the HTTP clients of the library follow a redirect to another origin,
+    they no longer send the request headers that carry credentials there: besides \c Authorization and \c Cookie,
+    the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", such as \c X-Api-Key, the headers whose
+    names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared
+    with the new \c sensitive_headers options; they are sent again if the redirect chain returns to the original
+    origin.  \c Proxy-Authorization is still sent (see @ref httpclient_redirects;
+    <a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -2762,6 +2771,16 @@
     @ref Qore::HTTPClient "HTTPClient" reports the effective URL and the redirects followed (see
     @ref httpclient_redirects), and @ref filelocationhandlerintro "FileLocationHandler" can return a resource with
     this metadata (see @ref filelocationhandler_resources).
+
+    @par Credential Headers on HTTP Redirects
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", @ref Qore::HttpCredentialHeaderPattern
+    "HttpCredentialHeaderPattern", @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()" and
+    @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()" define the request headers that
+    carry credentials, which are sent only to the origin of the original request on redirects and redacted in
+    diagnostics; the \c sensitive_headers option and @ref Qore::HTTPClient::addSensitiveHeaders()
+    "HTTPClient::addSensitiveHeaders()" declare further such headers, as do the \c sensitive_headers options of
+    @ref httpclientiointro "HttpClientIo", the HTTP connection and @ref mcpclientintro "McpClient" (see
+    @ref httpclient_redirects).
 
     @par Fixed HTTP Endpoint URLs
     The new @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" function builds the URL of a fixed HTTP
@@ -5698,9 +5717,9 @@
       after the value referring to them, and serialization referring to the wrong container when a released
       container's memory was reused
     - <b>security</b>: fixed @ref Qore::HTTPClient "HTTPClient" redirect handling: relative \c Location values are
-      resolved per RFC 3986, credentials and cookies are not sent to another origin, a redirect from a network server
-      to a UNIX socket or to an invalid host is refused, and response codes and methods follow the HTTP
-      specification; see @ref httpclient_redirects
+      resolved per RFC 3986, credentials, cookies and other credential headers are not sent to another origin, a
+      redirect from a network server to a UNIX socket or to an invalid host is refused, and response codes and
+      methods follow the HTTP specification; see @ref httpclient_redirects
     - fixed crashes when parsing, running or freeing deeply nested code, and when freeing deeply nested lists and
       hashes (see @ref qore_3_0_0_compatibility)
     - fixed @ref garbage_collection "deterministic garbage collection" destroying objects of a cycle that were still

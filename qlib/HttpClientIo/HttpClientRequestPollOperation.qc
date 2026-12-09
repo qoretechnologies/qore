@@ -107,6 +107,14 @@ public hashdecl HttpClientRequestPollOptions {
     /** @since HttpClientIo 1.0
     */
     *int max_response_body_size;
+
+    #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside the headers that carry credentials by their names (see @ref HttpUtil::HttpRedirectFollower)
+    /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
+
+        @since HttpClientIo 1.0
+    */
+    *list<string> sensitive_headers;
 }
 
 #! A non-blocking HTTP request with an @ref HttpClientConnectionManager that follows redirects
@@ -594,8 +602,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,
             });
+            *list<string> sh = mgr.getSensitiveHeaders();
+            if (opts.sensitive_headers) {
+                sh = sh ? sh + opts.sensitive_headers : opts.sensitive_headers;
+            }
             rf = new HttpRedirectFollower(url, path, method, headers, body,
-                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru(), sh);
             # the URLs in its errors are given with their sensitive query values masked
             rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
