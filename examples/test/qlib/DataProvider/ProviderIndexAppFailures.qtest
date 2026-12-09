@@ -98,6 +98,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             \workerErrorPathEncodingTest());
         addTestCase("qdp create-index sanitizes and quotes failure summary output",
             \qdpCreateIndexSanitizationTest());
+        addTestCase("colliding invalid UTF-8 keys keep valid keys intact and scale linearly",
+            \collidingKeysTest());
 
         set_return_value(main());
     }
@@ -798,8 +800,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         list<hash<auto>> arg_entries = select info.summary.qualification.unavailable,
             $1.app == "QoreTestWorkerBadUtf8App" && $1.phase == "registration";
         assertEq(1, arg_entries.size(), "worker summary holds registration failure with argument");
-        assertEq({"\uFFFD": "first", "\uFFFD#1": "second"}, arg_entries[0].argument,
-            "toPlainData preserves distinct invalid hash keys instead of silently merging them");
+        assertEq({"\uFFFD": "real", "\uFFFD#1": "real1", "\uFFFD#2": "first", "\uFFFD#3": "second"},
+            arg_entries[0].argument,
+            "toPlainData keeps valid UTF-8 keys unchanged and disambiguates colliding invalid keys");
 
         *hash<ProviderIndexFailureInfo> act_rec = ProviderIndexUtil::tryGetActionFailure(
             "QoreTestWorkerPartialUtf8App", "broken");
@@ -906,6 +909,106 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             "QoreTestQdpCli App [31m", "line1 line2 [31mred [0m bidi \uFFFDend");
         assertNeq(-1, out.find(expected_entry),
             sprintf("qdp prints sanitized and quoted failure entry; got:\n%s", out));
+    }
+
+    collidingKeysTest() {
+        checkModules();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        on_exit restoreEnv();
+
+        # 1. Valid UTF-8 keys appearing after colliding invalid-UTF-8 keys keep their exact names
+        string valid_first_app = "QoreTestCollidingValidFirstApp";
+        string cross_base_app = "QoreTestCollidingCrossBaseApp";
+        string scale_app = "QoreTestCollidingScaleApp";
+        list<string> apps = (valid_first_app, cross_base_app, scale_app);
+        on_exit {
+            foreach string a in (apps) {
+                DataProviderActionCatalog::deregisterDynamicApp(a);
+            }
+        }
+
+        string k_ff = binary_to_string(<ff>, "UTF-8");
+        string k_fe = binary_to_string(<fe>, "UTF-8");
+        string k_fd = binary_to_string(<fd>, "UTF-8");
+        string k_ff_s1 = binary_to_string(<ff> + binary("#1"), "UTF-8");
+
+        DataProviderActionCatalog::registerPendingApp(valid_first_app, sub () {
+            throw "QORE-TEST-COLLIDE-VALID", "valid key preserved", {
+                k_ff: "inv_ff",
+                k_fe: "inv_fe",
+                "\uFFFD": "valid",
+                "\uFFFD#1": "valid1",
+            };
+        });
+        DataProviderActionCatalog::registerPendingApp(cross_base_app, sub () {
+            throw "QORE-TEST-COLLIDE-CROSS", "cross-base collision", {
+                k_ff_s1: "inv_s1",
+                k_fe: "inv_base1",
+                k_fd: "inv_base2",
+            };
+        });
+
+        # 2. Scale test: 4,000 distinct 2-byte invalid-UTF-8 keys all normalizing to "\uFFFD\uFFFD", followed by valid
+        # keys "\uFFFD\uFFFD" and "\uFFFD\uFFFD#1". Quadratic probing takes >20 s here; per-base counter stays O(n).
+        int num_invalid = 4000;
+        hash<auto> big_arg = {};
+        int count = 0;
+        for (int b0 = 0x80; b0 < 0xc0 && count < num_invalid; ++b0) {
+            for (int b1 = 0x80; b1 < 0xc0 && count < num_invalid; ++b1) {
+                string sk = binary_to_string(parse_hex_string(sprintf("%02x%02x", b0, b1)), "UTF-8");
+                big_arg{sk} = count;
+                ++count;
+            }
+        }
+        assertEq(num_invalid, count, "scale fixture built 4,000 distinct colliding invalid keys");
+        big_arg{"\uFFFD\uFFFD"} = "real_base";
+        big_arg{"\uFFFD\uFFFD#1"} = "real_s1";
+        DataProviderActionCatalog::registerPendingApp(scale_app, sub () {
+            throw "QORE-TEST-COLLIDE-SCALE", "scale collision", big_arg;
+        });
+
+        setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
+        date t0 = now_us();
+        hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, apps));
+        int elapsed_ms = (now_us() - t0).durationMicroseconds() / 1000;
+
+        list<hash<auto>> valid_entries = select info.summary.qualification.unavailable,
+            $1.app == valid_first_app && $1.phase == "registration";
+        assertEq(1, valid_entries.size(), "single-process valid-key collision failure recorded");
+        assertEq({
+            "\uFFFD": "valid",
+            "\uFFFD#1": "valid1",
+            "\uFFFD#2": "inv_ff",
+            "\uFFFD#3": "inv_fe",
+        }, valid_entries[0].argument,
+            "single-process normalizeValueStrings keeps valid UTF-8 keys intact and disambiguates colliding invalid keys");
+
+        list<hash<auto>> cross_entries = select info.summary.qualification.unavailable,
+            $1.app == cross_base_app && $1.phase == "registration";
+        assertEq(1, cross_entries.size(), "cross-base collision failure recorded");
+        assertEq({
+            "\uFFFD#1": "inv_s1",
+            "\uFFFD": "inv_base1",
+            "\uFFFD#2": "inv_base2",
+        }, cross_entries[0].argument, "cross-base collision skips already-occupied #1 suffix");
+
+        list<hash<auto>> scale_entries = select info.summary.qualification.unavailable,
+            $1.app == scale_app && $1.phase == "registration";
+        assertEq(1, scale_entries.size(), "scale collision failure recorded");
+        hash<auto> scale_arg = scale_entries[0].argument;
+        assertEq(num_invalid + 2, scale_arg.size(), "all 4,000 colliding invalid keys plus 2 valid keys preserved");
+        assertEq("real_base", scale_arg{"\uFFFD\uFFFD"}, "valid base key preserved at scale");
+        assertEq("real_s1", scale_arg{"\uFFFD\uFFFD#1"}, "valid #1 key preserved at scale");
+        assertEq(0, scale_arg{"\uFFFD\uFFFD#2"}, "first invalid key assigned #2 after valid keys");
+        assertEq(num_invalid - 1, scale_arg{sprintf("\uFFFD\uFFFD#%d", num_invalid + 1)},
+            "last invalid key assigned sequential suffix");
+        assertEq((), (select (keys scale_arg), !$1.isEncodingValid()),
+            "all normalized scale keys are valid UTF-8");
+        assertLt(5000, elapsed_ms,
+            sprintf("4,000 colliding keys normalized in linear time (%d ms < 5000 ms)", elapsed_ms));
     }
 
     repeatTest() {
