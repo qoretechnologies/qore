@@ -149,7 +149,8 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     the TLS options of the client (or of the provider's
     @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options): the
     trust options and a setting that turns verification on; it has no opt-out, and it takes neither a pinned
-    certificate nor a client certificate.
+    certificate nor a client certificate.  The managed-identity endpoint of the \c entra_managed_identity mode is
+    given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
 
@@ -289,7 +290,7 @@ public class AzureOpenAiRestClientBase {
             string resource = scope;
             resource =~ s/\/\.default$//;
             token = AzureAuth::getEntraTokenManagedIdentity(resource,
-                azure_options.azure_managed_identity_client_id ?? azure_options.azure_client_id);
+                azure_options.azure_managed_identity_client_id ?? azure_options.azure_client_id, NOTHING, tls_trust);
         }
         return {"authorization": "Bearer " + token};
     }
@@ -811,7 +812,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
                 string resource = entra_scope;
                 resource =~ s/\/\.default$//;
                 string token = AzureAuth::getEntraTokenManagedIdentity(
-                    resource, client_id);
+                    resource, client_id, NOTHING, getEntraTokenTlsOptions());
                 return {"Authorization": "Bearer " + token};
             }
         }

@@ -636,6 +636,17 @@ public namespace HttpClientIo {
             @since HttpClientIo 1.0
         */
         *list<string> sensitive_headers;
+
+        #! The maximum number of redirects that this request follows; if not set, the \c max_redirects option of the
+        #! connection manager
+        /** The limit can only lower that of the connection manager: a value above the manager's \c max_redirects
+            option is taken as that option, and a negative value raises \c HTTPCLIENT-OPTION-ERROR (see
+            @ref HttpClientConnectionManager::getRequestMaxRedirects()).  0 means that a redirect is not followed: it
+            fails the request with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, unless the \c redirect_passthru option of
+            the connection manager returns it.  A request that carries credentials in its body, such as an OAuth2 token
+            request, is made with 0, as a redirect would send the body again to its target (qore#9035).
+        */
+        *int max_redirects;
     }
 
     #! Credentials for HTTP authentication

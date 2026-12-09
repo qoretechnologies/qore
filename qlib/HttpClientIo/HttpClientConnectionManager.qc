@@ -2019,9 +2019,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
-        method follows redirects, so the request can be sent on more than one stream
+        method follows redirects, up to the \c max_redirects option of the request (see
+        @ref HttpClientRequestOptions) and of this manager, so the request can be sent on more than one stream
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -2039,6 +2041,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             "cookies": options.cookies ?? True,
             "max_response_body_size": options.max_response_body_size,
             "sensitive_headers": options.sensitive_headers,
+            # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
+            "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
         });
         return op.startAsync();
     }
@@ -2127,11 +2131,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "cookies": options.cookies ?? True,
                 "max_response_body_size": options.max_response_body_size,
                 "sensitive_headers": options.sensitive_headers,
+                "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
             });
             # the operation raises its own timeout error
             return op.startAsync().get();
         }
-        HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers);
+        HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers,
+            options.max_redirects);
         *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         while (True) {
@@ -2594,14 +2600,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         @param method the HTTP method
         @param headers the request headers
         @param body the request body
+        @param max_redirects the maximum number of redirects of the request, if not that of this manager
 
         @throw HTTPCLIENT-URL-ERROR the URL is invalid or has no host
     */
     private HttpRedirectFollower newRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body, *softlist<string> sensitive_headers) {
+            *data body, *softlist<string> sensitive_headers, *int max_redirects) {
         # the URL is validated with the errors of this module before the follower parses it
         parseRequestUrl(url);
-        return getRedirectFollower(url, path, method, headers, body, sensitive_headers);
+        return getRedirectFollower(url, path, method, headers, body, sensitive_headers, max_redirects);
     }
 
     #! Logs a redirect that is about to be followed
@@ -3631,6 +3638,25 @@ printf("%d connection(s) migrated\n", migrated);
         return !url_info.port && url_info.host =~ /^\//;
     }
 
+    #! Returns the scheme that a request to the parsed URL is made with
+    /** A URL without a scheme is requested over \c https, except a UNIX domain socket target (see
+        isUnixSocketTarget()), which is requested over \c http; this is the scheme that the request methods of the
+        manager use, so that code that gives a client of a URL its TLS options can tell whether the connection uses
+        TLS
+
+        @param url_info the parsed URL (see @ref Qore::parse_url() "parse_url()")
+
+        @return the scheme of the URL, or the scheme that a request to a URL without one is made with
+
+        @since %HttpClientIo 1.0 (qore#9007)
+    */
+    static string getRequestScheme(hash<auto> url_info) {
+        if (url_info.protocol) {
+            return url_info.protocol;
+        }
+        return isUnixSocketTarget(url_info) ? "http" : "https";
+    }
+
     # Include the scheme for UNIX socket origins too.
     private:internal static string tlsOriginKey(hash<UrlInfo> target) {
         return target.protocol + "|" + HttpRedirectFollower::getOriginKey(target);
@@ -3685,10 +3711,11 @@ printf("%d connection(s) migrated\n", migrated);
             throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)",
                 http_client_diagnostic_target(get_masked_url(url)));
         }
+        # a URL without a scheme takes the scheme of getRequestScheme(), which code that gives a client its TLS
+        # options uses to tell whether the connection uses TLS (qore#9007)
+        url_info.protocol = getRequestScheme(url_info);
         if (isUnixSocketTarget(url_info)) {
-            if (!url_info.protocol) {
-                url_info.protocol = "http";
-            } else if (url_info.protocol != "http") {
+            if (url_info.protocol != "http") {
                 # only the socket path is reported: the URL can carry credentials
                 throw "HTTPCLIENT-URL-ERROR", sprintf("UNIX domain socket %y: TLS is not supported over UNIX "
                     "domain sockets; use an http://socket= URL", url_info.host);
@@ -3702,9 +3729,7 @@ printf("%d connection(s) migrated\n", migrated);
             checkBoundOrigin(url_info, getBindingProof());
             return url_info;
         }
-        if (!url_info.protocol) {
-            url_info.protocol = "https";
-        } else if (url_info.protocol != "http" && url_info.protocol != "https") {
+        if (url_info.protocol != "http" && url_info.protocol != "https") {
             # only the scheme is reported, and only if it is one: the URL can carry credentials (qore#8912)
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("URL scheme %y is not supported; expecting \"http\" or "
                 "\"https\"", get_masked_url_scheme(url_info.protocol));
@@ -8009,26 +8034,49 @@ printf("%d connection(s) migrated\n", migrated);
         @param body the request body as sent
         @param sensitive_headers optional additional sensitive header names for this request, merged with the
         manager's \c sensitive_headers option
+        @param max_redirects the maximum number of redirects of the request, if it is lower than the
+        \c max_redirects option of this manager (ex: 0 for a request that must not follow redirects, such as a token
+        request); see @ref getRequestMaxRedirects()
 
         @return a redirect follower for the request; the URLs in its errors are given with their password and the
         values of their sensitive query parameters masked
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
+        @throw HTTPCLIENT-OPTION-ERROR \a max_redirects is negative
 
         @since HttpClientIo 1.0
     */
     HttpRedirectFollower getRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body, *softlist<string> sensitive_headers) {
+            *data body, *softlist<string> sensitive_headers, *int max_redirects) {
         *list<string> merged = opts.sensitive_headers;
         if (sensitive_headers) {
             list<string> all = merged ?? ();
             all += sensitive_headers;
             merged = all;
         }
-        HttpRedirectFollower rf(url, path, method, headers, body, opts.max_redirects, opts.redirect_passthru, merged);
+        HttpRedirectFollower rf(url, path, method, headers, body, getRequestMaxRedirects(max_redirects),
+            opts.redirect_passthru, merged);
         # the URLs in its errors are given with their sensitive query values masked
         rf.setDiagnosticMask(\http_client_diagnostic_target());
         return rf;
+    }
+
+    #! Returns the redirect limit of a request
+    /** @param max_redirects the limit of the request, if any
+
+        @return the \c max_redirects option of this manager without \a max_redirects, else the lower of the two: a
+        request can follow fewer redirects than the manager allows, never more (qore#9035)
+
+        @throw HTTPCLIENT-OPTION-ERROR \a max_redirects is negative
+    */
+    int getRequestMaxRedirects(*int max_redirects) {
+        if (!exists max_redirects) {
+            return opts.max_redirects;
+        }
+        if (max_redirects < 0) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("max_redirects must be >= 0, got %d", max_redirects);
+        }
+        return max_redirects < opts.max_redirects ? max_redirects : opts.max_redirects;
     }
 
     #! Returns the configured protocol mode (@c "auto", @c "h1", @c "h2", @c "h3")

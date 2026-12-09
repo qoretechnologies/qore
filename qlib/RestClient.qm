@@ -209,6 +209,34 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     "ssl_ca_file": "/etc/pki/internal-ca.pem"});
     @endcode
 
+    @section restclient_token_redirects Token Requests and Redirects
+
+    The OAuth2 token requests of the clients (@ref RestClient::RestClient "RestClient", also their non-blocking
+    requests, and @ref restclientiointro "RestClientIo", also on a shared connection manager) and their custom token
+    requests (the \c custom_token_* options) do not follow HTTP redirects, whatever the \c max_redirects option of the
+    client is: a redirect would send the request again, with the client secret, refresh token, assertion, password or
+    other credentials in its body, to the target of the redirect, which can be another server or plain HTTP.  A
+    redirect response to a token request fails it (\c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or an error of the
+    token request when the client returns redirect responses with \c redirect_passthru); the token endpoint is
+    configured with its final URL.  The other requests of the client follow redirects as its options set.
+
+    A synchronous @ref RestClient::RestClient "RestClient" makes its token request with its own HTTP connection, and
+    changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
+    requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
+    overlap and always restore the client's own settings.  The other requests of a synchronous client are not
+    serialized with its token requests: one that runs while another thread's token request runs takes the token
+    request's settings, so it does not follow a redirect (it fails with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED) and
+    can start a token request of its own; a client that is used by several threads at once can be given a
+    @ref RestClient::RestClientPool "RestClientPool", or be replaced by @ref restclientiointro "RestClientIo", whose
+    token requests change no state of the client (they take a redirect limit of their own for each request).
+
+    A non-blocking token request (@ref RestClient::RestClient::startOAuth2PollSendRecv() "startOAuth2PollSendRecv()",
+    @ref RestClient::RestClient::startOAuth2PollRefreshToken() "startOAuth2PollRefreshToken()" and
+    @ref RestClient::RestClient::startPollCustomGetToken() "startPollCustomGetToken()", which the poll operations of
+    the module call from their event loops) does not wait for another thread's token request on the same synchronous
+    client: it fails with \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and can be started again when that request has
+    ended, so that an event loop is never blocked for as long as another thread's request can take.
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -234,6 +262,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
+      are serialized (see @ref restclient_token_redirects)
+    - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
+      credential request and the cache key parts that they give, for clients that cache tokens
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -1394,6 +1426,74 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     return rv ?* NOTHING;
 }
 
+#! The TLS options of a credential request and the parts of the cache key of its result that they give
+/** Returned by @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()"
+
+    @since RestClient 2.7
+*/
+public hashdecl RestCredentialRequestTls {
+    #! The TLS options of the request; not set for a request over plain HTTP
+    *hash<auto> tls;
+
+    #! The parts of the cache key that the TLS settings of the request give
+    list<string> key;
+}
+
+#! Returns the TLS options of a credential request and the parts of the cache key of its result that they give
+/** A client that caches a token or credential for later requests keys it also by how the request that fetched it was
+    secured, so that a token fetched without verification, or verified with other trust, is never served to a request
+    that verifies its endpoint or trusts other certificates (qore#9028):
+    - a request over plain HTTP takes no TLS options, and its key part is \c "plain"
+    - a request over \c https takes the options of @ref RestClient::rest_credential_tls_options()
+      "rest_credential_tls_options()" of \a trust, with \c ssl_verify_cert @ref True "True" also when the process-wide
+      TLS verification mode is @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", so that a result cached as verified
+      was fetched verified whatever the mode is later; its key parts are \c "verified" or \c "unverified" and one part
+      for each trust option: an @ref Qore::SSLTrustStore "SSLTrustStore" by its identity
+      (@ref Qore::SSLTrustStore::getId() "SSLTrustStore::getId()"), a CA file or directory by its path, or an empty
+      part without the option
+
+    A pin only turns verification on, as it is never applied to the credential endpoint, and a client certificate and
+    a proxy are not taken by @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()".  The
+    same options are to be used for the request, so that the request and the key cannot differ.
+
+    @param scheme the scheme that the request is made with (ex: from
+    \c HttpClientIo::HttpClientConnectionManager::getRequestScheme(), which gives a URL without a scheme the scheme it
+    is requested with)
+    @param trust the TLS options of the client that makes the request, if any
+    @param err the error code of an unsupported trust option
+
+    @return the TLS options of the request and the parts of the cache key that they give
+
+    @throw RESTCLIENT-ERROR \c ssl_verify_cert in \a trust is not a boolean value (see
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()")
+    @throw <err> a trust option has a type other than \c string or @ref Qore::SSLTrustStore "SSLTrustStore"
+
+    @since RestClient 2.7
+*/
+public hash<RestCredentialRequestTls> sub rest_credential_request_tls(string scheme, *hash<auto> trust, string err) {
+    if (scheme.lwr() == "http") {
+        return <RestCredentialRequestTls>{"key": ("plain",)};
+    }
+    hash<auto!> tls = rest_credential_tls_options(trust) ?? {};
+    if (!tls.ssl_verify_cert && get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+        tls.ssl_verify_cert = True;
+    }
+    list<string> key = (tls.ssl_verify_cert ? "verified" : "unverified",);
+    foreach string opt in (ServiceTlsTrustOptions) {
+        auto v = tls{opt};
+        if (!exists v) {
+            key += "";
+        } else if (v instanceof SSLTrustStore) {
+            key += "store:" + v.getId();
+        } else if (v.typeCode() == NT_STRING) {
+            key += "value:" + v;
+        } else {
+            throw err, sprintf("TLS trust option %y has an unsupported type %s", opt, v.type());
+        }
+    }
+    return <RestCredentialRequestTls>{"tls": tls, "key": key};
+}
+
 #! Hash to use for generating authorization code requests
 /** @since RestClient 2.0
 */
@@ -2512,6 +2612,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Global monotonic sequence for fresh-copy verification (qore#8630)
         static Sequence copy_seq(1);
+
+        #! Serializes the token and credential requests of the client (see @ref enterTokenRequest())
+        transient Gate token_request_gate();
     }
 
     private {
@@ -4379,6 +4482,9 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Starts an OAuth2 token request in a non-blocking I/O operation
     /** @since %RestClient 2.0
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startOAuth2PollSendRecv() {
         return startOAuth2AuthPoll(getOAuth2LoginInfo(oauth2_grant_type));
@@ -4386,16 +4492,26 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Starts a custom token refresh request in a non-blocking I/O operation
     /** @since %RestClient 2.3
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startPollCustomGetToken() {
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
+        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
+        # operation starts; the non-blocking request does not wait for another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 
     #! Starts an OAuth2 refresh token request in a non-blocking I/O operation
     /** @since %RestClient 2.0
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client: the
+        non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startOAuth2PollRefreshToken() {
         return refresh_token
@@ -4705,6 +4821,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since RestClient 2.3
     */
     private hash<auto> customGetTokenIntern(*reference<hash<auto>> info, *bool refresh) {
+        # the request does not follow redirects (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         hash<auto> auth_hdr;
         *hash<auto> body = setupCustomGetToken(\auth_hdr);
         hash<auto> resp;
@@ -5453,6 +5572,57 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return oauth2Auth(getOAuth2LoginInfo(oauth2_grant_type), \info);
     }
 
+    #! Enters a token or credential request of the client and returns the redirect limit to restore
+    /** The request does not follow redirects: the client's limit is set to 0 until @ref exitTokenRequest(), which
+        gets the returned limit.  The token and credential requests of the client, which change its URL, credentials,
+        serialization, validator and redirect limit while they run, are serialized by a recursive lock, so that two of
+        them cannot overlap, and a request never restores the limit or the state that another one changed: the limit
+        that is restored is always the client's own (see @ref restclient_token_redirects; qore#9035).
+
+        @return the redirect limit of the client, to pass to @ref exitTokenRequest()
+
+        @since %RestClient 2.7
+    */
+    private int enterTokenRequest() {
+        token_request_gate.enter();
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        return max_redirects;
+    }
+
+    #! Enters a non-blocking token request of the client and returns the redirect limit to restore
+    /** As @ref enterTokenRequest(), but the lock is only taken if it is free or held by the calling thread: a
+        non-blocking token request, which a poll operation starts from its event loop, does not wait for another
+        thread's token request on the same client, which can take as long as that request's timeout (qore#9035)
+
+        @return the redirect limit of the client, to pass to @ref exitTokenRequest()
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on this client
+
+        @since %RestClient 2.7
+    */
+    private int enterNonBlockingTokenRequest() {
+        # Gate::tryEnter() returns -1 if another thread holds the lock; otherwise it acquires it, also again by the
+        # thread that already holds it, and returns the previous count (0, or more for that thread)
+        if (token_request_gate.tryEnter() < 0) {
+            throw "RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", "another thread's token request is in progress on this "
+                "client; the non-blocking token request does not wait for it and can be started again when it ends";
+        }
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        return max_redirects;
+    }
+
+    #! Leaves a token or credential request of the client: restores its redirect limit and releases the lock
+    /** @param max_redirects the limit returned by @ref enterTokenRequest()
+
+        @since %RestClient 2.7
+    */
+    private exitTokenRequest(int max_redirects) {
+        setMaxRedirects(max_redirects);
+        token_request_gate.exit();
+    }
+
     #! Starts a non-blocking I/O operation to authenticate with an OAuth2 server and acquire an auth token
     /** @since %RestClient 2.0
     */
@@ -5461,6 +5631,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return sealed_creds.startPollRequestToken(login, getProxyURL());
         }
+        # the request does not follow redirects, and the changes of the client's state below are serialized with the
+        # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts;
+        # the non-blocking request does not wait for another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
@@ -5510,6 +5685,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return gotOAuth2LoginInfo(sealed_creds.requestToken(login, getProxyURL()), refresh);
         }
+        # the token request does not follow redirects, and the changes of the client's state are serialized with the
+        # other token requests (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header in the request
         clearUserPassword();
         # restore the username and password on exit
@@ -5524,6 +5703,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        # the token request does not follow redirects, and the changes of the client's state are serialized with the
+        # other token requests (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
+
         # clear connection path for login call
         *string path = getConnectionPath();
         on_exit setConnectionPath(path);
@@ -8475,6 +8659,16 @@ public class RestConnection inherits AbstractRestConnection {
 
 #! REST ping polling I/O class with OAuth2 authentication
 /** Ensures a 200 response to the polling send/receive operation
+
+    The token request that the ping starts when it has no token, or after a 401 response, is non-blocking: if another
+    thread's token request is in progress on the same client, @ref continuePoll() raises
+    \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS (see @ref restclient_token_redirects).  The ping does not retry it
+    itself, as it has no I/O to wait for until the other request ends, and waiting would block the event loop; a
+    connection's own ping
+    (@ref RestClient::AbstractRestConnection::startPollConnect() "AbstractRestConnection::startPollConnect()") is
+    made with a client of its own for each ping, which no other thread uses, so it never meets this condition and a
+    connection monitor never reads it as the connection being down.  Code that gives a ping a client that other
+    threads also use takes this error as temporary: the ping can be started again.
 */
 public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     public {
@@ -8620,6 +8814,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 
     #! Returns a hash to be used for I/O polling or @ref nothing in case the poll operation is complete
+    /** @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on the ping's
+        client when the ping starts its token request (see the class description)
+    */
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);
         # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
@@ -8879,6 +9076,10 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     - \c AUTH_RETRY: Retry the request with the new token
     - \c COMPLETE: The request is complete
 
+    The token request after a 401 response is non-blocking: if another thread's token request is in progress on the
+    same client, @ref continuePoll() raises \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS (see
+    @ref restclient_token_redirects); the request can be started again when that token request has ended.
+
     @since %RestClient 2.4
 */
 public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
@@ -8974,6 +9175,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     #! Drives the poll operation forward
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if the operation needs more I/O,
         or @ref nothing if complete
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS the request needs a new token after a 401 response while another
+        thread's token request is in progress on the client (see the class description)
     */
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);

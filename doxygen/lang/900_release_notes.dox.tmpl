@@ -1838,6 +1838,12 @@
     \c "<masked>", as a query can carry credentials
     (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
 
+    @par Token Requests of the REST Clients Do Not Follow Redirects
+    Token requests of @ref restclientintro "RestClient" and its subclasses fail on a redirect (configure a token
+    endpoint's final URL); \c startOAuth2PollSendRecv(), \c startOAuth2PollRefreshToken() and
+    \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
+    thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -3935,6 +3941,14 @@
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
       (<a href="https://github.com/qoretechnologies/qore/issues/9064">issue 9064</a>)
+
+    - the OAuth2 and custom token requests of @ref restclientintro "RestClient" and the clients based on it, and the
+      login requests of @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider", do not follow HTTP
+      redirects, which repeated the request with its credentials to the target (see @ref restclient_token_redirects)
+
+    - the login request of @ref zeyosrestclientintro "ZeyosRestClient" and the token revocation request of
+      @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
+      with its credentials to the target (see @ref restclient_token_redirects)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
