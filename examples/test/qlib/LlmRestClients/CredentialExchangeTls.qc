@@ -379,9 +379,9 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         hash<auto> opts = su.iam().getConstructorOptions();
         assertEq("/ca.pem", opts.ssl_ca_file);
         assertEq(True, opts.ssl_verify_cert);
-        # an opt-out is not taken
         # the IAM client, whose requests carry the bearer token, does not follow redirects (qore#9035)
         assertEq(0, opts.max_redirects);
+        # an opt-out is not taken
         su = new SignedUrlProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": "/ca.pem",
             "ssl_verify_cert": False}});
         assertEq(NOTHING, su.iam().getConstructorOptions().ssl_verify_cert);
