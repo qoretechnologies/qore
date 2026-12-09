@@ -238,6 +238,24 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
         assertRegex("ftp://127.0.0.1/x\\?token=<masked>&page=2", ex.desc);
         checkNoSecret((ex.desc,));
+
+        # a URL without a host, given to a request and to a stream
+        ex = getException(sub () { mgr.request("http:///?token=" + Token + "&page=2", "GET", "/x"); });
+        assertEq("HTTPCLIENT-URL-ERROR", ex.err);
+        assertRegex("missing host", ex.desc);
+        assertRegex("\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
+        ex = getException(sub () { mgr.openStream("http://:80?token=" + Token); });
+        assertEq("HTTPCLIENT-URL-ERROR", ex.err);
+        assertRegex("missing host", ex.desc);
+        assertRegex("\\?token=<masked>", ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # a request target that is not encoded, where it must be
+        ex = getException(sub () { encode_http_request_target("/a b?token=" + Token + "&page=2", True); });
+        assertEq("URL-ENCODING-ERROR", ex.err);
+        assertRegex("\"/a b\\?token=<masked>&page=2\"", ex.desc);
+        checkNoSecret((ex.desc,));
     }
 
     #! The errors of a redirect that cannot be followed give no sensitive query value of the request or of the
@@ -269,6 +287,7 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         });
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
         checkNoSecret((ex.desc,));
+
     }
 
     #! The timeouts of the requests give no sensitive query value

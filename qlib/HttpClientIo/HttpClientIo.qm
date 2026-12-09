@@ -1170,8 +1170,10 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
             }
             if (encode) {
                 if (pre_encoded) {
+                    # the target is given with its sensitive query values masked (qore#9001)
                     throw "URL-ENCODING-ERROR", sprintf("request target %y contains character %y at offset %d, "
-                        "which must be percent-encoded", target, c < 0x80 ? chr(c) : sprintf("\\x%02x", c), i);
+                        "which must be percent-encoded", http_client_diagnostic_target(target),
+                        c < 0x80 ? chr(c) : sprintf("\\x%02x", c), i);
                 }
                 rv += sprintf("%%%02X", c);
             } else {

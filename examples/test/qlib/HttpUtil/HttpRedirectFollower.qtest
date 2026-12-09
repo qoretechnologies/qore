@@ -324,5 +324,24 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             sub () { new HttpRedirectFollower("http://a", "/", "GET", NOTHING, NOTHING, -1); });
         assertThrows("HTTP-CLIENT-URL-ERROR", "missing host",
             sub () { new HttpRedirectFollower("/relative", "/", "GET"); });
+        # the URL is given with the values of its query and fragment masked (qore#9001)
+        foreach string url in ("/relative?token=fake-token-9001&page=2#sig=fake-sig-9001",
+                "http:///x?token=fake-token-9001&page=2#sig=fake-sig-9001") {
+            try {
+                new HttpRedirectFollower(url, "/", "GET");
+                fail("no exception for " + url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
+                assertRegex("\\?token=<masked>&page=<masked>#sig=<masked>\": missing host$", ex.desc, url);
+                assertEq(-1, ex.desc.find("fake-"), url);
+            }
+        }
+        # a parameter without a value is replaced whole, and an empty value is kept
+        try {
+            new HttpRedirectFollower("/r?fake-token-9001&a=&b", "/", "GET");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("invalid URL \"/r?<masked>&a=&<masked>\": missing host", ex.desc);
+        }
     }
 }
