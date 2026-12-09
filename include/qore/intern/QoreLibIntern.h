@@ -2841,10 +2841,11 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); neither a value nor a name is
-    shown in the exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and so can a name
-    given as <tt>"name: value"</tt>: the error of a value names the field only if its name is an HTTP token, and
-    otherwise gives only the length of the name and the offset of its first byte that is not allowed
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
+    exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and the error of a value names
+    the field only if its name is valid (see q_check_http_field_name()), as a name given as <tt>"name: value"</tt> can
+    carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
+    allowed; the error of a name that has a control or NEL character gives it escaped (qore#9022)
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
@@ -2855,7 +2856,7 @@ DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char*
     cannot contain NUL, NEL or other control characters than horizontal tab, by the text rule of
     q_check_http_string() for a string in UTF-8; neither is shown in the exception, as a header can carry credentials
     (ex: \c Authorization or \c Cookie), and so can a name given as <tt>"name: value"</tt>: the error of a value
-    names the field only if its name is an HTTP token (or ":" and a token), and otherwise gives only the length of the
+    names the field only if its name is valid (or ":" and a valid name), and otherwise gives only the length of the
     name and the offset of its first byte that is not allowed
 
     @return 0 if the field can be sent, -1 if not and an exception was raised
@@ -2869,7 +2870,9 @@ DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* v
 DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size_t name_len, const QoreEncoding* enc);
 
 //! checks the name of an HTTP header field to be sent
-/** The name must be an HTTP token (RFC 9110 section 5.6.2); a pseudo-header field name (\c ":authority",
+/** The name must be an HTTP token (RFC 9110 section 5.6.2), but for bytes of characters that are not ASCII, which
+    HTTP/1.1 has accepted in a name (qore#9022) and which are checked as text: a separator, white space, \c ":" or a
+    control character is refused; a pseudo-header field name (\c ":authority",
     \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok (the fields of an
     HTTP/2 or HTTP/3 request).  No character of the name is given in the exception, only its length and the offset of
     its first byte that is not allowed.

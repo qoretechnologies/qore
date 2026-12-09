@@ -209,9 +209,8 @@ class CrLfInjectionTest inherits QUnit::Test {
                 "control characters other than horizontal tab", ex.desc);
             assertEq(Err::EINVAL, ex.arg);
         }
-        # no character of a name is given, as a value or a secret can be in it (a field given as "name: value")
-        assertThrows("SOCKET-SEND-ERROR", "^HTTP header name contains a control character",
-            \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
+        assertThrows("SOCKET-SEND-ERROR", "HTTP header name \"X-A\\\\x0d\\\\x0aInjected\" contains a control "
+            "character", \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
         # another control character than horizontal tab
@@ -232,7 +231,7 @@ class CrLfInjectionTest inherits QUnit::Test {
             \server.sendHTTPResponse(), (200, "OK\r\nInjected: 1", "1.1", {}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'Location' value contains a control character",
             \server.sendHTTPResponse(), (302, "Found", "1.1", {"Location": "/x\r\nSet-Cookie: a=b"}, ""));
-        assertThrows("SOCKET-SEND-ERROR", "^HTTP header name contains a control character",
+        assertThrows("SOCKET-SEND-ERROR", "HTTP header name .* contains a control character",
             \server.sendHTTPResponse(), (200, "OK", "1.1", {"X-A\r\nSet-Cookie": "a=b"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-H' value contains a control character",
             \server.sendHTTPResponseHeader(), (200, "OK", "1.1", {"X-H": "a\r\nb"}));
@@ -311,7 +310,7 @@ class CrLfInjectionTest inherits QUnit::Test {
 
         assertThrows("HTTP-CLIENT-HEADER-ERROR", "HTTP header 'X-A' value contains a control character",
             \hc.get(), ("/", {"X-A": "x\r\nInjected: 1"}));
-        assertThrows("HTTP-CLIENT-HEADER-ERROR", "^HTTP header name contains a control character", \hc.get(),
+        assertThrows("HTTP-CLIENT-HEADER-ERROR", "HTTP header name .* contains a control character", \hc.get(),
             ("/", {"X-A\r\nInjected": "1"}));
         # a method name with a CR or LF given as an additional method
         assertThrows("HTTP-CLIENT-METHOD-ERROR", "HTTP method .* contains a control character", \hc.send(),
