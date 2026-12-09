@@ -80,6 +80,7 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         addTestCase("objects that hold a string that is not valid in its encoding", \objectValues());
         addTestCase("connection scheme list and hash options", \schemeContainerOptions());
         addTestCase("data provider list and hash options", \dataProviderContainerOptions());
+        addTestCase("data provider options that can hold credentials", \dataProviderRedaction());
         addTestCase("valid strings are still given", \validStrings());
         addTestCase("HttpClientDataProvider constructor options", \httpClientDataProvider());
         addTestCase("data provider element values", \dataProviderElementValues());
@@ -267,6 +268,47 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         }
         assertEq({"alist": ("a", "b")}, dp.checkOptions("TEST-ERROR", desc, {"alist": ("a", "b")}));
         assertEq({"ahash": {"k": "a"}}, dp.checkOptions("TEST-ERROR", desc, {"ahash": {"k": "a"}}));
+    }
+
+    #! the value of a sensitive option, or one that can hold credentials, is not given in the allowed values error
+    dataProviderRedaction() {
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1"});
+        hash<string, hash<DataProviderOptionInfo>> desc = {
+            "secret": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "sensitive": True,
+                "allowed_values": (<AllowedValueInfo>{"value": "a"},),
+            },
+            "secret_hash": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "sensitive": True,
+                "allowed_values": (<AllowedValueInfo>{"value": {"k": "a"}},),
+            },
+            "plain_hash": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "allowed_values": (<AllowedValueInfo>{"value": {"k": "a"}},),
+            },
+            "plain": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "allowed_values": (<AllowedValueInfo>{"value": "a"},),
+            },
+        };
+        foreach string name in ("secret", "secret_hash", "plain_hash") {
+            hash<auto> opts = {name: name == "secret" ? BoolOptionSentinel : {"k": BoolOptionSentinel}};
+            *hash<ExceptionInfo> ex = getError(sub () { dp.checkOptions("TEST-ERROR", desc, opts); });
+            if (!ex) {
+                assertTrue(False, name + ": no error");
+                continue;
+            }
+            assertEq("OPTION-VALUE-ERROR", ex.err, name);
+            assertRegex("option \"" + name + "\" does not accept the value given; possible values: ", ex.desc, name);
+            assertFalse(ex.desc =~ /SENTINEL/, name + ": the value is not given");
+        }
+        # the value of an option that cannot hold credentials is given
+        *hash<ExceptionInfo> ex = getError(sub () {
+            dp.checkOptions("TEST-ERROR", desc, {"plain": BoolOptionSentinel});
+        });
+        assertRegex("option \"plain\" does not accept value \"" + BoolOptionSentinel + "\"", ex.desc);
     }
 
     #! the shared description of a value in an error
