@@ -622,13 +622,13 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         # a ready pooled connection, so that the request in the poll operation needs no connection wait
         assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
 
-        foreach hash<auto> case in ((
+        foreach hash<auto> tc in ((
                 {"limit": 1000, "expect": "ok"},
                 {"limit": 1, "expect": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
             )) {
-            CallInPollOperation op(sub () {
+            CallInPollOperation op(hash<auto> sub () {
                 return mgr.request(plain_url, "GET", "/", NOTHING, NOTHING, 60s, True, <HttpClientRequestOptions>{
-                    "max_response_body_size": case.limit,
+                    "max_response_body_size": tc.limit,
                 });
             });
             Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
@@ -641,13 +641,13 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             });
             q.get();
             auto rv = op.result.get();
-            string what = sprintf("limit %d", case.limit);
-            if (case.expect == "ok") {
+            string what = sprintf("limit %d", tc.limit);
+            if (tc.expect == "ok") {
                 assertEq(NT_HASH, rv.typeCode(), what);
                 assertEq(200, rv.status_code, what + ": " + (rv.err ? sprintf("%s: %s", rv.err, rv.desc) : ""));
                 assertEq("ok", rv.body, what);
             } else {
-                assertEq(case.expect, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
+                assertEq(tc.expect, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
             }
         }
     }
