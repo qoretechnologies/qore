@@ -2917,14 +2917,15 @@ static size_t q_http_name_end(const char* name, size_t len) {
     return std::find_if_not(name, name + len, q_http_name_char) - name;
 }
 
-// makes the label of a header field value for an error: the field is named only if its name is valid (see
-// q_check_http_field_name(); or a pseudo-header field name: ":" and a valid name), as a name that is not can carry a
-// value or a secret (a field given as "name: value"); then only its length and the offset of its first byte that is
-// not allowed are given
+// makes the label of a header field value for an error: the field is named only if its name is an ASCII HTTP token
+// (or a pseudo-header field name: ":" and a token), as a name that is not one can carry a value or a secret (a field
+// given as "name: value"), or a NEL or bytes that are not valid text; then only its length and the offset of its
+// first byte that is not allowed are given.  The label can be made before the name is checked (ex: for a value that
+// cannot be converted to UTF-8), so it applies the strictest rule itself
 static void q_http_value_label(QoreString& what, const char* name, size_t name_len) {
     assert(name || !name_len);
     size_t start = name_len && name[0] == ':' ? 1 : 0;
-    size_t end = start + q_http_name_end(name + start, name_len - start);
+    size_t end = start + q_http_token_end(name + start, name_len - start);
     if (name_len > start && end == name_len) {
         what.sprintf("HTTP header '%.*s' value", static_cast<int>(name_len), name);
         return;

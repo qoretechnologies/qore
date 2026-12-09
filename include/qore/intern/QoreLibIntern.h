@@ -2843,7 +2843,7 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
     horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
     exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and the error of a value names
-    the field only if its name is valid (see q_check_http_field_name()), as a name given as <tt>"name: value"</tt> can
+    the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
     carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
     allowed; the error of a name that has a control or NEL character gives it escaped (qore#9022)
 
@@ -2856,8 +2856,8 @@ DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char*
     cannot contain NUL, NEL or other control characters than horizontal tab, by the text rule of
     q_check_http_string() for a string in UTF-8; neither is shown in the exception, as a header can carry credentials
     (ex: \c Authorization or \c Cookie), and so can a name given as <tt>"name: value"</tt>: the error of a value
-    names the field only if its name is valid (or ":" and a valid name), and otherwise gives only the length of the
-    name and the offset of its first byte that is not allowed
+    names the field only if its name is an ASCII HTTP token (or ":" and a token), and otherwise gives only the length
+    of the name and the offset of its first byte that is not allowed
 
     @return 0 if the field can be sent, -1 if not and an exception was raised
 */
@@ -2865,7 +2865,8 @@ DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* v
         bool request, const char* err, ExceptionSink* xsink);
 
 //! sets \a desc to the error of an HTTP header value that cannot be converted from its encoding to UTF-8
-/** The field is named only if its name passes q_check_http_field_name(); the value is not given
+/** The field is named only if its name is an ASCII HTTP token (the error can be made before the name is checked);
+    the value is not given
 */
 DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size_t name_len, const QoreEncoding* enc);
 

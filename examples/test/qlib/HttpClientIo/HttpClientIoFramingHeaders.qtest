@@ -537,6 +537,14 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
             assertRefusedCall(call[1], call[0] + " Shift_JIS", "is not valid in its encoding");
         }
+        # the error of such a value can be made before the name is checked, and names the field only if its name is
+        # an ASCII token: not one with a NEL or another character that is not ASCII, which could carry a secret
+        foreach string name in ("X-\u0085SECRET", "X-\u00e9SECRET", "X-SECRET: x") {
+            foreach list<auto> call in (getBelowClientCalls({name: binary_to_string(<81ff41>, "SHIFT_JIS")}, True)) {
+                assertRefusedCall(call[1], call[0] + " Shift_JIS with a name that is not a token",
+                    "is not valid in its encoding|not an HTTP token|NEL");
+            }
+        }
     }
 
     testNonAscii() {
