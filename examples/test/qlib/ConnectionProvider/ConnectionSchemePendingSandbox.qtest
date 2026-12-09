@@ -9,11 +9,6 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ConnectionProvider
-%requires ../../TestInterpreter.qm
-
-%try-module process >= 2.2
-%define NoProcess
-%endtry
 
 %exec-class ConnectionSchemePendingSandboxTest
 
@@ -53,12 +48,6 @@ public class ConnectionSchemePendingSandboxTest inherits QUnit::Test {
 
         #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
         const ChangesInInit = ("deregistered", "registered", "registered as pending again");
-
-        #! the lookups of the deadlock rows
-        const DeadlockLookups = ("getScheme", "getSchemeEx", "getLoadAll");
-
-        #! upper bound for the child process of a deadlock row, which a deadlock makes hang
-        const HangTimeout = 60s;
 
         #! the sandboxed code
         const SandboxSource = "
@@ -132,18 +121,10 @@ auto sub run_bg(string what, string scheme) {
         addTestCase("a sandboxed getLoadAll() raises the first exception of its initializations",
             \sandboxedFirstExceptionTest());
         addTestCase("a failed initialization does not drop the others for trusted code", \trustedFailedInitTest());
-        foreach string what in (DeadlockLookups) {
-            foreach string who in (("sandbox", "trusted")) {
-                addTestCase(who + ": a " + what + "() whose pending initialization loads a module does not deadlock "
-                    "with a thread loading a module that registers a scheme", bindCase(\deadlockTest(), what, who));
-            }
-        }
         foreach string kind in (("trusted", "default")) {
             addTestCase(kind + ": the scheme stays pending, with the revision unchanged, while its initialization runs "
                 "without the lock of the registry", bindCase(\runningVisibleTest(), kind));
         }
-        addTestCase("a lookup made with the lock of the module loader held does not wait for the initialization that "
-            "another thread runs", bindCase(\deadlockTest(), "module-waiter", "trusted"));
         addTestCase("a failed initialization run by trusted code does not drop the pending initialization that "
             "replaced it while it ran", \trustedReplacedInInitTest());
         addTestCase("a lookup whose initialization is cancelled takes the lock of the registry again",
@@ -298,55 +279,6 @@ auto sub run_bg(string what, string scheme) {
             "trusted lookup: the failed initialization of trusted code is not kept");
     }
 
-%ifdef NoProcess
-    deadlockTest(string what, string who) {
-        testSkip("no process module 2.2 or later");
-    }
-%else
-    #! a lookup that runs a pending initialization that loads a module, while another thread loads a module whose
-    #! initialization registers a scheme (scheme-init-deadlock.q)
-    /** The initialization ran with the lock of the registry held, and the other thread held the lock of the module
-        loader and waited for it: the child process deadlocks then, and is ended after @ref HangTimeout
-    */
-    deadlockTest(string what, string who) {
-        string label = who + " " + what;
-        Process proc(executablePath(TestInterpreter::qore_interpreter()),
-            TestInterpreter::child_interpreter_options(get_script_path())
-                + (get_script_dir() + "/scheme-init-deadlock.q", what, who),
-            {"env": Process::getEnvironment()});
-        on_exit if (proc.running()) {
-            proc.terminate();
-            proc.wait();
-        }
-        bool ended = proc.wait(HangTimeout);
-        string out = "";
-        while (*string str = proc.readStdout(4096, 0)) {
-            out += str;
-        }
-        while (*string str = proc.readStderr(4096, 0)) {
-            out += str;
-        }
-        assertTrue(ended, label + ": the child process ends (no deadlock): " + out);
-        if (!ended) {
-            return;
-        }
-        assertEq(0, proc.exitCode(), label + ": exit code: " + out);
-        assertRegex("(?m)^lookup: True$", out, label + ": the lookup resolves the scheme");
-        assertRegex("(?m)^loader: loaded$", out, label + ": the other thread loads its module");
-        if (what == "module-waiter") {
-            assertRegex("(?m)^waiter lookup: False$", out, label + ": the lookup in the module's initialization does "
-                "not wait, and does not resolve the scheme");
-        } else {
-            assertRegex("(?m)^sid: True sid-y: True$", out, label + ": both schemes are registered");
-        }
-    }
-
-    #! returns the absolute path of an executable
-    private static string executablePath(string path) {
-        return TestInterpreter::absolute_command_path(path);
-    }
-%endif
-
     #! the initialization of a pending scheme runs without the lock of the registry: another thread sees the scheme
     #! pending and the revision unchanged while it runs, and a failure for a sandbox leaves both so
     runningVisibleTest(string kind) {
@@ -373,7 +305,12 @@ auto sub run_bg(string what, string scheme) {
                     q.push({"err": ex.err});
                 }
             }();
-            seen = q.get();
+            # bounded: the other thread waits until the initialization ends if it holds the lock of the registry
+            try {
+                seen = q.get(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                seen = {"err": ex.err};
+            }
             if (SandboxManager::isSandboxed()) {
                 throw "TEST-SANDBOX-INIT", scheme;
             }

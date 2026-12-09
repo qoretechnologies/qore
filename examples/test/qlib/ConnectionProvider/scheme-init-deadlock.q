@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# the child process of the deadlock rows of ConnectionSchemePendingSandbox.qtest (qore#9062)
+# the child process of the rows of ConnectionSchemeInitDeadlock.qtest (qore#9062)
 # usage: scheme-init-deadlock.q <getScheme|getSchemeEx|getLoadAll|module-waiter> <sandbox|trusted>
 #
 # A background thread loads SchemeInitDeadlockY, whose initialization holds the lock of the module loader until the
@@ -16,6 +16,10 @@
 # runs the initialization of SchemeInitDeadlockW, which holds the lock of the module loader and looks up "sid", and
 # then loads SchemeInitDeadlockZ.  A lookup that waits for the initialization of "sid" while its thread holds the
 # lock of the module loader deadlocks; one that does not wait leaves "sid" unresolved and completes.
+#
+# getLoadAll trusted: first, a sandboxed getLoadAll(), with nothing pending, must not certify the cache as fully
+# loaded: the trusted getLoadAll() after it still loads the modules of SchemeMap (AftershipRestClient for
+# "aftership").
 %modern
 %no-child-restrictions
 
@@ -38,6 +42,21 @@ bool sub call(string what, string scheme) {
 
 string what = ARGV[0];
 string who = ARGV[1];
+
+# a trusted getLoadAll() loads the modules of all schemes of SchemeMap: they are loaded before the steps, so that the
+# time of the steps is that of the lookup alone; the parent's bound for a deadlock starts at "ready"
+if (what == "getLoadAll" && who == "trusted") {
+    # a sandboxed getLoadAll() first, which must not certify the cache as fully loaded
+    Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+    SandboxManager sm();
+    sp.setSandboxManager(sm);
+    sp.parse(SandboxSource, "sandbox");
+    printf("certify sandbox: %y\n", sp.callFunction("call", "getLoadAll", "aftership"));
+    printf("certify trusted: %y\n", ConnectionSchemeCache::getLoadAll().hasKey("aftership"));
+    printf("certify module: %y\n", get_module_hash().hasKey("AftershipRestClient"));
+}
+printf("ready\n");
+flush();
 
 if (what == "module-waiter") {
     Counter waiter_done(1);
