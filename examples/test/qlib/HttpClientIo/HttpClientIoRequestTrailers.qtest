@@ -187,6 +187,7 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
         addTestCase("trailers received by a REST handler", \testRest());
         addTestCase("requests without trailers", \testNoTrailers());
         addTestCase("setTrailers() errors", \testErrors());
+        addTestCase("refused trailer fields", \testRefused());
         set_return_value(main());
     }
 
@@ -290,25 +291,82 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
         }
     }
 
-    #! sends a streamed request body with the given trailers and returns the response body
-    /** @param parts the parts of the body; the trailers follow the data sent with the last part, which ends the body
-    */
-    private string send(string proto, string url, string path, *hash<string, string> trailers,
-            bool clear = False, string content_type = MimeTypeText, list<string> parts = ("part1-", "part2"),
-            *hash<auto> headers) {
-        HttpClientConnectionManager mgr(getOptions(proto));
-        on_exit mgr.closeAll();
-        HttpClientStreamHandle sh = mgr.acquireStream(url);
-        sh.startStreaming("POST", path, {"Content-Type": content_type} + headers, True);
-        if (trailers) {
-            sh.setTrailers(trailers);
+    #! trailer fields that cannot be sent, and the text of the error; no value and no name that is not a token is given
+    static list<list<auto>> getRefused() {
+        return (
+            # a CR or LF would end the trailer section and start another request on an HTTP/1.1 connection
+            ({"X-T": "v\r\n\r\nGET /zqvsmuggled HTTP/1.1\r\nHost: x\r\n"}, "control character"),
+            ({"X-T": "zqv\nx"}, "control character"),
+            ({"X-T": "zqv\rx"}, "control character"),
+            ({"X-T": "zqv" + (<00>).toString() + "x"}, "nul|control character"),
+            ({"X-T": "zqv" + chr(1)}, "control character"),
+            ({"X-T\r\nX-Zqv": "1"}, "not an HTTP token"),
+            ({"zqv: x": "1"}, "not an HTTP token"),
+            ({":path": "/zqv"}, "not an HTTP token"),
+            ({"": "zqv"}, "not an HTTP token"),
+            # fields that frame or route the message or are specific to the connection
+            ({"Content-Length": "zqv"}, "content-length"),
+            ({"transfer-encoding": "zqv"}, "transfer-encoding"),
+            ({"HOST": "zqv"}, "host"),
+            ({"Trailer": "zqv"}, "trailer"),
+            ({"Connection": "zqv"}, "connection"),
+        );
+    }
+
+    #! asserts that a call is refused with the given error, which gives no value and no name that is not a token
+    private assertRefused(string err, code call, string text, string label) {
+        try {
+            call();
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label);
+            assertRegex(text.lwr(), ex.desc.lwr(), label);
+            assertEq(-1, get_exception_string(ex).find("zqv"), label + ": no value or name is given");
+            assertEq(-1, get_exception_string(ex).find("Zqv"), label + ": no value or name is given");
         }
-        if (clear) {
-            sh.setTrailers();
+    }
+
+    testRefused() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientConnectionManager mgr(getOptions(i.key));
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle sh = mgr.acquireStream(i.value);
+            on_exit sh.cancel();
+            sh.startStreaming("POST", "/buffered", {"Content-Type": MimeTypeText}, True);
+            sh.setTrailers(Trailers);
+            HttpClientConnection conn = sh.getConnection();
+            foreach list<auto> row in (getRefused()) {
+                string label = sprintf("%s %y", i.key, row[0]);
+                # the stream handle refuses them when they are set
+                assertRefused("HTTPCLIENT-REQUEST-HEADER-ERROR", sub () { sh.setTrailers(row[0]); }, row[1],
+                    label + " setTrailers()");
+                # and the C++ writer of each protocol, also when they are given to the connection
+                switch (i.key) {
+                    case "h1":
+                        assertRefused("HTTP-HEADER-ERROR",
+                            sub () { cast<Http1ClientConnection>(conn).setTrailers(row[0]); }, row[1],
+                            label + " connection setTrailers()");
+                        break;
+                    case "h2":
+                        assertRefused("HTTP-HEADER-ERROR",
+                            sub () { cast<Http2ClientConnection>(conn).sendTrailers(sh.getStreamId(), row[0]); },
+                            row[1], label + " connection sendTrailers()");
+                        break;
+                    case "h3":
+                        assertRefused("HTTP-HEADER-ERROR",
+                            sub () { cast<Http3ClientConnection>(conn).sendTrailers(sh.getStreamId(), row[0]); },
+                            row[1], label + " connection sendTrailers()");
+                        break;
+                }
+            }
+            # the trailers set before are kept and sent, and nothing else
+            sh.sendData("part1-part2", True);
+            assertEq("part1-part2|x-checksum=abc123,x-count=2", readResponse(i.key, sh), i.key);
         }
-        foreach string part in (parts) {
-            sh.sendData(part, $# == (parts.size() - 1));
-        }
+    }
+
+    #! returns the response body of a stream
+    private string readResponse(string proto, HttpClientStreamHandle sh) {
         string rv;
         date deadline = microseconds(clock_get_monotonic_us()) + 30s;
         while (True) {
@@ -331,6 +389,28 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             rv += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
         }
         return rv;
+    }
+
+    #! sends a streamed request body with the given trailers and returns the response body
+    /** @param parts the parts of the body; the trailers follow the data sent with the last part, which ends the body
+    */
+    private string send(string proto, string url, string path, *hash<string, string> trailers,
+            bool clear = False, string content_type = MimeTypeText, list<string> parts = ("part1-", "part2"),
+            *hash<auto> headers) {
+        HttpClientConnectionManager mgr(getOptions(proto));
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        sh.startStreaming("POST", path, {"Content-Type": content_type} + headers, True);
+        if (trailers) {
+            sh.setTrailers(trailers);
+        }
+        if (clear) {
+            sh.setTrailers();
+        }
+        foreach string part in (parts) {
+            sh.sendData(part, $# == (parts.size() - 1));
+        }
+        return readResponse(proto, sh);
     }
 
     private hash<HttpClientConnectionManagerOptions> getOptions(string proto) {

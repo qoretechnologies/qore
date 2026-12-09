@@ -2848,6 +2848,22 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 */
 DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
 
+//! checks a field of an HTTP trailer section to be sent
+/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message or is
+    specific to the connection (RFC 9110 section 6.5.1); the value cannot contain NUL or other control characters
+    than horizontal tab (see q_check_http_text()).  Neither a name that is not a token nor a value is given in the
+    exception.
+
+    @return 0 if the field can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        const char* err, ExceptionSink* xsink);
+
+//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written
+/** @see q_check_http_trailer_field()
+*/
+DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err, ExceptionSink* xsink);
+
 //! checks the method, request target and headers of an HTTP request to be sent
 /** The method and header names and values cannot contain NUL or other control characters than horizontal tab (see
     q_check_http_text()).

@@ -8939,6 +8939,9 @@ int Socket::sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool 
     @throw HTTP2-ERROR if no HTTP/2 session is active or trailer submission fails, or on a server stream whose
     response has not been submitted, as the trailers would be a header block without a status
     (qoretechnologies/qore#7212)
+    @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field frames or routes the message or is
+    specific to the connection (RFC 9110 section 6.5.1), or a value contains NUL or another control character than
+    horizontal tab; neither a name that is not a token nor a value is given, and nothing is sent
 
     @since %Qore 3.0
 */
@@ -9462,6 +9465,7 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw HTTP-HEADER-ERROR a header name or a string value (or a string in a list value) contains a NUL or another control character than horizontal tab; a value is not given, and the request is not sent
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9476,8 +9480,9 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
 int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *data body,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
     (void)body;  // the body is read from the argument, where a short string is handled
-    // the method and path are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; a CR or LF in a header would
+    // end a field written to an HTTP/1.1 message by an intermediary, as over HTTP/1.1 and HTTP/2
+    if (q_check_http_request(method, path, headers, "QUIC-ERROR", "QUIC-ERROR", "HTTP-HEADER-ERROR", xsink)) {
         return QoreValue();
     }
     const void* body_ptr = nullptr;
@@ -9516,6 +9521,7 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw HTTP-HEADER-ERROR a header name or a string value (or a string in a list value) contains a NUL or another control character than horizontal tab; a value is not given, and the request is not sent
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9527,8 +9533,9 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
 */
 int Socket::submitQuicRequestStreaming(string method, string path, *hash<auto> headers,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
-    // the method and path are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; a CR or LF in a header would
+    // end a field written to an HTTP/1.1 message by an intermediary, as over HTTP/1.1 and HTTP/2
+    if (q_check_http_request(method, path, headers, "QUIC-ERROR", "QUIC-ERROR", "HTTP-HEADER-ERROR", xsink)) {
         return QoreValue();
     }
     int64_t stream_id = suppress_wake
@@ -9630,6 +9637,9 @@ sock.sendQuicClientTrailers(stream_id, {"x-checksum": checksum});
     @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error
     @throw QUIC-STREAM-CLOSED if the server stopped reading the stream (STOP_SENDING) or closed it without an error,
     as after its complete response to a request that it did not read to the end (RFC 9114 section 4.1.2)
+    @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field frames or routes the message or is
+    specific to the connection (RFC 9110 section 6.5.1), or a value contains NUL or another control character than
+    horizontal tab; neither a name that is not a token nor a value is given, and nothing is sent
 
     @since %Qore 3.0
 */

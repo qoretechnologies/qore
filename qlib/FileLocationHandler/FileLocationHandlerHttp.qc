@@ -868,27 +868,34 @@ class HttpIoSupport {
             "x-method-override": True,
             # the identity of the client, asserted by a trusted proxy or the TLS terminator, or another user that the
             # request acts as
-            "remote-user": True,
             "sudo": True,
             "x-middleware-subrequest": True,
             "x-client-cert": True,
             "x-ssl-cert": True,
             "x-goog-iap-jwt-assertion": True,
             "x-arr-clientcert": True,
+            # the consumer authenticated by Kong, and the user of oauth2-proxy (legacy)
+            "x-credential-identifier": True,
+            "x-anonymous-consumer": True,
+            "gap-auth": True,
         };
 
         #! The lower-case prefixes of the names of the headers that a location of a bound handler cannot give
         /** Proxy routing and credentials (\c proxy-, \c x-forwarded, \c x-original-), the trusted control headers of
             Envoy (\c x-envoy-, which can choose the upstream host or rewrite the path), the client's address or user
             as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
-            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-), the user asserted by a cloud
-            identity proxy (\c x-amzn-oidc-, \c x-goog-authenticated-user-, \c x-ms-client-principal,
-            \c cf-access-, which also covers the \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of
-            a service token) and the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
+            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-, and the mTLS headers of
+            load balancers: \c x-amzn-mtls- of AWS ALB and \c x-client-cert- of Google Cloud), the user asserted by an
+            identity proxy (\c remote- of Authelia, \c x-authentik-, \c x-pomerium-, \c x-amzn-oidc-,
+            \c x-goog-authenticated-user-, \c x-ms-client-principal, \c cf-access-, which also covers the
+            \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of a service token), the tokens of the
+            Azure App Service token store (\c x-ms-token-), the consumer authenticated by Kong (\c x-consumer-) and
+            the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
         */
         const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
-            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-oidc-",
-            "x-goog-authenticated-user-", "x-ms-client-principal", "cf-access-", "impersonate-");
+            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-mtls-",
+            "x-client-cert-", "remote-", "x-authentik-", "x-pomerium-", "x-amzn-oidc-", "x-goog-authenticated-user-",
+            "x-ms-client-principal", "cf-access-", "x-ms-token-", "x-consumer-", "impersonate-");
 
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by

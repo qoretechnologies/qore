@@ -1895,6 +1895,12 @@ void Http1ClientPollOperationPriv::writeSwitchedBody(const QoreStringNode* data,
 }
 
 void Http1ClientPollOperationPriv::setTrailers(const QoreHashNode* trailers, ExceptionSink* xsink) {
+    // the trailer section is written to the message as given: a field that is not a token or a value with a CR or
+    // LF would end the section and start another request on the connection (request smuggling); the trailers set
+    // before are kept
+    if (q_check_http_trailers(trailers, "HTTP-HEADER-ERROR", xsink)) {
+        return;
+    }
     // the trailers replaced are released after stream_lock
     ReferenceHolder<QoreHashNode> old_send_trailers(xsink);
     AutoLocker al(stream_lock);
@@ -4770,6 +4776,10 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
 
     @param trailers map of trailer header name to value; pass \c NOTHING
         to clear
+
+    @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field frames or routes the message or is
+    specific to the connection (RFC 9110 section 6.5.1), or a value contains NUL or another control character than
+    horizontal tab; neither a name that is not a token nor a value is given; the trailers set before are kept
 
     @since %Qore 3.0
 */

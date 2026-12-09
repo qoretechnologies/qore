@@ -2891,6 +2891,63 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
     return 0;
 }
 
+// the fields that frame or route a message or are specific to its connection, which a trailer section cannot have
+// (RFC 9110 section 6.5.1, RFC 9112 sections 6 and 7.1.2)
+static constexpr const char* q_http_trailer_refused_fields[] = {
+    "connection", "content-length", "host", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
+    "upgrade",
+};
+
+int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        const char* err, ExceptionSink* xsink) {
+    assert(name || !name_len);
+    assert(value || !value_len);
+    assert(err);
+    assert(xsink);
+    // a name that is not a token (RFC 9110 section 5.6.2) could end the field and start another one, or a message;
+    // no character of it is given, as a value or a secret can be in it (a field given as "name: value")
+    auto is_tchar = [](char ch) -> bool {
+        unsigned char c = static_cast<unsigned char>(ch);
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c && strchr("!#$%&'*+-.^_`|~", c));
+    };
+    const char* end = name + name_len;
+    const char* p = std::find_if_not(name, end, is_tchar);
+    if (!name_len || p != end) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP trailer field name is not an HTTP "
+            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len,
+            static_cast<size_t>(p - name)));
+        return -1;
+    }
+    for (const char* field : q_http_trailer_refused_fields) {
+        if (strlen(field) == name_len && !strncasecmp(field, name, name_len)) {
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("HTTP trailer field '%s' frames or "
+                "routes the message or is specific to the connection, and cannot be sent in a trailer section",
+                field));
+            return -1;
+        }
+    }
+    // the value is not given, as a trailer can carry credentials or a checksum of the content
+    return q_check_http_text(value, value_len, "HTTP trailer field value", "HTTP trailer field values", err, true,
+        xsink);
+}
+
+int q_check_http_trailers(const QoreHashNode* trailers, const char* err, ExceptionSink* xsink) {
+    if (!trailers) {
+        return 0;
+    }
+    ConstHashIterator hi(trailers);
+    while (hi.next()) {
+        // the value is checked as it is written
+        QoreStringValueHelper sv(hi.get());
+        const char* key = hi.getKey();
+        if (q_check_http_trailer_field(key, strlen(key), sv->c_str(), sv->size(), err, xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
         bool path_sent_as_is) {
