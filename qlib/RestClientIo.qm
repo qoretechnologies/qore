@@ -3298,7 +3298,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 NOTHING);
         }
 
-        #! Internal: shared request path for @ref restDoRequest() and @ref restDoRawRequest()
         #! Sends a login, token or credential request of a subclass, which does not follow redirects
         /** As @ref restDoRequest(), but the request does not follow redirects, also on a shared connection manager,
             as a redirect would send its credentials again to the target of the redirect (see
@@ -3318,6 +3317,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return restDoRequestIntern(method, path, body, hdr, False, NOTHING, NOTHING, NOTHING, 0);
         }
 
+        #! Internal: shared request path for @ref restDoRequest() and @ref restDoRawRequest()
         private hash<RestClient::RestResponseInfo> restDoRequestIntern(string method, string path,
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,

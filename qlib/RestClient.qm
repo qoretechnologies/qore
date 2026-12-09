@@ -224,7 +224,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
     requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
     overlap and always restore the client's own settings.  The other requests of a synchronous client are not
-    serialized with its token requests: a client that is used by several threads at once can be given a
+    serialized with its token requests: one that runs while another thread's token request runs takes the token
+    request's settings, so it does not follow a redirect (it fails with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED) and
+    can start a token request of its own; a client that is used by several threads at once can be given a
     @ref RestClient::RestClientPool "RestClientPool", or be replaced by @ref restclientiointro "RestClientIo", whose
     token requests change no state of the client (they take a redirect limit of their own for each request).
 

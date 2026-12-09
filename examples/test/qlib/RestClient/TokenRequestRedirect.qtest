@@ -145,6 +145,9 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         *CountingEndpoint redirect2;
     }
 
+    #! bounded wait for a thread's event: a thread that fails before its hook fails the test instead of hanging it
+    const EventTimeout = 60s;
+
     constructor() : Test("TokenRequestRedirectTest", "1.0", \ARGV) {
         addTestCase("the token requests of RestClient", \restClientTest());
         addTestCase("the non-blocking token requests of RestClient", \restClientPollTest());
@@ -306,10 +309,10 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         # where token requests are not serialized, is in its token request (the client's limit already changed by A)
         Counter done_a();
         startTokenThread(rc, "A", done_a);
-        assertEq("A in", rc.events.get());
+        assertEq("A in", rc.events.get(EventTimeout));
         Counter done_b();
         startTokenThread(rc, "B", done_b);
-        string b_event = rc.events.get();
+        string b_event = rc.events.get(EventTimeout);
         assertTrue(b_event == "B waits" || b_event == "B in", b_event);
         # A ends, then B is released wherever it is: A's restore of the client's limit must not let B's request follow
         # the redirect, and B's must not leave A's temporary limit on the client
