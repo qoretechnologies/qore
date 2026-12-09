@@ -43396,11 +43396,12 @@ struct DeclNsLoadedHold {
     //! the Program whose readers are held; null if not armed; only compared, never dereferenced
     const QoreProgram* pgm = nullptr;
     //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path), 10
-    //! (enum path), 12 (the walk of the namespace of a declaration in a Program) or 13 (the Program of a hashdecl has
-    //! been read, and retained by TypedHashDecl::getProgramDepRef(); qore#8591) of qore_dbg_set_decl_path_hook()
+    //! (enum path), 12 (the walk of the namespace of a declaration in a Program), 13 (the Program of a hashdecl has
+    //! been read, and retained by TypedHashDecl::getProgramDepRef(); qore#8591) or 14 (a new instance of a generic
+    //! hashdecl has entered the generic's namespace; qore#8591) of qore_dbg_set_decl_path_hook()
     int phase = 0;
-    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), of the namespace (point 12), or
-    //! of the hashdecl whose Program reader is held (point 13)
+    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), of the namespace (point 12), of
+    //! the hashdecl whose Program reader is held (point 13), or of the generic hashdecl (point 14)
     std::string name;
     //! 1: released when the namespace of a class of the Program is destroyed
     int mode = 0;
