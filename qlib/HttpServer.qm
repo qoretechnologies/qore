@@ -7954,7 +7954,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     */
     private:internal static int classifySseResponse(hash<auto> rv, auto content_type, bool head) {
         if (!content_type || content_type.typeCode() != NT_STRING
-                || !content_type.lwr().startsWith(MimeTypeSse)
+                || !ltrim(content_type, " \t").lwr().startsWith(MimeTypeSse)
                 || !isEventStreamMediaType(content_type)) {
             return 0;
         }
@@ -8156,7 +8156,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851, qore#9042)
         int sse_flags = 0;
         if (rv.hdr."Content-Type") {
-            string ct = rv.hdr."Content-Type".lwr();
+            string ct = ltrim(rv.hdr."Content-Type", " \t").lwr();
             # the exact media type check is made only for a value that can be an event stream, as this runs for every
             # response
             if (ct.startsWith(MimeTypeSse)) {
