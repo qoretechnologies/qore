@@ -50,10 +50,37 @@ object sub make_mine() {
     return new Mine();
 }
 ";
+
+        #! the code of another Program that exports a function and a class to the Program that is given
+        const ForeignSource = "auto sub foreign_call(code c) {
+    return c();
+}
+# a class whose method creates a closure: the closure runs in this Program, though it is made in the object's Program
+class ForeignRunner {
+    code getRunner() {
+        return auto sub (code c) { return c(); };
+    }
+}
+sub export_to(Program p) {
+    p.importFunction(\"foreign_call\");
+    p.importClass(\"ForeignRunner\");
+}
+";
+
+        #! the code that the trusted Program gets once it has the class
+        const TrustedMoreSource = "
+# the same, where a closure of the imported class (code of another Program that runs in this one) calls the check back
+bool sub owns_through_closure(object o) {
+    ForeignRunner r();
+    code run = r.getRunner();
+    return run(bool sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+";
     }
 
     constructor() : Test("trusted code that cannot place its callers", "1.0") {
         addTestCase("a manager of no frame is not dropped", \unplacedManagerTest());
+        addTestCase("code of another Program that is not a caller", \foreignCodeTest());
         set_return_value(main());
     }
 
@@ -100,5 +127,50 @@ object sub make_mine() {
 
         call_function("dbg_sandbox_acting_extra", NOTHING);
         assertTrue(restricted.callFunction("call_code_arg", owns, own), "the caller's object, with the hook disarmed");
+    }
+
+    foreignCodeTest() {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        Program foreign = program(ForeignSource, "foreign", new SandboxManager());
+        object own = restricted.callFunction("make_mine");
+        code owns_through_import = trusted.getCallReference("owns_through_import");
+
+        # the trusted Program has a function of the foreign Program, which runs the code that it is given
+        foreign.callFunction("export_to", trusted);
+        # the host's own call: the foreign function is not restricted code that a caller runs, and the object is not owned
+        assertFalse(owns_through_import(own), "the host calls it: another tenant's object");
+
+        # the foreign function runs code of the trusted Program for the restricted caller: its manager is not a
+        # caller's, so the trusted code acts for none of its callers (it would otherwise own the caller's object
+        # with an argument that the foreign code chose)
+        assertFalse(restricted.callFunction("call_code_arg", owns_through_import, own),
+            "the caller's object, through the code of another Program");
+
+        # the same through a closure of an imported class, which runs in the Program that compiled it: code of another
+        # Program that runs in the trusted code's Program, whose place among the frames is not tracked
+        # (the class is imported before the Program parses code that names it)
+        Program trusted_more(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        foreign.callFunction("export_to", trusted_more);
+        trusted_more.parse(TrustedSource + TrustedMoreSource, "trusted-more");
+        trusted_more.setSandboxManager(trustedManager());
+        code owns_through_closure = trusted_more.getCallReference("owns_through_closure");
+        assertFalse(owns_through_closure(own), "the host calls it: another tenant's object, through a closure");
+        assertFalse(restricted.callFunction("call_code_arg", owns_through_closure, own),
+            "the caller's object, through a closure of another Program");
+
+        # code of the foreign Program that runs in the current one with no frame of its own (a debug hook puts it on the
+        # thread's stack: no Qore code shape does): it is not a caller, so the trusted code acts for none of them
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            code owns_own = bool sub () {
+                return restricted.callFunction("call_code_arg", trusted.getCallReference("owns"), own);
+            };
+            assertFalse(call_function("dbg_sandbox_foreign_code_call", foreign, owns_own),
+                "the caller's object, with untracked foreign code on the stack");
+        }
+
+        # without the foreign code between them, the code owns what the caller created
+        assertTrue(restricted.callFunction("call_code_arg", trusted.getCallReference("owns"), own),
+            "the caller's object, called directly");
     }
 }

@@ -54306,6 +54306,27 @@ static QoreValue f_dbg_sandbox_acting_extra(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+//! Calls \a call as code of the Program \a tenant that runs in the current one, whose place among the frames is not tracked
+/** Tests the rule for code of another Program that is not a caller: it is on the thread's stack while \a call runs, as
+    the code of a Program that a callback or a closure of it enters (QoreForeignCodeProgramHold), and no Qore code shape
+    puts it between the frames that the owner check of trusted code walks
+*/
+static QoreValue f_dbg_sandbox_foreign_code_call(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreForeignCodeProgramHold hold;
+    if (hold.hold(*pgm, xsink)) {
+        return QoreValue();
+    }
+    return call->invoke(nullptr, xsink);
+}
+
 //! Returns the number of active barriers of library code on the current thread that could not be recorded
 static QoreValue f_dbg_module_init_barrier_unrecorded(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -55008,6 +55029,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_sandbox_acting_extra", f_dbg_sandbox_acting_extra, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "program");
+    qns.addBuiltinVariant("dbg_sandbox_foreign_code_call", f_dbg_sandbox_foreign_code_call, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_module_init_barrier_unrecorded", f_dbg_module_init_barrier_unrecorded, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_init_barrier_call", f_dbg_module_init_barrier_call, QCF_NO_FLAGS,
