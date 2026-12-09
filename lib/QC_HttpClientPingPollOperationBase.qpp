@@ -74,7 +74,8 @@ HttpClientPingPollOperationPriv::HttpClientPingPollOperationPriv(QoreObject* sel
         DigestHelper dh(input.c_str(), input.size());
         if (dh.doDigest(SHA1_ERR, EVP_sha1()) == 0) {
             SimpleRefHolder<BinaryNode> sha1_bin(dh.getBinary());
-            SimpleRefHolder<QoreStringNode> b64(new QoreStringNode(sha1_bin.release()));
+            // the string is made from the binary, which the holder keeps and releases
+            SimpleRefHolder<QoreStringNode> b64(new QoreStringNode(*sha1_bin));
             expected_ws_accept = b64->c_str();
         }
     }
@@ -246,8 +247,10 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
             if (resp_hdr.getType() == NT_HASH) {
                 QoreValue sm_val = resp_hdr.get<QoreHashNode>()->getKeyValue("status_message");
                 if (sm_val.getType() == NT_STRING) {
+                    // the reason phrase, a header value in ISO-8859-1, is given converted to the default encoding,
+                    // so that the description is valid (qore#9064)
                     QoreStringValueHelper sm(sm_val);
-                    status_message = sm->c_str();
+                    status_message = qore_msg_text(**sm);
                 }
             }
         }
@@ -278,18 +281,16 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
     // Validate header if configured (e.g. Content-Type: text/event-stream)
     if (!validate_header_name.empty() && response_headers) {
         QoreValue hdr_val = response_headers->getKeyValue(validate_header_name.c_str());
-        std::string hdr_storage;
-        const char* hdr_str = nullptr;
-        if (hdr_val.getType() == NT_STRING) {
-            QoreStringValueHelper hdr(hdr_val);
-            hdr_storage = hdr->c_str();
-            hdr_str = hdr_storage.c_str();
-        }
+        // a string value can be an inline short string, which the helper reads (issue #7038)
+        QoreStringValueHelper hdr(hdr_val);
+        const char* hdr_str = hdr_val.getType() == NT_STRING ? hdr->c_str() : nullptr;
 
+        // the header name and prefix that the caller gave are compared as given and escaped in a description if not
+        // valid in the default encoding; the server's header value is converted to it (qore#9064)
         if (!hdr_str) {
             QoreStringNode* desc = new QoreStringNode;
             desc->sprintf("missing required response header '%s'",
-                validate_header_name.c_str());
+                qore_msg_text(validate_header_name.c_str()).c_str());
             xsink->raiseException(err_code.c_str(), desc);
             setError(desc->c_str(), xsink);
             return;
@@ -300,8 +301,8 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
                     validate_header_prefix.size()) != 0) {
                 QoreStringNode* desc = new QoreStringNode;
                 desc->sprintf("expected header '%s' to start with '%s', got '%s'",
-                    validate_header_name.c_str(), validate_header_prefix.c_str(),
-                    hdr_str);
+                    qore_msg_text(validate_header_name.c_str()).c_str(),
+                    qore_msg_text(validate_header_prefix.c_str()).c_str(), qore_msg_text(**hdr).c_str());
                 xsink->raiseException(err_code.c_str(), desc);
                 setError(desc->c_str(), xsink);
                 return;
@@ -312,13 +313,9 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
     // Validate WebSocket Sec-WebSocket-Accept if configured
     if (!expected_ws_accept.empty() && response_headers) {
         QoreValue accept_val = response_headers->getKeyValue("sec-websocket-accept");
-        std::string accept_storage;
-        const char* accept_str = nullptr;
-        if (accept_val.getType() == NT_STRING) {
-            QoreStringValueHelper accept(accept_val);
-            accept_storage = accept->c_str();
-            accept_str = accept_storage.c_str();
-        }
+        // a string value can be an inline short string, which the helper reads (issue #7038)
+        QoreStringValueHelper accept(accept_val);
+        const char* accept_str = accept_val.getType() == NT_STRING ? accept->c_str() : nullptr;
 
         if (!accept_str) {
             QoreStringNode* desc = new QoreStringNode(
@@ -331,7 +328,7 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
         if (expected_ws_accept != accept_str) {
             QoreStringNode* desc = new QoreStringNode;
             desc->sprintf("WebSocket handshake failed: invalid Sec-WebSocket-Accept "
-                "header: got '%s', expected '%s'", accept_str,
+                "header: got '%s', expected '%s'", qore_msg_text(**accept).c_str(),
                 expected_ws_accept.c_str());
             xsink->raiseException(err_code.c_str(), desc);
             setError(desc->c_str(), xsink);

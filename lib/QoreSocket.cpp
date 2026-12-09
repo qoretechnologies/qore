@@ -13412,8 +13412,9 @@ int EventStreamAction::nextFrameLocked(size_t& off, bool& pushed, ExceptionSink*
         }
         std::string name(reinterpret_cast<const char*>(p + hpos), name_len);
         if (headers->existsKey(name.c_str())) {
+            // the name that the peer sent is given valid in the default encoding (qore#9064)
             failAtLocked(off, "AWS-EVENT-STREAM-FORMAT-ERROR", new QoreStringNodeMaker("duplicate event header: %s",
-                name.c_str()), xsink);
+                qore_msg_text(name.c_str()).c_str()), xsink);
             return -1;
         }
         hpos += name_len;

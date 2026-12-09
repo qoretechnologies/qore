@@ -616,10 +616,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         if (status < 200 || status >= 300) {
             SimpleRefHolder<QoreStringNode> desc(new QoreStringNode());
             QoreValue msg_val = hdr->getKeyValue("status_message");
+            // the reason phrase, a header value in ISO-8859-1, is given converted to the default encoding, so
+            // that the description is valid (qore#9064)
             QoreStringValueHelper msg_str(msg_val);
-            const char* msg = msg_val.getType() == NT_STRING
-                ? msg_str->c_str() : "unknown";
-            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg);
+            std::string msg = msg_val.getType() == NT_STRING
+                ? qore_msg_text(**msg_str) : std::string("unknown");
+            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg.c_str());
             // the status code and headers of the response let the client answer a proxy authentication
             // challenge (407) and connect again
             ReferenceHolder<QoreHashNode> extra(new QoreHashNode(autoTypeInfo), xsink);
