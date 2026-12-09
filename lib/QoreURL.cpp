@@ -967,17 +967,24 @@ bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) 
     return true;
 }
 
-bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted) {
+bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink) {
     const QoreEncoding* enc = url.getEncoding();
     if (enc == QCS_UTF8 || qore_encoding_private::get(*enc)->isAsciiIdentical()) {
         converted = false;
         return true;
     }
-    ExceptionSink xsink;
-    TempEncodingHelper tmp(url, QCS_UTF8, &xsink);
-    if (xsink) {
-        // a string that is not valid in its encoding has no text that can be read as a URL
-        xsink.clear();
+    ExceptionSink conv_xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &conv_xsink);
+    if (conv_xsink) {
+        // an exception that is not a conversion error (ex: the cancellation of the thread) is raised as it is
+        QoreStringDataHelper conv_err(conv_xsink.getExceptionErr());
+        if (!conv_err || strcmp(conv_err.c_str(), "ENCODING-CONVERSION-ERROR")) {
+            xsink->assimilate(conv_xsink);
+            return false;
+        }
+        // a string that is not valid in its encoding has no text that can be read as a URL; the error is not given,
+        // as it can show the string
+        conv_xsink.clear();
         return false;
     }
     text.assign(tmp->c_str(), tmp->size());

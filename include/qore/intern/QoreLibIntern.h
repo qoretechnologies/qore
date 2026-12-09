@@ -3575,10 +3575,13 @@ DLLLOCAL bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& co
     @param text set to the text of the URL to parse, if it is converted
     @param converted set to true if the string was converted; \a text is then set, otherwise the string is used as
     given
+    @param xsink an exception other than a conversion error (ex: the cancellation of the thread during the
+    conversion) is raised here as it is
 
-    @return false if the string cannot be converted to UTF-8 (it is not valid in its encoding)
+    @return false if the string cannot be converted to UTF-8: if \a xsink has no exception, the string is not valid
+    in its encoding, and the caller raises its own error, which does not give the string
 */
-DLLLOCAL bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted);
+DLLLOCAL bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink);
 
 //! Returns a URL string with any password masked, in the encoding of the argument: what get_masked_url() returns
 /** The text of the URL in UTF-8 (see q_url_utf8_text()) is masked as q_url_message_text() masks it; a string that

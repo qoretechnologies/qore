@@ -89,7 +89,56 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
         addTestCase("short URLs in the options", \shortTest());
         addTestCase("the bytes sent for URLs in other encodings", \wireTest());
+        addTestCase("a cancellation while a URL is converted", \cancelTest());
         set_return_value(main());
+    }
+
+    #! runs the call in a thread with a pending cancellation request and returns the error it raises, or "ok"
+    /** the thread is cancelled while it waits; it catches the cancellation of the wait, and the request stays
+        pending for the call
+    */
+    private static string runCancelled(code call) {
+        Counter never(1);
+        Queue started();
+        Queue result();
+        int tid = background sub () {
+            started.push(True);
+            try {
+                never.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            try {
+                call();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        started.get();
+        cancel_thread(tid);
+        return result.get();
+    }
+
+    #! a cancellation during the conversion of a URL is raised as a cancellation, not as a URL that is not valid
+    cancelTest() {
+        # a URL long enough that its conversion checks for cancellation where the platform validates the encoding
+        # while it converts it (ex: UCS-4 with glibc); the conversion of the URL alone in the same state gives the
+        # expected result on each platform
+        foreach string enc in ("UCS-4", "UCS-4LE", "UTF-16LE", "UTF-32LE", "IBM037") {
+            string url = convert_encoding("http://usr:pw@127.0.0.1:1/" + strmul("x", 200000), enc);
+            string expected = runCancelled(sub () { string utf8 = convert_encoding(url, "UTF-8"); remove utf8; });
+            if (expected != "ok") {
+                assertRegex("^THREAD-CANCELLED: ", expected, enc + " conversion");
+                expected = "THREAD-CANCELLED";
+            }
+            foreach list<auto> c in (
+                    ("url option", sub () { HTTPClient h({"url": url}); }),
+                    ("proxy option", sub () { HTTPClient h({"url": "http://127.0.0.1:1", "proxy": url}); }),
+                ) {
+                string rv = runCancelled(c[1]);
+                assertEq(expected, rv == "ok" ? rv : rv.split(":")[0], enc + " " + c[0] + ": " + rv);
+            }
+        }
     }
 
     #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too

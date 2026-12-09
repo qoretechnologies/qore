@@ -4179,8 +4179,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         QoreStringValueHelper val(n);
         std::string str;
         bool converted;
-        if (!q_url_wire_text(**val, str, converted)) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its encoding");
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its "
+                    "encoding");
+            }
             return -1;
         }
         if (!converted) {
@@ -4205,8 +4208,10 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         QoreStringValueHelper val(n);
         std::string str;
         bool converted;
-        if (!q_url_wire_text(**val, str, converted)) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+        if (!q_url_wire_text(**val, str, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+            }
             return -1;
         }
         if (!converted) {

@@ -811,8 +811,10 @@ struct qore_ftp_private {
         // encoding is refused without its text
         std::string utf8;
         bool converted;
-        if (!q_url_wire_text(*url_arg, utf8, converted)) {
-            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+        if (!q_url_wire_text(*url_arg, utf8, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+            }
             return;
         }
         QoreString utf8_str(utf8, QCS_UTF8);
