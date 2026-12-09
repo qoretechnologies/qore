@@ -107,6 +107,7 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         });
 
         addTestCase("a capture made in a sandbox checks against its policy", \testCapturedPolicy());
+        addTestCase("a check whose sink holds an exception already", \testCheckAfterError());
         addTestCase("the captured policy applies inside a policy barrier", \testPolicyBarrier());
         addTestCase("the captured policy applies on another tenant's thread", \testOtherTenant());
         addTestCase("a thread that only an inherited sandbox governs keeps its policy", \testInheritedOnly());
@@ -222,6 +223,29 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         int h = tenant_a.callFunction("call", \sb_capture());
         handles += h;
         return h;
+    }
+
+    #! returns the errors of a check made with a sink that holds an exception already, or "allowed"
+    auto checkAfterError(int h, string path) {
+        try {
+            assertTrue(sb_capture_check_read_after_error(h, path));
+            return "allowed";
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> rv = (ex.err,);
+            while (ex.next) {
+                ex = ex.next;
+                rv += ex.err;
+            }
+            return rv;
+        }
+    }
+
+    #! the decision of a check does not depend on an exception already in the caller's sink (qore#8669)
+    testCheckAfterError() {
+        int h = captureA();
+        assertEq("allowed", checkAfterError(h, pub), "an allowed path is allowed");
+        assertEq(("CPPAPIUSER-PRIOR-ERROR", DeniedErr), checkAfterError(h, secret),
+            "a denied path is denied with its own exception");
     }
 
     testCapturedPolicy() {
