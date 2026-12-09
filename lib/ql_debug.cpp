@@ -3287,11 +3287,22 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "QoreFile event queue setup succeeds");
 
     char byte = 0;
-    // Premise: a non-zero timed read on this empty blocking pipe enters readData() and raises
-    // FILE-READ-TIMEOUT-ERROR (without emitting a data event), so a zero-length timed read that
-    // failed to return early before polling would deterministically raise FILE-READ-TIMEOUT-ERROR
-    // as well, avoiding any wall-clock upper bound that valgrind or host load can break.
-    size_t rc = file.read(&byte, 1, 0, &xsink);
+    auto clear_unexpected_exception = [](ExceptionSink& sink, const char* context) {
+        if (sink.isException()) {
+            QoreStringValueHelper err(sink.getExceptionErr());
+            QoreStringValueHelper desc(sink.getExceptionDesc());
+            printf("    unexpected exception in %s: %s: %s\n", context,
+                err ? err->c_str() : "<none>", desc ? desc->c_str() : "<none>");
+            sink.clear();
+        }
+    };
+
+    // Premise: a non-zero timed read (1 ms timeout, avoiding any hang if 0 ever meant infinite)
+    // on this empty blocking pipe enters readData() and raises FILE-READ-TIMEOUT-ERROR (without
+    // emitting a data event), so a zero-length timed read that failed to return early before
+    // polling would deterministically raise FILE-READ-TIMEOUT-ERROR as well, avoiding any
+    // wall-clock upper bound that valgrind or host load can break.
+    size_t rc = file.read(&byte, 1, 1, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a timed QoreFile read on an empty pipe returns zero on timeout");
     UT_ASSERT(c, xsink.isException(), "a timed QoreFile read on an empty pipe raises an exception");
     if (xsink.isException()) {
@@ -3305,13 +3316,13 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     rc = file.read(&byte, 0, 0, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a zero-length zero-timeout QoreFile read returns zero");
     UT_ASSERT(c, !xsink, "a zero-length zero-timeout QoreFile read bypasses polling without timeout");
-    xsink.clear();
+    clear_unexpected_exception(xsink, "zero-length zero-timeout read");
     UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length zero-timeout QoreFile read emits no data event");
 
     rc = file.read(&byte, 0, 500, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a zero-length timed QoreFile read returns zero");
     UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read bypasses polling without timeout");
-    xsink.clear();
+    clear_unexpected_exception(xsink, "zero-length 500ms read");
     UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length QoreFile read emits no data event");
 
     const char input = 'x';
@@ -3320,7 +3331,7 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     rc = file.read(&byte, 1, 1000, &xsink);
     UT_ASSERT_EQ(c, 1, rc, "a timed QoreFile read returns one byte");
     UT_ASSERT(c, !xsink, "a successful timed QoreFile read raises no exception");
-    xsink.clear();
+    clear_unexpected_exception(xsink, "1-byte 1000ms read");
     UT_ASSERT_EQ(c, 'x', byte, "a timed QoreFile read returns the expected byte");
     UT_ASSERT_EQ(c, 1, event_queue->size(), "a successful timed QoreFile read emits one data event");
 
