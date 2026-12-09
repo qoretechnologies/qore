@@ -42,7 +42,7 @@ class RegexExtractTest inherits QUnit::Test {
         }
 
         *list<string> l = regex_extract("qaz\n\twsx\n\t edc", "(^[ \t]*)", Qore::RE_MultiLine + Qore::RE_Global);
-        assertEq(NOTHING, l);
+        assertEq(("", "\t", "\t "), l);
     }
 }
 
