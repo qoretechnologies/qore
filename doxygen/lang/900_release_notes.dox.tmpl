@@ -1809,6 +1809,12 @@
     case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
+    @par HTTPClient Errors Mask Query Values
+    The redirect errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that is not encoded
+    give the URLs and request targets with the value of every query and fragment parameter replaced by
+    \c "<masked>", as a query can carry credentials
+    (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -3358,9 +3364,10 @@
         (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()",
         @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()"; issues
         <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>, <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
-      - the logs and exception messages of a client mask the values of sensitive query parameters in its request
-        targets (@ref RestClient::RestClient::maskDiagnosticPath() "maskDiagnosticPath()";
-        <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
+      - the request targets that a client writes in its logs and exception messages have the values of their
+        sensitive query parameters masked, and the redirect errors of the HTTP client that it passes on give the
+        values of every query parameter masked (@ref RestClient::RestClient::maskDiagnosticPath()
+        "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules

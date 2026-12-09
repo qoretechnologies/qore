@@ -656,6 +656,40 @@ static bool is_followed_redirect_status(int code) {
     return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 }
 
+// returns a URL or request target for an error message with every value of its query and fragment parameters
+// replaced by "<masked>": a parameter value ends at the next '&', ';' or '#', an empty value is kept, and a
+// parameter without a '=' is replaced as a whole; the query can carry credentials (an access token, an OAuth code,
+// the signature of a presigned URL), and the library has no list of the parameter names that are sensitive, so every
+// value is masked (qore#9001)
+static std::string mask_url_query_values(const std::string& url) {
+    size_t pos = url.find_first_of("?#");
+    if (pos == std::string::npos) {
+        return url;
+    }
+    std::string rv(url, 0, pos);
+    while (pos < url.size()) {
+        // the separator that starts the parameter
+        rv += url[pos++];
+        size_t end = url.find_first_of("&;#", pos);
+        if (end == std::string::npos) {
+            end = url.size();
+        }
+        if (end > pos) {
+            size_t eq = url.find('=', pos);
+            if (eq != std::string::npos && eq < end) {
+                rv.append(url, pos, eq + 1 - pos);
+                if (end > eq + 1) {
+                    rv += "<masked>";
+                }
+            } else {
+                rv += "<masked>";
+            }
+        }
+        pos = end;
+    }
+    return rv;
+}
+
 // returns true if both connections address the same origin (RFC 6454: scheme, host, and port)
 static bool is_same_origin(const con_info& a, const con_info& b) {
     if (a.ssl != b.ssl || a.is_unix != b.is_unix || a.port != b.port) {
@@ -2535,14 +2569,15 @@ struct qore_httpclient_priv {
         int code;
 
         //! Returns the name of the reference with any password masked, or \c "<masked>" for a reference that the URL
-        //! parser refuses (qore#8959)
+        //! parser refuses (qore#8959), and with the values of the query of the reference and of the request URL
+        //! masked (qore#9001)
         DLLLOCAL std::string get() const {
             std::string rv = request_url ? "redirect location '" : "request URL '";
-            rv += q_url_message_text(std::string(ref_str, ref_len));
+            rv += mask_url_query_values(q_url_message_text(std::string(ref_str, ref_len)));
             rv += '\'';
             if (request_url) {
                 rv += " from '";
-                rv += *request_url;
+                rv += mask_url_query_values(*request_url);
                 rv += "' (code ";
                 rv += std::to_string(code);
                 rv += ')';
@@ -2729,8 +2764,8 @@ struct qore_httpclient_priv {
         }
         if (!next.drop_body && !body_replayable) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
-                "the %s request body was streamed and cannot be sent again", code, request_url.c_str(),
-                target_url.c_str(), method);
+                "the %s request body was streamed and cannot be sent again", code,
+                mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
             return -1;
         }
 
@@ -3120,7 +3155,7 @@ struct qore_httpclient_priv {
             if (p) {
                 xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains at least one unencoded character "
                     "('%%%02X'), when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
-                    "encoding", mpath, *p);
+                    "encoding", mask_url_query_values(mpath).c_str(), *p);
                 return nullptr;
             }
             pstr.concat(mpath);
@@ -7854,11 +7889,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!location) {
             location = "<no location>";
         }
-        // the location is given with any password masked (qore#8912), and not at all if the parser refuses it
-        // (qore#8959)
+        // the location is given with any password and query values masked (qore#8912, qore#9001), and not at all if
+        // the parser refuses it (qore#8959)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, q_url_message_text(location).c_str(), msg);
+            max_redirects, code, mask_url_query_values(q_url_message_text(location)).c_str(), msg);
         return nullptr;
     }
 
@@ -9010,7 +9045,7 @@ public:
             if (installRedirectConnection(conn, next_phase, xsink)) {
                 if (!*xsink) {
                     xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot send the redirected request to "
-                        "'%s'", get_request_url(request->conn, request->target).c_str());
+                        "'%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
                 }
                 done = true;
                 phase = Phase::DONE;
@@ -9645,12 +9680,12 @@ public:
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
-            // the location is given with any password masked (qore#8912), and not at all if the parser refuses it
-            // (qore#8959)
+            // the location is given with any password and query values masked (qore#8912, qore#9001), and not at
+            // all if the parser refuses it (qore#8959)
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-                request->max_redirects, code, q_url_message_text(std::string(loc->c_str(), loc->size())).c_str(),
-                msg);
+                request->max_redirects, code,
+                mask_url_query_values(q_url_message_text(std::string(loc->c_str(), loc->size()))).c_str(), msg);
             return -1;
         }
 
@@ -9908,7 +9943,7 @@ public:
         request->task_xsink.assimilate(task_xsink);
         if (!conn && !request->task_xsink) {
             request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot acquire a connection for the "
-                "redirect to '%s'", get_request_url(request->conn, request->target).c_str());
+                "redirect to '%s'", mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
         }
         request->task_done = true;
         notifier->notify();
@@ -9923,7 +9958,7 @@ public:
         }
         request->task_xsink.raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow the redirect to '%s': the "
             "async I/O dispatcher cannot run the task that acquires the connection",
-            get_request_url(request->conn, request->target).c_str());
+            mask_url_query_values(get_request_url(request->conn, request->target)).c_str());
         request->task_done = true;
         notifier->notify();
     }

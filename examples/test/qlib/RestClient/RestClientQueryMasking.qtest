@@ -38,9 +38,22 @@ class LogCapture inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Answers "/missing" requests with 404 and the others with a JSON object
+#! Answers "/missing" requests with 404, redirects "/loop" to itself and "/badloc" to an unsupported scheme, and
+#! answers the others with a JSON object
 class QueryHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path =~ /^\/loop/) {
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {"Location": "/loop?sig=" + RestClientQueryMaskingTest::Sig + "&page=2"},
+            };
+        }
+        if (cx.raw_path =~ /^\/badloc/) {
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {"Location": "ftp://u:p@127.0.0.1/x?sig=" + RestClientQueryMaskingTest::Sig},
+            };
+        }
         return <HttpResponseInfo>{
             "code": cx.raw_path =~ /^\/missing/ ? 404 : 200,
             "hdr": {"Content-Type": MimeTypeJson},
@@ -56,7 +69,8 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         # obviously fake values
         const Token = "fake-token-9001";
         const Key = "fake-key-9001";
-        const Secrets = (Token, Key);
+        const Sig = "fake-sig-9001";
+        const Secrets = (Token, Key, Sig);
     }
 
     private {
@@ -68,6 +82,7 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         addTestCase("the masking methods mask query values", \methodsMasked());
         addTestCase("request logs and errors mask query values", \requestsMasked());
         addTestCase("a failed send masks query values", \sendErrorMasked());
+        addTestCase("the redirect errors of the HTTP client mask query values", \redirectErrorsMasked());
         set_return_value(main());
     }
 
@@ -135,6 +150,55 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         }
         assertRegex("REST URL \"http://127.0.0.1:[0-9]+/x\\?api_key=<masked>&page=1\"", desc);
         checkNoSecret((desc,));
+    }
+
+    #! The redirect errors that the HTTP client raises, and the error log of the client, give no query value of the
+    #! request or of the location
+    redirectErrorsMasked() {
+        LogCapture log();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        RestClient rc({"url": url, "logger": logger, "max_redirects": 2});
+
+        # a location with an unsupported scheme: the request URL and the location are in the message
+        hash<ExceptionInfo> ex = getException(sub () { rc.get("badloc?token=" + Token + "&page=2"); });
+        assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
+        assertRegex("ftp://u:<masked>@127.0.0.1/x\\?sig=<masked>", ex.desc);
+        assertRegex("/badloc\\?token=<masked>&page=<masked>", ex.desc);
+        list<string> texts = (ex.desc,);
+
+        # a redirect loop: the location is in the message
+        ex = getException(sub () { rc.get("loop?token=" + Token); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+        assertRegex("/loop\\?sig=<masked>&page=<masked>", ex.desc);
+        texts += ex.desc;
+
+        list<string> messages = log.snapshot();
+        assertTrue((select messages, $1 =~ /HTTP-CLIENT-UNKNOWN-PROTOCOL/).size() > 0,
+            sprintf("the redirect error is logged: %N", messages));
+        assertTrue((select messages, $1 =~ /HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED/).size() > 0,
+            sprintf("the redirect error is logged: %N", messages));
+        checkNoSecret(texts + messages);
+
+        # the HTTP client itself, without RestClient
+        HTTPClient hc({"url": url, "max_redirects": 2});
+        ex = getException(sub () { hc.get("/badloc?token=" + Token); });
+        assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
+        assertRegex("/badloc\\?token=<masked>", ex.desc);
+        checkNoSecret((ex.desc,));
+        ex = getException(sub () { hc.get("/loop?token=" + Token); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
     }
 
     private checkNoSecret(list<string> texts) {
