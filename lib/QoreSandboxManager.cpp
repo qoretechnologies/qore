@@ -8826,6 +8826,10 @@ bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t c
     return !qore_process_wide_registration_decision(values, count, nullptr);
 }
 
+int qore_process_wide_registration_of_decision(const QoreValue* values, size_t count, std::string& desc) {
+    return qore_process_wide_registration_decision(values, count, &desc);
+}
+
 QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
         ExceptionSink* xsink) {
     assert(code);

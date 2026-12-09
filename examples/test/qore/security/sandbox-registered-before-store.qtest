@@ -516,6 +516,8 @@ int sub decision_of(code c) {
         addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
         addModeCases("a cancellation of the thread refuses a governed registration at the checkpoint of its check",
             \registrationCancelTest());
+        addTestCase("the registration of an exit hook reports a stop or a bound of the check of the hook",
+            \exitHookStopTest());
         addModeCases("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
         addModeCases("the read on demand for governed code counts each value once", \checkedReadCountTest());
@@ -1971,6 +1973,33 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(k, l); }));
         assertEq(l, get_app_registry(k));
         assertEq(0, unmarked(l));
+    }
+
+    #! the registration of an exit hook by governed code reports a stop of the check of the hook as a stop, and a bound
+    #! of the check as that bound, not as a hook that the rule of the exit hooks refuses
+    exitHookStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # a hook of the host that holds more values than one checkpoint interval of the check
+        list<int> big = map $1, xrange(6000);
+        code hook = int sub () { return big.size(); };
+        call_function("dbg_registered_change_check_stop");
+        assertRegex("^EXIT-HOOK-ERROR: an exit hook cannot be registered: the check of the hook was stopped: .*; it "
+            "was not registered$", p.callFunction("call_desc", sub () { register_exit_hook(hook); }));
+        {
+            call_function("dbg_registration_step_limit", 4000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            assertRegex("^EXIT-HOOK-ERROR: an exit hook cannot be registered with a value that holds more than 4000 "
+                "values .*the value bound of the registration and publication checks; it was not registered$",
+                p.callFunction("call_desc", sub () { register_exit_hook(hook); }));
+        }
+        # the same hook is registered with no stop and within the bound
+        int id;
+        assertEq("changed", p.callFunction("call_desc", sub () { id = register_exit_hook(hook); }));
+        assertGt(0, id);
+        deregister_exit_hook(id);
     }
 
     #! the check of a governed registration has a cancellation point, where a cancellation or an interrupt of the

@@ -255,6 +255,11 @@ DLLLOCAL int qore_resolve_publication_classes(const QoreListNode* paths, std::ve
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
 DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
+
+//! Returns the decision of qore_check_process_wide_registration_of() for \a values, without an exception: 0 if it
+//! would allow the registration, 8 if the check of the values was stopped, 10 if a value was refused at a bound of the
+//! check (\a desc set for both), another code if it refuses the registration otherwise; fails closed (qore#6947)
+DLLLOCAL int qore_process_wide_registration_of_decision(const QoreValue* values, size_t count, std::string& desc);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the
