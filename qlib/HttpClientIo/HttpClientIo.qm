@@ -1436,6 +1436,10 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         - for an \c https URL: \c https_proxy or \c HTTPS_PROXY
         - otherwise, and if the variables above are not set: \c all_proxy or \c ALL_PROXY
 
+        A URL without a scheme takes the proxy of the scheme that it is requested with (see
+        @ref HttpClientIo::HttpClientConnectionManager::getRequestScheme() "getRequestScheme()"): the \c https
+        proxy, or the \c http proxy for a UNIX domain socket target (qore#9036).
+
         No proxy is used for a host matched by \c no_proxy or \c NO_PROXY, a comma-separated list of host names,
         domain names (matching the domain and any host in it, with or without a leading \c "."), and IP addresses;
         any port given with an entry is ignored, and \c "*" matches all hosts.
@@ -1465,7 +1469,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         hash<UrlInfo> info = parse_url(url);
-        string scheme = (info.protocol ?? "http").lwr();
+        # the scheme that the request is made with: a URL without one is requested over https, a UNIX domain socket
+        # target over http (qore#9036)
+        string scheme = HttpClientConnectionManager::getRequestScheme(info).lwr();
         *string proxy;
         if (scheme == "http") {
             proxy = getenv("http_proxy");
