@@ -151,6 +151,8 @@ rc.bulkJobClose(h.id);
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
     - errors and debug messages give the instance URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+    - the token revocation request of @ref SalesforceRestClient::SalesforceRestClient::logout() "logout()" does not
+      follow HTTP redirects (see @ref restclient_token_redirects)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - debug messages give the URL without its password
@@ -1187,6 +1189,11 @@ sfrest.logout();
         if (!token) {
             return;
         }
+
+        # the revocation request, with the token, does not follow redirects, and its change of the client's URL and
+        # serialization is serialized with the client's token requests (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
 
         # use the Salesforce.com OAuth2 revocation URL to log out
         setURL(oauth2_logout_url);
