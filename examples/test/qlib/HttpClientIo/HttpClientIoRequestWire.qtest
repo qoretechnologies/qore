@@ -223,6 +223,8 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
                 {"Host": ("zqva.example", "zqvb.example")}, {"host": ()},
                 # no Host value would be written, which would suppress the client's own
                 {"Host": (NOTHING,)}, {"Host": (NOTHING, NOTHING)}, {"Host": {"a": "zqv"}}, {"Host": NULL},
+                # an empty Host would replace the client's own with an empty one
+                {"Host": ""}, {"host": ("",)},
                 # a name that is not a token would be written as given, and read as Host beside the client's own
                 {"Host ": "zqva.example"}, {"Ho:st": "zqva.example"}, {"Host:zqv": "1"}, {"X S": "zqv"}) {
             string label = sprintf("poll operation %y", hdr);
