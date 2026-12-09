@@ -501,8 +501,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         \c forbidden, \c invalid), and \c status the canonical error code.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
         auto body = arg.body;
         # a media download error arrives as raw bytes rather than a parsed hash, because the client is

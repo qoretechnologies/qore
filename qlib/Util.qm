@@ -71,6 +71,7 @@ module Util {
     - @ref Util::flatten()
     - @ref Util::get_bit_string()
     - @ref Util::get_byte_size()
+    - @ref Util::get_exception_arg_hash()
     - @ref Util::get_exception_string()
     - @ref Util::get_free_port()
     - @ref Util::get_http_request_target()
@@ -114,6 +115,10 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
+      as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
+      does not have raises \c INVALID-MEMBER and the error that is handled is lost
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
     - @ref Util::get_file_from_url() "get_file_from_url()" gives the scheme of a URL in an error only if it is a
       valid scheme, as the text that @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the
       password of a URL without one (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -3484,6 +3489,36 @@ public sub check_creator_domain_access(int domain, string what) {
         throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
             "functional domain", what, util_restricted_domain_names(domain, False));
     }
+}
+
+#! Returns the argument of an exception as a hash that can be read without an error, whatever its type
+/** The argument of an exception (\c ex.arg) is of any type.  A member that is read from it by name, or taken by a
+    slice, raises \c INVALID-MEMBER when the argument is a hashdecl instance that has no such member (a hashdecl
+    instance has the type @ref Qore::NT_HASH "NT_HASH", so a test of the type does not prevent it) or an object, and
+    the error that is being handled is lost.  The code that handles an error of a call that it does not control reads
+    the members of the hash that this function returns instead, as the members of a hash that are not there are
+    @ref nothing.
+
+    @code{.py}
+try {
+    rest.get(path);
+} catch (hash<ExceptionInfo> ex) {
+    hash<auto> arg = get_exception_arg_hash(ex.arg);
+    rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc, arg.status_code), ex.arg;
+}
+    @endcode
+
+    @param arg the argument of the exception (\c ex.arg), of any type
+
+    @return a copy of the argument if it is a hash or a hashdecl instance (the members of a hashdecl instance without
+    the members that are read are then not an error), otherwise an empty hash; only the top level is
+    copied, so a member of the argument that is itself a hashdecl instance can still raise when a member that it does
+    not have is read
+
+    @since %Util 3.0
+*/
+public hash<auto> sub get_exception_arg_hash(auto arg) {
+    return arg.typeCode() == NT_HASH ? {} + arg : {};
 }
 
 #! Recursively ensure that exception arguments are serializable

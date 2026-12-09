@@ -251,8 +251,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         \c "HTTP 400 response received", which names neither the field nor the reason.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
         auto body = arg.body;
         # a single error object rather than a list is also accepted

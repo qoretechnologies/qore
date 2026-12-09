@@ -154,8 +154,7 @@ public class AftershipDataProviderBase inherits DataProvider::AbstractDataProvid
         multiple causes sharing the same HTTP status; it is surfaced only when it differs from the HTTP status.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
         *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("meta.message",));
         if (msg.val()) {

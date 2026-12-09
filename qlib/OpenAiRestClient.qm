@@ -2809,7 +2809,7 @@ public class OpenAiEmbedder inherits AbstractEmbedder {
     */
     private bool isPermanentEmbedderConfigError(hash<ExceptionInfo> ex) {
         # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         *int status_code = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         if (status_code != 400 && status_code != 404) {
             return False;

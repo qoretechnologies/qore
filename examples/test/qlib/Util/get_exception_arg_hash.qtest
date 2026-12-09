@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class GetExceptionArgHashTest
+
+#! a hashdecl instance without the members that a REST error has
+hashdecl GeahOther {
+    string other;
+}
+
+#! a hashdecl instance with a member of a REST error
+hashdecl GeahStatus {
+    int status_code;
+}
+
+class GeahObject {
+    public {
+        int status_code = 404;
+    }
+}
+
+class GetExceptionArgHashTest inherits QUnit::Test {
+    constructor() : Test("get_exception_arg_hash", "1.0") {
+        addTestCase("hashes", \hashes());
+        addTestCase("other types", \otherTypes());
+        addTestCase("the original is not changed", \copyOfArg());
+        addTestCase("catch", \caught());
+        set_return_value(main());
+    }
+
+    hashes() {
+        assertEq({"status_code": 404}, get_exception_arg_hash({"status_code": 404}));
+        assertEq({}, get_exception_arg_hash({}));
+        # the members that a hashdecl instance has are in the hash, and the ones that it has not are nothing
+        hash<auto> h = get_exception_arg_hash(<GeahStatus>{"status_code": 500});
+        assertEq(500, h.status_code);
+        assertEq(NOTHING, h.body);
+        h = get_exception_arg_hash(<GeahOther>{"other": "x"});
+        assertEq({"other": "x"}, h);
+        assertEq(NOTHING, h.status_code);
+        assertEq(NOTHING, h.body);
+    }
+
+    otherTypes() {
+        foreach auto arg in (NOTHING, NULL, "string", 1, 1.5, True, (1, 2), new GeahObject()) {
+            hash<auto> h = get_exception_arg_hash(arg);
+            assertEq({}, h, arg.type());
+            assertEq(NOTHING, h.status_code, arg.type());
+        }
+    }
+
+    copyOfArg() {
+        hash<auto> orig = {"a": 1};
+        hash<auto> h = get_exception_arg_hash(orig);
+        h.b = 2;
+        assertEq({"a": 1}, orig);
+        assertEq({"a": 1, "b": 2}, h);
+    }
+
+    caught() {
+        # the read of a member that the hashdecl instance does not have raises, and the helper does not
+        try {
+            throw "SOME-ERROR", "desc", <GeahOther>{"other": "x"};
+        } catch (hash<ExceptionInfo> ex) {
+            assertThrows("INVALID-MEMBER", sub () { auto v = ex.arg.status_code; });
+            assertEq(NOTHING, get_exception_arg_hash(ex.arg).status_code);
+        }
+    }
+}
