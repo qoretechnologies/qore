@@ -457,6 +457,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         #! Serializes changes of the logger and of the log masks
         Mutex log_lock();
+
+        #! Serializes the declarations of further sensitive header names (see @ref addSensitiveHeaders())
+        Mutex sensitive_lock();
     }
 
     private {
@@ -7988,10 +7991,61 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Returns the additional sensitive header names configured on this manager, if any
-    /** @since HttpClientIo 1.0
+    /** @return the names given with the \c sensitive_headers option and with @ref addSensitiveHeaders()
+
+        @since HttpClientIo 1.0
     */
     *list<string> getSensitiveHeaders() {
         return opts.sensitive_headers;
+    }
+
+    #! Declares further header names as carrying credentials for every request of the manager
+    /** Like the names given with the \c sensitive_headers option, the names are stripped on a redirect to another
+        origin (and restored on a return to the origin) in every request of the manager that follows redirects
+        (@ref request(), @ref requestAsync(), @ref openStream(), the @ref HttpClientRequestPollOperation "poll
+        operations" and the followers that @ref getRedirectFollower() returns), whoever issues the request; a request
+        that has already started keeps the names that applied when it started.  A REST client of the
+        @ref restclientiointro "RestClientIo" module declares its sensitive headers only with a manager that it
+        created; a manager that is given to it, and so can be shared with other clients, is not changed, as the names
+        of a client apply only to that client.  Code that sends requests with a shared manager directly gives the
+        names of the client with each request, with the \c sensitive_headers request option
+        (@ref HttpClientRequestOptions) and the client's @ref RestClientIo::RestClientIo::getSensitiveHeaders()
+        "getSensitiveHeaders()".
+
+        Names can only be added: a declaration makes the manager send less to another origin, never more, so there is
+        no caller check.  \c Proxy-Authorization is never stripped, as it is meant for the proxy.
+
+        @param names the header names; matched without regard to case
+
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+        @since HttpClientIo 1.0
+    */
+    addSensitiveHeaders(softlist<auto> names) {
+        hash<string, bool> add = {};
+        foreach auto h in (names) {
+            if (h.typeCode() != NT_STRING || !h.val()) {
+                throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got "
+                    "type %y", h.type());
+            }
+            string lh = h.lwr();
+            if (lh != "proxy-authorization") {
+                add{lh} = True;
+            }
+        }
+        if (!add) {
+            return;
+        }
+        AutoLock al(sensitive_lock);
+        hash<string, bool> cur = {};
+        foreach string h in (opts.sensitive_headers) {
+            cur{h.lwr()} = True;
+        }
+        if (!(add - keys cur)) {
+            return;
+        }
+        # a new list is assigned in one step, so a request that reads the names sees the old or the new list
+        opts.sensitive_headers = keys (cur + add);
     }
 
     #! Returns a redirect follower for a request with the redirect options of this manager

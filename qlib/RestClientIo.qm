@@ -626,7 +626,9 @@ hash<RestResponseInfo> resp = f.get(30s);
           built-in defaults (\c Accept and \c User-Agent)
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
           regard to case; their values never appear in exception arguments, reported request headers or log
-          messages (see @ref RestClient::RestDiagnostics "RestDiagnostics" and @ref addSensitiveHeaders())
+          messages (see @ref RestClient::RestDiagnostics "RestDiagnostics" and @ref addSensitiveHeaders()), and
+          they are stripped on a redirect to another origin, also in the requests made directly with the connection
+          manager that the client creates (a shared manager is not changed; see @ref addSensitiveHeaders())
         - \c token: authentication token
         - \c token_type: authentication token type (default: \c "Bearer")
         - \c token_api_key_header: the name of a header to send the token in as an API key, without a type prefix,
@@ -4611,7 +4613,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             value of a sensitive header is replaced by \c "<redacted>" wherever the client reports request or response
             headers (\c request_headers and \c headers of @ref RestClient::RestResponseInfo "RestResponseInfo", also
             in the argument of a \c REST-RESPONSE-ERROR exception), and the value of a sensitive request header
-            wherever a server echoes it in an error.
+            wherever a server echoes it in an error.  A sensitive header is stripped on a redirect to another origin
+            in the requests of the client.  The names are declared with the connection manager that the client created
+            as well (see @ref HttpClientIo::HttpClientConnectionManager::addSensitiveHeaders()
+            "HttpClientConnectionManager::addSensitiveHeaders()"), so they are stripped also in the requests made with
+            that manager directly (see @ref getConnectionManager()).  A connection manager given to the constructor is
+            shared with other clients and is not changed: code that sends requests with it directly gives the names
+            with each request (the \c sensitive_headers request option, with the names from
+            @ref getSensitiveHeaders()).
 
             @par Example:
             @code{.py}
@@ -4630,6 +4639,12 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         addSensitiveHeaders(softlist<auto> names) {
             hash<string, bool> h = RestClient::RestDiagnostics::normalizeHeaderNames(names);
+            # the manager that the client created strips them on a redirect to another origin in every request that it
+            # makes, also in those made with it directly (see getConnectionManager()); a shared manager is not changed,
+            # as the names are scoped to the client
+            if (mgr_owner) {
+                mgr.addSensitiveHeaders(keys h);
+            }
             AutoWriteLock al(config_lock);
             sensitive_headers += h;
         }

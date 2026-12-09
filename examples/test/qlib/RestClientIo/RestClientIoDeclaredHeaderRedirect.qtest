@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A header that a RestClientIo client declares sensitive, with a name that does not carry credentials by itself, is
+    sent only to the origin of the original request when a redirect is followed, whichever path issues the request:
+    the client's own request methods, and the connection manager that the client created used directly, also when the
+    name is declared after the client was created; a same-origin redirect keeps it, and a redirect chain that returns
+    to the original origin sends it there again.  A shared connection manager is not changed by its clients
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class RestClientIoDeclaredHeaderRedirectTest
+
+#! Records every request with its lower-case headers and answers it by its target
+class CapturePeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> response: code and headers
+        hash<string, hash<auto>> routes;
+        #! the requests received
+        list<hash<auto>> requests = ();
+        #! serializes access
+        Mutex m();
+    }
+
+    setRoute(string target, int code, *hash<auto> headers) {
+        AutoLock al(m);
+        routes{target} = {"code": code, "headers": headers};
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *hash<auto> route;
+        {
+            AutoLock al(m);
+            requests += {
+                "method": hdr.method,
+                "target": cx.raw_path,
+                "headers": hdr,
+            };
+            route = routes{cx.raw_path};
+        }
+        if (route) {
+            return makeResponse(route.headers ?? {}, route.code, binary());
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, binary("{\"ok\": true}"));
+    }
+}
+
+#! A path under test: makes one request with a request path on the original origin
+hashdecl PathCase {
+    #! the name of the path
+    string name;
+    #! makes one request with the given request path
+    code request;
+}
+
+public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
+    private {
+        HttpServer server_a;
+        HttpServer server_b;
+        CapturePeer peer_a();
+        CapturePeer peer_b();
+        string url_a;
+        string url_b;
+
+        #! the declared header: its name does not carry credentials by itself (fake value)
+        const Declared = "X-Declared";
+        #! the lower-case name of the declared header
+        const DeclaredLwr = "x-declared";
+
+        #! the headers of each request
+        const RequestHeaders = {
+            Declared: "declared-fake-value",
+            "X-Other": "keep",
+        };
+
+        #! the names of the paths under test; see getPaths()
+        const PathNames = (
+            "RestClientIo manager request() after a late declaration",
+            "RestClientIo manager requestAsync() after a late declaration",
+            "RestClientIo manager openStream() after a late declaration",
+            "RestClientIo restDoRequest() after a late declaration",
+        );
+    }
+
+    constructor() : Test("RestClientIoDeclaredHeaderRedirectTest", "1.0") {
+        # one test case per path, so that each path is checked
+        foreach string name in (PathNames) {
+            addTestCase(name, \pathTest(), name);
+        }
+        addTestCase("manager declarations", \managerDeclarationTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "debug": True,
+        };
+        server_a = new HttpServer(opts);
+        server_a.setDefaultHandler("peer-a", peer_a);
+        url_a = sprintf("http://127.0.0.1:%d",
+            server_a.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        server_b = new HttpServer(opts);
+        server_b.setDefaultHandler("peer-b", peer_b);
+        url_b = sprintf("http://127.0.0.1:%d",
+            server_b.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        # the redirects: cross-origin with 307, 302 and 303, a chain that returns to the original origin, and
+        # same-origin
+        peer_a.setRoute("/xo307", 307, {"Location": url_b + "/landed"});
+        peer_a.setRoute("/xo302", 302, {"Location": url_b + "/landed"});
+        peer_a.setRoute("/xo303", 303, {"Location": url_b + "/landed"});
+        peer_a.setRoute("/back307", 307, {"Location": url_b + "/bounce"});
+        peer_b.setRoute("/bounce", 302, {"Location": url_a + "/back"});
+        peer_a.setRoute("/so307", 307, {"Location": "/so-landed"});
+    }
+
+    globalTearDown() {
+        delete server_a;
+        delete server_b;
+    }
+
+    #! Returns a client that declares the header after it was created
+    private RestClientIo::RestClientIo lateClient() {
+        RestClientIo::RestClientIo rest({"url": url_a, "data": "json", "headers": RequestHeaders});
+        rest.addSensitiveHeaders(Declared);
+        return rest;
+    }
+
+    #! Returns the paths under test
+    private list<hash<PathCase>> getPaths() {
+        return (
+            <PathCase>{
+                "name": "RestClientIo manager request() after a late declaration",
+                "request": sub (string path) {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    rest.getConnectionManager().request(url_a, "POST", path, RequestHeaders, "x");
+                },
+            },
+            <PathCase>{
+                "name": "RestClientIo manager requestAsync() after a late declaration",
+                "request": sub (string path) {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    rest.getConnectionManager().requestAsync(url_a, "POST", path, RequestHeaders, "x").get();
+                },
+            },
+            <PathCase>{
+                "name": "RestClientIo manager openStream() after a late declaration",
+                "request": sub (string path) {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    HttpClientIo::HttpClientResponseStream stream = rest.getConnectionManager().openStream(
+                        url_a + path, RequestHeaders, <HttpClientIo::HttpClientOpenStreamOptions>{
+                            "method": "POST",
+                            "body": "x",
+                        });
+                    while (stream.read()) {
+                    }
+                },
+            },
+            <PathCase>{
+                "name": "RestClientIo restDoRequest() after a late declaration",
+                "request": sub (string path) {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    rest.restDoRequest("POST", path, {"a": 1});
+                },
+            },
+        );
+    }
+
+    pathTest(string name) {
+        list<hash<PathCase>> paths = select getPaths(), $1.name == name;
+        assertEq(1, paths.size(), name);
+        hash<PathCase> c = paths[0];
+        foreach string path in (("/xo307", "/xo302", "/xo303")) {
+            string msg = sprintf("%s %s", c.name, path);
+            peer_a.clear();
+            peer_b.clear();
+            c.request(path);
+            list<hash<auto>> a = peer_a.getRequests();
+            list<hash<auto>> b = peer_b.getRequests();
+            assertEq(1, a.size(), msg);
+            assertEq(path, a[0].target, msg);
+            assertEq(1, b.size(), msg);
+            assertEq("/landed", b[0].target, msg);
+            # sent to the original origin, not to the other one
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg + ": A");
+            assertNothing(b[0].headers{DeclaredLwr}, msg + ": B");
+            assertEq("keep", b[0].headers."x-other", msg + ": B control header");
+        }
+
+        # a chain that returns to the original origin sends it there again
+        {
+            string msg = c.name + " return to the original origin";
+            peer_a.clear();
+            peer_b.clear();
+            c.request("/back307");
+            list<hash<auto>> a = peer_a.getRequests();
+            list<hash<auto>> b = peer_b.getRequests();
+            assertEq(("/back307", "/back"), (map $1.target, a), msg);
+            assertEq(("/bounce",), (map $1.target, b), msg);
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg + ": A");
+            assertNothing(b[0].headers{DeclaredLwr}, msg + ": B");
+            assertEq(RequestHeaders{Declared}, a[1].headers{DeclaredLwr}, msg + ": A again");
+        }
+
+        # a same-origin redirect keeps it
+        {
+            string msg = c.name + " same-origin";
+            peer_a.clear();
+            peer_b.clear();
+            c.request("/so307");
+            list<hash<auto>> a = peer_a.getRequests();
+            assertEq(("/so307", "/so-landed"), (map $1.target, a), msg);
+            assertEq((), peer_b.getRequests(), msg);
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg);
+            assertEq(RequestHeaders{Declared}, a[1].headers{DeclaredLwr}, msg);
+        }
+    }
+
+    managerDeclarationTest() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "sensitive_headers": ("X-First",),
+        });
+        on_exit mgr.closeAll();
+        assertEq(("X-First",), mgr.getSensitiveHeaders());
+
+        # names are added once, in lower case, and Proxy-Authorization is never stripped
+        mgr.addSensitiveHeaders(("X-Second", "x-first", "Proxy-Authorization"));
+        assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+        mgr.addSensitiveHeaders("X-SECOND");
+        assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+        mgr.addSensitiveHeaders(());
+        assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+        mgr.addSensitiveHeaders("Proxy-Authorization");
+        assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+
+        # an invalid name declares nothing
+        assertThrows("SENSITIVE-HEADER-ERROR", \mgr.addSensitiveHeaders(), (("X-Third", ""),));
+        assertThrows("SENSITIVE-HEADER-ERROR", \mgr.addSensitiveHeaders(), (("X-Third", 1),));
+        assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+
+        # a manager without the option
+        HttpClientIo::HttpClientConnectionManager mgr2();
+        on_exit mgr2.closeAll();
+        assertNothing(mgr2.getSensitiveHeaders());
+
+        # a client does not declare its names with a manager that it shares, which keeps them scoped to the client
+        RestClientIo::RestClientIo rest({"url": url_a, "data": "json", "sensitive_headers": "X-Ctor",
+            "token_api_key_header": "X-Key-Header"}, mgr2);
+        rest.addSensitiveHeaders("X-Late");
+        assertNothing(mgr2.getSensitiveHeaders());
+        assertEq(("x-ctor", "x-key-header", "x-late"), sort(rest.getSensitiveHeaders()));
+
+        # a client declares its late names with the manager that it created; an invalid name declares nothing on either
+        RestClientIo::RestClientIo own({"url": url_a, "data": "json", "sensitive_headers": "X-Ctor"});
+        on_exit own.close();
+        assertEq(("x-ctor",), own.getConnectionManager().getSensitiveHeaders());
+        own.addSensitiveHeaders("X-Own");
+        assertEq(("x-ctor", "x-own"), sort(own.getConnectionManager().getSensitiveHeaders()));
+        assertThrows("SENSITIVE-HEADER-ERROR", \own.addSensitiveHeaders(), (("X-Bad", ""),));
+        assertEq(("x-ctor", "x-own"), sort(own.getConnectionManager().getSensitiveHeaders()));
+        assertEq(("x-ctor", "x-own"), sort(own.getSensitiveHeaders()));
+    }
+}
