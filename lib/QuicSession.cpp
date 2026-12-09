@@ -4162,6 +4162,10 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
     // reallocations: 1 status pseudo-header + user headers).
     //
@@ -4304,6 +4308,10 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
                                           const qore_http_header_pairs_t& headers,
                                           ExceptionSink* xsink) {
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
+        return -1;
+    }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitResponse)
@@ -4812,6 +4820,10 @@ void QuicSession::wakeDatagramWaiters() {
 int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
+        return -1;
+    }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock

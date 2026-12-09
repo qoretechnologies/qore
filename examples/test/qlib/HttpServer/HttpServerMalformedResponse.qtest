@@ -209,6 +209,42 @@ class BadHandler inherits AbstractHttpRequestHandler {
                             break;
                     }
                     break;
+                case "fields": {
+                    # a field with a control character, through every response API
+                    hash<auto> h = {
+                        "value": {"x-a": "zqv\r\nx-injected: zqvend"},
+                        "lf": {"x-a": "zqv\n"},
+                        "list": {"x-a": ("ok", "zqv\r")},
+                        "nul": {"x-a": "zqv\0"},
+                        "ctrl": {"x-a": "zqv" + chr(1)},
+                        "name": {"x-a\r\nx-zqv": "1"},
+                    }{hdr."x-kind"};
+                    switch (hdr."x-api") {
+                        case "ret":
+                            return <HttpResponseInfo>{"code": 200, "hdr": h, "body": "sent"};
+                        case "response":
+                            submit(200, h, binary("sent"));
+                            break;
+                        case "streaming":
+                            h3 ? s.submitQuicResponseStreaming(session_id, sid, 200, h)
+                               : s.submitHttp2StreamingResponseHeaders(sid, 200, h);
+                            break;
+                        case "connect":
+                            h3 ? s.submitQuicConnectResponse(session_id, sid, 200, h)
+                               : s.submitHttp2ConnectResponse(sid, 200, h);
+                            break;
+                        case "withstream":
+                            h3 ? s.submitQuicStreamingResponseWithStream(session_id, sid, 200, h,
+                                    new BinaryInputStream(binary("sent")))
+                               : s.submitHttp2StreamingResponseWithStream(sid, 200, h,
+                                    new BinaryInputStream(binary("sent")));
+                            break;
+                        case "push":
+                            s.submitHttp2PushPromise(sid, "/pushed", h);
+                            break;
+                    }
+                    break;
+                }
                 case "trailers-first":
                     # trailers before any response on the handler's own HTTP/2 stream
                     s.sendHttp2Trailers(sid, {"x-t": "1"});
@@ -306,6 +342,7 @@ class HttpServerMalformedResponseTest inherits QUnit::Test {
         addTestCase("no second response on a stream", \secondResponseTest());
         addTestCase("a status that does not fit in an int is refused", \overflowStatusTest());
         addTestCase("HTTP/2 trailers before the response are refused", \trailersFirstTest());
+        addTestCase("a field with a control character is refused by every response API", \fieldTest());
         addTestCase("HTTP/2 close() after a refused response resets the stream", \closeAfterRefusedTest());
         set_return_value(main());
     }
@@ -549,6 +586,30 @@ class HttpServerMalformedResponseTest inherits QUnit::Test {
                     assertEq(200, r.status_code, what);
                     assertEq(sprintf("refused: %s: the status of a final response must be between 200 and 599; got %d",
                         err, code), bodyStr(r), what);
+                }
+            }
+            assertEq(200, mgr.request(url, "GET", "/").status_code, protocol + ": the connection goes on");
+        }
+    }
+
+    fieldTest() {
+        foreach string protocol in ("h2", "h3") {
+            HttpClientConnectionManager mgr = manager(protocol);
+            on_exit delete mgr;
+            list<string> apis = ("response", "streaming", "connect", "withstream");
+            if (protocol == "h2") {
+                apis += "push";
+            }
+            foreach string api in (apis) {
+                foreach string kind in ("value", "lf", "list", "nul", "ctrl", "name") {
+                    string what = sprintf("%s %s %s", protocol, api, kind);
+                    hash<auto> r = mgr.request(url, "GET", "/bad/fields", {"x-api": api, "x-kind": kind});
+                    assertEq(200, r.status_code, what);
+                    # a CR or LF would end the field where an intermediary writes the response to HTTP/1.1
+                    assertRegex("^refused: HTTP-HEADER-ERROR: HTTP header (name|'x-a' value) contains a "
+                        "(control|NUL) character", bodyStr(r), what);
+                    assertEq(-1, bodyStr(r).find("zqv"), what + ": neither the name nor the value is given");
+                    assertFalse(exists r.headers."x-injected", what);
                 }
             }
             assertEq(200, mgr.request(url, "GET", "/").status_code, protocol + ": the connection goes on");
