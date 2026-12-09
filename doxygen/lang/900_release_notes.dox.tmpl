@@ -3973,6 +3973,11 @@
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
+    - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
+      \c split(), \c join(), \c strmul(), and \c + operands strip the BOM (raising \c ENCODING-CONVERSION-ERROR on
+      invalid generic input), BE-BOM strings compare equal to matching text, and BOM-dropped or U+FEFF-leading results
+      use explicit byte-order tags (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
       memory and could crash; they now raise \c PROGRAM-ERROR
