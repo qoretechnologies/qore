@@ -328,6 +328,8 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             \testSocketBranchDrainCases());
         addTestCase("refusesLongLived() sees server-configured Content-Type merged by sendReply() (qore#9042)",
             \testConfiguredContentTypeDrain());
+        addTestCase("refusesLongLived() socket branch exercises listener.isDraining() during listener stop (qore#9042)",
+            \testSocketBranchListenerDrainCases());
         set_return_value(main());
     }
 
@@ -642,5 +644,110 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         assertEq(204, r_override.code, "configured-CT stop: bodyless text/plain override allowed (204)");
         assertEq(0, r_override.setup_calls, "configured-CT stop: override does not start SSE stream");
         assertEq(0, r_override.dereg_calls, "configured-CT stop: override does not deregister");
+    }
+
+    #! Runs one socket-branch request while only its listener is draining (server stopping == False)
+    private hash<auto> runSocketDuringListenerDrain(string method, string path) {
+        Logger logger("drain-listener-sock-test", LoggerLevel::getLevelError());
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s});
+        DrainSocketSseHandler handler();
+        hs.setDefaultHandler("drain-sock", handler);
+        hash<auto> li1 = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        hash<auto> li2 = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        hs.waitForAsyncIo();
+
+        Counter stop_done(0);
+        on_exit {
+            handler.releaseAll();
+            stop_done.waitForZero(Timeout);
+            hs.stopImmediate();
+        }
+
+        # Open an idle keep-alive connection on li1: startListenerDrain() closes idle connections only after
+        # li1.draining = True, giving a deterministic barrier without debug-only hooks
+        Socket idle();
+        idle.connect("127.0.0.1:" + li1.port);
+        on_exit idle.close();
+        idle.send("GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n");
+        hash<auto> ph = idle.readHTTPHeader(Timeout);
+        assertEq(200, ph.status_code, "listener drain: idle keep-alive /ping returns 200");
+        assertEq("pong", idle.recvBinary((ph."content-length" ?? 0).toInt(), Timeout).toString("utf8"),
+            "listener drain: idle keep-alive /ping body");
+
+        Socket c();
+        c.connect("127.0.0.1:" + li1.port);
+        on_exit c.close();
+        c.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", method, path));
+        assertEq(path, handler.entered.get(Timeout), sprintf("listener drain %s %s: handler entered", method, path));
+
+        stop_done.inc();
+        background sub () {
+            on_exit stop_done.dec();
+            hs.stopListenerID(li1.id);
+        }();
+
+        # Wait deterministically for li1 drain to start (idle connection closed by startListenerDrain())
+        try {
+            while (True) {
+                binary b = idle.recvBinary(0, Timeout);
+                if (!b.size()) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-NOT-OPEN") {
+                rethrow;
+            }
+        }
+
+        handler.releaseAll();
+
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        binary body = binary();
+        if (method != "HEAD" && h.status_code >= 200 && h.status_code != 204 && h.status_code != 304) {
+            int len = (h."content-length" ?? 0).toInt();
+            if (len) {
+                body = c.recvBinary(len, Timeout);
+            }
+        }
+        c.close();
+        assertEq(0, stop_done.waitForZero(Timeout),
+            sprintf("listener drain %s %s: stopListenerID completed", method, path));
+
+        # Verify li2 is still alive, proving the server itself was not stopping (only listener.isDraining() was True)
+        Socket alive();
+        alive.connect("127.0.0.1:" + li2.port);
+        on_exit alive.close();
+        alive.send("GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        hash<auto> ah = alive.readHTTPHeader(Timeout);
+        assertEq(200, ah.status_code, "listener drain: sibling listener still serving");
+
+        return {
+            "code": h.status_code,
+            "hdr": h,
+            "body": body,
+            "setup_calls": handler.getSetupCalls(),
+            "dereg_calls": handler.getDeregCalls(),
+        };
+    }
+
+    testSocketBranchListenerDrainCases() {
+        list<hash<auto>> cases = (
+            {"method": "GET",  "path": "/sock-sse",             "code": 503, "dereg": 1},
+            {"method": "GET",  "path": "/sock-sse-lwr",         "code": 503, "dereg": 1},
+            {"method": "HEAD", "path": "/sock-sse",             "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-finite-body", "code": 200, "dereg": 0, "body": "data: finite\n\n"},
+            {"method": "GET",  "path": "/sock-sse-204",         "code": 204, "dereg": 0},
+        );
+        foreach hash<auto> tc in (cases) {
+            string label = sprintf("listener.isDraining() %s %s", tc.method, tc.path);
+            hash<auto> r = runSocketDuringListenerDrain(tc.method, tc.path);
+            assertEq(tc.code, r.code, label + ": status code during listener drain");
+            assertEq(0, r.setup_calls, label + ": SSE stream never started during listener drain");
+            assertEq(tc.dereg, r.dereg_calls, label + ": deregisterConnection() call count");
+            if (exists tc.body) {
+                assertEq(tc.body, r.body.toString("utf8"), label + ": finite response body preserved");
+            }
+        }
     }
 }
