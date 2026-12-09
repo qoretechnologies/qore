@@ -519,7 +519,7 @@ static QoreProgram* dbg_target_program(const QoreListNode* params, size_t i, Ref
 }
 
 //! the private data of an object of the class of dbg_add_runtime_namespace() variant 6 (qore#8592)
-class DbgRtMPriv : public AbstractPrivateData {
+class DLLLOCAL DbgRtMPriv : public AbstractPrivateData {
 };
 
 //! the constructor of the class of dbg_add_runtime_namespace() variant 6: sets the private data that the builtin
