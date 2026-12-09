@@ -91,6 +91,9 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
             \confinementTest());
         addTestCase("forged worker diagnostics are bounded and the total does not wrap", \forgedMergeTest());
         addTestCase("a scope tracks a bounded number of different records", \trackedBoundTest());
+        addTestCase("the total of an inspection stops at its largest value", \totalCapTest());
+        addTestCase("an exception in the code of a run of the index modules is raised with its records kept",
+            \runExceptionTest());
         addTestCase("a global warning has no app and the run completes (index directory)", \globalWarningTest());
         addTestCase("a lookup of an index with an unreadable option type returns only a warning",
             \optionTypeTest());
@@ -521,6 +524,13 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
             sandboxed.setSandboxManager(new SandboxManager());
             assertNothing(sandboxed.callFunction("get"), "sandboxed code");
         }
+        # code that is only kept from being debugged is restricted from no functional domain, and gets them
+        {
+            Program nodebug(PO_NEW_STYLE | PO_NO_DEBUGGING);
+            nodebug.parse("%requires ProviderIndexUtil\n"
+                "auto sub get() { return ProviderIndexUtil::getIndexDiagnosticReporters(); }", "nodebug-reporters");
+            assertEq(("add", "merge", "run"), sort(keys nodebug.callFunction("get")), "PO_NO_DEBUGGING only");
+        }
         # the host gets them, also in a thread that it starts
         assertEq(("add", "merge", "run"), sort(keys ProviderIndexUtil::getIndexDiagnosticReporters()));
         Queue q();
@@ -615,6 +625,90 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
         assertEq(MaxDiagnosticsLimit, d.records.size());
         assertEq("app" + (MaxDiagnosticsLimit - 1), d.records.last().app);
         assertEq(MaxDiagnosticsLimit, d.total);
+    }
+
+    totalCapTest() {
+        # the largest total (MaxDiagnosticsTotal, not public): MaxDiagnosticsLimit times the most that a merge takes
+        # from the total of a worker (MaxTrackedDiagnostics, 4 times MaxDiagnosticsLimit)
+        int per_merge = MaxDiagnosticsLimit * 4;
+        int cap = per_merge * MaxDiagnosticsLimit;
+        hash<ProviderIndexDiagnosticsInfo> inner;
+        hash<ProviderIndexDiagnosticsInfo> outer = ProviderIndexUtil::inspect(sub () {
+            inner = ProviderIndexUtil::inspect(sub () {
+                for (int i = 0; i < MaxDiagnosticsLimit - 1; ++i) {
+                    DiagEmitter::merge({"total": MAXINT});
+                }
+                # one record that is kept; the next merge then makes the total exactly the cap, by addition alone
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "kept");
+                DiagEmitter::merge({"total": per_merge - 1});
+            }, 10).diagnostics;
+            assertEq(cap, inner.total);
+            # the cap is reached exactly, and the counts that follow leave it there
+            inner = ProviderIndexUtil::inspect(sub () {
+                for (int i = 0; i < MaxDiagnosticsLimit; ++i) {
+                    DiagEmitter::merge({"total": MAXINT});
+                }
+                assertEq(cap, ProviderIndexUtil::inspect(sub () {
+                    for (int i = 0; i < MaxDiagnosticsLimit; ++i) {
+                        DiagEmitter::merge({"total": MAXINT});
+                    }
+                }).diagnostics.total);
+                DiagEmitter::merge({"total": MAXINT});
+                DiagEmitter::merge({"records": ("not a record",), "total": 1});
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "after-cap");
+            }, 10).diagnostics;
+            assertEq(cap, inner.total);
+            assertEq(("after-cap",), map $1.app, inner.records);
+        }, 10).diagnostics;
+        # the enclosing inspection received the counts of both inner inspections and of the innermost one
+        assertEq(cap, outer.total);
+        assertEq(("kept", "after-cap"), map $1.app, outer.records);
+        assertTrue(outer.truncated);
+    }
+
+    runExceptionTest() {
+        code run = ProviderIndexUtil::getIndexDiagnosticReporters().run;
+        hash<ProviderIndexDiagnosticsInfo> outer = ProviderIndexUtil::inspect(sub () {
+            try {
+                run(hash<auto> sub () {
+                    DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "before-throw");
+                    throw "RUN-BODY-ERROR", "raised by the body";
+                }, 5);
+                assertTrue(False, "the exception of the body was not raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("RUN-BODY-ERROR", ex.err);
+                assertEq("raised by the body", ex.desc);
+            }
+            # a record reported after the run reaches the enclosing inspection once
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "after-throw");
+            # a later run in the same thread returns only its own records
+            hash<auto> rv = run(hash<auto> sub () {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, NOTHING, "second-run", "a");
+                return {"value": 1};
+            }, 5);
+            assertEq(1, rv.value);
+            assertEq(("second-run",), map $1.app, rv.diagnostics.records);
+            assertEq(1, rv.diagnostics.total);
+        }, 10).diagnostics;
+        assertEq(("before-throw", "after-throw", "second-run"), map $1.app, outer.records);
+        assertEq(3, outer.total);
+
+        # a run that raises with no inspection around it: a record reported after it does not reach a later inspection
+        try {
+            run(hash<auto> sub () {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "alone");
+                throw "RUN-BODY-ERROR";
+            }, 5);
+            assertTrue(False, "the exception of the body was not raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUN-BODY-ERROR", ex.err);
+        }
+        DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "outside");
+        hash<ProviderIndexDiagnosticsInfo> later = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "later");
+        }).diagnostics;
+        assertEq(("later",), map $1.app, later.records);
+        assertEq(1, later.total);
     }
 
     trackedBoundTest() {
@@ -960,14 +1054,24 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
         }
         string index_dir = tmp.path + "/index";
         mkdir(index_dir);
+        string mode_path = tmp.path + "/exec-mode.txt";
         string script = normalize_dir(get_script_dir()) + "/" + FixtureDir + "/fallback-child.qr";
         string env = sprintf("QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS=%s QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE=%s "
-            "QORE_PROVIDER_INDEX_DIR=%s ", shellQuote(module_dir), shellQuote(registration_module),
-            shellQuote(fixture_module), shellQuote(index_dir));
+            "QORE_PROVIDER_INDEX_DIR=%s QORE_TEST_EXEC_MODE_FILE=%s ", shellQuote(module_dir),
+            shellQuote(registration_module), shellQuote(fixture_module), shellQuote(index_dir),
+            shellQuote(mode_path));
         int rc;
-        string out = backquote(env + shellQuote(interpreter) + " -b " + shellQuote(script) + " " + shellQuote(index_dir)
+        string out = backquote(env + shellQuote(interpreter) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)) + " "
+            + shellQuote(script) + " " + shellQuote(index_dir)
             + " 2>" + shellQuote(tmp.path + "/stderr"), \rc);
         assertEq(0, rc, out);
+        assertTrue(is_file(mode_path), "fallback child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("fallback child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         list<string> lines = out.split("\n");
         # the module has no MessagePack support, workers were requested, and the index was built anyway
         assertEq("MSGPACK:False", lines[0], out);

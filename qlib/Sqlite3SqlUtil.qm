@@ -241,6 +241,8 @@ hash<auto> desc = {
 
 
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
+    - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
+      as SQLite does not support row-level locks (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - fixed unquoting non-ASCII string column defaults so the closing quote is not retained
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a date given in SQL (a default value, or the value of a column or update operator) is the ISO-8601 string that
@@ -2296,7 +2298,8 @@ string sql = pk.getTableConstraintSql();
         private bool isDuplicateRowErrorImpl(hash<ExceptionInfo> ex) {
             # the sqlite3 driver reports SQLite's extended result code: a primary key or unique constraint
             # violation is a duplicate row
-            if (ex.arg.typeCode() == NT_HASH && exists ex.arg.extended_code) {
+            # ex.arg is of any type: only a hash has the key (a hashdecl instance without it raises INVALID-MEMBER)
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("extended_code") && exists ex.arg.extended_code) {
                 return inlist(ex.arg.extended_code, (SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_UNIQUE));
             }
             # drivers that predate the result codes report only SQLite's own (engine-defined) message

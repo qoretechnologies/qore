@@ -30,6 +30,16 @@ string sub host_barrier_closure() {
     return SandboxManager::callWithSystemPolicy(g_closure_work);
 }
 
+#! code of the host, created by the test's constructor before any restricted code runs, that starts a thread and returns
+#! what the policy lookup and isRestricted() give in it
+our *code g_thread_work;
+
+#! a function of the host that runs that code in a policy barrier of its own, so that the thread is started in the
+#! barrier
+hash<auto> sub host_barrier_thread() {
+    return SandboxManager::callWithSystemPolicy(g_thread_work);
+}
+
 #! Code that a trusted manager governs and that runs for restricted code is restricted (qore#8947)
 /** The code of a Program that a trusted (governed) manager governs is restricted while restricted code calls it: through
     a call reference to one of its functions, a method of an object of one of its classes and a closure that it
@@ -192,6 +202,52 @@ hash<auto> sub run_deferred_in_thread() {
     background q.push(g_deferred());
     return q.get();
 }
+# what the policy lookup (isUncontrolledApiAllowed()) and isRestricted() give where the code runs
+hash<auto> sub policy_state() {
+    return {
+        \"allowed\": SandboxManager::isUncontrolledApiAllowed(),
+        \"restricted\": SandboxManager::isRestricted(),
+    };
+}
+# work in a policy barrier of the code's own, entered by a call reference that the code created for trusted code: it
+# creates a closure that it keeps and starts a thread there
+our *code g_barrier_work;
+our *code g_barrier_closure;
+sub keep_barrier_work() {
+    g_barrier_work = \\barrier_work();
+}
+hash<auto> sub barrier_work() {
+    g_barrier_closure = hash<auto> sub () { return policy_state(); };
+    Queue q();
+    background q.push(policy_state());
+    return {
+        \"code\": policy_state(),
+        \"thread\": q.get(),
+    };
+}
+hash<auto> sub own_barrier_kept_work() {
+    return SandboxManager::callWithSystemPolicy(g_barrier_work);
+}
+hash<auto> sub run_barrier_closure() {
+    return g_barrier_closure();
+}
+# a closure and a call reference that the code creates and keeps outside a barrier
+our *code g_policy_closure;
+our *code g_policy_ref;
+sub keep_policy_work() {
+    g_policy_closure = hash<auto> sub () { return policy_state(); };
+    g_policy_ref = \\policy_state();
+}
+hash<auto> sub run_policy_closure() {
+    return g_policy_closure();
+}
+hash<auto> sub run_policy_ref() {
+    return g_policy_ref();
+}
+# runs the code that it is given in a policy barrier and returns its result
+hash<auto> sub barrier_run_state(code c) {
+    return SandboxManager::callWithSystemPolicy(c);
+}
 ";
 
         #! the code of a caller: it calls what it is given
@@ -246,6 +302,14 @@ code sub make_uncontrolled_closure() {
     }
 
     constructor() : Test("trusted-governed code that acts for restricted code", "1.0") {
+        g_thread_work = hash<auto> sub () {
+            Queue q();
+            background q.push({
+                "allowed": SandboxManager::isUncontrolledApiAllowed(),
+                "restricted": SandboxManager::isRestricted(),
+            });
+            return q.get();
+        };
         g_closure_work = string sub () {
             code c = string sub () {
                 try {
@@ -271,6 +335,10 @@ code sub make_uncontrolled_closure() {
         addTestCase("a trusted build called by restricted code", \trustedBuildTest());
         addTestCase("threads and closures of the code for restricted code", \continuedWorkRestrictedTest());
         addTestCase("threads and closures of the code for trusted callers", \continuedWorkTrustedTest());
+        addTestCase("work in the code's own barrier for restricted code", \ownBarrierWorkTest());
+        addTestCase("a closure created in the code's own barrier for restricted code", \ownBarrierClosureTest());
+        addTestCase("a thread that the host starts in its barrier for restricted code", \hostBarrierThreadTest());
+        addTestCase("work created for restricted code outside a barrier", \outsideBarrierWorkTest());
         set_return_value(main());
     }
 
@@ -578,6 +646,72 @@ code sub make_uncontrolled_closure() {
         assertEq(restricted_state, restricted_host.callFunction("host_call", "thread_work"), "a thread, via the host");
         # the code's own work is not restricted afterwards
         assertEq({"restricted": False, "uncontrolled": "ok"}, trusted.callFunction("thread_work"), "afterwards");
+    }
+
+    #! the state of work created in a policy barrier for restricted code: not refused uncontrolled APIs by the policy of
+    #! the callers outside the barrier, but restricted (isRestricted() sees through a barrier)
+    const BarrierState = {"allowed": True, "restricted": True};
+    #! the state of restricted code and of the work created for it outside a barrier
+    const RestrictedState = {"allowed": False, "restricted": True};
+
+    #! the trusted-governed code's own policy barrier, entered by a call reference that it kept from before the barrier
+    #! (created for trusted code) while it runs for restricted code: the code and a thread that it starts there are not
+    #! refused uncontrolled APIs by the policy of the restricted caller, as the code in the barrier was not
+    ownBarrierWorkTest() {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        trusted.callFunction("keep_barrier_work");
+        assertEq({"code": BarrierState, "thread": BarrierState}, restricted.callFunction("call_code",
+            trusted.getCallReference("own_barrier_kept_work")), "the code's own barrier: the code and its thread");
+    }
+
+    #! a closure that the trusted-governed code creates in its own barrier for restricted code is not refused
+    #! uncontrolled APIs by that caller's policy when the host runs it later, but is when restricted code runs it
+    ownBarrierClosureTest() {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        trusted.callFunction("keep_barrier_work");
+        restricted.callFunction("call_code", trusted.getCallReference("own_barrier_kept_work"));
+        assertEq(BarrierState, trusted.callFunction("run_barrier_closure"),
+            "a closure created in the code's own barrier, run by the host");
+        assertEq(BarrierState, SandboxManager::callWithSystemPolicy(\trusted.callFunction(), "run_barrier_closure"),
+            "a closure created in the code's own barrier, run by the host in its barrier");
+        # run by restricted code, whose sandbox refuses it
+        assertEq(RestrictedState, restricted.callFunction("call_code",
+            trusted.getCallReference("run_barrier_closure")),
+            "a closure created in the code's own barrier, run by restricted code");
+    }
+
+    #! a thread that the host's code starts in its policy barrier for restricted code is not refused uncontrolled APIs
+    #! by the policy of the restricted caller, but is restricted
+    hostBarrierThreadTest() {
+        Program restricted_host = program(CallerSource, "restricted", new SandboxManager(), "host_barrier_thread");
+        assertEq(BarrierState, restricted_host.callFunction("host_barrier_thread"),
+            "a thread that the host starts in its barrier");
+        # called by the host itself, the thread is not restricted
+        assertEq({"allowed": True, "restricted": False}, host_barrier_thread(), "the host's own call");
+    }
+
+    #! a closure and a call reference that the trusted-governed code creates for restricted code outside a barrier are
+    #! refused uncontrolled APIs when the host runs them later, also in a barrier of the host's or of the code's own
+    outsideBarrierWorkTest() {
+        hash<auto> restricted_state = RestrictedState;
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        restricted.callFunction("call_code", trusted.getCallReference("keep_policy_work"));
+        foreach string func in (("run_policy_closure", "run_policy_ref")) {
+            assertEq(restricted_state, trusted.callFunction(func), func + ": run by the host");
+            assertEq(restricted_state, SandboxManager::callWithSystemPolicy(\trusted.callFunction(), func),
+                func + ": run by the host in its barrier");
+            assertEq(restricted_state, trusted.callFunction("barrier_run_state", trusted.getCallReference(func)),
+                func + ": run by the code in its own barrier for the host");
+        }
+        # the same work created for the host is allowed
+        trusted.callFunction("keep_policy_work");
+        foreach string func in (("run_policy_closure", "run_policy_ref")) {
+            assertEq({"allowed": True, "restricted": False}, trusted.callFunction(func),
+                func + ": created for the host");
+        }
     }
 
     #! the threads and closures of the trusted-governed code for trusted callers are not restricted

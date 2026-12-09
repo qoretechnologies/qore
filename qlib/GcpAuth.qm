@@ -103,11 +103,29 @@ module GcpAuth {
     under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out or a client
     certificate in it is ignored; without such a setting or a pin, the exchange follows the process-wide TLS
     verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by
-    default.  The metadata server is reached with plain HTTP.
+    default.
+
+    The metadata server is reached with plain HTTP at its default endpoint, where TLS options do not apply.  When it is
+    reached over \c https, with the \c metadata_endpoint option of
+    @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()" (ex: a test or a proxy),
+    which is also an endpoint without a scheme, since the HTTP client connects to a URL without a scheme over
+    \c https, it takes the same options of \a trust as the token exchanges: a setting that turns verification on or a
+    pinned certificate makes the request verify the endpoint also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, so that the token request is not sent to a
+    server that fails verification, and without them the request follows the process-wide TLS verification mode.
 
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
     separately for each endpoint, and thread cancellation and program interruption are passed through unchanged.
+
+    @par Token cache and TLS settings
+    A cached token is served only to a request with the same TLS settings as the request that fetched it: the key of
+    a token fetched over \c https covers whether its request verified the endpoint (with \c ssl_verify_cert
+    @ref True "True" or a pinned certificate in \a trust, or under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"
+    process-wide mode, in which the request always verifies the endpoint) and its trust options, so that a token
+    fetched without verification, or verified with other trust, is never served to a request that verifies the
+    endpoint or trusts other certificates.  The tokens of an endpoint reached with plain HTTP are shared, as no request
+    to it is verified.
 
     @par Dependencies
 
@@ -181,25 +199,36 @@ class TokenCache {
         return entry.access_token;
     }
 
+    #! Stores a token in the cache, and drops the entries that can no longer be served
+    /** An entry that is expired or within the safety window is never returned by @ref getCached(), and its key is
+        often not used again (another credential file, scope or endpoint), so it is dropped here, when another token
+        is stored, so a long-running process that uses many credentials does not grow the cache
+        without limit; an entry that expires between two stores stays until the next store (qore#8846).
+        A lookup compares the time of one entry, as before.
+    */
     static put(string key, string access_token, int expires_in_seconds) {
         cache_lock.lock();
         on_exit cache_lock.unlock();
+        date now = now_us();
+        date threshold = now + milliseconds(TokenSafetyWindowMs);
+        foreach string k in (keys cache) {
+            if (cache{k}.expires_at <= threshold) {
+                remove cache{k};
+            }
+        }
         cache{key} = <GcpTokenCacheEntry>{
             "access_token": access_token,
-            "expires_at": now_us() + seconds(expires_in_seconds),
+            "expires_at": now + seconds(expires_in_seconds),
         };
     }
 
-    static invalidate(string key) {
+    #! Clears the entire cache (for tests) and returns the number of entries that it held
+    static int clear() {
         cache_lock.lock();
         on_exit cache_lock.unlock();
-        remove cache{key};
-    }
-
-    static clear() {
-        cache_lock.lock();
-        on_exit cache_lock.unlock();
+        int rv = cache.size();
         cache = {};
+        return rv;
     }
 }
 
@@ -222,7 +251,18 @@ sub checkEndpointAccess(string endpoint) {
     if (!url.host.val()) {
         throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
     }
-    SandboxManager::checkNetworkConnect(url.host, url.port ?? (url.protocol == "https" ? 443 : 80));
+    # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
+    SandboxManager::checkNetworkConnect(url.host, url.port
+        ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
+}
+
+#! Returns the TLS options of a token request and the parts of its cache key that they give
+/** See @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()" (qore#9028); the scheme is
+    the one that the request is made with, also for an endpoint without a scheme
+*/
+hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpoint, *hash<auto> trust) {
+    return RestClient::rest_credential_request_tls(
+        HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)), trust, "GCP-AUTH-ERROR");
 }
 
 #! Fetches a GCP access token from a service-account JSON key file
@@ -263,14 +303,13 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(sa_json_path);
-    string key = tokenCacheKey(("sa", text, scope_str));
     hash<auto> sa = parseCredentialText(text);
+    string endpoint = sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val() ? sa.token_uri : TokenUrl;
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("sa", text, scope_str) + req_tls.key);
     if (!opts.force_refresh) {
-        if (sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val()) {
-            checkEndpointAccess(sa.token_uri);
-        } else {
-            checkEndpointAccess(TokenUrl);
-        }
+        checkEndpointAccess(endpoint);
         *string cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -322,7 +361,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, trust);
+        resp = postTokenForm(token_uri, form, req_tls.tls);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "service-account token exchange failed";
@@ -346,6 +385,13 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
           \c http://metadata.google.internal (useful for tests with a fake
           IMDS server)
         - \c force_refresh (\c bool): bypass the cache
+    @param trust the TLS options of an \c https \c metadata_endpoint (also one without a scheme, which is reached
+        over \c https): of them, the options of
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the token
+        exchanges (see @ref gcpauthintro): the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path),
+        and \c ssl_verify_cert @ref True "True", or a pinned certificate (\c ssl_pinned_cert, which is not applied to
+        the endpoint), verifies the endpoint also under the Tolerant process-wide TLS verification mode; not used with
+        plain HTTP (the default endpoint)
 
     @return the bearer access token
 
@@ -355,7 +401,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     host's identity
 */
 public string sub getAccessTokenFromMetadataServer(list<string> scopes,
-        *hash<auto> opts) {
+        *hash<auto> opts, *hash<auto> trust) {
     # the host's instance identity only for a caller that may receive it (qore#6844)
     if (!hostCredentialsAllowed()) {
         throw "GCP-AUTH-ERROR", "the metadata server's credentials of the host are not available to the calling "
@@ -366,7 +412,9 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     }
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     string endpoint = opts.metadata_endpoint ?? MetadataEndpoint;
-    string key = tokenCacheKey(("mds", endpoint, scope_str));
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("mds", endpoint, scope_str) + req_tls.key);
     checkEndpointAccess(endpoint);
     if (!opts.force_refresh) {
         *string cached = TokenCache::getCached(key);
@@ -374,8 +422,14 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
             return cached;
         }
     }
-    RestClientIo::RestClientIo rest({"url": endpoint, "timeout": 30s, "connect_timeout": 10s,
-        "max_redirects": 0});
+    hash<auto!> rest_opts = {"url": endpoint, "timeout": 30s, "connect_timeout": 10s, "max_redirects": 0};
+    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint, which is also one without
+    # a scheme, as the HTTP client connects to it over https, takes the options of a credential exchange, as the
+    # token exchanges do, so that a pinned client's request is always verified (qore#9007)
+    if (exists req_tls.tls) {
+        rest_opts = RestClient::rest_service_tls_options(rest_opts + req_tls.tls);
+    }
+    RestClientIo::RestClientIo rest(rest_opts);
     hash<auto> resp;
     try {
         resp = rest.restGet(MetadataTokenPath, {"Metadata-Flavor": "Google"});
@@ -418,8 +472,9 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
         \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
         @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"); without them, the system's default CA
         certificates are used; \c ssl_verify_cert @ref True "True" verifies the token endpoint also under the
-        Tolerant process-wide TLS verification mode, and there is no opt-out; not used for the metadata server,
-        which is reached with plain HTTP
+        Tolerant process-wide TLS verification mode, and there is no opt-out; for the metadata server, they are used
+        only when it is reached over \c https (see
+        @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()")
 
     @return the bearer access token
 
@@ -440,7 +495,7 @@ public string sub getAccessToken(*string sa_json_path, list<string> scopes,
         }
         throw "GCP-AUTH-ERROR", "unsupported ADC credential type; use service_account or authorized_user";
     }
-    return getAccessTokenFromMetadataServer(scopes, opts);
+    return getAccessTokenFromMetadataServer(scopes, opts, trust);
 }
 
 #! Returns @ref True "True" if the calling code may receive the host's GCP credentials (qore#6844)
@@ -559,14 +614,13 @@ public *string sub getQuotaProject(*string location, *string project) {
 public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> opts, *hash<auto> trust) {
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(path);
-    string key = tokenCacheKey(("au", text));
     hash<auto> cred = parseCredentialText(text);
+    string endpoint = cred.token_uri.typeCode() == NT_STRING && cred.token_uri.val() ? cred.token_uri : TokenUrl;
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("au", text) + req_tls.key);
     if (!opts.force_refresh) {
-        if (cred.token_uri.typeCode() == NT_STRING && cred.token_uri.val()) {
-            checkEndpointAccess(cred.token_uri);
-        } else {
-            checkEndpointAccess(TokenUrl);
-        }
+        checkEndpointAccess(endpoint);
         *string cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -589,7 +643,7 @@ public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> 
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, trust);
+        resp = postTokenForm(token_uri, form, req_tls.tls);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "authorized_user token refresh failed";
@@ -641,20 +695,18 @@ hash<auto> sub parseCredentialText(string text) {
     \c /token/ — which the Google token endpoint rejects with HTTP 404.  This
     helper splits the endpoint URL so the request hits the exact path.
 
-    The token endpoint's TLS certificate and host name are verified, with the trust options of \a trust if
-    given, or with the system's default CA certificates (see
-    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"), according to the process-wide TLS
-    verification mode, or always if \a trust gives \c ssl_verify_cert @ref True "True" or a pinned certificate
-    (\c ssl_pinned_cert, which is not applied to the token endpoint); there is no opt-out.
+    The token endpoint's TLS certificate and host name are verified with the TLS options of the request that
+    credentialRequestTls() gives, or with the system's default CA certificates
+    (see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"); there is no opt-out.
 
     @param token_uri the full token endpoint URL
     @param form the form parameters to send url-encoded
-    @param trust the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path) and
-    \c ssl_verify_cert @ref True "True", if any; a pinned certificate (\c ssl_pinned_cert) turns verification on
+    @param tls the TLS options of the request (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path and
+    \c ssl_verify_cert @ref True "True"), if any
 
     @return the @ref RestClientIo response hash
 */
-hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trust) {
+hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> tls) {
     hash<auto> url = parse_url(token_uri);
     if (!url.host.val() || url.username.val() || url.password.val() || token_uri =~ /[?#@\r\n\\]/
             || (url.protocol != "https"
@@ -673,7 +725,7 @@ hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trus
         "max_redirects": 0,
     };
     # the trust options and a setting that turns verification on; an opt-out is never taken (qore#8724)
-    opts += RestClient::rest_credential_tls_options(trust);
+    opts += tls ?? {};
     RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -697,11 +749,18 @@ sub rethrowCancellation(hash<ExceptionInfo> ex) {
 }
 
 #! Clears the entire token cache (for tests)
-/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+/** The cache drops the tokens that it can no longer serve (expired, or within @ref TokenSafetyWindowMs of their
+    expiry) when it stores another one, so a long-running process does not keep a token of a credential that it no
+    longer uses.
+
+    @return the number of tokens that the cache held, those that it could no longer serve included if it has stored
+    no token since they expired
+
+    @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
 */
-public sub clearTokenCache() {
+public int sub clearTokenCache() {
     SandboxManager::checkProcessWideRegistration("clear the GcpAuth token cache");
-    TokenCache::clear();
+    return TokenCache::clear();
 }
 
 #! Parses a Google OAuth2 token response and returns (access_token, expires_in_seconds)

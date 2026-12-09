@@ -471,7 +471,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         \c message is the developer-facing prose and \c code the machine-readable identifier.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        auto body = ex.arg.body;
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        auto body = arg.body;
         # an error from an upload host arrives as raw bytes rather than a parsed hash, because those
         # clients are constructed with allow_any_response so that an empty body survives
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
@@ -483,7 +485,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         }
         return sprintf("%s (request path: %y)",
             LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, body),
-            ex.arg.request_path ?? path);
+            arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

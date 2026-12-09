@@ -2032,7 +2032,8 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
         assert(false);
         if (xsink) {
             xsink->raiseException("NAMESPACE-PURGE-ERROR", "cannot purge namespace '%s': it is attached to a "
-                "namespace tree; only an unattached namespace can be purged", priv->path.c_str());
+                "namespace tree; only an unattached namespace can be purged",
+                qore_msg_text(priv->path.c_str()).c_str());
         }
         return;
     }
@@ -5177,6 +5178,7 @@ void qore_ns_private::parseCommit() {
     pending_class_exports.clear();
     pending_const_exports.clear();
     pending_enum_exports.clear();
+    pending_typedef_exports.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5254,6 +5256,13 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
             }
         }
         pending_enum_exports.clear();
+        for (const auto& name : pending_typedef_exports) {
+            typedef_map_t::iterator i = typedefMap.find(name);
+            if (i != typedefMap.end()) {
+                i->second->redeclared_export = false;
+            }
+        }
+        pending_typedef_exports.clear();
 
         // remove only typedefs added in this pending transaction
         for (const auto& name : pending_typedef_names) {
@@ -6458,11 +6467,29 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     // assimilate typedefs with duplicate checking
     for (auto i = pns->typedefMap.begin(); i != pns->typedefMap.end();) {
         // check for duplicate typedef name
-        if (typedefMap.find(i->first) != typedefMap.end()) {
-            std::string nspath;
-            getPath(nspath, true);
-            parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
-                nspath.c_str());
+        typedef_map_t::iterator ti = typedefMap.find(i->first);
+        if (ti != typedefMap.end()) {
+            TypedefEntry* existing = ti->second;
+            // a child Program can parse a user module that redeclares a public typedef inherited from the parent
+            // Program: the inherited typedef is kept and the parsed one dropped, as given by
+            // q_inherited_redeclaration() (qore#8975), as for classes, constants and enums (#5331, qore#8948); a
+            // typedef that the Program's own source declared is a duplicate
+            QoreInheritedRedeclaration redecl = (imported && (existing->inherited || existing->mod_imported)
+                    && existing->pub && i->second->pub)
+                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
+                std::string nspath;
+                getPath(nspath, true);
+                parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
+                    nspath.c_str());
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
+                // the Program declares the typedef, so it exports the inherited one as its own from now on; the
+                // record for the rollback is made before the setting is changed, so that the change is always
+                // recorded
+                pending_typedef_exports.push_back(i->first);
+                existing->redeclared_export = true;
+            }
             delete i->second;
             i = pns->typedefMap.erase(i);
             continue;

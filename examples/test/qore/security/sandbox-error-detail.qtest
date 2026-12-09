@@ -13,13 +13,15 @@
 #! The errors of the sandboxing restrictions name the functional domain and the option that denies it (qore#152)
 /** The errors of builtin functions and methods named the functional domain and the parse option that restricts it;
     those of classes (a declaration with a constructor call, the new operator, create_object()) and the parse-time
-    errors of constants did not, or named the whole domain of a constant instead of the denied part
+    errors of constants did not, or named the whole domain of a constant instead of the denied part; nor did the
+    error of a call of a static method of a class that the parse options deny, or of a reference to one
 */
 class SandboxErrorDetailTest inherits QUnit::Test {
     constructor() : QUnit::Test("sandboxing error detail", "1.0") {
         addTestCase("functions", \functionTest());
         addTestCase("classes", \classTest());
         addTestCase("constants", \constantTest());
+        addTestCase("static methods", \staticMethodTest());
         set_return_value(main());
     }
 
@@ -76,6 +78,31 @@ class SandboxErrorDetailTest inherits QUnit::Test {
         assertEq("ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional "
             "domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)",
             SandboxErrorDetailTest::parseError(PO_NO_THREAD_CLASSES, "RWLock l();"));
+    }
+
+    staticMethodTest() {
+        string msg = "class 'HTTPClient' implements capabilities that are not allowed by current parse options; "
+            "functional domain: NETWORK (restricted by PO_NO_NETWORK)";
+        # a call of a static method
+        assertEq("INVALID-METHOD: " + msg, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "bool sub f() { return HTTPClient::isOriginBoundHeader(\"Authorization\"); }"));
+        # with the namespace path
+        assertEq("INVALID-METHOD: " + msg, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "bool sub f() { return Qore::HTTPClient::isOriginBoundHeader(\"Authorization\"); }"));
+        # in a static method of a class
+        assertEq("INVALID-METHOD: " + msg, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "class C { static bool g() { return HTTPClient::isOriginBoundHeader(\"Authorization\"); } }"));
+        # a call reference to a static method
+        assertEq("PARSE-EXCEPTION: " + msg, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "code sub f() { return \\HTTPClient::isOriginBoundHeader(); }"));
+        # with another restriction that does not apply to the class: only the denied domain is named
+        assertEq("INVALID-METHOD: " + msg, SandboxErrorDetailTest::parseError(PO_NO_NETWORK | PO_NO_FILESYSTEM,
+            "bool sub f() { return HTTPClient::isOriginBoundHeader(\"Authorization\"); }"));
+        # without the restriction, the call is allowed
+        assertEq("no error", SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM,
+            "bool sub f() { return HTTPClient::isOriginBoundHeader(\"Authorization\"); }"));
+        assertEq("no error", SandboxErrorDetailTest::parseError(0,
+            "code sub f() { return \\HTTPClient::isOriginBoundHeader(); }"));
     }
 
     constantTest() {

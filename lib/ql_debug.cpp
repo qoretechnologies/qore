@@ -51,6 +51,7 @@
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/ql_file.h"
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/HttpClientDrainDebug.h"
@@ -3286,12 +3287,42 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "QoreFile event queue setup succeeds");
 
     char byte = 0;
-    int64 start_us = q_get_monotonic_us();
-    size_t rc = file.read(&byte, 0, 500, &xsink);
-    int64 elapsed_us = q_get_monotonic_us() - start_us;
+    auto clear_unexpected_exception = [](ExceptionSink& sink, const char* context) {
+        if (sink.isException()) {
+            QoreStringValueHelper err(sink.getExceptionErr());
+            QoreStringValueHelper desc(sink.getExceptionDesc());
+            printf("    unexpected exception in %s: %s: %s\n", context,
+                err ? err->c_str() : "<none>", desc ? desc->c_str() : "<none>");
+            sink.clear();
+        }
+    };
+
+    // Premise: a non-zero timed read (1 ms timeout, avoiding any hang if 0 ever meant infinite)
+    // on this empty blocking pipe enters readData() and raises FILE-READ-TIMEOUT-ERROR (without
+    // emitting a data event), so a zero-length timed read that failed to return early before
+    // polling would deterministically raise FILE-READ-TIMEOUT-ERROR as well, avoiding any
+    // wall-clock upper bound that valgrind or host load can break.
+    size_t rc = file.read(&byte, 1, 1, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a timed QoreFile read on an empty pipe returns zero on timeout");
+    UT_ASSERT(c, xsink.isException(), "a timed QoreFile read on an empty pipe raises an exception");
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        UT_ASSERT(c, err && !strcmp(err->c_str(), "FILE-READ-TIMEOUT-ERROR"),
+            "a timed QoreFile read on an empty pipe raises FILE-READ-TIMEOUT-ERROR");
+        xsink.clear();
+    }
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a timed-out QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 0, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a zero-length zero-timeout QoreFile read returns zero");
+    UT_ASSERT(c, !xsink, "a zero-length zero-timeout QoreFile read bypasses polling without timeout");
+    clear_unexpected_exception(xsink, "zero-length zero-timeout read");
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length zero-timeout QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 500, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a zero-length timed QoreFile read returns zero");
-    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read raises no exception");
-    UT_ASSERT(c, elapsed_us < 250000, "a zero-length timed QoreFile read returns immediately");
+    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read bypasses polling without timeout");
+    clear_unexpected_exception(xsink, "zero-length 500ms read");
     UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length QoreFile read emits no data event");
 
     const char input = 'x';
@@ -3300,14 +3331,19 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     rc = file.read(&byte, 1, 1000, &xsink);
     UT_ASSERT_EQ(c, 1, rc, "a timed QoreFile read returns one byte");
     UT_ASSERT(c, !xsink, "a successful timed QoreFile read raises no exception");
+    clear_unexpected_exception(xsink, "1-byte 1000ms read");
     UT_ASSERT_EQ(c, 'x', byte, "a timed QoreFile read returns the expected byte");
     UT_ASSERT_EQ(c, 1, event_queue->size(), "a successful timed QoreFile read emits one data event");
 
-    QoreValue event = event_queue->shift(&xsink);
-    const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
-    UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
-        "the timed QoreFile read emits EVENT_DATA_READ");
-    event.discard(&xsink);
+    if (event_queue->size() > 0) {
+        QoreValue event = event_queue->shift(&xsink);
+        const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
+        UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
+            "the timed QoreFile read emits EVENT_DATA_READ");
+        event.discard(&xsink);
+    } else {
+        UT_ASSERT(c, false, "the timed QoreFile read emits EVENT_DATA_READ");
+    }
 
     qore_file_ops(file).cleanup(&xsink);
     ::close(fds[0]);
@@ -24289,7 +24325,7 @@ static void ut_asyncio_wait_for_processing_empty(UnitTestCounters& c) {
 
 #ifdef DEBUG
 namespace {
-//! State for ut_future_get_blocking_resolved(); see there
+//! State shared by ut_future_get_blocking_resolved() and ut_promise_action_execute_then_get()
 struct FutureWaitTest {
     QoreThreadLock lck;
     QoreCondition cond;
@@ -24312,6 +24348,32 @@ void future_wait_hook() {
     t->waiting = true;
     t->cond.broadcast();
 }
+
+//! Installs future_wait_hook for the lifetime of a test
+struct FutureWaitHookGuard {
+    explicit FutureWaitHookGuard(FutureWaitTest* t) {
+        future_wait_test = t;
+        qore_cond_wait_window_hook = future_wait_hook;
+    }
+    ~FutureWaitHookGuard() {
+        qore_cond_wait_window_hook = nullptr;
+        future_wait_test = nullptr;
+    }
+};
+
+//! Waits until the waiter thread enters the Future's wait (or the hang-guard budget expires)
+bool wait_for_future_waiter(FutureWaitTest& t, int64 budget_us = 30000000) {
+    AutoLocker al(t.lck);
+    int64 deadline_us = q_get_monotonic_us() + budget_us;
+    while (!t.waiting) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            break;
+        }
+        t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
+    }
+    return t.waiting;
+}
 }
 #endif
 
@@ -24333,34 +24395,13 @@ static void ut_future_get_blocking_resolved(UnitTestCounters& c) {
 #ifdef DEBUG
     FutureWaitTest t;
     t.waiter_tid = q_gettid();
-    // installs the hook for the lifetime of the test; the resolver has finished when the test returns
-    struct HookHelper {
-        HookHelper(FutureWaitTest* t) {
-            future_wait_test = t;
-            qore_cond_wait_window_hook = future_wait_hook;
-        }
-        ~HookHelper() {
-            qore_cond_wait_window_hook = nullptr;
-            future_wait_test = nullptr;
-        }
-    } hook_helper(&t);
+    FutureWaitHookGuard hook_helper(&t);
     bool waiter_blocked = false;
 #endif
 
     std::thread resolver([&]() {
 #ifdef DEBUG
-        {
-            AutoLocker al(t.lck);
-            int64 deadline_us = q_get_monotonic_us() + 30000000;
-            while (!t.waiting) {
-                int64 remaining_us = deadline_us - q_get_monotonic_us();
-                if (remaining_us <= 0) {
-                    break;
-                }
-                t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
-            }
-            waiter_blocked = t.waiting;
-        }
+        waiter_blocked = wait_for_future_waiter(t);
 #endif
         ExceptionSink tx;
         promise->set(QoreValue((int64)42), &tx);
@@ -24541,7 +24582,7 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
     // poll op would do the same — submitRequest() stores the action
     // and invokes execute()/executeError() from continuePoll() on the
     // I/O thread.  Here we simulate that by calling execute() from a
-    // background thread after a short delay.
+    // background thread once the waiter is blocked in the Future's wait.
     QorePromise* promise_raw = promise_holder.release();  // action now owns it
     AbstractAsyncAction* action = new PromiseAction(promise_raw);
     promise_raw->deref(&xsink);  // action took its own ref in its ctor
@@ -24549,7 +24590,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
 
     // Simulate an I/O-thread completion from a background thread.
     // The action holds a ref to the Promise; we pass a copy of the
-    // result value through its execute() entry point.
+    // result value through its execute() entry point once the waiter is
+    // blocked in the Future's wait (same deterministic hook as
+    // ut_future_get_blocking_resolved(), avoiding wall-clock races under
+    // valgrind or heavy host load).
     QoreHashNode* result_hash = new QoreHashNode(autoTypeInfo);
     {
         ExceptionSink setup_xsink;
@@ -24557,8 +24601,16 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         result_hash->setKeyValue("body", new QoreStringNode("hello"), &setup_xsink);
         setup_xsink.clear();
     }
-    std::thread completer([action, result_hash]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#ifdef DEBUG
+    FutureWaitTest t;
+    t.waiter_tid = q_gettid();
+    FutureWaitHookGuard hook_helper(&t);
+    bool waiter_blocked = false;
+#endif
+    std::thread completer([&]() {
+#ifdef DEBUG
+        waiter_blocked = wait_for_future_waiter(t);
+#endif
         ExceptionSink tx;
         action->execute(QoreValue(result_hash), &tx);
         action->cleanup(&tx);
@@ -24566,15 +24618,9 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         delete action;
     });
 
-    // Sync caller awaits the Future with a 5s budget — should return
-    // the result within ~50ms.
-    int us_tick;
-    int64 start_s = q_epoch_us(us_tick);
-    int64 start_us = start_s * 1000000LL + us_tick;
-    QoreValue result = q_future_get_blocking(future_obj, 5000, &xsink);
-    int end_us_tick;
-    int64 end_s = q_epoch_us(end_us_tick);
-    int64 elapsed_us = (end_s * 1000000LL + end_us_tick) - start_us;
+    // Sync caller awaits the Future; the 60s budget only guards against a hang
+    // (matching ut_future_get_blocking_resolved()).
+    QoreValue result = q_future_get_blocking(future_obj, 60000, &xsink);
 
     completer.join();
     UT_ASSERT(c, !xsink, "q_future_get_blocking succeeds");
@@ -24592,8 +24638,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
                 "result body is 'hello'");
         }
     }
-    UT_ASSERT(c, elapsed_us >= 40000 && elapsed_us < 500000,
-        "await elapsed ~50ms (before background completion)");
+#ifdef DEBUG
+    UT_ASSERT(c, waiter_blocked,
+        "q_future_get_blocking waits until PromiseAction completion");
+#endif
 
     result.discard(&xsink);
     future_obj->deref(&xsink);
@@ -29848,114 +29896,147 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // information is ambiguous: a user name and a password that looks like a port before it were read as the proxy
     // host and port, and an '@' in the text after it would make that text user information followed by another host;
     // the URL is refused with the rule and the fixed message of parse_url(), so that the two parsers cannot read it
-    // differently; the message gives no text of the URL (qore#8827)
+    // differently; the message gives no text of the URL (qore#8827); a URL in which release 2.2.1 read no user
+    // information, as it ended the authority at the same '?' or '/' before the '@', is read as RFC 3986 reads it by
+    // both parsers, with the same host and port; parse_url() applies the rule before it reads the host and the port,
+    // so that it gives the same message also when the text before the '/', '?' or '#' is not a valid host and port
     {
         const std::string ambiguous = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
         const std::string url_ambiguous = std::string("URL ") + q_url_ambiguous_authority_text;
+        //! how the proxy URL parser and parse_url() read a URL
+        enum UtAuthorityKind {
+            //! both refuse the URL with the fixed message for an ambiguous authority
+            UAK_AMBIGUOUS,
+            //! release 2.2.1 read no user information: both refuse the URL for its port, which is not a number
+            UAK_PORT,
+            //! release 2.2.1 read no user information: both read the URL with the host and the port before the '?',
+            //! as RFC 3986 and release 2.2.1 read it, and parse_url() reads no user information
+            UAK_HOST,
+        };
         // the cases are named by their index, as a URL can hold a password
         struct {
             const char* url;
-            //! 0: parse_url() refuses the URL with the same message; 1: parse_url() reads it as release 2.2.1 did,
-            //! with user information up to the '@', as it does not end the authority at a '/' or '?' that the proxy
-            //! parser ends it at (a password with a raw '?' that both read up to the '@', or a path that release 2.2.1
-            //! ended at a later '/'); 2: parse_url() refuses it before the rule, for its port
-            int parse_url;
+            UtAuthorityKind kind;
+            //! the host and the port of a UAK_HOST case
+            const char* host;
+            int port;
         } ambiguous_cases[] = {
             // a password of digits before a raw '#', '?' or '/'
-            {"http://user:12#pw@proxy.example.com", 0},
-            {"http://user:1234#secret@proxy.example.com:8080", 0},
-            {"HTTP://user:12#pw@proxy.example.com", 0},
-            {"https://user:1234?secret@proxy.example.com", 1},
-            {"http://user:1234?secret@proxy.example.com/p", 1},
-            {"http://user:1234/x#y@proxy.example.com:1", 0},
-            {"http://user:70000/x@proxy.example.com:3128", 1},
-            {"http://12:34#secret@proxy.example.com", 0},
-            {"http://user:12:34#secret@proxy.example.com:8080", 2},
+            {"http://user:12#pw@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234#secret@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
+            {"HTTP://user:12#pw@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            // release 2.2.1 ended the authority at the '?' as well (it looked for a '?' from the start of the
+            // authority when no '/' followed the '@'), so the host is "user" and the port 1234
+            {"https://user:1234?secret@proxy.example.com", UAK_HOST, "user", 1234},
+            {"http://user:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234/x#y@proxy.example.com:1", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:70000/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://12:34#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:12:34#secret@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
             // a user name of digits before a raw '#' or '?'
-            {"http://1234#x@proxy.example.com", 0},
-            {"http://1234#x:5678@proxy.example.com:8080", 0},
-            {"http://1234?x@proxy.example.com/p", 0},
+            {"http://1234#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://1234#x:5678@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://1234?x@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
             // an empty user name before a password of digits
-            {"http://:1234?secret@proxy.example.com/p", 0},
-            {"http://:1234#secret@proxy.example.com", 0},
+            {"http://:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // an IPv6 address in brackets before a password of digits
-            {"http://[::1]:1234#secret@proxy.example.com", 0},
+            {"http://[::1]:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // no scheme: release 2.2.1 took the text up to the first "://" for the scheme
-            {"user:1234#://x@proxy.example.com", 0},
+            {"user:1234#://x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // a password that is not a port
-            {"http://user:secret/x@proxy.example.com:3128", 1},
-            {"http://user:secret?x@proxy.example.com", 1},
-            {"http://user:secret#x@proxy.example.com", 2},
-            // a password of digits before a raw '?', and a host or a port after the '@' that parse_url() refuses after
-            // it has read the user information
-            {"http://user:1234?secret@proxy.example.com:70000", 2},
-            {"http://user:1234?secret@proxy.example.com]", 2},
-            {"http://user:1234?secret@[zz]:8080", 2},
+            {"http://user:secret/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:secret?x@proxy.example.com", UAK_PORT, nullptr, 0},
+            {"http://user:secret#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            // a password of digits before a raw '?', and an invalid host or port after the '@'
+            {"http://user:1234?secret@proxy.example.com:70000", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234?secret@proxy.example.com]", UAK_HOST, "user", 1234},
+            {"http://user:1234?secret@[zz]:8080", UAK_AMBIGUOUS, nullptr, 0},
             // an '@' in a fragment, or in a query after a path, that release 2.2.1 took for the end of the user
             // information
-            {"http://proxy.example.com:3128#@other.example.com:80", 0},
-            {"http://proxy.example.com:3128#a@b", 0},
-            {"https://proxy.example.com#x@other.example.com", 0},
-            {"http://proxy.example.com/p?x=a@b:1", 1},
-            // an '@' in a query that parse_url() takes for the end of a password with a raw '?'
-            {"http://proxy.example.com:3128?u=a@b", 1},
-            {"http://[::1]?a=b@c", 1},
+            {"http://proxy.example.com:3128#@other.example.com:80", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://proxy.example.com:3128#a@b", UAK_AMBIGUOUS, nullptr, 0},
+            {"https://proxy.example.com#x@other.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://proxy.example.com/p?x=a@b:1", UAK_AMBIGUOUS, nullptr, 0},
+            // an '@' in a query, which release 2.2.1 did not take for the end of user information
+            {"http://proxy.example.com:3128?u=a@b", UAK_HOST, "proxy.example.com", 3128},
+            {"http://[::1]?a=b@c", UAK_HOST, "::1", 80},
         };
+        const char* port_msg = "the proxy URL has an invalid port; a port is a decimal number from 1 to 65535";
         int i = 0;
         for (auto& tc : ambiguous_cases) {
             ++i;
             const char* url = tc.url;
-            std::string label = "ambiguous proxy URL authority case " + std::to_string(i) + ": ";
+            std::string label = "proxy URL authority case " + std::to_string(i) + ": ";
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = url;
             ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
-            if (xsink) {
-                QoreStringValueHelper err(xsink.getExceptionErr());
-                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
-                QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, ambiguous == desc->c_str(),
-                    (label + "the message is exactly the fixed one for an ambiguous authority").c_str());
-                UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "example"),
-                    (label + "the message gives no text of the URL").c_str());
-            } else if (mgr->hasProxy()) {
-                // only the port is printed, which is the start of the user information; the case is named by its
-                // index
-                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+            if (tc.kind == UAK_HOST) {
+                UT_ASSERT(c, !xsink, (label + "the proxy URL is accepted").c_str());
+                UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyHost() == tc.host,
+                    (label + "the proxy host is: " + tc.host).c_str());
+                UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyPort() == tc.port,
+                    (label + "the proxy port is: " + std::to_string(tc.port)).c_str());
+            } else {
+                UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+                if (xsink) {
+                    QoreStringValueHelper err(xsink.getExceptionErr());
+                    UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                        (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                    QoreStringValueHelper desc(xsink.getExceptionDesc());
+                    if (tc.kind == UAK_PORT) {
+                        UT_ASSERT(c, !strcmp(desc->c_str(), port_msg),
+                            (label + "the message is exactly the one for an invalid port").c_str());
+                    } else {
+                        UT_ASSERT(c, ambiguous == desc->c_str(),
+                            (label + "the message is exactly the fixed one for an ambiguous authority").c_str());
+                    }
+                    UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "example"),
+                        (label + "the message gives no text of the URL").c_str());
+                } else if (mgr->hasProxy()) {
+                    // only the port is printed, which is the start of the user information; the case is named by
+                    // its index
+                    printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+                }
             }
             xsink.clear();
 
             QoreURL qurl(&xsink, url, 0);
-            if (tc.parse_url == 2) {
-                // the message of parse_url() for an invalid port masks the password and gives no port text
-                UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
-                if (xsink) {
-                    QoreStringValueHelper desc(xsink.getExceptionDesc());
-                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
-                        (label + "parse_url() does not give the password").c_str());
-                }
-                xsink.clear();
-                continue;
-            }
-            if (tc.parse_url == 1) {
-                // parse_url() reads the user information up to the '@' as release 2.2.1 did, which the proxy URL
-                // cannot have: it is refused rather than read with the authority up to the '/' or '?'
-                UT_ASSERT(c, !xsink, (label + "parse_url() reads the URL as release 2.2.1 did").c_str());
-                UT_ASSERT(c, !xsink && qurl.getUserName() && !qurl.getUserName()->empty(),
-                    (label + "parse_url() reads user information in the URL").c_str());
-                xsink.clear();
-                continue;
-            }
-            // parse_url() refuses it with the same rule and the same message
-            UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
-            if (xsink) {
-                QoreStringValueHelper err(xsink.getExceptionErr());
-                UT_ASSERT(c, !strcmp(err->c_str(), "PARSE-URL-ERROR"),
-                    (label + "parse_url() raises PARSE-URL-ERROR").c_str());
-                QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, url_ambiguous == desc->c_str(),
-                    (label + "parse_url() gives the same fixed message").c_str());
+            switch (tc.kind) {
+                case UAK_HOST:
+                    // parse_url() reads the same host and port, and no user information; a URL without a port gives
+                    // port 0 in parse_url() and the default port in the proxy URL parser
+                    UT_ASSERT(c, !xsink, (label + "parse_url() accepts the URL").c_str());
+                    UT_ASSERT(c, !xsink && qurl.getHost() && !strcmp(qurl.getHost()->c_str(), tc.host),
+                        (label + "parse_url() gives the host: " + tc.host).c_str());
+                    UT_ASSERT(c, !xsink && qurl.getPort() == (tc.port == 80 ? 0 : tc.port),
+                        (label + "parse_url() gives the same port").c_str());
+                    UT_ASSERT(c, !xsink && !qurl.getUserName() && !qurl.getPassword(),
+                        (label + "parse_url() reads no user information").c_str());
+                    break;
+                case UAK_PORT:
+                    // the message of parse_url() for an invalid port gives no port text, which is the start of the
+                    // password
+                    UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+                    if (xsink) {
+                        QoreStringValueHelper desc(xsink.getExceptionDesc());
+                        UT_ASSERT(c, !strcmp(desc->c_str(),
+                            "URL has an invalid non-numeric character in the port specification"),
+                            (label + "parse_url() gives the message for an invalid port").c_str());
+                    }
+                    break;
+                case UAK_AMBIGUOUS:
+                    // parse_url() refuses it with the same rule and the same message
+                    UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+                    if (xsink) {
+                        QoreStringValueHelper err(xsink.getExceptionErr());
+                        UT_ASSERT(c, !strcmp(err->c_str(), "PARSE-URL-ERROR"),
+                            (label + "parse_url() raises PARSE-URL-ERROR").c_str());
+                        QoreStringValueHelper desc(xsink.getExceptionDesc());
+                        UT_ASSERT(c, url_ambiguous == desc->c_str(),
+                            (label + "parse_url() gives the same fixed message").c_str());
+                    }
+                    break;
             }
             xsink.clear();
         }
@@ -36866,6 +36947,308 @@ static QoreValue f_dbg_run_method_cache_lifetime_tests(const QoreListNode* param
     return make_unit_test_result(c, xsink);
 }
 
+//! Tests that QoreClass and namespace lookups on a foreign thread (no thread data) never crash (qore#8995)
+/** A foreign thread created outside Qore (for example by a native library callback) has no ThreadData
+    (!is_valid_qore_thread()).  QoreClass::findStaticMethod(), QoreClass::findMethod(),
+    QoreClass::isPublicOrPrivateMember(), qore_class_private::runtimeHasCallableMethod(),
+    qore_class_private::runtimeFindCallableStaticMethod(), qore_class_private::runtimeCheckCompatibleClass(),
+    and QoreNamespace::findLocalClass() must work without dereferencing null thread data or aborting in
+    ::getProgram().
+*/
+static void ut_class_lookup_on_foreign_thread(UnitTestCounters& c) {
+    static const char* src = R"QORE(
+%modern
+namespace Ns {
+    class PrivBase {
+        public int pubBase() { return 1; }
+        public static int pubBaseStatic() { return 2; }
+    }
+    class Base {
+        public {
+            int base_pub = 1;
+        }
+        private {
+            int base_priv = 2;
+        }
+        public int inheritedPub() { return 10; }
+        public static int inheritedPubStatic() { return 11; }
+        private int inheritedPriv() { return 12; }
+        private static int inheritedPrivStatic() { return 13; }
+    }
+    class Sub inherits Base, private PrivBase {
+        public {
+            int pub_mem = 100;
+        }
+        private {
+            int priv_mem = 200;
+        }
+        private:internal {
+            int int_mem = 300;
+        }
+        public int pubMethod() { return 1; }
+        private int privMethod() { return 2; }
+        private:internal int intMethod() { return 3; }
+        public static int pubStatic() { return 4; }
+        private static int privStatic() { return 5; }
+        private:internal static int intStatic() { return 6; }
+    }
+    class ColdSub {
+        public int pubMethod() { return 7; }
+        public static int pubStatic() { return 8; }
+    }
+}
+)QORE";
+
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(PO_NEW_STYLE);
+    pgm->parse(src, "ut_class_lookup_on_foreign_thread", &xsink);
+    UT_ASSERT(c, !xsink, "foreign-thread lookup test Program parsed cleanly");
+    if (xsink) {
+        xsink.clear();
+        pgm->waitForTerminationAndDeref(&xsink);
+        return;
+    }
+
+    const QoreClass* sub_cls = pgm->findClass("Ns::Sub", &xsink);
+    const QoreClass* cold_cls = pgm->findClass("Ns::ColdSub", &xsink);
+    const QoreClass* priv_base_cls = pgm->findClass("Ns::PrivBase", &xsink);
+    const QoreNamespace* ns = pgm->findNamespace(QoreString("Ns"));
+    UT_ASSERT(c, !xsink && sub_cls && cold_cls && priv_base_cls && ns,
+        "foreign-thread lookup test classes and namespace found");
+    if (xsink || !sub_cls || !cold_cls || !priv_base_cls || !ns) {
+        xsink.clear();
+        pgm->waitForTerminationAndDeref(&xsink);
+        return;
+    }
+
+    // Warm Ns::Sub's cached namespace owner (ns_pgm) on the Qore thread so enterNamespace() takes the fast path
+    // (isEnteredProgram()) when called from the foreign thread; leave Ns::ColdSub cold.
+    UT_ASSERT(c, sub_cls->getProgram() == pgm, "warm class caches its owning Program");
+
+    // Baseline Qore-thread lookups outside the class hierarchy for parity comparison
+    ClassAccess qt_pub_static_acc = Internal;
+    const QoreMethod* qt_pub_static = sub_cls->findStaticMethod("pubStatic", qt_pub_static_acc);
+    ClassAccess qt_priv_static_acc = Public;
+    const QoreMethod* qt_priv_static = sub_cls->findStaticMethod("privStatic", qt_priv_static_acc);
+    ClassAccess qt_int_static_acc = Public;
+    const QoreMethod* qt_int_static = sub_cls->findStaticMethod("intStatic", qt_int_static_acc);
+    ClassAccess qt_pub_method_acc = Internal;
+    const QoreMethod* qt_pub_method = sub_cls->findMethod("pubMethod", qt_pub_method_acc);
+    ClassAccess qt_priv_method_acc = Public;
+    const QoreMethod* qt_priv_method = sub_cls->findMethod("privMethod", qt_priv_method_acc);
+    ClassAccess qt_int_method_acc = Public;
+    const QoreMethod* qt_int_method = sub_cls->findMethod("intMethod", qt_int_method_acc);
+
+    struct ForeignResults {
+        bool not_qore_thread = false;
+        // Warm user-Program class (Ns::Sub)
+        const QoreMethod* warm_static_1arg = nullptr;
+        const QoreMethod* warm_static_pub = nullptr;
+        ClassAccess warm_static_pub_acc = Internal;
+        const QoreMethod* warm_static_priv = nullptr;
+        ClassAccess warm_static_priv_acc = Public;
+        const QoreMethod* warm_static_int = nullptr;
+        const QoreMethod* warm_static_inh_pub = nullptr;
+        ClassAccess warm_static_inh_pub_acc = Internal;
+        const QoreMethod* warm_static_inh_priv = nullptr;
+        ClassAccess warm_static_inh_priv_acc = Public;
+        const QoreMethod* warm_static_missing = nullptr;
+        const QoreMethod* warm_method_1arg = nullptr;
+        const QoreMethod* warm_method_pub = nullptr;
+        ClassAccess warm_method_pub_acc = Internal;
+        const QoreMethod* warm_method_priv = nullptr;
+        ClassAccess warm_method_priv_acc = Public;
+        const QoreMethod* warm_method_int = nullptr;
+        const QoreMethod* warm_method_inh_pub = nullptr;
+        ClassAccess warm_method_inh_pub_acc = Internal;
+        const QoreMethod* warm_method_inh_priv = nullptr;
+        ClassAccess warm_method_inh_priv_acc = Public;
+        const QoreMethod* warm_method_missing = nullptr;
+        bool mem_pub_found = false;
+        bool mem_pub_priv = true;
+        bool mem_priv_found = false;
+        bool mem_priv_priv = false;
+        bool mem_missing_found = true;
+        bool has_pub_method = false;
+        bool has_pub_static = false;
+        bool has_priv_method = true;
+        bool has_priv_static = true;
+        bool has_int_method = true;
+        bool has_missing_method = true;
+        const QoreMethod* callable_static_pub = nullptr;
+        bool callable_static_exc = true;
+        qore_type_result_e priv_base_compat = QTI_IDENT;
+        const QoreNamespace* sub_ns = nullptr;
+        std::string sub_ns_path;
+        QoreProgram* sub_pgm = nullptr;
+        const QoreClass* ns_find_sub = nullptr;
+        // Cold user-Program class (Ns::ColdSub)
+        const QoreMethod* cold_static_pub = nullptr;
+        ClassAccess cold_static_pub_acc = Internal;
+        const QoreMethod* cold_method_pub = nullptr;
+        ClassAccess cold_method_pub_acc = Internal;
+        bool cold_has_pub_static = false;
+        // Builtin/system class (QC_PROGRAM)
+        const QoreMethod* sys_static_pub = nullptr;
+        ClassAccess sys_static_pub_acc = Internal;
+        const QoreMethod* sys_method_pub = nullptr;
+        ClassAccess sys_method_pub_acc = Internal;
+        bool sys_has_static = false;
+        bool sys_has_method = false;
+        bool completed = false;
+    } res;
+
+    std::thread foreign([&]() {
+        res.not_qore_thread = !is_valid_qore_thread();
+
+        // Warm user-Program class (ns_pgm cached)
+        res.warm_static_1arg = sub_cls->findStaticMethod("pubStatic");
+        res.warm_static_pub = sub_cls->findStaticMethod("pubStatic", res.warm_static_pub_acc);
+        res.warm_static_priv = sub_cls->findStaticMethod("privStatic", res.warm_static_priv_acc);
+        ClassAccess tmp_acc = Public;
+        res.warm_static_int = sub_cls->findStaticMethod("intStatic", tmp_acc);
+        res.warm_static_inh_pub = sub_cls->findStaticMethod("inheritedPubStatic", res.warm_static_inh_pub_acc);
+        res.warm_static_inh_priv = sub_cls->findStaticMethod("inheritedPrivStatic", res.warm_static_inh_priv_acc);
+        res.warm_static_missing = sub_cls->findStaticMethod("missingStatic", tmp_acc);
+
+        res.warm_method_1arg = sub_cls->findMethod("pubMethod");
+        res.warm_method_pub = sub_cls->findMethod("pubMethod", res.warm_method_pub_acc);
+        res.warm_method_priv = sub_cls->findMethod("privMethod", res.warm_method_priv_acc);
+        res.warm_method_int = sub_cls->findMethod("intMethod", tmp_acc);
+        res.warm_method_inh_pub = sub_cls->findMethod("inheritedPub", res.warm_method_inh_pub_acc);
+        res.warm_method_inh_priv = sub_cls->findMethod("inheritedPriv", res.warm_method_inh_priv_acc);
+        res.warm_method_missing = sub_cls->findMethod("missingMethod", tmp_acc);
+
+        res.mem_pub_found = sub_cls->isPublicOrPrivateMember("pub_mem", res.mem_pub_priv);
+        res.mem_priv_found = sub_cls->isPublicOrPrivateMember("priv_mem", res.mem_priv_priv);
+        bool unused_priv = false;
+        res.mem_missing_found = sub_cls->isPublicOrPrivateMember("missing_mem", unused_priv);
+
+        res.has_pub_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "pubMethod");
+        res.has_pub_static = qore_class_private::runtimeHasCallableMethod(*sub_cls, "pubStatic");
+        res.has_priv_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "privMethod");
+        res.has_priv_static = qore_class_private::runtimeHasCallableMethod(*sub_cls, "privStatic");
+        res.has_int_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "intMethod");
+        res.has_missing_method = qore_class_private::runtimeHasCallableMethod(*sub_cls, "missingMethod");
+
+        ExceptionSink fxsink;
+        res.callable_static_pub = qore_class_private::get(*sub_cls)->runtimeFindCallableStaticMethod(
+            "pubStatic", nullptr, &fxsink);
+        res.callable_static_exc = static_cast<bool>(fxsink);
+        if (fxsink) {
+            fxsink.clear();
+        }
+
+        res.priv_base_compat = qore_class_private::get(*priv_base_cls)->runtimeCheckCompatibleClass(
+            *qore_class_private::get(*sub_cls));
+
+        res.sub_ns = sub_cls->getNamespace();
+        res.sub_ns_path = sub_cls->getNamespacePath();
+        res.sub_pgm = sub_cls->getProgram();
+        res.ns_find_sub = ns->findLocalClass("Sub");
+
+        // Cold user-Program class (ns_pgm not cached)
+        res.cold_static_pub = cold_cls->findStaticMethod("pubStatic", res.cold_static_pub_acc);
+        res.cold_method_pub = cold_cls->findMethod("pubMethod", res.cold_method_pub_acc);
+        res.cold_has_pub_static = qore_class_private::runtimeHasCallableMethod(*cold_cls, "pubStatic");
+
+        // Builtin/system class (static system namespace)
+        res.sys_static_pub = QC_PROGRAM->findStaticMethod("getCapabilityMask", res.sys_static_pub_acc);
+        res.sys_method_pub = QC_PROGRAM->findMethod("getParseOptions", res.sys_method_pub_acc);
+        res.sys_has_static = qore_class_private::runtimeHasCallableMethod(*QC_PROGRAM, "getCapabilityMask");
+        res.sys_has_method = qore_class_private::runtimeHasCallableMethod(*QC_PROGRAM, "getParseOptions");
+
+        res.completed = true;
+    });
+    foreign.join();
+
+    UT_ASSERT(c, res.completed, "foreign thread completed all lookups without crashing");
+    UT_ASSERT(c, res.not_qore_thread, "thread ran without Qore thread data (!is_valid_qore_thread())");
+
+    // Warm user-Program class assertions and parity with Qore-thread outside-class lookups
+    UT_ASSERT(c, res.warm_static_1arg && res.warm_static_1arg == qt_pub_static,
+        "warm findStaticMethod(name) matches Qore thread");
+    UT_ASSERT(c, res.warm_static_pub == qt_pub_static && res.warm_static_pub_acc == Public
+        && res.warm_static_pub_acc == qt_pub_static_acc,
+        "warm findStaticMethod(pubStatic, access) returns Public");
+    UT_ASSERT(c, res.warm_static_priv == qt_priv_static && res.warm_static_priv_acc == Private
+        && res.warm_static_priv_acc == qt_priv_static_acc,
+        "warm findStaticMethod(privStatic, access) returns Private");
+    UT_ASSERT(c, !res.warm_static_int && !qt_int_static,
+        "warm findStaticMethod(intStatic) hides private:internal method");
+    UT_ASSERT(c, res.warm_static_inh_pub && res.warm_static_inh_pub_acc == Public,
+        "warm findStaticMethod(inheritedPubStatic) returns Public");
+    UT_ASSERT(c, res.warm_static_inh_priv && res.warm_static_inh_priv_acc == Private,
+        "warm findStaticMethod(inheritedPrivStatic) returns Private");
+    UT_ASSERT(c, !res.warm_static_missing, "warm findStaticMethod(missingStatic) returns nullptr");
+
+    UT_ASSERT(c, res.warm_method_1arg && res.warm_method_1arg == qt_pub_method,
+        "warm findMethod(name) matches Qore thread");
+    UT_ASSERT(c, res.warm_method_pub == qt_pub_method && res.warm_method_pub_acc == Public
+        && res.warm_method_pub_acc == qt_pub_method_acc,
+        "warm findMethod(pubMethod, access) returns Public");
+    UT_ASSERT(c, res.warm_method_priv == qt_priv_method && res.warm_method_priv_acc == Private
+        && res.warm_method_priv_acc == qt_priv_method_acc,
+        "warm findMethod(privMethod, access) returns Private");
+    UT_ASSERT(c, !res.warm_method_int && !qt_int_method,
+        "warm findMethod(intMethod) hides private:internal method");
+    UT_ASSERT(c, res.warm_method_inh_pub && res.warm_method_inh_pub_acc == Public,
+        "warm findMethod(inheritedPub) returns Public");
+    UT_ASSERT(c, res.warm_method_inh_priv && res.warm_method_inh_priv_acc == Private,
+        "warm findMethod(inheritedPriv) returns Private");
+    UT_ASSERT(c, !res.warm_method_missing, "warm findMethod(missingMethod) returns nullptr");
+
+    UT_ASSERT(c, res.mem_pub_found && !res.mem_pub_priv,
+        "isPublicOrPrivateMember(pub_mem) returns true, priv=false");
+    UT_ASSERT(c, res.mem_priv_found && res.mem_priv_priv,
+        "isPublicOrPrivateMember(priv_mem) returns true, priv=true");
+    UT_ASSERT(c, !res.mem_missing_found,
+        "isPublicOrPrivateMember(missing_mem) returns false");
+
+    UT_ASSERT(c, res.has_pub_method, "runtimeHasCallableMethod(pubMethod) is true");
+    UT_ASSERT(c, res.has_pub_static, "runtimeHasCallableMethod(pubStatic) is true");
+    UT_ASSERT(c, !res.has_priv_method, "runtimeHasCallableMethod(privMethod) is false");
+    UT_ASSERT(c, !res.has_priv_static, "runtimeHasCallableMethod(privStatic) is false");
+    UT_ASSERT(c, !res.has_int_method, "runtimeHasCallableMethod(intMethod) is false");
+    UT_ASSERT(c, !res.has_missing_method, "runtimeHasCallableMethod(missingMethod) is false");
+
+    UT_ASSERT(c, res.callable_static_pub == qt_pub_static && !res.callable_static_exc,
+        "runtimeFindCallableStaticMethod(pubStatic) succeeds on foreign thread");
+    UT_ASSERT(c, res.priv_base_compat == QTI_NOT_EQUAL,
+        "runtimeCheckCompatibleClass on privately inherited base returns QTI_NOT_EQUAL on foreign thread");
+
+    UT_ASSERT(c, res.sub_ns == ns, "getNamespace() returns declaring namespace on foreign thread");
+    UT_ASSERT(c, res.sub_ns_path == "Ns::Sub", "getNamespacePath() returns Ns::Sub on foreign thread");
+    UT_ASSERT(c, res.sub_pgm == pgm, "getProgram() returns owning Program on foreign thread");
+    UT_ASSERT(c, res.ns_find_sub == sub_cls, "QoreNamespace::findLocalClass() finds Sub on foreign thread");
+
+    // Cold user-Program class assertions
+    UT_ASSERT(c, res.cold_static_pub && res.cold_static_pub_acc == Public,
+        "cold findStaticMethod(pubStatic) returns Public");
+    UT_ASSERT(c, res.cold_method_pub && res.cold_method_pub_acc == Public,
+        "cold findMethod(pubMethod) returns Public");
+    UT_ASSERT(c, res.cold_has_pub_static, "cold runtimeHasCallableMethod(pubStatic) is true");
+
+    // Builtin/system class assertions
+    UT_ASSERT(c, res.sys_static_pub && res.sys_static_pub_acc == Public,
+        "builtin QC_PROGRAM->findStaticMethod(getCapabilityMask) returns Public");
+    UT_ASSERT(c, res.sys_method_pub && res.sys_method_pub_acc == Public,
+        "builtin QC_PROGRAM->findMethod(getParseOptions) returns Public");
+    UT_ASSERT(c, res.sys_has_static, "builtin runtimeHasCallableMethod(getCapabilityMask) is true");
+    UT_ASSERT(c, res.sys_has_method, "builtin runtimeHasCallableMethod(getParseOptions) is true");
+
+    pgm->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "foreign-thread lookup test Program destroyed cleanly");
+}
+
+//! Debug-only: runs the foreign-thread QoreClass and namespace lookup unit tests (qore#8995)
+static QoreValue f_dbg_run_foreign_thread_class_lookup_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    UnitTestCounters c;
+    ut_class_lookup_on_foreign_thread(c);
+    return make_unit_test_result(c, xsink);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL int64 qore_rt_dbg_missing_return_coercion_error_count();
 
@@ -42653,6 +43036,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_socket_close_race_releases_descriptor_once(c);
     ut_restriction_epoch_change_protocol(c);
     ut_policy_lookup_on_native_thread(c);
+    ut_class_lookup_on_foreign_thread(c);
 #ifndef _Q_WINDOWS
     ut_socket_closed_during_cpp_call(c);
 #endif
@@ -50544,6 +50928,30 @@ static QoreValue f_dbg_http3_client_hide_error(const QoreListNode* params, Runti
     return dbg_h3_client_error_hidden.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
+//! returns the description of a QUIC connection close error, as the text of an HTTP/3 or QUIC error gives it
+/** For a test of QuicSession::describeCloseError() (qore#8896)
+
+    @param type the type of the close error (an ngtcp2_ccerr_type value: 0 transport, 1 application)
+    @param code the error code
+    @param reason the reason phrase, if any
+
+    @return the description
+*/
+static QoreValue f_dbg_quic_describe_close_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ngtcp2_ccerr ccerr;
+    ngtcp2_ccerr_default(&ccerr);
+    ccerr.type = static_cast<ngtcp2_ccerr_type>(HARD_QORE_VALUE_INT(params, 0));
+    ccerr.error_code = static_cast<uint64_t>(HARD_QORE_VALUE_INT(params, 1));
+    QoreValue reason_val = get_param_value(params, 2);
+    const BinaryNode* reason = reason_val.getType() == NT_BINARY ? reason_val.get<const BinaryNode>() : nullptr;
+    if (reason && reason->size()) {
+        ccerr.reason = static_cast<const uint8_t*>(reason->getPtr());
+        ccerr.reasonlen = reason->size();
+    }
+    return new QoreStringNode(QuicSession::describeCloseError(ccerr));
+}
+
 //! makes an HTTP/3 client poll operation dispatch two items without data before the next body data of a streamed
 //! response (one-shot)
 /** For a test of how the reader of a stream handles an item of the stream that carries no data, status or end of the
@@ -50835,6 +51243,7 @@ DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = d
 }
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
+std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     DbgHttpHold h;
@@ -50850,6 +51259,11 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
         armed = DbgHttpHold();
         if (point == QoreDbgHttpHoldPoint::ContinuePoll) {
             qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
+                || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
+            bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)].reached;
+            qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
         }
     }
     ExceptionSink xsink;
@@ -51137,6 +51551,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
+    } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
+    } else if (!strcmp(name->c_str(), "abort-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -51190,6 +51608,9 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
+        qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
     }
     return QoreValue();
 }
@@ -51395,6 +51816,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
         }
     }
     qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }
 
@@ -54666,6 +55088,19 @@ static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeC
 }
 #endif
 
+#ifdef DEBUG
+//! Debug-only: returns the byte offset of the last Windows path separator ('/' or '\\') using the DBCS boundary walk
+/** Returns -1 if no separator is found (qore#9026).
+*/
+static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    // the path can be an inline short string (issue #7038), for which get<const QoreStringNode>() returns nullptr;
+    // QoreStringValueHelper reads either representation and keeps the encoding that the DBCS walk depends on
+    QoreStringValueHelper path(get_param_value(params, 0));
+    size_t pos = q_find_last_path_sep_windows(**path);
+    return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -54946,6 +55381,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "encoded");
     qns.addBuiltinVariant("dbg_run_method_cache_lifetime_tests", f_dbg_run_method_cache_lifetime_tests,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "target");
+    qns.addBuiltinVariant("dbg_run_foreign_thread_class_lookup_tests",
+        f_dbg_run_foreign_thread_class_lookup_tests, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stats", f_dbg_aot_dispatch_reclaim_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_get_method_runtime_call_count",
@@ -56217,6 +56654,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_error_hidden", f_dbg_http3_client_error_hidden, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_describe_close_error", f_dbg_quic_describe_close_error, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "type", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "code", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reason");
     qns.addBuiltinVariant("dbg_http3_client_inject_bodiless_items", f_dbg_http3_client_inject_bodiless_items,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_inject_error_before_end", f_dbg_http3_client_inject_error_before_end,
@@ -56597,6 +57037,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QoreValue(true), "preverify_ok");
     qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
 #endif
 }
 

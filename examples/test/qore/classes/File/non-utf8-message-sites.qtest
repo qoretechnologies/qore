@@ -1,0 +1,948 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - time zone files, UNIX domain socket paths, SQLite files and FTP local files named in errors
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a path, a name or a label that a description shows is given valid in the default encoding: a byte that is not valid
+# in it (a file name of the host in another encoding) is escaped as \xNN, so that the description of the error is
+# valid; a description with a raw invalid byte cannot be used (any string operation on it raises INVALID-ENCODING)
+# (qore#9064)
+
+%modern
+%allow-debugger
+
+%include ../FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../TestSocketDir.qm
+%requires ../../../RefusedQuicPort.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class NonUtf8MessageSitesTest
+
+#! serves one connection for each of a list of responses, in order, on a port of its own
+class ResponseServer {
+    public {
+        #! the port of the server on 127.0.0.1
+        int port;
+    }
+
+    private {
+        Socket ls();
+        list<binary> resps;
+        #! the number of connections accepted
+        int accepted = 0;
+        Mutex m();
+        Counter done(1);
+    }
+
+    #! starts the server; each response is sent after a whole request header was read
+    constructor(list<binary> resps) {
+        self.resps = resps;
+        ls.bindINET("127.0.0.1", 0, True);
+        ls.listen();
+        port = ls.getSocketInfo().port;
+        background serve();
+    }
+
+    #! ends the server: the responses that no request took are taken by requests of its own
+    stop() {
+        int rest;
+        {
+            AutoLock al(m);
+            rest = resps.size() - accepted;
+        }
+        while (rest-- > 0) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 30s);
+            on_exit s.close();
+            s.send("GET / HTTP/1.1\r\n\r\n");
+            # the server closes the connection after its response
+            try {
+                while (s.recv(-1, 30s).size()) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-CLOSED") {
+                    rethrow;
+                }
+            }
+        }
+        done.waitForZero();
+    }
+
+    private serve() {
+        on_exit {
+            ls.close();
+            done.dec();
+        }
+        foreach binary resp in (resps) {
+            *Socket s = ls.accept(30s);
+            if (!s) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                ++accepted;
+            }
+            on_exit s.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += s.recv(-1, 30s);
+            }
+            s.send(resp);
+        }
+    }
+}
+
+class NonUtf8MessageSitesTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string dir;
+    }
+
+    #! the number of ports that http3RefusedTest() tries
+    const MaxRefusedAttempts = 5;
+
+    constructor() : Test("NonUtf8MessageSitesTest", "1.0") {
+        addTestCase("TimeZone: a missing file", \tzMissingTest());
+        addTestCase("TimeZone: a directory", \tzDirectoryTest());
+        addTestCase("TimeZone: a file that is not a TZif file", \tzGarbageTest());
+        addTestCase("TimeZone: a truncated TZif file", \tzTruncatedTest());
+        addTestCase("TimeZone: an unknown region", \tzRegionTest());
+        addTestCase("TimeZone: a region with a NUL character and an invalid byte", \tzRegionNulTest());
+        addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
+        addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
+        addTestCase("%include: code restricted from external information", \includeNoExternalInfoTest());
+        addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget denies", \tzBudgetDeniedTest());
+        addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
+        addTestCase("TimeZone: code without filesystem access in a sandbox with a time zone budget",
+            \tzBudgetNoFilesystemTest());
+        addTestCase("TimeZone: a path with a NUL character from restricted code", \tzRestrictedNulTest());
+        addTestCase("TimeZone: a region with a literal backslash and a NUL character", \tzRegionBackslashTest());
+        addTestCase("Socket: a missing UNIX socket", \socketMissingTest());
+        addTestCase("Socket: a UNIX socket path that is too long", \socketTooLongTest());
+        addTestCase("Socket: a UNIX socket in a missing directory", \socketBindTest());
+        addTestCase("Socket: a UNIX socket denied by the network policy", \socketNetworkDeniedTest());
+        addTestCase("Program: a class or hashdecl to import that does not exist", \programImportTest());
+        addTestCase("ProgramControl: a source label without the line", \programControlTest());
+        addTestCase("SSLTrustStore: a file without a certificate", \sslFileTest());
+        addTestCase("SSLTrustStore: a directory without a certificate", \sslDirTest());
+        addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
+        addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
+        addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
+        addTestCase("SandboxManager: a host with a port that is not valid", \sandboxHostTest());
+        addTestCase("SandboxManager: a host in another encoding", \sandboxHostEncodingTest());
+        addTestCase("SandboxManager: a host with a NUL character", \sandboxHostNulTest());
+        addTestCase("HTTPClient: a redirect location", \httpRedirectTest());
+        addTestCase("HTTPClient: a reason phrase", \httpReasonTest());
+        addTestCase("HTTPClient: a reason phrase in a poll operation", \httpPollReasonTest());
+        addTestCase("HTTPClient: the SNI host name of an HTTP/3 target under .localhost", \http3SniTest());
+        addTestCase("HTTPClient: a refused HTTP/3 target under .localhost", \http3RefusedTest());
+        addTestCase("HTTPClient: a cleartext target with HTTP/3 required", \httpVersion3TargetTest());
+        addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
+        addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
+        addTestCase("%requires: the module path directories of a Program", \programModulePathTest());
+        addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
+        addTestCase("Datasource: an SQLite file in a missing directory", \sqliteMissingDirTest());
+        addTestCase("FtpClient: a local file that cannot be written", \ftpLocalFileTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-9064-sites-");
+        dir = tmp.path;
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    #! returns \a prefix followed by the byte 0xe9 and \a suffix, tagged as UTF-8, where the byte is not valid
+    private static string bad(string prefix, string suffix = "") {
+        return binary_to_string(binary(prefix) + <e9> + binary(suffix), "UTF-8");
+    }
+
+    #! asserts that \a c raises \a err with a valid description that has \a frag
+    private hash<ExceptionInfo> assertValid(string err, string frag, code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            assertValidDesc(ex, err, frag, label);
+            return ex;
+        }
+        fail(label + ": no exception was raised");
+    }
+
+    #! asserts that \a ex is \a err with a valid description that has \a frag
+    private assertValidDesc(hash<ExceptionInfo> ex, string err, string frag, string label) {
+        assertEq(err, ex.err, label + ": error code");
+        assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
+        if (ex.desc.isEncodingValid()) {
+            assertTrue(ex.desc.find(frag) >= 0, sprintf("%s: the description %y has %y", label, ex.desc, frag));
+        }
+    }
+
+    #! asserts that the UNIX socket path \a path fits sockaddr_un.sun_path on every platform (104 bytes with the
+    #! terminator on macOS), so that the error asserted is not the refusal of a path that is too long
+    private assertSocketPathFits(string path) {
+        binary b = binary(path);
+        assertLt(104, b.size(), sprintf("the UNIX socket path %y fits sockaddr_un.sun_path", b));
+    }
+
+    #! creates an entry whose name is not valid UTF-8 with \a create; returns True if it was created
+    /** A file system that keeps its names in UTF-8 (APFS and HFS+ on macOS) refuses such a name with \c EILSEQ.  The
+        error of the creation is then itself an error that names a path that is not valid UTF-8: its description is
+        asserted to be valid with the name, and False is returned, so that the caller skips only the assertions that
+        need the entry to exist
+    */
+    private bool createNonUtf8Entry(string err, string frag, code create, string label) {
+        try {
+            create();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != err || ex.arg !== EILSEQ) {
+                rethrow;
+            }
+            assertValidDesc(ex, err, frag, label + " (refused by the file system)");
+            return False;
+        }
+    }
+
+    #! creates the directory \a path, whose name has \a frag (see createNonUtf8Entry())
+    private bool makeDir(string path, string frag) {
+        return createNonUtf8Entry("DIR-CREATE-FAILURE", frag, sub () { mkdir_ex(path); }, "mkdir_ex()");
+    }
+
+    #! creates the file \a path with \a data, whose name has \a frag (see createNonUtf8Entry())
+    private bool makeFile(string path, data data, string frag) {
+        return createNonUtf8Entry("FILE-OPEN2-ERROR", frag, sub () { createFile(path, data); }, "File::open2()");
+    }
+
+    #! The reason of a skip of the assertions that need entries that the file system refused to create
+    private static string refusedReason(list<string> skipped) {
+        return sprintf("the file system refuses names that are not valid UTF-8 (EILSEQ, as APFS and HFS+ do), so "
+            "the assertions that need such an entry to exist are skipped: %s", (foldl $1 + ", " + $2, skipped));
+    }
+
+    #! creates a file with \a data
+    private static createFile(string path, data data) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(data);
+        f.close();
+    }
+
+    #! returns a Program that loads the time zone of a path in \a t()
+    private static Program getTzProgram(int po = PO_NEW_STYLE, *SandboxManager sm) {
+        Program p(po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse("sub t(string n) { TimeZone z(n); }", "tz");
+        return p;
+    }
+
+    tzMissingTest() {
+        assertValid("FILE-OPEN2-ERROR", "tz-missing-caf\\xe9", sub () { TimeZone t(bad(dir + "/tz-missing-caf")); },
+            "TimeZone(missing)");
+    }
+
+    tzDirectoryTest() {
+        string path = bad(dir + "/tz-dir-caf");
+        if (!makeDir(path, "tz-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(directory)",)));
+        }
+        on_exit rmdir(path);
+        assertValid("TZINFO-ERROR", "tz-dir-caf\\xe9", sub () { TimeZone t(path); }, "TimeZone(directory)");
+    }
+
+    tzGarbageTest() {
+        string path = bad(dir + "/tz-garbage-caf");
+        if (!makeFile(path, "not a zoneinfo file", "tz-garbage-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(garbage)",)));
+        }
+        on_exit unlink(path);
+        assertValid("TZINFO-ERROR", "tz-garbage-caf\\xe9: invalid file magic", sub () { TimeZone t(path); },
+            "TimeZone(garbage)");
+    }
+
+    tzTruncatedTest() {
+        string path = bad(dir + "/tz-trunc-caf");
+        if (!makeFile(path, "TZif2", "tz-trunc-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(truncated)",)));
+        }
+        on_exit unlink(path);
+        assertValid("TZINFO-ERROR", "tz-trunc-caf\\xe9: truncated TZif file", sub () { TimeZone t(path); },
+            "TimeZone(truncated)");
+    }
+
+    tzRegionTest() {
+        assertValid("TZINFO-ERROR", "Europe/Pra\\xe9", sub () { TimeZone t(bad("Europe/Pra")); }, "TimeZone(region)");
+    }
+
+    #! a NUL character is shown once escaped as "\x00", also when the region has a byte that is escaped too
+    tzRegionNulTest() {
+        string region = binary_to_string(binary("Europe/Pra") + <00> + binary("gue\\") + <e9>, "UTF-8");
+        assertValid("TZINFO-ERROR", "\"Europe/Pra\\x00gue\\\\\\xe9\"", sub () { TimeZone t(region); },
+            "TimeZone(region with a NUL character)");
+        # a region in an encoding with NUL bytes, such as UTF-16, is shown the same way
+        string utf16 = convert_encoding("Europe/Pra", "UTF-16LE") + binary_to_string(<e900>, "UTF-16LE");
+        assertValid("TZINFO-ERROR", "\"E\\x00u\\x00r\\x00o\\x00p\\x00e\\x00/\\x00P\\x00r\\x00a\\x00\\xe9\\x00\"",
+            sub () { TimeZone::setRegion(utf16); },
+            "TimeZone::setRegion(UTF-16LE)");
+    }
+
+    tzNoFilesystemTest() {
+        Program p = getTzProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-nofs-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-nofs-caf")); }, "TimeZone(PO_NO_FILESYSTEM)");
+    }
+
+    tzNoExternalInfoTest() {
+        Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        # the path is the code's own argument, so it is given as passed, with its directory
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-noext-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
+            "zone regions only", ex.desc);
+    }
+
+    #! the errors of %include give code restricted from external information only the file name, also of a path that
+    #! the code passed itself; unrestricted code gets the path as passed
+    includeNoExternalInfoTest() {
+        # the path is given in an environment variable, as source text must be valid
+        setenv("Q9064_INC", bad(dir + "/inc-missing-caf", "/inc-file.q"));
+        on_exit unsetenv("Q9064_INC");
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        hash<ExceptionInfo> ex = assertValid("PARSE-EXCEPTION", "inc-file.q",
+            sub () { p.parse("%include $Q9064_INC\n", "inc"); }, "%include(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot include \"inc-file.q\"; stat() failed: No such file or directory", ex.desc);
+        Program up(PO_NEW_STYLE);
+        ex = assertValid("PARSE-EXCEPTION", "inc-missing-caf\\xe9/inc-file.q",
+            sub () { up.parse("%include $Q9064_INC\n", "inc"); }, "%include");
+        assertEq("cannot include \"" + dir + "/inc-missing-caf\\xe9/inc-file.q\"; stat() failed: No such file or "
+            "directory", ex.desc);
+    }
+
+    #! returns a Program whose code a sandbox governs that grants a budget for time zones loaded from paths
+    private Program getTzBudgetProgram(int po = PO_NEW_STYLE) {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setTimeZonePathLimits(4, 1024 * 1024);
+        return getTzProgram(po, sm);
+    }
+
+    #! a file that the sandbox's code cannot open is refused as a path that the policy denies
+    tzBudgetDeniedTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("FILESYSTEM-ACCESS-DENIED", "tz-budget-missing-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-missing-caf")); }, "TimeZone(budget, missing)");
+        assertEq("access to time zone path '" + dir + "/tz-budget-missing-caf\\xe9' is not permitted by the "
+            "security policy", ex.desc);
+    }
+
+    #! a path with a "." component is refused for sandboxed code with a budget
+    tzBudgetPathTest() {
+        Program p = getTzBudgetProgram();
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "'" + dir + "/./tz-dot-caf\\xe9'",
+            sub () { p.callFunction("t", bad(dir + "/./tz-dot-caf")); }, "TimeZone(budget, dot component)");
+        assertTrue(ex.desc =~ /code that a sandbox governs can load only an absolute path/, ex.desc);
+    }
+
+    #! PO_NO_FILESYSTEM refuses a path also where a sandbox grants a budget
+    tzBudgetNoFilesystemTest() {
+        Program p = getTzBudgetProgram(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-budget-nofs-caf\\xe9",
+            sub () { p.callFunction("t", bad(dir + "/tz-budget-nofs-caf")); }, "TimeZone(budget, PO_NO_FILESYSTEM)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-budget-nofs-caf\\xe9' when sandboxing "
+            "restriction PO_NO_FILESYSTEM is set", ex.desc);
+    }
+
+    #! a path with a NUL character that restricted code cannot load is shown whole, not cut at the NUL character
+    tzRestrictedNulTest() {
+        Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        string path = dir + "/tz-nul\x00" + bad("after-caf");
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-nul\\x00after-caf\\xe9",
+            sub () { p.callFunction("t", path); }, "TimeZone(restricted, NUL)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-nul\\x00after-caf\\xe9': restricted code can "
+            "load time zone regions only", ex.desc);
+    }
+
+    #! a literal backslash is doubled where NUL characters are shown, so that a literal "\x00" differs from a NUL
+    tzRegionBackslashTest() {
+        hash<ExceptionInfo> ex = assertValid("TZINFO-ERROR", "region",
+            sub () { TimeZone t("a\\x00b\x00c"); }, "TimeZone(region, literal \\x00 and NUL)");
+        assertEq("unknown time zone region \"a\\\\x00b\\x00c\"", ex.desc);
+    }
+
+    tzSandboxedTest() {
+        string path = bad(dir + "/tz-sandboxed-caf");
+        # a sandbox that denies everything refuses the path before it is opened, so the assertions do not need the
+        # file: they run also where the file system refuses its name
+        bool made = makeFile(path, "not a zoneinfo file", "tz-sandboxed-caf\\xe9");
+        on_exit if (made) {
+            unlink(path);
+        }
+        {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            Program p = getTzProgram(PO_NEW_STYLE, sm);
+            assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-sandboxed-caf\\xe9", sub () { p.callFunction("t", path); },
+                "TimeZone(sandboxed, deny all)");
+        }
+        {
+            SandboxManager sm();
+            sm.setFilesystemSandboxRoot(dir);
+            Program p = getTzProgram(PO_NEW_STYLE, sm);
+            assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-outside-caf\\xe9",
+                sub () { p.callFunction("t", bad("/nonexistent-dir/tz-outside-caf")); },
+                "TimeZone(sandboxed, outside)");
+            assertValid("TZINFO-ERROR", "tz-rel-caf\\xe9", sub () { p.callFunction("t", bad("tz-rel-caf")); },
+                "TimeZone(sandboxed, relative)");
+        }
+    }
+
+    socketMissingTest() {
+%ifdef Windows
+        testSkip("UNIX domain sockets");
+%endif
+        assertValid("SOCKET-CONNECT-ERROR", "sock-missing-caf\\xe9",
+            sub () { Socket s(); s.connectUNIX(bad(dir + "/sock-missing-caf")); }, "Socket::connectUNIX(missing)");
+        # sandboxed code
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub c(string n) { Socket s(); s.connectUNIX(n); }", "sock");
+        assertValid("SOCKET-CONNECT-ERROR", "sock-sandboxed-caf\\xe9",
+            sub () { p.callFunction("c", bad(dir + "/sock-sandboxed-caf")); }, "Socket::connectUNIX(sandboxed)");
+    }
+
+    socketTooLongTest() {
+%ifdef Windows
+        testSkip("UNIX domain sockets");
+%endif
+        # a short directory: the path is too long for sockaddr_un.sun_path by its name alone, and a deep TMPDIR would
+        # make it long enough for the description to show it shortened, without its end
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/" + strmul("s", 120) + "-caf");
+        assertValid("SOCKET-CONNECT-ERROR", "-caf\\xe9", sub () { Socket s(); s.connectUNIX(path); },
+            "Socket::connectUNIX(too long)");
+    }
+
+    socketBindTest() {
+%ifdef Windows
+        testSkip("UNIX domain sockets");
+%endif
+        # a short directory: a UNIX socket path in the test's directory under a deep TMPDIR can be longer than
+        # sockaddr_un.sun_path (104 bytes on macOS), and is then refused as too long before the directory is reached
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/no-dir-caf", "/sock");
+        assertSocketPathFits(path);
+        assertValid("SOCKET-BIND-ERROR", "no-dir-caf\\xe9",
+            sub () { Socket s(); s.bindUNIX(path); }, "Socket::bindUNIX(missing dir)");
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(sdir.path);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub b(string n) { Socket s(); s.bindUNIX(n); }", "bind");
+        path = bad(sdir.path + "/no-dir-sandboxed-caf", "/sock");
+        assertSocketPathFits(path);
+        assertValid("SOCKET-BIND-ERROR", "no-dir-sandboxed-caf\\xe9",
+            sub () { p.callFunction("b", path); }, "Socket::bindUNIX(sandboxed, missing dir)");
+    }
+
+    socketNetworkDeniedTest() {
+%ifdef Windows
+        testSkip("UNIX domain sockets");
+%endif
+        # a short directory: a path longer than sockaddr_un.sun_path (104 bytes on macOS), as one in the test's
+        # directory under a deep TMPDIR can be, is refused as too long (SOCKET-CONNECT-ERROR) before any policy can
+        # judge it, as the policy judges the socket address, which cannot hold it (issue #6910)
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/sock-denied-caf");
+        assertSocketPathFits(path);
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(sdir.path);
+        sm.setNetworkDefaultPolicy(False);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub c(string n) { Socket s(); s.connectUNIX(n); }", "sock-denied");
+        assertValid("NETWORK-ACCESS-DENIED", "sock-denied-caf\\xe9",
+            sub () { p.callFunction("c", path); }, "Socket::connectUNIX(network denied)");
+    }
+
+    programImportTest() {
+        Program p(PO_NEW_STYLE);
+        assertValid("CLASS-IMPORT-ERROR", "NoClass\\xe9", sub () { p.importClass(bad("NoClass")); },
+            "Program::importClass()");
+        assertValid("HASHDECL-IMPORT-ERROR", "NoHashDecl\\xe9", sub () { p.importHashDecl(bad("NoHashDecl")); },
+            "Program::importHashDecl()");
+    }
+
+    programControlTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER, True);
+        p.parse("sub f() { int i = 1; }", "src");
+        ProgramControl pc = p.getProgram();
+        assertValid("PROGRAM-STATEMENT-ERROR", "no-src-caf\\xe9", sub () { pc.findStatementId(bad("no-src-caf"), 1); },
+            "ProgramControl::findStatementId()");
+    }
+
+    sslFileTest() {
+        string path = bad(dir + "/no-cert-caf", ".pem");
+        if (!makeFile(path, "no certificate\n", "no-cert-caf\\xe9.pem")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::fromFile(no certificate)",)));
+        }
+        on_exit unlink(path);
+        assertValid("SSLTRUSTSTORE-ERROR", "no-cert-caf\\xe9.pem", sub () { SSLTrustStore::fromFile(path); },
+            "SSLTrustStore::fromFile(no certificate)");
+    }
+
+    sslDirTest() {
+        string path = bad(dir + "/no-certs-caf");
+        if (!makeDir(path, "no-certs-caf\\xe9")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::fromDirectory(empty)",)));
+        }
+        on_exit rmdir(path);
+        assertValid("SSLTRUSTSTORE-ERROR", "no-certs-caf\\xe9", sub () { SSLTrustStore::fromDirectory(path); },
+            "SSLTrustStore::fromDirectory(empty)");
+    }
+
+    #! the default locations are read from the environment at the time of the call
+    sslDefaultTest() {
+        string file_path = bad(dir + "/default-file-caf");
+        string dir_path = bad(dir + "/default-dir-caf");
+        if (!makeDir(dir_path, "default-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::getDefault()",)));
+        }
+        on_exit rmdir(dir_path);
+        *string old_file = ENV.SSL_CERT_FILE;
+        *string old_dir = ENV.SSL_CERT_DIR;
+        on_exit {
+            if (old_file) {
+                setenv("SSL_CERT_FILE", old_file);
+            } else {
+                unsetenv("SSL_CERT_FILE");
+            }
+            if (old_dir) {
+                setenv("SSL_CERT_DIR", old_dir);
+            } else {
+                unsetenv("SSL_CERT_DIR");
+            }
+        }
+        setenv("SSL_CERT_FILE", file_path);
+        setenv("SSL_CERT_DIR", dir_path);
+        assertValid("SSLTRUSTSTORE-ERROR", "default-dir-caf\\xe9", sub () { SSLTrustStore::getDefault(); },
+            "SSLTrustStore::getDefault()");
+    }
+
+    #! returns a sandboxed Program that opens an SQLite database file in \a o(), in the test directory
+    private Program getSqliteProgram() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setRawDatasourcePolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub o(string n) { Datasource ds(\"sqlite3\", \"\", \"\", n); ds.open(); }", "sqlite");
+        return p;
+    }
+
+    #! Remove with qore#9105: True if the sqlite3 module opens the database file by path, without the pinned path
+    /** The pinned connect path of the sqlite3 module is Linux-only before version 1.2.1 (module-sqlite3#23): on macOS
+        the module opens the file by path and raises SQLITE3-CONNECT-ERROR with the raw path bytes in its description
+    */
+    private static bool sqliteUnpinnedPath() {
+        return PlatformOS == "Darwin" && compare_version(get_module_hash().sqlite3.version, "1.2.1") < 0;
+    }
+
+    #! Remove with qore#9105: asserts the known wrong error of an sqlite3 module without the pinned path on macOS
+    /** The exact error is asserted, so that any other outcome still fails the test
+    */
+    private assertSqliteUnpinnedPathError(Program p, string path, string label) {
+        stderr.printf("KNOWN FAILURE: %s: sqlite3 module %s on macOS has no pinned connect path (module-sqlite3#23); the "
+            "known wrong error is asserted until qore#9105\n", label, get_module_hash().sqlite3.version);
+        try {
+            p.callFunction("o", path);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SQLITE3-CONNECT-ERROR", ex.err, label + ": known wrong error code");
+            assertEq(binary("cannot open ") + binary(path) + binary(": unable to open database file"),
+                binary(ex.desc), label + ": known wrong description with the raw path bytes");
+            assertFalse(ex.desc.isEncodingValid(), label + ": the known wrong description is not valid");
+            assertEq(NOTHING, ex.arg, label + ": known wrong error argument");
+            return;
+        }
+        fail(label + ": no exception was raised");
+    }
+
+    #! sandboxed Socket::setSslCaLocations() with an empty CA directory
+    sslCaLocationsTest() {
+        string cadir = bad(dir + "/ca-dir-caf");
+        if (!makeDir(cadir, "ca-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("Socket::setSslCaLocations()",)));
+        }
+        on_exit rmdir(cadir);
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub s(string d) { Socket s(); s.setSslCaLocations(NOTHING, d); }", "ssl-ca");
+        hash<ExceptionInfo> ex = assertValid("SSLTRUSTSTORE-ERROR", "ca-dir-caf\\xe9",
+            sub () { p.callFunction("s", cadir); }, "Socket::setSslCaLocations()");
+        assertEq("the CA locations (file: '', path: '" + dir + "/ca-dir-caf\\xe9') have no PEM certificate", ex.desc);
+    }
+
+    #! a host name that the resolver refuses (it is not a valid domain name)
+    /** A name under \c .localhost with the same byte is not refused: it is resolved to the loopback address without a
+        query (RFC 6761); see http3SniTest() and http3RefusedTest()
+    */
+    hostNameTest() {
+        assertValid("QOREADDRINFO-GETINFO-ERROR", "node: 'nohost-caf\\xe9.invalid'",
+            sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
+    }
+
+    sandboxHostTest() {
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "host 'nohost-caf\\xe9.invalid'",
+            sub () { SandboxManager::checkNetworkConnect(bad("nohost-caf", ".invalid"), 0); },
+            "SandboxManager::checkNetworkConnect()");
+        assertEq("port 0 of host 'nohost-caf\\xe9.invalid' is not a valid TCP port", ex.desc);
+    }
+
+    #! a host in another encoding is converted to the default encoding, as the host of an HTTPClient URL is
+    sandboxHostEncodingTest() {
+        string host = convert_encoding("café.example", "ISO-8859-1");
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "host 'café.example'",
+            sub () { SandboxManager::checkNetworkConnect(host, 0); }, "SandboxManager::checkNetworkConnect()");
+        assertEq("port 0 of host 'café.example' is not a valid TCP port", ex.desc);
+    }
+
+    #! a host with a NUL character is refused, as by a socket target, and not checked cut at the NUL character
+    sandboxHostNulTest() {
+        string host = binary_to_string(binary("localhost") + <00> + binary("evil"), "UTF-8");
+        # with a valid port, the name cut at the NUL character would be resolved and checked
+        foreach int port in ((80, 0)) {
+            hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character at byte offset 9",
+                sub () { SandboxManager::checkNetworkConnect(host, port); },
+                "SandboxManager::checkNetworkConnect(NUL, " + port + ")");
+            assertEq(EINVAL, ex.arg);
+            assertEq("hostname \"localhost\\x00evil\" contains a NUL character at byte offset 9; hostnames cannot "
+                "contain NUL characters", ex.desc);
+        }
+        # also in another encoding, and with an invalid byte, which is escaped
+        host = convert_encoding(binary_to_string(binary("café") + <00> + binary("evil"), "UTF-8"), "ISO-8859-1");
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character at byte offset 5",
+            sub () { SandboxManager::checkNetworkConnect(host, 80); }, "SandboxManager::checkNetworkConnect(NUL)");
+        assertEq(-1, ex.desc.find("evil\xe9"), ex.desc);
+        assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character",
+            sub () {
+                SandboxManager::checkNetworkConnect(binary_to_string(binary("caf") + <e900> + binary("evil"),
+                    "UTF-8"), 80);
+            },
+            "SandboxManager::checkNetworkConnect(invalid, NUL)");
+    }
+
+    #! returns a response with the status code, a reason phrase in ISO-8859-1 with the byte 0xe9 and \a hdrs
+    private static binary reasonResponse(int code, string hdrs = "") {
+        return binary("HTTP/1.1 " + code + " Caf") + <e9> + binary("\r\n" + hdrs
+            + "Content-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    #! the reason phrase that the server sends, in ISO-8859-1 as a header value, is given converted to the default
+    #! encoding in the errors that name it
+    httpReasonTest() {
+        ResponseServer server((reasonResponse(302), reasonResponse(302, "Location: /next\r\n"),
+            reasonResponse(404), reasonResponse(404)));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "max_redirects": 0});
+        # a redirect without a location
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-REDIRECT-ERROR", "message: 'Café'",
+            sub () { hc.get("/a"); }, "HTTPClient::get(redirect without location)");
+        assertEq("no redirect location given for status code 302: message: 'Café'", ex.desc);
+        # a redirect that is not followed
+        ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "(message: 'Café')",
+            sub () { hc.get("/b"); }, "HTTPClient::get(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to '/next' ignored (message: 'Café')",
+            ex.desc);
+        # an error status
+        ex = assertValid("HTTP-CLIENT-RECEIVE-ERROR", "message: Café",
+            sub () { hc.get("/c"); }, "HTTPClient::get(404)");
+        assertEq("HTTP status code 404 received: message: Café", ex.desc);
+        # the response is given unchanged with the error
+        assertEq("ISO-8859-1", ex.arg.status_message.encoding());
+        assertEq("Café", ex.arg.status_message);
+        # an error status for a WebSocket upgrade request
+        ex = assertValid("HTTP-CLIENT-RECEIVE-ERROR", "message: Café",
+            sub () { hc.send(NOTHING, "GET", "/d", {"Connection": "Upgrade", "Upgrade": "websocket"}); },
+            "HTTPClient::send(WebSocket upgrade, 404)");
+        assertEq("HTTP status code 404 received: message: Café", ex.desc);
+    }
+
+    #! the reason phrase is given in the errors of a poll operation too
+    httpPollReasonTest() {
+        ResponseServer server((reasonResponse(302), reasonResponse(302, "Location: /next\r\n")));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "max_redirects": 0});
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-REDIRECT-ERROR", "message: 'Café'",
+            sub () { drive(hc.startPollSendRecv("GET", "/a")); }, "HTTPClient::startPollSendRecv(no location)");
+        assertEq("no redirect location given for status code 302: message: 'Café'", ex.desc);
+        ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "(message: 'Café')",
+            sub () { drive(hc.startPollSendRecv("GET", "/b")); }, "HTTPClient::startPollSendRecv(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to '/next' ignored (message: 'Café')",
+            ex.desc);
+    }
+
+    #! drives a poll operation on this thread until it completes and returns its output
+    private static auto drive(AbstractPollOperation op) {
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - microseconds(clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete (state %y)", op.getGoal(),
+                    op.getState());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    #! a name under .localhost is resolved to the loopback address without a query, whatever bytes it has
+    /** so its SNI host name is set: one longer than 255 bytes is refused, and the error names it
+    */
+    http3SniTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        RefusedUdpPort refused();
+        on_exit refused.close();
+        string label = strmul("a", 60);
+        string host = bad(label + "." + label + "." + label + "." + label + ".x", ".localhost");
+        assertTrue(host.size() > 255);
+        HTTPClient hc({"url": "https://" + host + ":" + refused.port, "http_version": "3", "connect_timeout": 30s});
+        hash<ExceptionInfo> ex = assertValid("QUIC-SSL-ERROR", "failed to set SNI hostname '" + label,
+            sub () { hc.get("/"); }, "HTTPClient(HTTP/3 SNI)");
+        assertEq(-1, ex.desc.find(binary_to_string(<e9>, "UTF-8")), ex.desc);
+    }
+
+    #! the refused target of an HTTP/3 connection is named in the error
+    http3RefusedTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        # a DEBUG build waits for no grace period after the refusal, a release build for 1.5 seconds
+        if (inlist("debug", get_feature_list())) {
+            setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "0");
+        }
+        on_exit unsetenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS");
+        # the name is resolved to ::1 and 127.0.0.1, and a connection attempt is made to each; the port is held on
+        # 127.0.0.1, where the datagrams are refused, but not on ::1, where they are refused too unless a server of
+        # another test has the same port number there: the error of an attempt that reached a server is reported
+        # then, so another port is tried
+        for (int attempt = 1; ; ++attempt) {
+            RefusedUdpPort refused();
+            on_exit refused.close();
+            HTTPClient hc({"url": bad("https://caf", ".localhost:" + refused.port), "http_version": "3",
+                "connect_timeout": 30s});
+            hash<ExceptionInfo> ex;
+            try {
+                hc.get("/");
+                fail("HTTPClient(HTTP/3 refused): no exception was raised");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            if (ex.err != "QUIC-CONNECT-REFUSED" && attempt < MaxRefusedAttempts) {
+                continue;
+            }
+            assertValidDesc(ex, "QUIC-CONNECT-REFUSED", "QUIC handshake target caf\\xe9.localhost:" + refused.port
+                + " refused datagrams", "HTTPClient(HTTP/3 refused)");
+            break;
+        }
+    }
+
+    #! the location of a redirect that is not followed is named in the error
+    httpRedirectTest() {
+        Socket ls();
+        ls.bindINET("127.0.0.1", 0, True);
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getSocketInfo().port;
+        # the server answers one request with a redirect to a location with the byte 0xe9
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            *Socket s = ls.accept(30s);
+            if (!s) {
+                return;
+            }
+            on_exit s.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += s.recv(-1, 30s);
+            }
+            s.send(binary("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" + port + "/redir-caf") + <e9>
+                + binary("?k=v\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        }();
+        on_exit done.waitForZero();
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "max_redirects": 0});
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "/redir-caf\\xe9?k=<masked>",
+            sub () { hc.get("/x"); }, "HTTPClient::get(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to 'http://127.0.0.1:" + port
+            + "/redir-caf\\xe9?k=<masked>' ignored (message: 'Found')", ex.desc);
+    }
+
+    #! a cleartext target cannot take HTTP/3; the error names the target
+    httpVersion3TargetTest() {
+        hash<ExceptionInfo> ex = assertValid("HTTPCLIENT-HTTP3-SSL-REQUIRED", "'http://nohost-caf\\xe9.invalid:80'",
+            sub () {
+                HTTPClient hc({"url": bad("http://nohost-caf", ".invalid:80"), "http_version": "3"});
+                hc.get("/x");
+            }, "HTTPClient(HTTP/3)");
+        assertEq("HTTP/3 was required for this client, but it runs over QUIC, which requires TLS, and the request "
+            "target 'http://nohost-caf\\xe9.invalid:80' is not a TLS target", ex.desc);
+    }
+
+    #! a parse command for a user module, which supports none, names the module and its file
+    moduleCmdTest() {
+        string mdir = bad(dir + "/mods-caf");
+        if (!makeDir(mdir, "mods-caf\\xe9")) {
+            testSkip("%s", refusedReason(("%module-cmd",)));
+        }
+        on_exit rmdir(mdir);
+        string path = mdir + "/NonUtf8MsgMod9064.qm";
+        createFile(path, "%new-style\nmodule NonUtf8MsgMod9064 { version = \"1.0\"; desc = \"test\"; "
+            "author = \"test\"; url = \"https://qore.org\"; }\n");
+        on_exit unlink(path);
+        load_module(path);
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = assertValid("PARSE-COMMAND-ERROR", "mods-caf\\xe9/NonUtf8MsgMod9064.qm",
+            sub () { p.parse("%module-cmd(NonUtf8MsgMod9064) test\n", "module-cmd"); }, "%module-cmd");
+        assertEq("module 'NonUtf8MsgMod9064' loaded from '" + dir + "/mods-caf\\xe9/NonUtf8MsgMod9064.qm' is a user "
+            "module; only builtin modules can support parse commands", ex.desc);
+    }
+
+    #! the error of a module that cannot be found lists the module path and a module built for another module API
+    moduleSearchPathTest() {
+        string mdir = bad(dir + "/api-caf");
+        if (!makeDir(mdir, "api-caf\\xe9")) {
+            testSkip("%s", refusedReason(("load_module() from a module path directory",)));
+        }
+        on_exit rmdir(mdir);
+        string mod = mdir + "/NonUtf8Api9064-api-0.1.qmod";
+        createFile(mod, "not a module");
+        on_exit unlink(mod);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the child gets the directory in QORE_MODULE_DIR (the shell's printf gives the byte 0xe9) and prints whether
+        # the description is valid, followed by the description
+        string script = "try { load_module(\"NonUtf8Api9064\"); } catch (hash<ExceptionInfo> ex) { "
+            "printf(\"%s %s\", ex.desc.isEncodingValid() ? \"valid\" : \"invalid\", "
+            "ex.desc.isEncodingValid() ? ex.desc : \"\"); }";
+        assertEq(-1, (dir + script).find("'"), "premise: the script and directory can be quoted with single quotes");
+        string cmd = sprintf("env QORE_MODULE_DIR=\"$(printf '%s\\351')\" LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "%s -b -e '%s' 2>&1", dir + "/api-caf", libqore_dir, libqore_dir, qore_bin, script);
+        string out = backquote(cmd);
+        assertTrue(out.isEncodingValid(), sprintf("child output %y is valid", binary(out)));
+        if (!out.isEncodingValid()) {
+            return;
+        }
+        assertTrue(out =~ /^valid /, sprintf("the description is valid: %y", out));
+        assertTrue(out.find("could be found in the module path: " + dir + "/api-caf\\xe9") >= 0, out);
+        assertTrue(out.find("found '" + dir + "/api-caf\\xe9/NonUtf8Api9064-api-0.1.qmod' built for module API 0.1")
+            >= 0, out);
+    }
+
+    #! the directories that a Program prepends and appends to the module path are named when a module is not found
+    programModulePathTest() {
+        string pre = bad(dir + "/pre-caf");
+        string app = bad(dir + "/app-caf");
+        # the directories need not exist for the message, so the assertions run also where the file system refuses
+        # their names
+        bool made_pre = makeDir(pre, "pre-caf\\xe9");
+        on_exit if (made_pre) {
+            rmdir(pre);
+        }
+        bool made_app = makeDir(app, "app-caf\\xe9");
+        on_exit if (made_app) {
+            rmdir(app);
+        }
+        # the directories are given in environment variables, as source text must be valid
+        setenv("Q9064_PRE", pre);
+        on_exit unsetenv("Q9064_PRE");
+        setenv("Q9064_APP", app);
+        on_exit unsetenv("Q9064_APP");
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = assertValid("LOAD-MODULE-ERROR", "could be found in the module path: " + dir
+            + "/pre-caf\\xe9:",
+            sub () {
+                p.parse("%prepend-module-path \"${Q9064_PRE}\"\n%append-module-path \"${Q9064_APP}\"\n"
+                    "%requires NonUtf8Missing9064\n", "modpath");
+            }, "%requires");
+        # the appended directory ends the list
+        string tail = ":" + dir + "/app-caf\\xe9";
+        assertEq(tail, ex.desc.substr(-tail.length()), "the appended directory");
+    }
+
+    sqliteDirTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Program p = getSqliteProgram();
+        # Remove with qore#9105
+        if (sqliteUnpinnedPath()) {
+            assertSqliteUnpinnedPathError(p, bad(dir + "/db-dir-caf", "/"), "sqlite3 database file '.../'");
+            return;
+        }
+        assertValid("DATASOURCE-PATH-ERROR", "db-dir-caf\\xe9/",
+            sub () { p.callFunction("o", bad(dir + "/db-dir-caf", "/")); }, "sqlite3 database file '.../'");
+    }
+
+    sqliteMissingDirTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Program p = getSqliteProgram();
+        # Remove with qore#9105
+        if (sqliteUnpinnedPath()) {
+            assertSqliteUnpinnedPathError(p, bad(dir + "/db-missing-caf", "/db"),
+                "sqlite3 database file in a missing dir");
+            return;
+        }
+        assertValid("DATASOURCE-PATH-ERROR", "db-missing-caf\\xe9/db",
+            sub () { p.callFunction("o", bad(dir + "/db-missing-caf", "/db")); },
+            "sqlite3 database file in a missing dir");
+    }
+
+    #! the file downloaded is written to the local path after the transfer: a directory cannot be written
+    ftpLocalFileTest() {
+        FtpServer serv(0, m_options.verbose, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        string src = dir + "/ftp-src.txt";
+        createFile(src, "data");
+        FtpClient fc(url: "ftp://user:pass@127.0.0.1:" + serv.getPort());
+        fc.connect();
+        on_exit fc.disconnect();
+        fc.put(src, "remote.txt");
+        string local = bad(dir + "/ftp-local-caf");
+        if (!makeDir(local, "ftp-local-caf\\xe9")) {
+            testSkip("%s", refusedReason(("FtpClient::get(to a directory)",)));
+        }
+        on_exit rmdir(local);
+        assertValid("FTP-FILE-OPEN-ERROR", "ftp-local-caf\\xe9", sub () { fc.get("remote.txt", local); },
+            "FtpClient::get(to a directory)");
+    }
+}

@@ -1,0 +1,919 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Tests the "forshare" select option (shared row locks, qore#9038):
+# - offline SQL generation, capability checks, lock_wait combinations, conflict refusals, and transaction-lock
+#   acquisition across all SqlUtil drivers (PostgreSQL, MySQL 8.0+, MySQL 5.7, MariaDB 10.3/10.6+, Oracle,
+#   SQL Server, Sybase, SQLite3, Firebird)
+# - live database lock-compatibility tests where databases are available (PostgreSQL, JDBC PostgreSQL, MySQL,
+#   MariaDB, Oracle refusal, in-memory SQLite3 refusal): share + share succeeds concurrently, share + forupdate /
+#   update / forupdate_no_key blocks or fails with lock_wait, and refused selects leave no transaction open.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
+%requires ./OracleTestIsolation.qm
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires Sqlite3SqlUtil
+%requires XdbcFirebirdSqlUtilBase
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SelectForShareTest
+
+#! Minimal offline mock SQL statement for testing getStatement* transaction handling
+class ForShareMockSQLStatement inherits Qore::SQL::AbstractSQLStatement {
+    private {
+        ForShareMockDatasource ds;
+        *string sql;
+        bool is_active = False;
+    }
+
+    constructor(ForShareMockDatasource ds) {
+        self.ds = ds;
+    }
+
+    nothing prepare(string sql, ...) { self.sql = sql; }
+    nothing prepareRaw(string sql) { self.sql = sql; }
+    nothing bind(...) {}
+    nothing bindArgs(softlist<auto> arguments) {}
+    nothing bindPlaceholders(...) {}
+    nothing bindPlaceholdersArgs(softlist<auto> arguments) {}
+    nothing bindValues(...) {}
+    nothing bindValuesArgs(softlist<auto> arguments) {}
+    nothing exec(...) { execArgs(argv); }
+    nothing execArgs(softlist<auto> arguments) {
+        if (ds.fail_select) {
+            throw "MOCK-SELECT-ERROR", "simulated statement failure";
+        }
+        is_active = True;
+    }
+    int affectedRows() { return 0; }
+    hash<auto> getOutput() { return {}; }
+    hash<auto> getOutputRows() { return {}; }
+    nothing define() {}
+    nothing close() { is_active = False; }
+    nothing commit() { ds.commit(); is_active = False; }
+    nothing rollback() { ds.rollback(); is_active = False; }
+    nothing beginTransaction() { ds.beginTransaction(); }
+    bool next() { return False; }
+    bool valid() { return False; }
+    *hash<auto> fetchRow() {}
+    *hash<auto> getValue() {}
+    list<auto> fetchRows(softint rows = -1) { return (); }
+    hash<auto> fetchColumns(softint rows = -1) { return {}; }
+    hash<auto> describe() { return {}; }
+    *string getSQL() { return sql; }
+    bool active() { return is_active; }
+    bool currentThreadInTransaction() { return ds.currentThreadInTransaction(); }
+    auto memberGate(string key) {}
+}
+
+#! Offline mock datasource that connects to no server and tracks transaction calls
+class ForShareMockDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        int begin_count = 0;
+        int rollback_count = 0;
+        bool in_tx = False;
+        bool fail_select = False;
+    }
+
+    private {
+        string driver;
+        auto server_version;
+        *string default_schema;
+    }
+
+    constructor(string driver, auto server_version, *string default_schema) {
+        self.driver = driver;
+        self.server_version = server_version;
+        self.default_schema = default_schema;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "fstest"; }
+    *string getUserName() { return "fsuser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return driver; }
+    auto getServerVersion() { return server_version; }
+    auto getClientVersion() { return server_version; }
+    string getConfigString() { return ""; }
+    hash<auto> getConfigHash() { return {}; }
+    bool inTransaction() { return in_tx; }
+    bool currentThreadInTransaction() { return in_tx; }
+
+    nothing beginTransaction() {
+        ++begin_count;
+        in_tx = True;
+    }
+
+    nothing commit() {
+        in_tx = False;
+    }
+
+    nothing rollback() {
+        ++rollback_count;
+        in_tx = False;
+    }
+
+    auto exec(string sql, ...) { return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    auto execRaw(string sql) { return 0; }
+
+    auto select(string sql, ...) {
+        return {};
+    }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        if (fail_select) {
+            throw "MOCK-SELECT-ERROR", "simulated failure";
+        }
+        return {"id": (1,)};
+    }
+
+    auto selectRow(string sql, ...) {
+        if (default_schema) {
+            return {"schema": default_schema};
+        }
+    }
+
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        if (fail_select) {
+            throw "MOCK-SELECT-ERROR", "simulated failure";
+        }
+        return {"id": 1};
+    }
+
+    auto selectRows(string sql, ...) {
+        return ();
+    }
+
+    auto vselectRows(string sql, *softlist<auto> vargs) {
+        if (fail_select) {
+            throw "MOCK-SELECT-ERROR", "simulated failure";
+        }
+        return ({"id": 1},);
+    }
+
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    Qore::SQL::AbstractSQLStatement getSQLStatement() {
+        return new ForShareMockSQLStatement(self);
+    }
+}
+
+class SelectForShareTest inherits QUnit::Test {
+    public {
+        const Rows = 4;
+        const LockedRow = 1;
+    }
+
+    private {
+        int serial;
+    }
+
+    constructor() : QUnit::Test("SelectForShare", "1.0", \ARGV) {
+        addTestCase("offline: PostgreSQL SQL generation and option validation", \offlinePgsqlTest());
+        addTestCase("offline: MySQL and MariaDB SQL generation", \offlineMysqlTest());
+        addTestCase("offline: refusing drivers (Oracle, MSSQL, Sybase, SQLite3, Firebird)", \offlineRefusingDriversTest());
+        addTestCase("offline: transaction acquisition on select/getStatement/getRowIterator", \offlineTransactionTest());
+        addTestCase("live: SQLite3 in-memory refusal leaves no transaction open", \liveSqlite3RefusalTest());
+        addTestCase("live: PostgreSQL shared lock semantics", sub () {
+            runLiveSupportedDriver("pgsql", "pgsql", ENV.QORE_DB_CONNSTR_PGSQL);
+        });
+        addTestCase("live: PostgreSQL with JDBC shared lock semantics", sub () {
+            runLiveSupportedDriver("pgsql", "jdbc", ENV.QORE_DB_CONNSTR_JDBC_PGSQL);
+        });
+        addTestCase("live: MySQL shared lock semantics", sub () {
+            runLiveSupportedDriver("mysql", "mysql", ENV.QORE_DB_CONNSTR_MYSQL);
+        });
+        addTestCase("live: MariaDB shared lock semantics", sub () {
+            runLiveSupportedDriver("mysql", "mysql", ENV.QORE_DB_CONNSTR_MARIADB);
+        });
+        addTestCase("live: Oracle refusal", sub () {
+            runLiveOracleRefusal(ENV.QORE_DB_CONNSTR_ORACLE);
+        });
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        MysqlRunDatabase::teardown();
+        OracleRunSchema::teardown();
+    }
+
+    private static hash<auto> makeTableDesc() {
+        return {
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "val": {"qore_type": "integer", "notnull": True},
+            },
+        };
+    }
+
+    private checkCommonConflicts(AbstractTable t) {
+        # forshare combined with forupdate or forupdate_no_key must raise OPTION-ERROR
+        assertThrows("OPTION-ERROR", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True, "forupdate": True},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True, "forupdate_no_key": True},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "forupdate": True, "forupdate_no_key": True},));
+
+        # forshare combined with superquery (outer, inside superquery, or nested superquery) must raise OPTION-ERROR
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "superquery": {"columns": "id"}},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "superquery": {"columns": ("id",),
+                "forshare": True}}},));
+
+        # forshare combined with set operators (outer or operand) must raise SELECT-ERROR
+        foreach string setop in (("union", "union_all", "intersect", "except")) {
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, setop: {"columns": ("id", "val"), "where": {"id": 2}}},),
+                setop + " outer");
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), setop: {"columns": ("id", "val"), "forshare": True}},),
+                setop + " operand direct");
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), setop: {"table": t, "select": {"columns": ("id", "val"), "forshare": True}}},),
+                setop + " operand table+select");
+        }
+
+        # forshare inside op_in_select / OP_IN_SELECT subqueries (direct and driver-scoped) must raise OPTION-ERROR
+        string drv = t.getDatasource().getDriverName();
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id",), "where": {"id": op_in_select(t, {"columns": ("id",), "forshare": True})}},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id",), "where": {"id": op_in_select(t, {"columns": ("id",),
+                "driver": {drv: {"forshare": True}}})}},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id",), "where": <DataProviderExpression>{
+                "exp": OP_IN_SELECT,
+                "args": (<DataProviderFieldReference>{"field": "id"}, t, {"columns": ("id",), "forshare": True}),
+            }},));
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id",), "where": <DataProviderExpression>{
+                "exp": OP_IN_SELECT,
+                "args": (<DataProviderFieldReference>{"field": "id"}, t, {"columns": ("id",),
+                    "driver": {drv: {"forshare": True}}}),
+            }},));
+
+        # forshare combined with a valid recursive query (outer, anchor, or step) must raise RECURSIVE-QUERY-ERROR
+        hash<auto> rec = {
+            "name": "r",
+            "columns": ("id",),
+            "anchor": {"columns": ("id",), "where": {"id": 1}},
+            "step": {
+                "alias": "i",
+                "columns": ("i.id",),
+                "join": join_inner_recursive("rt", {"id": "id"}),
+            },
+        };
+        # confirm the baseline recursive query is valid on its own (without forshare)
+        assertTrue(t.getSelectSql({"recursive": rec}).val(), "baseline recursive query is valid");
+        assertThrows("RECURSIVE-QUERY-ERROR", "forshare", \t.getSelectSql(), ({"recursive": rec, "forshare": True},));
+        hash<auto> rec_anchor = rec + {"anchor": {"columns": ("id",), "where": {"id": 1}, "forshare": True}};
+        assertThrows("RECURSIVE-QUERY-ERROR", "forshare", \t.getSelectSql(), ({"recursive": rec_anchor},));
+        hash<auto> rec_step = rec + {"step": rec.step + {"forshare": True}};
+        assertThrows("RECURSIVE-QUERY-ERROR", "forshare", \t.getSelectSql(), ({"recursive": rec_step},));
+
+        # invalid boolean option value
+        assertThrows("OPTION-ERROR", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": "invalid"},));
+    }
+
+    offlinePgsqlTest() {
+        ForShareMockDatasource ds("pgsql", 170000);
+        PgsqlTable t(ds, "items");
+        t.setupTable(makeTableDesc());
+
+        assertTrue(t.supportsSharedRowLocks());
+
+        # basic FOR SHARE
+        assertEq("select id, val from public.items for share",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": True}));
+
+        # with where, orderby, limit, offset (locking clause comes after limit/offset)
+        list<auto> args;
+        string sql = t.getSelectSql({
+            "columns": ("id", "val"),
+            "where": {"id": 1},
+            "orderby": "id",
+            "limit": 2,
+            "offset": 1,
+            "forshare": True,
+        }, \args);
+        assertEq("select id, val from public.items where id = %v order by id limit %v offset %v for share", sql);
+        assertEq((1, 2, 1), args);
+
+        # lock_wait combinations
+        assertEq("select id, val from public.items for share nowait",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"}));
+        assertEq("select id, val from public.items for share skip locked",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "skip_locked"}));
+        assertThrows("SELECT-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "lock_wait": 5},));
+        assertThrows("SELECT-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": False, "lock_wait": "nowait"},));
+
+        # False values leave behavior unchanged
+        assertEq("select id, val from public.items", t.getSelectSql({"columns": ("id", "val"), "forshare": False}));
+        assertEq("select id, val from public.items for share",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": True, "forupdate": False}));
+        assertEq("select id, val from public.items for share",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": True, "forupdate_no_key": False}));
+        assertEq("select id, val from public.items for update",
+            t.getSelectSql({"columns": ("id", "val"), "forshare": False, "forupdate": True}));
+
+        checkCommonConflicts(t);
+    }
+
+    offlineMysqlTest() {
+        # MySQL 8.0+ emits FOR SHARE (supports NOWAIT and SKIP LOCKED, not WAIT n)
+        {
+            ForShareMockDatasource ds("mysql", 80036);
+            MysqlTable t(ds, "items");
+            t.setupTable(makeTableDesc());
+
+            assertTrue(t.supportsSharedRowLocks());
+            assertEq("select id, val from fstest.items for share",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True}));
+            assertEq("select id, val from fstest.items order by id limit %v offset %v for share",
+                t.getSelectSql({"columns": ("id", "val"), "orderby": "id", "limit": 2, "offset": 1, "forshare": True}));
+            assertEq("select id, val from fstest.items for share nowait",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"}));
+            assertEq("select id, val from fstest.items for share skip locked",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "skip_locked"}));
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, "lock_wait": 5},));
+            assertEq("select id, val from fstest.items", t.getSelectSql({"columns": ("id", "val"), "forshare": False}));
+            checkCommonConflicts(t);
+        }
+
+        # MySQL 9.0+ emits FOR SHARE
+        {
+            ForShareMockDatasource ds("mysql", 90000);
+            MysqlTable t(ds, "items");
+            t.setupTable(makeTableDesc());
+
+            assertTrue(t.supportsSharedRowLocks());
+            assertEq("select id, val from fstest.items for share",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True}));
+            assertEq("select id, val from fstest.items for share nowait",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"}));
+        }
+
+        # MariaDB 10.6+ emits LOCK IN SHARE MODE (supports NOWAIT, WAIT n, SKIP LOCKED)
+        {
+            ForShareMockDatasource ds("mysql", 100605);
+            MysqlTable t(ds, "items");
+            t.setupTable(makeTableDesc());
+
+            assertTrue(t.supportsSharedRowLocks());
+            assertEq("select id, val from fstest.items lock in share mode",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True}));
+            assertEq("select id, val from fstest.items lock in share mode nowait",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"}));
+            assertEq("select id, val from fstest.items lock in share mode wait 5",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": 5}));
+            assertEq("select id, val from fstest.items lock in share mode skip locked",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "skip_locked"}));
+        }
+
+        # MariaDB 10.3 emits LOCK IN SHARE MODE (NOWAIT and WAIT n, no SKIP LOCKED)
+        {
+            ForShareMockDatasource ds("mysql", 100305);
+            MysqlTable t(ds, "items");
+            t.setupTable(makeTableDesc());
+
+            assertTrue(t.supportsSharedRowLocks());
+            assertEq("select id, val from fstest.items lock in share mode nowait",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"}));
+            assertEq("select id, val from fstest.items lock in share mode wait 2",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True, "lock_wait": 2}));
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, "lock_wait": "skip_locked"},));
+        }
+
+        # MySQL 5.7 emits LOCK IN SHARE MODE (no lock_wait support)
+        {
+            ForShareMockDatasource ds("mysql", 50740);
+            MysqlTable t(ds, "items");
+            t.setupTable(makeTableDesc());
+
+            assertTrue(t.supportsSharedRowLocks());
+            assertEq("select id, val from fstest.items lock in share mode",
+                t.getSelectSql({"columns": ("id", "val"), "forshare": True}));
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},));
+        }
+    }
+
+    offlineRefusingDriversTest() {
+        list<hash<auto>> drivers = (
+            {
+                "label": "Oracle",
+                "table": new OracleTable(
+                    new ForShareMockDatasource("oracle", "Oracle Database 19c Release 19.0.0.0.0"), "items"),
+            },
+            {
+                "label": "SQL Server",
+                "table": new MssqlTable(
+                    new ForShareMockDatasource("freetds", "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6", "dbo"),
+                    "items"),
+            },
+            {
+                "label": "Sybase",
+                "table": new MssqlTable(
+                    new ForShareMockDatasource("freetds", "Adaptive Server Enterprise/16.0", "dbo"), "items"),
+            },
+            {
+                "label": "SQLite3",
+                "table": new Sqlite3Table(new ForShareMockDatasource("sqlite3", "3.45.0"), "items"),
+            },
+            {
+                "label": "Firebird",
+                "table": new XdbcFirebirdTable(new ForShareMockDatasource("jdbc", "WI-V5.0.0"), "items"),
+            },
+        );
+
+        foreach hash<auto> d in (drivers) {
+            AbstractTable t = d.table;
+            t.setupTable(makeTableDesc());
+            string label = d.label;
+            assertFalse(t.supportsSharedRowLocks(), label + ": supportsSharedRowLocks()");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True},),
+                label + ": getSelectSql(forshare: True)");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},),
+                label + ": getSelectSql(forshare + lock_wait)");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},),
+                label + ": selectRow(forshare: True)");
+            assertFalse(t.getDatasource().currentThreadInTransaction(),
+                label + ": refused selectRow leaves no transaction open");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},),
+                label + ": selectRows(forshare: True)");
+            assertFalse(t.getDatasource().currentThreadInTransaction(),
+                label + ": refused selectRows leaves no transaction open");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"columns": ("id", "val"), "forshare": True},),
+                label + ": select(forshare: True)");
+            assertFalse(t.getDatasource().currentThreadInTransaction(),
+                label + ": refused select leaves no transaction open");
+            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},),
+                label + ": getStatement(forshare: True)");
+            assertFalse(t.getDatasource().currentThreadInTransaction(),
+                label + ": refused getStatement leaves no transaction open");
+            assertEq(0, cast<ForShareMockDatasource>(t.getDatasource()).begin_count,
+                label + ": refused selects never call beginTransaction()");
+            # forshare: False is allowed and emits no locking clause
+            string plain = t.getSelectSql({"columns": ("id", "val"), "forshare": False});
+            assertEq(-1, plain.find("for share"), label + ": plain SQL has no for share");
+            assertEq(-1, plain.find("lock in share mode"), label + ": plain SQL has no lock in share mode");
+            # conflicting options still raise OPTION-ERROR (and superquery / subquery raise OPTION-ERROR)
+            assertThrows("OPTION-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "forshare": True, "forupdate": True},),
+                label + ": forshare + forupdate");
+            assertThrows("OPTION-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},),
+                label + ": superquery forshare");
+            assertThrows("SELECT-ERROR", \t.getSelectSql(),
+                ({"columns": ("id", "val"), "union": {"columns": ("id", "val"), "forshare": True}},),
+                label + ": union operand forshare");
+        }
+    }
+
+    offlineTransactionTest() {
+        ForShareMockDatasource ds("pgsql", 170000);
+        PgsqlTable t(ds, "items");
+        t.setupTable(makeTableDesc());
+
+        # selectRow, selectRows, select, selectWithInfo all begin a transaction when forshare: True
+        t.selectRow({"columns": ("id", "val"), "forshare": True});
+        assertEq(1, ds.begin_count);
+        assertTrue(ds.in_tx);
+        ds.commit();
+
+        t.selectRows({"columns": ("id", "val"), "forshare": True});
+        assertEq(2, ds.begin_count);
+        assertTrue(ds.in_tx);
+        ds.commit();
+
+        t.select({"columns": ("id", "val"), "forshare": True});
+        assertEq(3, ds.begin_count);
+        assertTrue(ds.in_tx);
+        ds.commit();
+
+        t.selectWithInfo({"columns": ("id", "val"), "forshare": True});
+        assertEq(4, ds.begin_count);
+        assertTrue(ds.in_tx);
+        ds.commit();
+
+        # forshare: False does NOT begin a transaction
+        t.selectRow({"columns": ("id", "val"), "forshare": False});
+        assertEq(4, ds.begin_count);
+        assertFalse(ds.in_tx);
+
+        # if the query fails after implicit beginTransaction(), it rolls back cleanly
+        ds.fail_select = True;
+        assertThrows("MOCK-SELECT-ERROR", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(5, ds.begin_count);
+        assertEq(1, ds.rollback_count);
+        assertFalse(ds.in_tx);
+
+        assertThrows("MOCK-SELECT-ERROR", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(6, ds.begin_count);
+        assertEq(2, ds.rollback_count);
+        assertFalse(ds.in_tx);
+
+        assertThrows("MOCK-SELECT-ERROR", \t.select(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(7, ds.begin_count);
+        assertEq(3, ds.rollback_count);
+        assertFalse(ds.in_tx);
+
+        assertThrows("MOCK-SELECT-ERROR", \t.selectWithInfo(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(8, ds.begin_count);
+        assertEq(4, ds.rollback_count);
+        assertFalse(ds.in_tx);
+
+        # if the caller already owns a transaction, a failed forshare select does NOT roll it back
+        ds.beginTransaction();
+        assertThrows("MOCK-SELECT-ERROR", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(9, ds.begin_count);
+        assertEq(4, ds.rollback_count);
+        assertTrue(ds.in_tx);
+        ds.rollback();
+
+        # getStatement / getStatementWithInfo / getRowIterator / getStatementNoExec transaction handling
+        ds.fail_select = False;
+        int base_begins = ds.begin_count;
+        int base_rollbacks = ds.rollback_count;
+
+        AbstractSQLStatement st = t.getStatement({"columns": ("id", "val"), "forshare": True});
+        assertEq(base_begins + 1, ds.begin_count);
+        assertTrue(ds.in_tx);
+        st.close();
+        ds.commit();
+
+        hash<SqlResultInfo> sinfo = t.getStatementWithInfo({"columns": ("id", "val"), "forshare": True});
+        assertEq(base_begins + 2, ds.begin_count);
+        assertTrue(ds.in_tx);
+        sinfo.result.close();
+        ds.commit();
+
+        AbstractSQLStatement rit = t.getRowIterator({"columns": ("id", "val"), "forshare": True});
+        assertEq(base_begins + 3, ds.begin_count);
+        assertTrue(ds.in_tx);
+        rit.close();
+        ds.commit();
+
+        # getStatementNoExec and getStatementNoExecWithInfo must NOT begin a transaction
+        AbstractSQLStatement nst = t.getStatementNoExec({"columns": ("id", "val"), "forshare": True});
+        assertEq(base_begins + 3, ds.begin_count);
+        assertFalse(ds.in_tx);
+        nst.close();
+
+        hash<SqlResultInfo> nsinfo = t.getStatementNoExecWithInfo({"columns": ("id", "val"), "forshare": True});
+        assertEq(base_begins + 3, ds.begin_count);
+        assertFalse(ds.in_tx);
+        nsinfo.result.close();
+
+        # failed getStatement rolls back an implicitly started transaction
+        ds.fail_select = True;
+        assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(base_begins + 4, ds.begin_count);
+        assertEq(base_rollbacks + 1, ds.rollback_count);
+        assertFalse(ds.in_tx);
+
+        # failed getStatement preserves an already-open caller transaction
+        ds.beginTransaction();
+        assertThrows("MOCK-SELECT-ERROR", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},));
+        assertEq(base_begins + 5, ds.begin_count);
+        assertEq(base_rollbacks + 1, ds.rollback_count);
+        assertTrue(ds.in_tx);
+        ds.rollback();
+    }
+
+    liveSqlite3RefusalTest() {
+%ifdef NoSqlite3
+        testSkip("sqlite3 module unavailable");
+%endif
+        Datasource ds("sqlite3:@:memory:");
+        ds.open();
+        on_exit ds.close();
+
+        ds.execRaw("create table fs_sqlite_test (id integer primary key, val integer not null)");
+        ds.exec("insert into fs_sqlite_test (id, val) values (%v, %v)", 1, 10);
+        ds.commit();
+
+        AbstractTable t = (new Table(ds, "fs_sqlite_test")).getTable();
+        assertFalse(t.supportsSharedRowLocks());
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"where": {"id": 1}, "forshare": True},));
+        assertFalse(ds.currentThreadInTransaction(), "refused selectRow leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"where": {"id": 1}, "forshare": True},));
+        assertFalse(ds.currentThreadInTransaction(), "refused selectRows leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"where": {"id": 1}, "forshare": True},));
+        assertFalse(ds.currentThreadInTransaction(), "refused select leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"where": {"id": 1}, "forshare": True},));
+        assertFalse(ds.currentThreadInTransaction(), "refused getStatement leaves no transaction open");
+        assertEq(10, t.selectRow({"where": {"id": 1}, "forshare": False}).val);
+    }
+
+    private Datasource openConn(string connstr) {
+        Datasource ds(connstr);
+        ds.open();
+        ds.setAutoCommit(False);
+        return ds;
+    }
+
+    private string getIsolatedConnStr(string db, string connstr) {
+        switch (db) {
+            case "pgsql":
+                PgsqlRunSchema::setup(connstr, "SelectForShare");
+                return PgsqlRunSchema::getConnectionString(connstr);
+            case "mysql":
+                return MysqlRunDatabase::getConnectionString(connstr, "SelectForShare");
+            case "oracle":
+                return OracleRunSchema::getConnectionString(connstr, "SelectForShare");
+        }
+        return connstr;
+    }
+
+    private runLiveSupportedDriver(string db, string driver, *string connstr) {
+        if (!connstr) {
+            testSkip("no datasource string for this database");
+        }
+        if (parse_datasource(connstr).type != driver) {
+            testSkip(sprintf("the datasource string is not for the %s driver", driver));
+        }
+        string mod = driver == "jdbc" ? "jni" : driver;
+        try {
+            load_module(mod);
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("the %s module cannot be loaded: %s", mod, ex.desc));
+        }
+
+        connstr = getIsolatedConnStr(db, connstr);
+        Datasource a = openConn(connstr);
+        Datasource b = openConn(connstr);
+        on_exit {
+            map $1.rollback(), (a, b);
+        }
+
+        string name = sprintf("fs_%d_%d", getpid(), ++serial);
+        hash<auto> col = {"qore_type": "number", "size": 10, "notnull": True};
+        AbstractTable ta = (new Table(a, {"columns": {"id": col, "val": col},
+            "primary_key": {"name": name + "_pk", "columns": ("id",)}}, name)).getTable();
+        ta.createCommit();
+        on_exit {
+            map $1.rollback(), (a, b);
+            ta.dropCommit();
+        }
+        for (int i = 1; i <= Rows; ++i) {
+            ta.insert({"id": i, "val": i * 10});
+        }
+        a.commit();
+
+        AbstractTable tb = (new Table(b, name)).getTable();
+        assertTrue(ta.supportsSharedRowLocks());
+        assertTrue(tb.supportsSharedRowLocks());
+
+        # 1. Implicit transaction lock acquisition via selectRow / selectRows / select
+        assertFalse(a.currentThreadInTransaction());
+        assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forshare": True}).val.toInt());
+        assertTrue(a.currentThreadInTransaction(), "selectRow(forshare: True) holds transaction lock");
+
+        # 2. Share + Share succeeds concurrently from a second session (even with NOWAIT)
+        hash<auto> share_opt = {"where": {"id": LockedRow}, "forshare": True};
+        if (tb.supportsLockWait("nowait")) {
+            share_opt.lock_wait = "nowait";
+        }
+        assertEq(10, tb.selectRow(share_opt).val.toInt(), "concurrent FOR SHARE succeeds");
+        assertTrue(b.currentThreadInTransaction());
+        b.rollback();
+
+        # 3. Share + ForUpdate fails immediately with NOWAIT (and SKIP LOCKED skips the shared-locked row)
+        if (tb.supportsLockWait("nowait")) {
+            bool got_lock_err = False;
+            try {
+                tb.selectRow({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                got_lock_err = True;
+            }
+            assertTrue(got_lock_err, "FOR UPDATE NOWAIT conflicts with FOR SHARE");
+            assertFalse(b.currentThreadInTransaction(), "failed implicit locking select rolled back");
+        }
+        if (tb.supportsLockWait("skip_locked")) {
+            list<auto> ids = tb.select({
+                "where": {"id": op_between(1, Rows)},
+                "orderby": "id",
+                "forupdate": True,
+                "lock_wait": "skip_locked",
+            }).id;
+            assertEq((map $1, xrange(1, Rows + 1), $1 != LockedRow), (map $1.toInt(), ids),
+                "FOR UPDATE SKIP LOCKED skips the FOR SHARE-locked row");
+            b.rollback();
+        }
+
+        # 4. Blocking proof: second session's FOR UPDATE blocks until first session releases FOR SHARE
+        {
+            Counter started(1);
+            Counter done(1);
+            *hash<auto> worker_result;
+            *hash<ExceptionInfo> worker_err;
+            background sub () {
+                on_exit {
+                    if (started.getCount() > 0) {
+                        started.dec();
+                    }
+                    done.dec();
+                }
+                try {
+                    Datasource w = openConn(connstr);
+                    on_exit w.rollback();
+                    AbstractTable tw = (new Table(w, name)).getTable();
+                    started.dec();
+                    worker_result = tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
+                } catch (hash<ExceptionInfo> ex) {
+                    worker_err = ex;
+                }
+            }();
+            on_exit {
+                a.rollback();
+                done.waitForZero(10s);
+            }
+            assertEq(0, started.waitForZero(10s), "FOR UPDATE worker started");
+            # While session A still holds FOR SHARE, the worker must still be blocked
+            assertNeq(0, done.waitForZero(200ms), "FOR UPDATE must block while FOR SHARE is held");
+            # Release session A's shared lock; worker must unblock and acquire the row
+            a.rollback();
+            assertEq(0, done.waitForZero(10s), "FOR UPDATE unblocks after FOR SHARE is released");
+            assertNothing(worker_err, sprintf("worker error: %y", worker_err));
+            assertEq(LockedRow, worker_result.id.toInt());
+        }
+
+        # 4b. Blocking proof: second session's UPDATE blocks until first session releases FOR SHARE
+        {
+            assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forshare": True}).val.toInt());
+            Counter upd_started(1);
+            Counter upd_done(1);
+            *int upd_rows;
+            *hash<ExceptionInfo> upd_err;
+            background sub () {
+                on_exit {
+                    if (upd_started.getCount() > 0) {
+                        upd_started.dec();
+                    }
+                    upd_done.dec();
+                }
+                try {
+                    Datasource w = openConn(connstr);
+                    on_exit w.rollback();
+                    AbstractTable tw = (new Table(w, name)).getTable();
+                    upd_started.dec();
+                    upd_rows = tw.update({"val": 99}, {"id": LockedRow});
+                } catch (hash<ExceptionInfo> ex) {
+                    upd_err = ex;
+                }
+            }();
+            on_exit {
+                a.rollback();
+                upd_done.waitForZero(10s);
+            }
+            assertEq(0, upd_started.waitForZero(10s), "UPDATE worker started");
+            assertNeq(0, upd_done.waitForZero(200ms), "UPDATE must block while FOR SHARE is held");
+            a.rollback();
+            assertEq(0, upd_done.waitForZero(10s), "UPDATE unblocks after FOR SHARE is released");
+            assertNothing(upd_err, sprintf("UPDATE worker error: %y", upd_err));
+            assertEq(1, upd_rows);
+        }
+
+        # 5. ForUpdate + ForShare conflicts (NOWAIT fails, SKIP LOCKED skips)
+        assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forupdate": True}).val.toInt());
+        if (tb.supportsLockWait("nowait")) {
+            bool got_lock_err = False;
+            try {
+                tb.selectRow({"where": {"id": LockedRow}, "forshare": True, "lock_wait": "nowait"});
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                got_lock_err = True;
+            }
+            assertTrue(got_lock_err, "FOR SHARE NOWAIT conflicts with FOR UPDATE");
+            assertFalse(b.currentThreadInTransaction(), "failed implicit forshare select rolled back");
+        }
+        if (tb.supportsLockWait("skip_locked")) {
+            list<auto> ids = tb.select({
+                "where": {"id": op_between(1, Rows)},
+                "orderby": "id",
+                "forshare": True,
+                "lock_wait": "skip_locked",
+            }).id;
+            assertEq((map $1, xrange(1, Rows + 1), $1 != LockedRow), (map $1.toInt(), ids),
+                "FOR SHARE SKIP LOCKED skips the FOR UPDATE-locked row");
+            b.rollback();
+        }
+        a.rollback();
+
+        # 6. Non-key update lock also conflicts with FOR SHARE on PostgreSQL
+        if (ta.supportsNonKeyUpdateLocks() && tb.supportsLockWait("nowait")) {
+            assertEq(10, ta.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                "forupdate_no_key": True}).val.toInt());
+            bool got_lock_err = False;
+            try {
+                tb.selectRow({"where": {"id": LockedRow}, "forshare": True, "lock_wait": "nowait"});
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                got_lock_err = True;
+            }
+            assertTrue(got_lock_err, "FOR SHARE NOWAIT conflicts with FOR NO KEY UPDATE");
+            a.rollback();
+        }
+
+        # 7. getStatement with forshare acquires and holds the shared lock (and rolls back on failure)
+        {
+            AbstractSQLStatement stmt = ta.getStatement({"where": {"id": LockedRow}, "forshare": True});
+            assertTrue(a.currentThreadInTransaction(), "getStatement(forshare: True) holds transaction");
+            assertTrue(stmt.next());
+            assertEq(10, stmt.fetchRow().val.toInt());
+            if (tb.supportsLockWait("nowait")) {
+                assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forshare": True,
+                    "lock_wait": "nowait"}).val.toInt());
+                b.rollback();
+                bool got_lock_err = False;
+                try {
+                    tb.getStatement({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+                } catch (hash<ExceptionInfo> ex) {
+                    assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                    got_lock_err = True;
+                }
+                assertTrue(got_lock_err, "getStatement(forshare: True) holds FOR SHARE lock");
+                assertFalse(b.currentThreadInTransaction(), "failed getStatement rolled back implicit transaction");
+            }
+            stmt.close();
+            a.rollback();
+
+            # getStatementNoExec prepares without executing or acquiring any row lock
+            AbstractSQLStatement noexec_nobind = ta.getStatementNoExec({"forshare": True});
+            assertFalse(a.currentThreadInTransaction(), "getStatementNoExec without binds does not start transaction");
+            noexec_nobind.close();
+
+            AbstractSQLStatement noexec = ta.getStatementNoExec({"where": {"id": LockedRow}, "forshare": True});
+            if (tb.supportsLockWait("nowait")) {
+                assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                    "lock_wait": "nowait"}).val.toInt(), "getStatementNoExec does not lock the row");
+                b.rollback();
+            }
+            noexec.close();
+            a.rollback();
+        }
+    }
+
+    private runLiveOracleRefusal(*string connstr) {
+        if (!connstr) {
+            testSkip("no Oracle datasource string configured");
+        }
+        if (parse_datasource(connstr).type != "oracle") {
+            testSkip("the datasource string is not for the oracle driver");
+        }
+        try {
+            load_module("oracle");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("oracle module cannot be loaded: %s", ex.desc));
+        }
+        connstr = getIsolatedConnStr("oracle", connstr);
+        Datasource ds = openConn(connstr);
+        on_exit ds.rollback();
+
+        string name = sprintf("fs_ora_%d_%d", getpid(), ++serial);
+        hash<auto> col = {"qore_type": "number", "size": 10, "notnull": True};
+        AbstractTable t = (new Table(ds, {"columns": {"id": col, "val": col},
+            "primary_key": {"name": name + "_pk", "columns": ("id",)}}, name)).getTable();
+        t.createCommit();
+        on_exit {
+            ds.rollback();
+            t.dropCommit();
+        }
+        assertFalse(t.supportsSharedRowLocks());
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"where": {"id": 1}, "forshare": True},));
+        assertFalse(ds.currentThreadInTransaction(), "refused select leaves no transaction open");
+    }
+}

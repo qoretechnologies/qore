@@ -5,6 +5,7 @@
 
 %modern
 %requires DataProvider
+%requires ./ProviderIndexAppFailureConstants.qm
 
 module ProviderIndexAppFailureFixture {
     version = "1.0";
@@ -15,7 +16,7 @@ module ProviderIndexAppFailureFixture {
     init = sub () {
         # an app whose initialization always fails, so it never registers its info
         DataProviderActionCatalog::registerPendingApp(ProviderIndexAppFailureFixture::FailingApp, sub () {
-            throw "QORE-TEST-APP-INIT-ERROR", "the failing test app cannot be initialized";
+            throw "QORE-TEST-APP-INIT-ERROR", ProviderIndexAppFailureConstants::FailingAppDescription;
         });
 
         # an app with one action that initializes and one that always fails
@@ -23,7 +24,7 @@ module ProviderIndexAppFailureFixture {
         ProviderIndexAppFailureFixture::registerTestAction(ProviderIndexAppFailureFixture::PartialApp, "good");
         DataProviderActionCatalog::registerPendingAppAction(ProviderIndexAppFailureFixture::PartialApp, "broken",
                 sub () {
-            throw "QORE-TEST-ACTION-INIT-ERROR", "the broken test action cannot be initialized";
+            throw "QORE-TEST-ACTION-INIT-ERROR", ProviderIndexAppFailureConstants::BrokenActionDescription;
         });
 
         # an app that registers its info and connection scheme, and then fails, like an app whose action schemas
@@ -46,17 +47,17 @@ module ProviderIndexAppFailureFixture {
 #! The fixture's apps and helpers
 public namespace ProviderIndexAppFailureFixture {
 #! An app whose initialization fails
-public const FailingApp = "QoreTestIndexFailingApp";
+public const FailingApp = ProviderIndexAppFailureConstants::FailingApp;
 #! An app with one action that fails
-public const PartialApp = "QoreTestIndexPartialApp";
+public const PartialApp = ProviderIndexAppFailureConstants::PartialApp;
 #! An app that registers its info and then fails
-public const SchemaApp = "QoreTestIndexSchemaApp";
+public const SchemaApp = ProviderIndexAppFailureConstants::SchemaApp;
 #! The description of the schema app's failure; longer than the part of it named in the warning of an index build
-public const SchemaDescription = "the test app's action schemas are not available:\n" + strmul("schema ", 30);
+public const SchemaDescription = ProviderIndexAppFailureConstants::SchemaDescription;
 #! An app without failures
-public const HealthyApp = "QoreTestIndexHealthyApp";
+public const HealthyApp = ProviderIndexAppFailureConstants::HealthyApp;
 #! All apps of the fixture
-public const Apps = (FailingApp, PartialApp, SchemaApp, HealthyApp);
+public const Apps = ProviderIndexAppFailureConstants::Apps;
 
 #! Registers a test app
 sub registerTestApp(string app, *string scheme) {

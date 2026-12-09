@@ -117,7 +117,7 @@ rest.restDoRequestTarget("GET", <RestRequestTarget>{
     inserted before a fragment so fragment removal cannot discard the query.
     Literal dot segments are resolved; encoded slashes and dot segments remain data. Fragments are never
     transmitted by URL-resolution APIs. Absolute URLs and authority-relative references can change origin;
-    configured credentials and default Authorization/Cookie/Host headers remain scoped to the original
+    configured credentials and default Host and credential headers remain scoped to the original
     origin. Explicit per-call headers belong to the selected target. See @ref httpclient_request_url.
 
     Fixed RPC endpoints use the path already in the URL, including an explicit root <tt>/</tt>. Only a URL

@@ -384,6 +384,48 @@ struct qore_encoding_private {
         assert(target_enc);
         return hasSwappedBom(p, len) ? swapped_enc : target_enc;
     }
+
+    //! Result of resolving a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
+    struct GenericBomResolution {
+        const QoreEncoding* out_enc;
+        const QoreEncoding* eff_enc;
+        size_t bom_len = 0;
+    };
+
+    //! Resolves a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
+    /** For UTF-8 or non-generic encodings, sets \c out_enc and \c eff_enc to \a enc and \c bom_len to 0.
+        For a generic Unicode encoding with a leading BOM, sets \c out_enc and \c eff_enc to the BOM's explicit
+        byte-order encoding and \c bom_len to the BOM byte length; when \a validate_after_bom is true and the
+        remaining byte length is not a multiple of \c out_enc->getMinCharWidth(), raises \c ENCODING-CONVERSION-ERROR
+        and returns false.  For a BOM-less generic Unicode string, keeps \c out_enc = \a enc and sets \c eff_enc to
+        \c getFragmentEncoding(enc).
+    */
+    DLLLOCAL static bool resolveGenericBom(const QoreEncoding* enc, const char* data, size_t len,
+            GenericBomResolution& out, bool validate_after_bom = false, ExceptionSink* xsink = nullptr) {
+        out.out_enc = enc;
+        out.eff_enc = enc;
+        out.bom_len = 0;
+        if (enc != QCS_UTF8) {
+            const qore_encoding_private* ep = get(*enc);
+            if (ep->isGenericUnicode()) {
+                if (const QoreEncoding* bom_enc = ep->getBomEncoding(enc, data, len, out.bom_len)) {
+                    out.eff_enc = bom_enc;
+                    out.out_enc = bom_enc;
+                    if (validate_after_bom && (len - out.bom_len) % bom_enc->getMinCharWidth()) {
+                        if (xsink) {
+                            xsink->raiseException("ENCODING-CONVERSION-ERROR",
+                                "invalid truncated %s byte sequence of length %zu after BOM",
+                                bom_enc->getCode(), len - out.bom_len);
+                        }
+                        return false;
+                    }
+                } else {
+                    out.eff_enc = ep->getFragmentEncoding(enc);
+                }
+            }
+        }
+        return true;
+    }
 };
 
 //! Returns the encoding that a character encoding name from untrusted data selects, or nullptr (qore#6460)
@@ -406,5 +448,13 @@ DLLLOCAL const QoreEncoding* qore_find_untrusted_encoding(const char* name, size
 /** See qore_find_untrusted_encoding(const char*, size_t)
 */
 DLLLOCAL const QoreEncoding* qore_find_untrusted_encoding(const char* name);
+
+//! Returns true if path functions must convert \a enc via UTF-8 (UTF-16*, UTF-32*, stateful, EBCDIC)
+/** ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*) have needs_boundary_check == true
+    and keep their raw bytes without a lossy UTF-8 round trip (qore#9026).
+*/
+static inline bool q_path_needs_utf8_roundtrip(const QoreEncoding* enc) {
+    return enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check;
+}
 
 #endif

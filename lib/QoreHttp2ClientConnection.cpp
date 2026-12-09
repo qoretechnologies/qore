@@ -194,7 +194,7 @@ int Http2ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     if (n <= 0 || (size_t)n >= sizeof(target_str)) {
         xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
             "target host:port string too long: host='%s' port=%d",
-            target_host.c_str(), target_port);
+            qore_msg_text(target_host.c_str()).c_str(), target_port);
         return -1;
     }
 
@@ -826,11 +826,10 @@ void Http2ClientConnection::closeConnection(ExceptionSink* xsink) {
         return;
     }
 
-    // Disarm the raw connection_priv back-pointer BEFORE cancel.  The
-    // I/O thread's cancel processing calls abort() which reads
-    // connection_priv — without this disarm, abort() can dereference a
-    // destroyed connection if the app thread destroys us after cancel
-    // returns (the H2 cancel-abort race — see project_h2_cancel_race.md).
+    // Cut the poll op's link to this connection BEFORE cancel.  The
+    // I/O thread's cancel processing calls abort() which marks
+    // the connection closed through the link — without the cut, abort() would mark a connection that the app
+    // thread is closing (and may destroy after cancel returns) (the H2 cancel-abort race — see project_h2_cancel_race.md).
     poll_op_priv->disarmConnectionPriv();
 
     // Cancel and close the op in the global AsyncIoController — this
@@ -840,11 +839,10 @@ void Http2ClientConnection::closeConnection(ExceptionSink* xsink) {
     // doCancelIntern → callAbort, so we must NOT call abort() again here.
     //
     // NOTE: we must always cancel even if isClosed() is true.  The I/O
-    // thread's setError() calls connection_priv->setClosed() (which sets
-    // the state to CLOSED) before nulling connection_priv.  If we skip
-    // the cancel based on isClosed(), the poll op remains in the I/O
-    // controller's cache with a stale connection_priv pointer — the I/O
-    // thread would access freed memory when it later processes the entry.
+    // thread's setError() marks the connection closed (which sets
+    // the state to CLOSED) through the link.  If we skip the cancel based
+    // on isClosed(), the poll op remains in the I/O controller's cache and
+    // the I/O thread processes it later.
     if (submitted_to_controller && sock_priv) {
         ExceptionSink cancel_xsink;
         ReferenceHolder<QoreObject> ctl_obj_holder(

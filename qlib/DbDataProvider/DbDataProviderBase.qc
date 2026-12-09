@@ -298,6 +298,29 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Sets the table lookup
+    /** The lookup is called with a datasource name (or an @ref Qore::SQL::AbstractDatasource "AbstractDatasource")
+        and a table name and returns the table (see getTable()); like the datasource lookup (see
+        setDatasourceLookup()), it runs for the code that asks for the table, also for restricted code and code
+        restricted from database access, governed by that code's sandbox, if any.
+
+        Registering a table lookup lends such code every table object that the lookup returns for it:
+        - the code reads and writes the table through the object, as through any table object that it holds
+        - a table object that the host created beforehand is one that the code was given, so the code may also use it
+          in a query of another table of its connection that it holds (a join, an \c in_select sub-select, the source
+          of an insert-select; see @ref SqlUtil::AbstractTable::getSubtableFromObject()
+          "AbstractTable::getSubtableFromObject()"); an object that the lookup creates when it is called for such code
+          is not one that the code was given
+        - a table object gives its connection to the code that holds it
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+
+        A lookup that serves such code therefore returns only the tables that the code may use; it can tell such code
+        from the host's own (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" and
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()").
+
+        @param table_lookup the lookup, with the signature
+        <tt>AbstractTable sub (auto datasource, string table)</tt>, where \a datasource is the datasource name or the
+        @ref Qore::SQL::AbstractDatasource "AbstractDatasource" given to getTable()
+    */
     static setTableLookup(code table_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's tables (qore#6747, qore#7838)
         DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup);

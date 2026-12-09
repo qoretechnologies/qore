@@ -299,7 +299,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
-                assertRegex("^unknown location scheme .* in location \"<masked>\"", ex.desc, label);
+                assertRegex("^unknown location scheme \"<masked>\"; known location schemes: ", ex.desc, label);
                 checkNoLocation(label, ex);
             }
         }
@@ -314,10 +314,12 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
                 FileLocationHandler::getTextFileFromLocation(url + "{" + "unknown_opt=1}");
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
-                # a URL whose text before the "://" is taken for a location scheme has an unknown scheme; the others
-                # are file paths, which do not have the option
+                # a URL whose text before the "://" is taken for a location scheme has an unknown scheme, which is
+                # not named, as it is not a valid scheme (qore#9022); the others are file paths, which do not have the
+                # option
                 assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
-                assertRegex(" location \"<masked>\"", ex.desc, label);
+                assertRegex("(^unknown location scheme \"<masked>\"; known location schemes: | location \"<masked>\")",
+                    ex.desc, label);
                 checkNoLocation(label, ex);
             }
         }
@@ -460,7 +462,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
-                assertRegex("^unknown location scheme .* in location \"<masked>\";.* \\(while importing the test "
+                assertRegex("^unknown location scheme \"<masked>\"; known location schemes: .* \\(while importing the test "
                     "schema from \"<masked>\"\\)$", ex.desc, label);
                 checkNoLocation(label, ex);
             }

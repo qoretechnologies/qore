@@ -3674,6 +3674,10 @@ ws.connect();
         @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009) when a message was larger than the maximum
         message size configured by the receiving endpoint. Called in the closing callback, it
         returns the code of the connection being reported closed, even when a new connection was started meanwhile.
+        Note that if @ref disconnect() is called from the raw frame callback (\c raw_callback / \c eventRaw(), the
+        thread processing the connection's frames), it does not wait for the close handshake, so \c getCloseCode() in
+        the closing callback still returns the pre-handshake value (\c 0 on HTTP/2 and HTTP/3, or the pre-handshake
+        default or client-sent code on HTTP/1.1).
 
         @return the close status code; 0 if no connection was closed
 
@@ -4541,9 +4545,17 @@ ws.setEventQueue();
         }
         *hash<WscAsyncIoResources> res = closeConnectionUnlocked(cmd);
         if (res) {
-            m.unlock();
-            on_exit m.lock();
-            waitCloseHandshake(res);
+            {
+                m.unlock();
+                on_exit m.lock();
+                waitCloseHandshake(res);
+            }
+            # Refresh close info after the handshake completes: detachAsyncIo() ran before waitCloseHandshake(), so
+            # res.close_code/res.close_reason/res.close_cause (and async_close_*) may hold pre-handshake values until
+            # the server's close frame or close timeout is processed (qore#9049).  Update async_close_* only when no
+            # newer connection was published while m was released.
+            bool is_latest = !res.conn || conn_seq == res.conn.seq;
+            captureCloseInfoUnlocked(\res, is_latest);
         }
         return res;
     }
@@ -5346,23 +5358,8 @@ ws.setEventQueue();
         res.close_sent = async_close_sent;
         if (op) {
             op.clearCallbacks();
-            # Capture the close cause before releasing the poll op so
-            # closingConnection() can surface it to observers on EVENT_WS_CLOSED.
-            try {
-                string cause = call_object_method(op, "getCloseCause");
-                if (cause.val()) {
-                    async_close_cause = cause;
-                    res.close_cause = cause;
-                }
-            } catch () {}
-            # the close's status code and reason, for the closing callback (issue #5861)
-            try {
-                res.close_code = call_object_method(op, "getCloseCode") ?? 0;
-                res.close_reason = call_object_method(op, "getCloseReason") ?? "";
-                async_close_code = res.close_code;
-                async_close_reason = res.close_reason;
-            } catch () {}
             res.op = op;
+            captureCloseInfoUnlocked(\res, True);
         }
         # async_owner is not cleared here, so concurrent callers may both cancel; cancelByOwner() is idempotent
         if (async_owner.val()) {
@@ -5371,6 +5368,42 @@ ws.setEventQueue();
         res.mgr = remove hcio_mgr;
         res.stream = remove hcio_stream;
         return res;
+    }
+
+    #! Captures the close code, reason, and cause from a detached poll operation into \a res; must be called with \c m held
+    /** Called from @ref detachAsyncIo() and again from @ref closeAndWaitUnlocked() after @ref waitCloseHandshake()
+        completes, because the poll operation only records the server's close code and reason (or close timeout) once
+        the close handshake ends (qore#9049).
+
+        @param res the detached resources whose \c op is inspected and whose close fields are updated
+        @param update_client @ref True to also update @ref async_close_code, @ref async_close_reason, and
+        @ref async_close_cause (only when no newer connection has been published since \a res.conn)
+    */
+    private captureCloseInfoUnlocked(reference<hash<WscAsyncIoResources>> res, bool update_client) {
+        *object op = res.op;
+        if (!op) {
+            return;
+        }
+        # Capture the close cause so closingConnection() can surface it to observers on EVENT_WS_CLOSED.
+        try {
+            string cause = call_object_method(op, "getCloseCause");
+            if (cause.val()) {
+                res.close_cause = cause;
+                if (update_client) {
+                    async_close_cause = cause;
+                }
+            }
+        } catch () {}
+        # the close's status code and reason, for the closing callback and getCloseCode()/getCloseReason()
+        # (issues #5861, #9049)
+        try {
+            res.close_code = call_object_method(op, "getCloseCode") ?? 0;
+            res.close_reason = call_object_method(op, "getCloseReason") ?? "";
+            if (update_client) {
+                async_close_code = res.close_code;
+                async_close_reason = res.close_reason;
+            }
+        } catch () {}
     }
 
     #! Releases the async I/O resources taken from the client with detachAsyncIo()
@@ -7163,6 +7196,15 @@ ws.setEventQueue();
         # Validate status code BEFORE setting protocol flags — if validation
         # fails, the flags must remain False so fallback to H1 works correctly
         int status_code = rh.status_code ?? rh.headers.":status".toInt();
+        if (!status_code) {
+            if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+                raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                    "WebSocket CONNECT request (%s: %s)", is_h3 ? "HTTP/3" : "HTTP/2",
+                    get_masked_url(http_opts.url), rh.error.err, rh.error.desc);
+            }
+            raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+        }
         # any 2xx response to CONNECT establishes the tunnel (RFC 9110 section 9.3.6)
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
@@ -7208,8 +7250,8 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
-                get_masked_url(http_opts.url), ex.err, ex.desc);
+                "the resource is not a WebSocket endpoint, or the server reset the stream after accepting the CONNECT",
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later
@@ -10525,7 +10567,7 @@ public class WebSocketClientHcioPollOp {
     }
 
     bool goalReached() {
-        return closed;
+        return isClosed();
     }
 
     #! @cond nodoc

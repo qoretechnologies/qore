@@ -549,7 +549,7 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            host);
+            qore_msg_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -2224,7 +2224,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (!q_absolute_path(root->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", root->c_str());
+            "got '%s'", qore_msg_path(*root).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
@@ -2239,7 +2239,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            root->c_str());
+            qore_msg_path(*root).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
@@ -2274,11 +2274,12 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     metadata endpoint issued, calls this before it serves a cached value, so that a caller receives only what it could
     have fetched itself (see @ref sandbox_network).
 
-    @param host the host name or IP address of the destination
+    @param host the host name or IP address of the destination; a string in another encoding is converted to the
+    default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, or \a port is not a
-    valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
+    NUL character, or \a port is not a valid port
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
     @note This method is in the \c NETWORK @ref function_domains "functional domain", as it resolves names: code
@@ -2293,7 +2294,17 @@ SandboxManager::checkNetworkConnect("169.254.169.254", 80);
     @since %Qore 3.0
 */
 static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=NETWORK] {
-    qore_sandbox_check_network_connect(host->c_str(), port, xsink);
+    // the host is resolved, checked and named in the default encoding, as the host of an HTTPClient URL (qore#9064)
+    TempEncodingHelper h(host, QCS_DEFAULT, xsink);
+    if (!h) {
+        return QoreValue();
+    }
+    // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
+    // not (qore#9064)
+    if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        return QoreValue();
+    }
+    qore_sandbox_check_network_connect(h->c_str(), port, xsink);
 }
 
 //! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path
@@ -3379,9 +3390,10 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
       or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
       access level, what closures captured and the private data that the visitors of builtin classes read, as by the
-      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
-      governs they are refused, as by the publication), except a reference (an element, a member, or one that a
-      closure captured), which is followed as by the publication
+      publication; references and weak references to lists and hashes are refused for code that a sandbox governs;
+      for code that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an
+      element, a member, or one that a closure captured) is followed as by the publication (to the local variable or
+      object member that it designates; any other storage refuses the value)
     - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
       classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in

@@ -176,11 +176,14 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 "supported; the proxy credentials are given separately");
             return;
         }
-        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 or parse_url() take for
-        // the end of the user information, a user name and a password that looks like a port before it would be read
-        // as the host and the port, where they read another host; such a URL is refused with the rule of parse_url()
-        // and the same fixed message, which gives no text of the URL, so that the parsers cannot read it differently
-        // (qore#8827)
+        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 took for the end of the
+        // user information, a user name and a password that looks like a port before it would be read as the host and
+        // the port, where it read another host; such a URL is refused with the rule of parse_url() and the same fixed
+        // message, which gives no text of the URL, so that the parsers cannot read it differently; a URL in which
+        // release 2.2.1 read no user information, as it ended the authority at the same '?' or '/' ("user:1234?x@y"
+        // or "host:3128?u=a@b"), is read with the host and the port before it, as parse_url() and RFC 3986 read it;
+        // parse_url() reads user information only in the authority that is checked here, and a URL in which it reads
+        // any is refused, so that a change of either parser cannot make them read a URL differently (qore#8827)
         if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
                 || q_url_parser_reads_user_info(opts_.proxy_url)) {
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
@@ -607,8 +610,8 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             return conn;
         }
         if (!*xsink) {
-            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms", host, port,
-                b->opts_.connect_timeout_ms);
+            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms",
+                qore_msg_text(host).c_str(), port, b->opts_.connect_timeout_ms);
         }
         // the caller gets no connection: the reservation taken for it (with the streaming-send slot, for a
         // streaming-send acquisition) and its reference are released here, once (qore#7309); the connection is not
@@ -1101,7 +1104,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                 if (opts_.protocol_required) {
                     xsink->raiseException("HTTPCLIENT-HTTP3-SSL-REQUIRED", "HTTP/3 was required for this client, "
                         "but it runs over QUIC, which requires TLS, and the request target 'http://%s:%d' is not "
-                        "a TLS target", host, port);
+                        "a TLS target", qore_msg_text(host).c_str(), port);
                     return nullptr;
                 }
                 // an opportunistic HTTP/3 upgrade applies to the origin that advertised it, not to a plaintext one
@@ -1115,7 +1118,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     if (opts_.protocol_required) {
                         xsink->raiseException("HTTPCLIENT-PROXY-ERROR", "HTTP/2 was required for this client, but "
                             "the request target 'http://%s:%d' is not a TLS target, and cleartext HTTP/2 cannot be "
-                            "sent through an HTTP proxy", host, port);
+                            "sent through an HTTP proxy", qore_msg_text(host).c_str(), port);
                         return nullptr;
                     }
                     protocol = HttpClientProtocol::H1;
@@ -1236,7 +1239,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                         xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                             "ALPN negotiation through proxy to %s:%d "
                             "timed out after %d ms",
-                            host, port, opts_.connect_timeout_ms);
+                            qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
                     }
                     ExceptionSink dx;
                     h1->setManager(nullptr);
@@ -1323,7 +1326,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                         "ALPN negotiation with %s:%d timed out after %d ms "
                         "(neg state: %s)",
-                        host, port, opts_.connect_timeout_ms, neg_state);
+                        qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms, neg_state);
                 }
                 ExceptionSink dx;
                 neg->closeConnection(&dx);
@@ -1387,7 +1390,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
             if (!*xsink) {
                 xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                     "connection to %s:%d timed out after %d ms",
-                    host, port, opts_.connect_timeout_ms);
+                    qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
             }
             conn->setManager(nullptr);
             ExceptionSink dx;

@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires EmpathicBuildingDataProvider
+
+%exec-class EmpathicBuildingErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl EmpErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the members of a REST error
+hashdecl EmpErrArgResponse {
+    string request_path;
+    int status_code;
+    auto body;
+}
+
+class EmpErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+class EmpathicBuildingProbe inherits EmpathicBuildingDataProvider::EmpathicBuildingLocationsDataProvider {
+    static hash<auto> probe(hash<ExceptionInfo> ex) {
+        return EmpathicBuildingLocationsDataProvider::mapRestErrorInfo(ex);
+    }
+}
+
+#! The mapping of a REST error's argument to the legacy shape never raises, whatever the argument's type (qore#9047)
+class EmpathicBuildingErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("EmpathicBuildingErrorArgShapesTest", "1.0") {
+        addTestCase("the legacy shape of the argument of an error", \errorInfo());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> mkex(auto arg) {
+        try {
+            throw "SOME-ERROR", "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    errorInfo() {
+        # no member of a REST error to map: the keys are there with no value, and the original error is kept
+        foreach auto arg in (<EmpErrArgOther>{"other": "x"}, {"other": "x"}) {
+            hash<auto> info = EmpathicBuildingProbe::probe(mkex(arg));
+            assertEq(("request-uri", "response-code", "response-body"), info.keys(), arg.fullType());
+            assertEq(NOTHING, info."response-code", arg.fullType());
+        }
+        foreach auto arg in (new EmpErrArgObject(), "text", 7, NOTHING) {
+            assertEq({}, EmpathicBuildingProbe::probe(mkex(arg)), arg.type());
+        }
+        # the members of a response
+        foreach auto arg in (<EmpErrArgResponse>{"request_path": "/x", "status_code": 404, "body": {"e": 1}},
+                {"request_path": "/x", "status_code": 404, "body": {"e": 1}}) {
+            assertEq({"request-uri": "/x", "response-code": 404, "response-body": {"e": 1}},
+                EmpathicBuildingProbe::probe(mkex(arg)), arg.fullType());
+        }
+    }
+}

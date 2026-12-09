@@ -8839,7 +8839,7 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     } else if (base.getType() == NT_WEAKREF) {
         self = base.get<const WeakReferenceNode>()->get();
         if (!self || !self->isValid()) {
-            qore_raise_deleted_object(xsink, 
+            qore_raise_deleted_object_for(xsink, self,
                 "cannot call '%s()' on a deleted weak reference", method_name);
             result = QoreValue();
             return true;
@@ -25138,7 +25138,7 @@ load_local_done:
                 if (base.getType() == NT_WEAKREF) {
                     QoreObject* o = base.get<const WeakReferenceNode>()->get();
                     if (!o || !o->isValid()) {
-                        qore_raise_deleted_object(xsink, 
+                        qore_raise_deleted_object_for(xsink, o,
                             "cannot call method on a deleted weak reference");
                         unwindForException();
                         cleanupLocalCaches();
@@ -28136,7 +28136,7 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     // as through a strong reference, which raises OBJECT-ALREADY-DELETED (qore#7055)
     if (!o->optRef()) {
         if (merge) {
-            makeAccessDeletedObjectException(xsink, o->getClassName());
+            qore_make_access_deleted_object_exception(xsink, o, o->getClassName());
         }
         return QoreValue();
     }
@@ -28677,7 +28677,7 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
     // reachable again (see QoreValue::resolveIndirectRef())
     if (!o->optRef()) {
         if (remove_keys) {
-            makeAccessDeletedObjectException(xsink, o->getClassName());
+            qore_make_access_deleted_object_exception(xsink, o, o->getClassName());
         }
         return QoreValue();
     }

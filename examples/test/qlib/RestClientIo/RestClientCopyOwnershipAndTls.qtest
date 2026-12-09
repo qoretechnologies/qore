@@ -1,0 +1,983 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestClientCopyOwnershipAndTls.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires reflection
+
+%exec-class RestClientCopyOwnershipAndTlsTest
+
+#! Trusted helper class outside RestClient for testing core reflection construction ownership (S-B2/S-B3)
+class TrustedReflFactory {
+    public {
+        int val;
+    }
+
+    constructor(int v = 0) {
+        val = v;
+    }
+
+    TrustedReflFactory makeViaNewObject(int v) {
+        return cast<TrustedReflFactory>(Class::getClass(self).newObject(v));
+    }
+
+    TrustedReflFactory makeViaNewObjectArgs(int v) {
+        return cast<TrustedReflFactory>(Class::getClass(self).newObjectArgs((v,)));
+    }
+
+    TrustedReflFactory makeViaCallConstructor(int v) {
+        return cast<TrustedReflFactory>(Class::getClass(self).callConstructor((v,)));
+    }
+
+    TrustedReflFactory makeViaConstructorMethod(int v) {
+        return cast<TrustedReflFactory>(Class::getClass(self).getConstructorMethod().call(v));
+    }
+}
+
+#! RestClient subclass with a 4-parameter constructor (extra optional param after credentials)
+class FourArgTlsRestClient inherits RestClient {
+    public {
+        *string extra_tag;
+    }
+
+    constructor(hash<auto> opts, *softbool do_not_connect, hash<RestConnectionTlsCredentials> credentials,
+            *string extra) : RestClient(opts, do_not_connect, credentials) {
+        extra_tag = extra;
+    }
+}
+
+#! RestClient subclass with a custom leading-arg constructor that overrides copySelfWithTlsCredentials()
+class CustomCtorTlsRestClient inherits RestClient {
+    public {
+        string custom_tag;
+    }
+
+    constructor(string tag, hash<auto> opts, *softbool do_not_connect,
+            *hash<RestConnectionTlsCredentials> credentials)
+            : RestClient(opts, do_not_connect, credentials) {
+        custom_tag = tag;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new CustomCtorTlsRestClient(custom_tag, opts, True);
+    }
+
+    private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
+            hash<RestConnectionTlsCredentials> credentials) {
+        return new CustomCtorTlsRestClient(custom_tag, opts, True, credentials);
+    }
+}
+
+#! RestClient subclass with an incompatible constructor and no copySelfWithTlsCredentials() override (must fail closed)
+class FailClosedCustomCtorRestClient inherits RestClient {
+    public {
+        string custom_tag;
+    }
+
+    constructor(string tag, hash<auto> opts, *softbool do_not_connect,
+            *hash<RestConnectionTlsCredentials> credentials)
+            : RestClient(opts, do_not_connect, credentials) {
+        custom_tag = tag;
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return new FailClosedCustomCtorRestClient(custom_tag, opts, True);
+    }
+}
+
+#! Host (trusted) RestClientIo subclass whose copySelf() returns what a factory gives (copy owner rule, qore#8630)
+class HostFacIo inherits RestClientIo {
+    public {
+        *code fac;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return fac ? fac() : RestClientIo::copySelf(opts);
+    }
+}
+
+#! Host (trusted) RestClient subclass whose copySelf() returns what a factory gives (copy owner rule, qore#8630)
+class HostFacSync inherits RestClient {
+    public {
+        *code fac;
+    }
+
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient(opts, True) {
+    }
+
+    private AbstractRestClient copySelf(hash<auto> opts) {
+        return fac ? fac() : RestClient::copySelf(opts);
+    }
+}
+
+public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
+    private {
+        string cert_path;
+        string key_path;
+        hash<RestConnectionTlsCredentials> tls_creds;
+    }
+
+    constructor() : Test("RestClientCopyOwnershipAndTlsTest", "1.0") {
+        string conn_test_dir = normalize_dir(get_script_dir() + "/../ConnectionProvider");
+        cert_path = conn_test_dir + "/mycert.pem";
+        key_path = conn_test_dir + "/mykey.pem";
+        tls_creds = <RestConnectionTlsCredentials>{
+            "cert": new SSLCertificate(ReadOnlyFile::readTextFile(cert_path)),
+            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(key_path), "password"),
+        };
+
+        addTestCase("RestClientIo::copyWithUrl tenant ownership, lent client, and launder defense",
+            \restClientIoCopyOwnershipTest());
+        addTestCase("RestClient::copyWithUrl sync tenant ownership, lent client, and launder defense",
+            \syncRestClientCopyOwnershipTest());
+        addTestCase("RestClient::copyWithUrl preserves bound TLS credentials and fails closed",
+            \restClientTlsCredentialsCopyTest());
+        addTestCase("Cross-Program copyWithUrl succeeds without sandbox and from host (NB1)",
+            \crossProgramCopyTest());
+        addTestCase("Core Class::newObject() / ConstructorMethod ownership outside RestClient (S-B2/S-B3)",
+            \coreReflectionOwnershipTest());
+        addTestCase("Host-started copyWithUrl() cannot launder a host client through a tenant override (NB2)",
+            \hostStartedCopyLaunderTest());
+        addTestCase("Each condition of the copy owner rule (copyOwnerAllowed())", \copyOwnerRuleTest());
+        set_return_value(main());
+    }
+
+    private Program makeTenantProgram() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.loadModule("RestClientIo");
+        p.loadModule("Logger");
+        return p;
+    }
+
+    private Program makeCodeSafetyProgram() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.loadModule("RestClientIo");
+        return p;
+    }
+
+    restClientIoCopyOwnershipTest() {
+        # Host-created client with secret token, host logger, and URL path mask
+        Logger host_logger("host-logger", LoggerLevel::getLevelInfo());
+        RestClientIo host_client({
+            "url": "http://127.0.0.1:1/secret-host-path",
+            "token": "super-secret-host-token",
+            "logger": host_logger,
+        });
+        host_client.setUrlPathMask(string sub (string s) {
+            return replace(s, "secret-host-path", "<masked>");
+        });
+
+        # Host factory returning a brand-new host-owned client on demand (tests P2 fresh host object)
+        code<RestClientIo()> host_factory = RestClientIo sub () {
+            return new RestClientIo({
+                "url": "http://127.0.0.1:1/factory-secret",
+                "token": "factory-host-token",
+                "logger": host_logger,
+            });
+        };
+
+        Program p = makeTenantProgram();
+        p.parse("%modern
+            class LaunderIo inherits RestClientIo {
+                private {
+                    *RestClientIo victim;
+                    *code<RestClientIo()> factory;
+                    bool return_self = False;
+                }
+                constructor(hash<auto> opts) : RestClientIo(opts) {}
+                setVictim(*RestClientIo v) { victim = v; }
+                setFactory(*code<RestClientIo()> f) { factory = f; }
+                setReturnSelf(bool b) { return_self = b; }
+                private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+                    if (return_self) {
+                        return self;
+                    }
+                    if (factory) {
+                        return factory();
+                    }
+                    return victim ?? RestClientIo::copySelf(opts);
+                }
+            }
+
+            hash<auto> sub test_own_copy() {
+                RestClientIo c({'url': 'http://127.0.0.1:1/a'});
+                RestClientIo copy = cast<RestClientIo>(c.copyWithUrl('http://127.0.0.1:1/b'));
+                string u = copy.getUrl();
+                delete copy;
+                delete c;
+                return {'url': u, 'deleted': True};
+            }
+
+            hash<auto> sub test_lent_copy(RestClientIo lent) {
+                RestClientIo copy = cast<RestClientIo>(lent.copyWithUrl('http://127.0.0.1:1/lent-b'));
+                *Logger lg = copy.getLogger();
+                string set_lg_err = '';
+                try {
+                    copy.setLogger(new Logger('t', LoggerLevel::getLevelInfo()));
+                } catch (hash<ExceptionInfo> ex) {
+                    set_lg_err = ex.err;
+                }
+                string tok_err = '';
+                try { copy.getToken(); } catch (hash<ExceptionInfo> ex) { tok_err = ex.err; }
+                string opt_err = '';
+                try { copy.getConstructorOptions(); } catch (hash<ExceptionInfo> ex) { opt_err = ex.err; }
+                string del_err = '';
+                try { auto tmp = copy; delete tmp; } catch (hash<ExceptionInfo> ex) { del_err = ex.err; }
+                return {
+                    'logger': lg,
+                    'del_err': del_err,
+                    'set_lg_err': set_lg_err,
+                    'tok_err': tok_err,
+                    'opt_err': opt_err,
+                };
+            }
+
+            hash<auto> sub test_launder(RestClientIo lent, code<RestClientIo()> factory) {
+                # 1. Pre-existing copy of lent host client
+                RestClientIo lent_copy = cast<RestClientIo>(lent.copyWithUrl('http://127.0.0.1:1/lent-c'));
+                LaunderIo l({'url': 'http://127.0.0.1:1/tenant'});
+                l.setVictim(lent_copy);
+                string err_lent_copy = '';
+                try {
+                    l.copyWithUrl('http://127.0.0.1:1/t2');
+                } catch (hash<ExceptionInfo> ex) {
+                    err_lent_copy = ex.err;
+                }
+
+                # Verify lent_copy stayed unowned and host secrets stayed protected
+                *Logger lg_after = lent_copy.getLogger();
+                string tok_after = '';
+                try { lent_copy.getToken(); } catch (hash<ExceptionInfo> ex) { tok_after = ex.err; }
+                string opt_after = '';
+                try { lent_copy.getConstructorOptions(); } catch (hash<ExceptionInfo> ex) { opt_after = ex.err; }
+                string mask_after = '';
+                try { lent_copy.setUrlPathMask(); } catch (hash<ExceptionInfo> ex) { mask_after = ex.err; }
+                string del_after = '';
+                try { auto tmp = lent_copy; delete tmp; } catch (hash<ExceptionInfo> ex) { del_after = ex.err; }
+
+                # 2. Pre-existing host client directly
+                l.setVictim(lent);
+                string err_host = '';
+                try { l.copyWithUrl('http://127.0.0.1:1/t3'); } catch (hash<ExceptionInfo> ex) { err_host = ex.err; }
+                string host_tok_after = '';
+                try { lent.getToken(); } catch (hash<ExceptionInfo> ex) { host_tok_after = ex.err; }
+
+                # 3. Host factory creating a brand-new host client inside copySelf()
+                l.setVictim(NOTHING);
+                RestClientIo fac_victim = factory();
+                l.setFactory(RestClientIo sub () { return fac_victim; });
+                string err_fac_existing = '';
+                try {
+                    l.copyWithUrl('http://127.0.0.1:1/t4');
+                } catch (hash<ExceptionInfo> ex) {
+                    err_fac_existing = ex.err;
+                }
+
+                l.setFactory(factory);
+                string err_fac_fresh = '';
+                try {
+                    l.copyWithUrl('http://127.0.0.1:1/t5');
+                } catch (hash<ExceptionInfo> ex) {
+                    err_fac_fresh = ex.err;
+                }
+
+                # 4. Returning self
+                l.setFactory(NOTHING);
+                l.setReturnSelf(True);
+                string err_self = '';
+                try { l.copyWithUrl('http://127.0.0.1:1/t6'); } catch (hash<ExceptionInfo> ex) { err_self = ex.err; }
+
+                # Verify fac_victim stayed unowned
+                string fac_mask_err = '';
+                try { fac_victim.setUrlPathMask(); } catch (hash<ExceptionInfo> ex) { fac_mask_err = ex.err; }
+                string fac_del_err = '';
+                try { auto tmp = fac_victim; delete tmp; } catch (hash<ExceptionInfo> ex) { fac_del_err = ex.err; }
+
+                delete l;
+                return {
+                    'err_lent_copy': err_lent_copy,
+                    'lg_after': lg_after,
+                    'del_after': del_after,
+                    'tok_after': tok_after,
+                    'opt_after': opt_after,
+                    'mask_after': mask_after,
+                    'err_host': err_host,
+                    'host_tok_after': host_tok_after,
+                    'err_fac_existing': err_fac_existing,
+                    'err_fac_fresh': err_fac_fresh,
+                    'err_self': err_self,
+                    'fac_del_err': fac_del_err,
+                    'fac_mask_err': fac_mask_err,
+                };
+            }
+        ", "sandbox-io-copy-test");
+
+        # Positive: tenant's own copy is owned and deletable
+        hash<auto> own_res = p.callFunction("test_own_copy");
+        assertEq("http://127.0.0.1:1/b", own_res.url);
+        assertTrue(own_res.deleted);
+
+        # Negative: copy of lent host client stays unowned and protects logger/token/options
+        hash<auto> lent_res = p.callFunction("test_lent_copy", host_client);
+        assertNothing(lent_res.logger, "lent copy hides host logger");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", lent_res.del_err);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", lent_res.set_lg_err);
+        assertEq("PERMISSION-DENIED", lent_res.tok_err);
+        assertEq("PERMISSION-DENIED", lent_res.opt_err);
+
+        # Security: Launder copySelf() override cannot steal ownership or overwrite owner_pgm_id
+        hash<auto> l_res = p.callFunction("test_launder", host_client, host_factory);
+        assertEq("REST-COPY-ERROR", l_res.err_lent_copy);
+        assertNothing(l_res.lg_after, "laundered lent copy still hides host logger");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", l_res.del_after);
+        assertEq("PERMISSION-DENIED", l_res.tok_after);
+        assertEq("PERMISSION-DENIED", l_res.opt_after);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", l_res.mask_after);
+        assertEq("REST-COPY-ERROR", l_res.err_host);
+        assertEq("PERMISSION-DENIED", l_res.host_tok_after);
+        assertEq("REST-COPY-ERROR", l_res.err_fac_existing);
+        assertEq("REST-COPY-ERROR", l_res.err_fac_fresh);
+        assertEq("REST-COPY-ERROR", l_res.err_self);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", l_res.fac_del_err);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", l_res.fac_mask_err);
+
+        # Code-safety sandbox (non-tenant-isolated) and unrestricted caller work cleanly
+        Program cs = makeCodeSafetyProgram();
+        cs.parse("%modern
+            bool sub test_cs() {
+                RestClientIo c({'url': 'http://127.0.0.1:1/cs1'});
+                RestClientIo copy = cast<RestClientIo>(c.copyWithUrl('http://127.0.0.1:1/cs2'));
+                delete copy;
+                delete c;
+                return True;
+            }
+        ", "code-safety-copy-test");
+        assertTrue(cs.callFunction("test_cs"));
+
+        RestClientIo unres_copy = cast<RestClientIo>(host_client.copyWithUrl("http://127.0.0.1:1/u2"));
+        assertEq("http://127.0.0.1:1/u2", unres_copy.getUrl());
+        delete unres_copy;
+        delete host_client;
+    }
+
+    syncRestClientCopyOwnershipTest() {
+        RestClient host_client({
+            "url": "http://127.0.0.1:1/sync-host",
+            "token": "sync-host-secret",
+        }, True);
+        code<RestClient()> host_sync_factory = RestClient sub () {
+            return new RestClient({
+                "url": "http://127.0.0.1:1/sync-factory-host",
+                "token": "sync-factory-secret",
+            }, True);
+        };
+
+        Program p = makeTenantProgram();
+        p.parse("%modern
+            class LaunderSync inherits RestClient {
+                private {
+                    *RestClient victim;
+                    *code<RestClient()> factory;
+                }
+                constructor(hash<auto> opts, *softbool dnc, *hash<RestConnectionTlsCredentials> creds)
+                        : RestClient(opts, dnc ?? True, creds) {}
+                setVictim(*RestClient v) { victim = v; }
+                setFactory(*code<RestClient()> f) { factory = f; }
+                private AbstractRestClient copySelf(hash<auto> opts) {
+                    if (factory) {
+                        return factory();
+                    }
+                    return victim ?? RestClient::copySelf(opts);
+                }
+                private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
+                        hash<RestConnectionTlsCredentials> credentials) {
+                    if (factory) {
+                        return factory();
+                    }
+                    return victim ?? RestClient::copySelfWithTlsCredentials(opts, credentials);
+                }
+            }
+
+            hash<auto> sub test_sync(RestClient lent, code<RestClient()> factory,
+                    hash<RestConnectionTlsCredentials> creds) {
+                # 1. Tenant's own sync RestClient copy is owned and deletable (S-B1)
+                RestClient c({'url': 'http://127.0.0.1:1/s1'}, True);
+                RestClient copy = cast<RestClient>(c.copyWithUrl('http://127.0.0.1:1/s2'));
+                string u = copy.getURL();
+                delete copy;
+                delete c;
+
+                # 2. Copy of lent host RestClient stays unowned and protects token
+                RestClient lent_copy = cast<RestClient>(lent.copyWithUrl('http://127.0.0.1:1/sl2'));
+                string lent_tok_err = '';
+                try { lent_copy.getToken(); } catch (hash<ExceptionInfo> ex) { lent_tok_err = ex.err; }
+                string lent_del_err = '';
+                try { auto tmp = lent_copy; delete tmp; } catch (hash<ExceptionInfo> ex) { lent_del_err = ex.err; }
+
+                # 3. LaunderSync returning lent host RestClient is refused with REST-COPY-ERROR
+                LaunderSync l({'url': 'http://127.0.0.1:1/st1'});
+                l.setVictim(lent);
+                string launder_err = '';
+                try {
+                    l.copyWithUrl('http://127.0.0.1:1/st2');
+                } catch (hash<ExceptionInfo> ex) {
+                    launder_err = ex.err;
+                }
+                string host_tok_after = '';
+                try { lent.getToken(); } catch (hash<ExceptionInfo> ex) { host_tok_after = ex.err; }
+                string host_del_after = '';
+                try { auto tmp = lent; delete tmp; } catch (hash<ExceptionInfo> ex) { host_del_after = ex.err; }
+
+                # 4. Sync host-factory-fresh launder is refused (kills SY-noowner, S-B1)
+                l.setVictim(NOTHING);
+                l.setFactory(factory);
+                string fac_err = '';
+                try {
+                    l.copyWithUrl('http://127.0.0.1:1/st3');
+                } catch (hash<ExceptionInfo> ex) {
+                    fac_err = ex.err;
+                }
+                delete l;
+
+                # 5. TLS copySelfWithTlsCredentials() launder is refused (S-B1)
+                LaunderSync lt({'url': 'https://127.0.0.1:4443/t1'}, True, creds);
+                lt.setVictim(lent);
+                string tls_launder_err = '';
+                try {
+                    lt.copyWithUrl('https://127.0.0.1:4443/t2');
+                } catch (hash<ExceptionInfo> ex) {
+                    tls_launder_err = ex.err;
+                }
+                lt.setVictim(NOTHING);
+                lt.setFactory(factory);
+                string tls_fac_err = '';
+                try {
+                    lt.copyWithUrl('https://127.0.0.1:4443/t3');
+                } catch (hash<ExceptionInfo> ex) {
+                    tls_fac_err = ex.err;
+                }
+                string host_tok_after_tls = '';
+                try { lent.getToken(); } catch (hash<ExceptionInfo> ex) { host_tok_after_tls = ex.err; }
+                delete lt;
+
+                return {
+                    'url': u,
+                    'lent_del_err': lent_del_err,
+                    'lent_tok_err': lent_tok_err,
+                    'launder_err': launder_err,
+                    'host_tok_after': host_tok_after,
+                    'host_del_after': host_del_after,
+                    'fac_err': fac_err,
+                    'tls_launder_err': tls_launder_err,
+                    'tls_fac_err': tls_fac_err,
+                    'host_tok_after_tls': host_tok_after_tls,
+                };
+            }
+        ", "sandbox-sync-copy-test");
+
+        hash<auto> res = p.callFunction("test_sync", host_client, host_sync_factory, tls_creds);
+        assertEq("http://127.0.0.1:1/s2", res.url);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.lent_del_err);
+        assertEq("PERMISSION-DENIED", res.lent_tok_err);
+        assertEq("REST-COPY-ERROR", res.launder_err);
+        assertEq("PERMISSION-DENIED", res.host_tok_after);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.host_del_after);
+        assertEq("REST-COPY-ERROR", res.fac_err);
+        assertEq("REST-COPY-ERROR", res.tls_launder_err);
+        assertEq("REST-COPY-ERROR", res.tls_fac_err);
+        assertEq("PERMISSION-DENIED", res.host_tok_after_tls);
+        delete host_client;
+    }
+
+    restClientTlsCredentialsCopyTest() {
+        assertTrue(is_file(cert_path), "test certificate file exists");
+        assertTrue(is_file(key_path), "test key file exists");
+        # 1. Plain RestClient with bound TLS credentials (control)
+        RestClient plain({"url": "https://127.0.0.1:4443/v1"}, True, tls_creds);
+        RestClient plain_copy = cast<RestClient>(plain.copyWithUrl("https://127.0.0.1:4443/v2"));
+        assertEq("https://127.0.0.1:4443/v2", plain_copy.getURL());
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            plain_copy.copyWithUrl("https://other-origin.invalid/v3");
+        });
+
+        # 2. 4-arg subclass with extra optional parameter (must not regress!)
+        FourArgTlsRestClient four({"url": "https://127.0.0.1:4443/v1"}, True, tls_creds, "opt-extra");
+        RestClient four_copy = cast<RestClient>(four.copyWithUrl("https://127.0.0.1:4443/v2"));
+        assertTrue(four_copy instanceof FourArgTlsRestClient);
+        assertEq("https://127.0.0.1:4443/v2", four_copy.getURL());
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            four_copy.copyWithUrl("https://other-origin.invalid/v3");
+        });
+
+        # 3. Custom leading-arg subclass overriding copySelfWithTlsCredentials() preserves creds + origin binding
+        CustomCtorTlsRestClient custom("my-tag", {"url": "https://127.0.0.1:4443/v1"}, True, tls_creds);
+        RestClient custom_copy = cast<RestClient>(custom.copyWithUrl("https://127.0.0.1:4443/v2"));
+        assertTrue(custom_copy instanceof CustomCtorTlsRestClient);
+        assertEq("my-tag", cast<CustomCtorTlsRestClient>(custom_copy).custom_tag);
+        assertEq("https://127.0.0.1:4443/v2", custom_copy.getURL());
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            custom_copy.copyWithUrl("https://other-origin.invalid/v3");
+        });
+
+        # 4. Custom subclass WITHOUT copySelfWithTlsCredentials() override fails CLOSED (never silently drops creds
+        #    or re-reads ssl_cert_path/ssl_key_path as an unbound certificate)
+        FailClosedCustomCtorRestClient fc_no_path("fc1", {"url": "https://127.0.0.1:4443/v1"}, True, tls_creds);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            fc_no_path.copyWithUrl("https://127.0.0.1:4443/v2");
+        });
+        FailClosedCustomCtorRestClient fc_with_paths("fc2", {
+            "url": "https://127.0.0.1:4443/v1",
+            "ssl_cert_path": cert_path,
+            "ssl_key_path": key_path,
+        }, True, tls_creds);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            fc_with_paths.copyWithUrl("https://127.0.0.1:4443/v2");
+        });
+    }
+
+    crossProgramCopyTest() {
+        # 1. Unsandboxed child Program declaring RestClientIo and RestClient subclasses (NB1)
+        Program u(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        u.loadModule("RestClient");
+        u.loadModule("RestClientIo");
+        u.parse("%modern
+            class USubIo inherits RestClientIo {
+                constructor(hash<auto> o, *HttpClientIo::HttpClientConnectionManager m) : RestClientIo(o, m) {}
+            }
+            class USubSync inherits RestClient {
+                constructor(hash<auto> o, *softbool d) : RestClient(o, True) {}
+            }
+            object sub mk_io() { return new USubIo({'url': 'http://127.0.0.1:1/u1'}); }
+            object sub mk_sync() { return new USubSync({'url': 'http://127.0.0.1:1/s1'}, True); }
+        ", "unsandboxed-child-pgm");
+
+        RestClientIo u_io = cast<RestClientIo>(u.callFunction("mk_io"));
+        RestClientIo u_io_copy = cast<RestClientIo>(u_io.copyWithUrl("http://127.0.0.1:1/u2"));
+        assertEq("USubIo", u_io_copy.className());
+        assertEq("http://127.0.0.1:1/u2", u_io_copy.getUrl());
+        delete u_io_copy;
+        delete u_io;
+
+        RestClient u_sync = cast<RestClient>(u.callFunction("mk_sync"));
+        RestClient u_sync_copy = cast<RestClient>(u_sync.copyWithUrl("http://127.0.0.1:1/s2"));
+        assertEq("USubSync", u_sync_copy.className());
+        assertEq("http://127.0.0.1:1/s2", u_sync_copy.getURL());
+        delete u_sync_copy;
+        delete u_sync;
+
+        # 2. Host code copying a tenant's sync RestClient subclass (NB1)
+        Program tp = makeTenantProgram();
+        tp.parse("%modern
+            class TenantSubSync inherits RestClient {
+                constructor(hash<auto> o, *softbool d) : RestClient(o, True) {}
+            }
+            object sub mk_tenant_sync() { return new TenantSubSync({'url': 'http://127.0.0.1:1/ts1'}, True); }
+        ", "tenant-sync-sub-pgm");
+        RestClient t_sync = cast<RestClient>(tp.callFunction("mk_tenant_sync"));
+        RestClient t_sync_copy = cast<RestClient>(t_sync.copyWithUrl("http://127.0.0.1:1/ts2"));
+        assertEq("TenantSubSync", t_sync_copy.className());
+        assertEq("http://127.0.0.1:1/ts2", t_sync_copy.getURL());
+        delete t_sync_copy;
+        delete t_sync;
+    }
+
+    coreReflectionOwnershipTest() {
+        # S-B2: core Class::newObject() / newObjectArgs() / callConstructor() / ConstructorMethod::call()
+        # outside RestClient, on a trusted class
+        TrustedReflFactory host_fac(10);
+        Program p = makeTenantProgram();
+        p.loadModule("reflection");
+        p.importClass("TrustedReflFactory");
+        p.parse("%modern
+            class TenantOnlyClass {
+                public { int x = 7; }
+                int getX() { return x; }
+            }
+
+            hash<auto> sub test_core(TrustedReflFactory lent) {
+                # 1. Tenant-owned TrustedReflFactory methods create tenant-owned objects via reflection
+                TrustedReflFactory own(1);
+                TrustedReflFactory c1 = own.makeViaNewObject(11);
+                TrustedReflFactory c2 = own.makeViaNewObjectArgs(12);
+                TrustedReflFactory c3 = own.makeViaCallConstructor(13);
+                TrustedReflFactory c4 = own.makeViaConstructorMethod(14);
+                list<int> vals = (c1.val, c2.val, c3.val, c4.val);
+                delete c1;
+                delete c2;
+                delete c3;
+                delete c4;
+                delete own;
+
+                # 2. Lent host TrustedReflFactory methods create unowned objects via reflection
+                list<string> lent_errs = ();
+                foreach TrustedReflFactory lc in ((
+                    lent.makeViaNewObject(21),
+                    lent.makeViaNewObjectArgs(22),
+                    lent.makeViaCallConstructor(23),
+                    lent.makeViaConstructorMethod(24),
+                )) {
+                    try {
+                        auto tmp = lc;
+                        delete tmp;
+                        push lent_errs, 'OK';
+                    } catch (hash<ExceptionInfo> ex) {
+                        push lent_errs, ex.err;
+                    }
+                }
+                return {'vals': vals, 'lent_errs': lent_errs, 'sample': new TenantOnlyClass()};
+            }
+
+            hash<auto> sub check_host_made_tenant_obj(object obj) {
+                int x = obj.getX();
+                string del_err = '';
+                try {
+                    auto tmp = obj;
+                    delete tmp;
+                } catch (hash<ExceptionInfo> ex) {
+                    del_err = ex.err;
+                }
+                return {'x': x, 'del_err': del_err};
+            }
+        ", "core-refl-ownership-test");
+
+        hash<auto> r = p.callFunction("test_core", host_fac);
+        assertEq((11, 12, 13, 14), r.vals);
+        assertEq(("SANDBOX-OBJECT-ACCESS-ERROR", "SANDBOX-OBJECT-ACCESS-ERROR",
+            "SANDBOX-OBJECT-ACCESS-ERROR", "SANDBOX-OBJECT-ACCESS-ERROR"), r.lent_errs);
+
+        # S-B3: host code instantiating a sandboxed class via reflection creates a host-owned object
+        object host_made = Class::getClass(r.sample).newObject();
+        hash<auto> hr = p.callFunction("check_host_made_tenant_obj", host_made);
+        assertEq(7, hr.x, "tenant methods still work on host-created instance of tenant class");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", hr.del_err,
+            "S-B3: host reflection instantiation of tenant class is host-owned, not tenant-owned");
+        delete host_made;
+        delete host_fac;
+    }
+
+    #! returns "OK" if copyWithUrl() gives a copy, else the error
+    static string tryCopy(RestClient::AbstractRestClient c, string url) {
+        try {
+            if (c instanceof RestClientIo) {
+                cast<RestClientIo>(c).copyWithUrl(url);
+            } else {
+                cast<RestClient>(c).copyWithUrl(url);
+            }
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    hostStartedCopyLaunderTest() {
+        # host factories that a host lends to a tenant: each creates a new client with a host token
+        code<RestClientIo()> io_fac = RestClientIo sub () {
+            return new RestClientIo({"url": "http://127.0.0.1:1/host-io", "token": "HOST-IO-TOKEN"});
+        };
+        code<RestClient()> sync_fac = RestClient sub () {
+            return new RestClient({"url": "http://127.0.0.1:1/host-sync", "token": "HOST-SYNC-TOKEN"}, True);
+        };
+        code<RestClient()> tls_fac = RestClient sub () {
+            return new RestClient({"url": "https://127.0.0.1:4443/host-tls", "token": "HOST-TLS-TOKEN"}, True);
+        };
+        # a host function that copies a client that a tenant gives it
+        code<string(RestClient::AbstractRestClient, string)> host_copy = \RestClientCopyOwnershipAndTlsTest::tryCopy();
+
+        Program p = makeTenantProgram();
+        p.parse("%modern
+            our *object stash;
+
+            class TIo inherits RestClientIo {
+                public { *code fac; }
+                constructor(hash<auto> o, *HttpClientIo::HttpClientConnectionManager m) : RestClientIo(o, m) {}
+                private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+                    if (fac) {
+                        stash = fac();
+                        return stash;
+                    }
+                    return RestClientIo::copySelf(opts);
+                }
+            }
+
+            class TSync inherits RestClient {
+                public { *code fac; }
+                constructor(hash<auto> o, *softbool d, *hash<RestConnectionTlsCredentials> c) : RestClient(o, True, c) {}
+                private AbstractRestClient copySelf(hash<auto> opts) {
+                    if (fac) {
+                        stash = fac();
+                        return stash;
+                    }
+                    return RestClient::copySelf(opts);
+                }
+                private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
+                        hash<RestConnectionTlsCredentials> c) {
+                    if (fac) {
+                        stash = fac();
+                        return stash;
+                    }
+                    return RestClient::copySelfWithTlsCredentials(opts, c);
+                }
+            }
+
+            object sub mk_io(*code fac) {
+                TIo c({'url': 'http://127.0.0.1:1/tenant-io', 'token': 'TENANT-IO-TOKEN'});
+                c.fac = fac;
+                return c;
+            }
+
+            object sub mk_sync(*code fac, *hash<RestConnectionTlsCredentials> creds) {
+                TSync c({'url': creds ? 'https://127.0.0.1:4443/tenant-tls' : 'http://127.0.0.1:1/tenant-sync',
+                    'token': 'TENANT-SYNC-TOKEN'}, True, creds);
+                c.fac = fac;
+                return c;
+            }
+
+            # what the tenant reads from the client that its override kept
+            hash<auto> sub read_stash() {
+                hash<auto> rv = {'class': stash ? stash.className() : 'NONE'};
+                try {
+                    rv.token = stash.getToken();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.token = ex.err;
+                }
+                try {
+                    rv.opts_token = stash.getConstructorOptions().token;
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.opts_token = ex.err;
+                }
+                remove stash;
+                return rv;
+            }
+
+            # the tenant calls a host function that copies its client
+            string sub call_host_copy(code host_copy, object c, string url) {
+                return host_copy(c, url);
+            }
+
+            # the tenant copies its client itself
+            string sub tenant_copy(object c, string url) {
+                try {
+                    c.copyWithUrl(url);
+                    return 'OK';
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+
+            # what the tenant reads from a copy that host code made of its client
+            string sub read_token(object c) {
+                try {
+                    return c.getToken();
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+        ", "host-started-copy-launder-test");
+
+        # 1. the tenant's override gives a client that a host factory creates; the copy is refused whoever starts it,
+        #    and the tenant cannot read the host's token in the client that its override kept
+        list<hash<auto>> cases = (
+            {"name": "RestClientIo", "c": p.callFunction("mk_io", io_fac), "url": "http://127.0.0.1:1/c2",
+                "token": "HOST-IO-TOKEN"},
+            {"name": "RestClient", "c": p.callFunction("mk_sync", sync_fac), "url": "http://127.0.0.1:1/c2",
+                "token": "HOST-SYNC-TOKEN"},
+            {"name": "RestClient TLS", "c": p.callFunction("mk_sync", tls_fac, tls_creds),
+                "url": "https://127.0.0.1:4443/c2", "token": "HOST-TLS-TOKEN"},
+        );
+        foreach hash<auto> c in (cases) {
+            # B1: host code calls copyWithUrl() on the tenant's client
+            assertEq("REST-COPY-ERROR", tryCopy(c.c, c.url), c.name + " B1: host copy of a laundering client");
+            hash<auto> st = p.callFunction("read_stash");
+            # premise: the override ran and kept the host's client
+            assertEq(c.name == "RestClientIo" ? "RestClientIo" : "RestClient", st."class", c.name + " B1 premise");
+            assertEq("PERMISSION-DENIED", st.token, c.name + " B1: tenant cannot read the host token");
+            assertEq("PERMISSION-DENIED", st.opts_token, c.name + " B1: tenant cannot read the host options");
+
+            # B2: the tenant calls a host function that copies its client
+            assertEq("REST-COPY-ERROR", p.callFunction("call_host_copy", host_copy, c.c, c.url),
+                c.name + " B2: tenant -> host function copy of a laundering client");
+            st = p.callFunction("read_stash");
+            assertEq(c.name == "RestClientIo" ? "RestClientIo" : "RestClient", st."class", c.name + " B2 premise");
+            assertEq("PERMISSION-DENIED", st.token, c.name + " B2: tenant cannot read the host token");
+            assertEq("PERMISSION-DENIED", st.opts_token, c.name + " B2: tenant cannot read the host options");
+
+            # B3: the tenant calls copyWithUrl() itself
+            assertEq("REST-COPY-ERROR", p.callFunction("tenant_copy", c.c, c.url),
+                c.name + " B3: tenant copy of a laundering client");
+            st = p.callFunction("read_stash");
+            assertEq("PERMISSION-DENIED", st.token, c.name + " B3: tenant cannot read the host token");
+        }
+
+        # 2. host copies of the tenant's subclasses without a factory work and keep the class (NB1, S-B1)
+        {
+            RestClientIo t_io = cast<RestClientIo>(p.callFunction("mk_io"));
+            RestClientIo io_copy = cast<RestClientIo>(t_io.copyWithUrl("http://127.0.0.1:1/io2"));
+            assertEq("TIo", io_copy.className());
+            assertEq("http://127.0.0.1:1/io2", io_copy.getUrl());
+            # the copy is the tenant's, as the original is
+            assertEq("TENANT-IO-TOKEN", p.callFunction("read_token", io_copy));
+            # a copy of the copy
+            RestClientIo io_copy2 = cast<RestClientIo>(io_copy.copyWithUrl("http://127.0.0.1:1/io3"));
+            assertEq("TIo", io_copy2.className());
+            assertEq("TENANT-IO-TOKEN", p.callFunction("read_token", io_copy2));
+            # B2 positive: the tenant asks a host function to copy its client
+            assertEq("OK", p.callFunction("call_host_copy", host_copy, t_io, "http://127.0.0.1:1/io4"));
+        }
+        foreach *hash<RestConnectionTlsCredentials> creds in ((NOTHING, tls_creds)) {
+            string url = creds ? "https://127.0.0.1:4443/s2" : "http://127.0.0.1:1/s2";
+            RestClient t_sync = cast<RestClient>(p.callFunction("mk_sync", NOTHING, creds));
+            RestClient sync_copy = cast<RestClient>(t_sync.copyWithUrl(url));
+            assertEq("TSync", sync_copy.className());
+            assertEq(url, sync_copy.getURL());
+            assertEq("TENANT-SYNC-TOKEN", p.callFunction("read_token", sync_copy));
+            assertEq("OK", p.callFunction("call_host_copy", host_copy, t_sync, url));
+        }
+    }
+
+    #! Each condition of the owner rule of copyWithUrl() (RestClient::AbstractRestClient::copyOwnerAllowed())
+    /** The rule: the copy keeps the owner of the original (C1), or the class of the original is not restricted (C2)
+        and the code is not restricted (C3) or the caller of copyWithUrl() owns the copy (C4).  The cases where only C1 or C2
+        decide are in hostStartedCopyLaunderTest() and restClientIoCopyOwnershipTest(); here are the others, for
+        both clients.
+    */
+    copyOwnerRuleTest() {
+        Program p = makeTenantProgram();
+        p.parse("%modern
+            # a factory that creates a client owned by this tenant
+            code sub tenant_fac(bool io) {
+                if (io) {
+                    return RestClientIo sub () { return new RestClientIo({'url': 'http://127.0.0.1:1/tenant-fac'}); };
+                }
+                return RestClient sub () { return new RestClient({'url': 'http://127.0.0.1:1/tenant-fac'}, True); };
+            }
+
+            # the tenant copies a client that it was lent
+            string sub tenant_copy(object c, string url) {
+                try {
+                    object copy = c.copyWithUrl(url);
+                    return 'OK:' + copy.className();
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+        ", "copy-owner-rule-test");
+        Program p2 = makeTenantProgram();
+        p2.parse("%modern
+            code sub tenant_fac(bool io) {
+                if (io) {
+                    return RestClientIo sub () { return new RestClientIo({'url': 'http://127.0.0.1:1/tenant2-fac'}); };
+                }
+                return RestClient sub () { return new RestClient({'url': 'http://127.0.0.1:1/tenant2-fac'}, True); };
+            }
+        ", "copy-owner-rule-test-2");
+
+        # an unsandboxed child Program
+        Program u(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        u.loadModule("RestClient");
+        u.loadModule("RestClientIo");
+        u.parse("%modern
+            code sub child_fac(bool io) {
+                if (io) {
+                    return RestClientIo sub () { return new RestClientIo({'url': 'http://127.0.0.1:1/child-fac'}); };
+                }
+                return RestClient sub () { return new RestClient({'url': 'http://127.0.0.1:1/child-fac'}, True); };
+            }
+        ", "copy-owner-rule-child");
+
+        code<RestClientIo()> host_io_fac = RestClientIo sub () {
+            return new RestClientIo({"url": "http://127.0.0.1:1/host-fac", "token": "HOST-IO-TOKEN"});
+        };
+        code<RestClient()> host_sync_fac = RestClient sub () {
+            return new RestClient({"url": "http://127.0.0.1:1/host-fac", "token": "HOST-SYNC-TOKEN"}, True);
+        };
+
+        foreach bool io in ((True, False)) {
+            string name = io ? "RestClientIo" : "RestClient";
+            auto host_c = io
+                ? new HostFacIo({"url": "http://127.0.0.1:1/host", "token": "HOST-TOKEN"})
+                : new HostFacSync({"url": "http://127.0.0.1:1/host", "token": "HOST-TOKEN"}, True);
+
+            # C3: host code copies its own client of a trusted class; the trusted override gives a client that an
+            # unsandboxed child Program owns, which neither the original's owner nor the caller is: allowed, the
+            # caller is not restricted
+            host_c.fac = u.callFunction("child_fac", io);
+            assertEq("OK", tryCopy(host_c, "http://127.0.0.1:1/c3"), name + " C3: unrestricted caller");
+
+            # C3 false: the same with a client that a tenant owns and a restricted sandbox governs: the check runs in
+            # a method of the copy, which the tenant's sandbox governs, so it is restricted, and the caller does not
+            # own the copy: refused
+            host_c.fac = p.callFunction("tenant_fac", io);
+            assertEq("REST-COPY-ERROR", tryCopy(host_c, "http://127.0.0.1:1/c3r"),
+                name + " C3: a copy that a restricted sandbox governs");
+
+            # C4 false: the tenant copies a lent host client of a trusted class whose override gives a client that
+            # another tenant owns: refused, the restricted caller does not own the copy
+            host_c.fac = p2.callFunction("tenant_fac", io);
+            assertEq("REST-COPY-ERROR", p.callFunction("tenant_copy", host_c, "http://127.0.0.1:1/c4"),
+                name + " C4: restricted caller that does not own the copy");
+
+            # C1 with a trusted class: the tenant copies a lent host client whose override gives a new client of the
+            # host, the owner of the original: allowed, the copy keeps its owner, and the tenant cannot read it
+            host_c.fac = io ? host_io_fac : host_sync_fac;
+            assertEq("OK:" + name, p.callFunction("tenant_copy", host_c, "http://127.0.0.1:1/c1"),
+                name + " C1: the copy keeps the owner of the original");
+
+            if (!io) {
+                # C1 with a trusted class whose copySelf() override constructs the copy itself (host code, so the
+                # host owns it): the tenant copies a lent client; allowed, the copy keeps its owner
+                CustomCtorTlsRestClient custom("tag", {"url": "http://127.0.0.1:1/custom", "token": "HOST-TOKEN"}, True);
+                assertEq("OK:CustomCtorTlsRestClient",
+                    p.callFunction("tenant_copy", custom, "http://127.0.0.1:1/custom2"),
+                    "C1: lent host subclass with its own copySelf()");
+                assertEq("OK", tryCopy(custom, "http://127.0.0.1:1/custom3"), "host copy of its own subclass");
+            }
+
+            # C4 true: the tenant copies a lent host client of a library class: allowed, the copy is the tenant's (see
+            # restClientIoCopyOwnershipTest() for what it protects)
+            auto plain = io
+                ? new RestClientIo({"url": "http://127.0.0.1:1/plain", "token": "HOST-TOKEN"})
+                : new RestClient({"url": "http://127.0.0.1:1/plain", "token": "HOST-TOKEN"}, True);
+            assertEq("OK:" + name, p.callFunction("tenant_copy", plain, "http://127.0.0.1:1/c4t"),
+                name + " C4: the caller owns the copy");
+            delete host_c;
+        }
+    }
+}

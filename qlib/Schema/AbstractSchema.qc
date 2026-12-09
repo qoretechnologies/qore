@@ -200,6 +200,10 @@ public namespace Schema {
 
             @return the number of changes made to the schema
 
+            @throw TRIGGER-ERROR as for @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"
+            @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for
+            @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"
+
             @note if other database objects not belonging to the schema already exist in the given database, they are
             not touched unless explicitly dropped by upgrade or downgrade code in the schema class; note that any
             undefined attributes of tables defined in the schema (columns, indexes, constraints, etc) will be dropped,

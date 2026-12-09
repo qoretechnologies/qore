@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+# a binary module that the process has loaded before the child Programs below
+%requires json
+
+%exec-class NoSystemApiBuiltinFeaturesTest
+
+#! A child Program that is not given the system API keeps the builtin features of the library (qore#8863)
+/** The builtin features (\c "sql", \c "threads", the capabilities of the library) are not namespaces of binary modules:
+    a Program has them whatever its options, as a Program without a parent does; only the features that name a binary
+    module that the parent loaded are not inherited, so that a load of the module merges its namespace
+*/
+class NoSystemApiBuiltinFeaturesTest inherits QUnit::Test {
+    private {
+        #! builtin features of every build of the library that this test requires
+        const Builtin = ("sql", "threads");
+    }
+
+    constructor() : QUnit::Test("NoSystemApiBuiltinFeaturesTest", "1.0", \ARGV) {
+        addTestCase("%requires of a builtin feature", \requiresTest());
+        addTestCase("loadModule() of a builtin feature", \loadModuleTest());
+        addTestCase("getFeatureList() has the builtin features", \featureListTest());
+        addTestCase("the builtin features are also those of a child with the system API", \inheritedTest());
+        addTestCase("a child of a child", \grandchildTest());
+        set_return_value(main());
+    }
+
+    requiresTest() {
+        foreach string feature in (Builtin) {
+            Program pgm(PO_NO_SYSTEM_API);
+            pgm.parse("%requires " + feature + "\n", "child");
+            assertTrue(inlist(feature, pgm.getFeatureList()), feature);
+        }
+    }
+
+    loadModuleTest() {
+        foreach string feature in (Builtin) {
+            Program pgm(PO_NO_SYSTEM_API);
+            pgm.loadModule(feature);
+            assertTrue(inlist(feature, pgm.getFeatureList()), feature);
+            assertEq(1, (map $1, pgm.getFeatureList(), $1 == feature).size(), feature);
+        }
+    }
+
+    featureListTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        list<string> features = pgm.getFeatureList();
+        foreach string feature in (Builtin) {
+            assertTrue(inlist(feature, features), feature);
+        }
+        # the features of the parent that name a binary module are not inherited
+        assertFalse(inlist("json", features), "json");
+        assertTrue(inlist("json", get_feature_list()), "the parent has json");
+    }
+
+    inheritedTest() {
+        # every builtin feature of a child that has the system API is in the list of a child that does not
+        Program full(0);
+        Program bare(PO_NO_SYSTEM_API);
+        list<string> bare_features = bare.getFeatureList();
+        foreach string feature in (Builtin) {
+            assertTrue(inlist(feature, full.getFeatureList()), feature);
+            assertTrue(inlist(feature, bare_features), feature);
+        }
+    }
+
+    grandchildTest() {
+        Program child(0);
+        child.parse("Program sub make_grand() { return new Program(PO_NO_SYSTEM_API); }\n", "child");
+        Program grand = child.callFunction("make_grand");
+        foreach string feature in (Builtin) {
+            assertTrue(inlist(feature, grand.getFeatureList()), feature);
+        }
+        grand.parse("%requires sql\n%requires threads\n", "grand");
+    }
+}

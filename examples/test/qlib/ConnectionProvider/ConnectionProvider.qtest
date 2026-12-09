@@ -15,6 +15,7 @@
 %requires HttpClientIo
 %requires ConnectionProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %include ../../qore/classes/FtpServer.qc
 
@@ -79,9 +80,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#a@b": "http://host:80/p#a@b",
         }.pairIterator();
-        # a host in brackets that is not an IPv6 address is refused, and the message has no text of the URL; otherwise
-        # the user name and the password would be the host of the connection
-        assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;",
+        # a user name and a password in brackets before a raw '#' are refused, and the message has no text of the URL;
+        # otherwise the user name and the password would be the host of the connection; the authority is checked
+        # before the host, so the message says how to give the '#' (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority:",
             sub () { new HttpConnection("x", "x", "http://[u:secret]#x@proxy:3128"); });
         # other parts than those of the connection's URL (as of the root directory that FilesystemConnection gives)
         # are rebuilt: the URL as given is not used for them
@@ -102,16 +104,24 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     indexedSchemeFallbackTest() {
-        string dir = tmp_location() + "/scheme_index_test_" + get_random_string(8);
-        mkdir(dir);
+        *string saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        string dir = make_tmp_dir("scheme_index_test_");
         on_exit {
-            unlink(dir + "/qore-data-index.yaml");
-            unlink(dir + "/qore-data-index.msgpack");
-            unlink(dir + "/qore-routing-index.yaml");
-            rmdir(dir);
+            # the index writer adds files with content-hashed names (qore-data-index-<sha256>.msgpack and
+            # qore-data-index-manifest-<sha256>.msgpack): the whole directory is removed, so that no file that it
+            # writes is left, whatever its name (qore#8940)
+            remove_tree(dir);
+            assertFalse(is_dir(dir), "the index directory of the test is removed");
+            # the index directory setting is restored (by the on_exit block below, which runs first), so a later
+            # lookup of the index directory in the process does not re-create the removed directory (qore#8940)
+            ProviderIndexUtil::tryGetIndexDir();
+            assertFalse(is_dir(dir), "a later index directory lookup does not re-create the test's directory");
+            assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+                "the index directory setting is restored");
         }
 
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "schememap": {
                 "rest": {

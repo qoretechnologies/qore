@@ -1719,6 +1719,14 @@ public:
     // the class context of the code that made the call running now (CodeContextHelperBase)
     const qore_class_private* caller_class = nullptr;
 
+    // the object context of the code that made the call running now (CodeContextHelperBase, qore#8630)
+    QoreObject* caller_obj = nullptr;
+
+    // reflection construction creator context (QoreReflectionCallCheckHelper, qore#8630)
+    const QoreObject* reflection_construct_self = nullptr;
+    const QoreObject* reflection_creator_obj = nullptr;
+    const QoreProgram* reflection_creator_pgm = nullptr;
+
     // the number of update scopes of shared objects open on the thread: while there is one, the class context
     // helpers record the classes that they enter in scope_class_frames (qore#7795)
     unsigned shared_update_scopes = 0;
@@ -8130,9 +8138,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
     old_class = td->current_class;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
-    // the class context of the caller, for builtin code that applies the caller's member access (reflection)
+    // the class and object context of the caller, for builtin code that applies the caller's access or ownership
     old_caller_class = td->caller_class;
     td->caller_class = old_class;
+    old_caller_obj = td->caller_obj;
+    td->caller_obj = old_obj;
     RuntimeConfig& rc = rc_get_tls_ref();
     old_rc_obj = rc.getObject();
     old_rc_class = rc.getClass();
@@ -8225,6 +8235,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
     td->current_obj = old_obj;
     td->current_class = old_class;
     td->caller_class = old_caller_class;
+    td->caller_obj = old_caller_obj;
     if (do_rc_update) {
         RuntimeConfig& rc = rc_get_tls_ref();
         rc.setObject(old_rc_obj);
@@ -8573,8 +8584,45 @@ const qore_class_private* runtime_get_class() {
     return (thread_data.get())->current_class;
 }
 
+const qore_class_private* runtime_get_class_if_any() {
+    ThreadData* td = thread_data.get();
+    return td ? td->current_class : nullptr;
+}
+
 const qore_class_private* runtime_get_caller_class() {
     return (thread_data.get())->caller_class;
+}
+
+QoreObject* runtime_get_caller_object() {
+    return (thread_data.get())->caller_obj;
+}
+
+void qore_set_reflection_creator_context(const QoreObject* reflection_self, const QoreObject* creator_obj,
+        const QoreProgram* creator_pgm, const QoreObject*& old_reflection_self, const QoreObject*& old_creator_obj,
+        const QoreProgram*& old_creator_pgm) {
+    ThreadData* td = thread_data.get();
+    old_reflection_self = td->reflection_construct_self;
+    old_creator_obj = td->reflection_creator_obj;
+    old_creator_pgm = td->reflection_creator_pgm;
+    td->reflection_construct_self = reflection_self;
+    td->reflection_creator_obj = creator_obj;
+    td->reflection_creator_pgm = creator_pgm;
+}
+
+void qore_restore_reflection_creator_context(const QoreObject* old_reflection_self,
+        const QoreObject* old_creator_obj, const QoreProgram* old_creator_pgm) {
+    ThreadData* td = thread_data.get();
+    td->reflection_construct_self = old_reflection_self;
+    td->reflection_creator_obj = old_creator_obj;
+    td->reflection_creator_pgm = old_creator_pgm;
+}
+
+void qore_resolve_reflection_creator(const QoreProgram*& pgm, const QoreObject*& self) {
+    ThreadData* td = thread_data.get();
+    if (self && self == td->reflection_construct_self) {
+        pgm = td->reflection_creator_pgm;
+        self = td->reflection_creator_obj;
+    }
 }
 
 void runtime_get_object_and_class(QoreObject*& obj, const qore_class_private*& qc) {
@@ -18882,45 +18930,63 @@ QoreHostDirBaseMessageScopeHelper::~QoreHostDirBaseMessageScopeHelper() {
     qore_msg_host_dir_base = old;
 }
 
+//! returns the byte length of the character at \a p (\a left bytes remain) if it is valid in QCS_DEFAULT, else 0
+static size_t msg_char_len(const char* p, size_t left) {
+    if (static_cast<unsigned char>(*p) < 0x80) {
+        return 1;
+    }
+    qore_offset_t clen = QCS_DEFAULT->getCharLen(p, left);
+    return clen > 0 && static_cast<size_t>(clen) <= left ? static_cast<size_t>(clen) : 0;
+}
+
+//! returns \a s unchanged if it is valid in QCS_DEFAULT, else an escaped and capped form of it
+/** A path that is valid in the default encoding (the encoding of the descriptions) is returned unchanged, whatever its
+    length and its characters.  A path with an invalid byte (a file name of the host in another encoding than the
+    default one) is escaped: each invalid byte is given as \c \\xNN and each \c '\\' as \c "\\\\", so that a
+    literal \c "\\xe9" in the path cannot be confused with an escaped byte, and the result is cut after at most 256
+    bytes, followed by \c "...", so that a huge invalid input cannot blow up a description
+*/
 static std::string sanitize_msg_utf8(std::string s) {
-    size_t len = s.size();
+    static constexpr size_t max_out_bytes = 256;
+    const size_t len = s.size();
     const char* p = s.data();
+    // the first pass finds the first invalid byte; a valid string is returned unchanged
     size_t i = 0;
     while (i < len) {
-        unsigned char c = static_cast<unsigned char>(p[i]);
-        if (c < 0x80) {
-            ++i;
-            continue;
+        size_t step = msg_char_len(p + i, len - i);
+        if (!step) {
+            break;
         }
-        qore_offset_t clen = QCS_UTF8->getCharLen(p + i, len - i);
-        if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
-            i += static_cast<size_t>(clen);
-            continue;
+        i += step;
+    }
+    if (i == len) {
+        return s;
+    }
+    std::string safe;
+    safe.reserve(max_out_bytes + 3);
+    i = 0;
+    while (i < len) {
+        size_t step = msg_char_len(p + i, len - i);
+        bool is_backslash = p[i] == '\\';
+        size_t add_len = !step ? 4 : (is_backslash ? 2 : step);
+        if (safe.size() + add_len > max_out_bytes) {
+            safe.append("...", 3);
+            break;
         }
-        std::string safe;
-        safe.reserve(len + 16);
-        safe.append(p, i);
-        while (i < len) {
-            unsigned char b = static_cast<unsigned char>(p[i]);
-            if (b < 0x80) {
-                safe.push_back(p[i]);
-                ++i;
-                continue;
-            }
-            qore_offset_t n = QCS_UTF8->getCharLen(p + i, len - i);
-            if (n > 0 && static_cast<size_t>(n) <= len - i) {
-                safe.append(p + i, static_cast<size_t>(n));
-                i += static_cast<size_t>(n);
-                continue;
-            }
+        if (!step) {
             char buf[5];
-            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(b));
+            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(static_cast<unsigned char>(p[i])));
             safe.append(buf, 4);
             ++i;
+        } else if (is_backslash) {
+            safe.append("\\\\", 2);
+            ++i;
+        } else {
+            safe.append(p + i, step);
+            i += step;
         }
-        return safe;
     }
-    return s;
+    return safe;
 }
 
 std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm) {
@@ -18957,15 +19023,26 @@ std::string qore_msg_path(const char* path) {
 }
 
 std::string qore_msg_path(const QoreString& path) {
-    if (path.getEncoding() != QCS_DEFAULT) {
+    // the bytes that the operating system gets: the callers pass the bytes of the string to it unconverted, whatever
+    // its encoding, so a non-ASCII character of a path in another encoding is given as the escaped byte that names the
+    // file (qore#9064)
+    return qore_msg_path(path.c_str());
+}
+
+std::string qore_msg_text(const char* text) {
+    return text ? sanitize_msg_utf8(std::string(text)) : std::string();
+}
+
+std::string qore_msg_text(const QoreString& text) {
+    if (text.getEncoding() != QCS_DEFAULT) {
         ExceptionSink xsink;
-        TempEncodingHelper tmp(&path, QCS_DEFAULT, &xsink);
+        TempEncodingHelper tmp(&text, QCS_DEFAULT, &xsink);
         if (!xsink && tmp) {
-            return qore_msg_path(tmp->c_str());
+            return qore_msg_text(tmp->c_str());
         }
         xsink.clear();
     }
-    return qore_msg_path(path.c_str());
+    return qore_msg_text(text.c_str());
 }
 
 QoreStringNode* qore_msg_path_node(const char* path) {

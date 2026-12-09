@@ -136,7 +136,8 @@ nothing FastResponseSlot::clear() {
 
     @param headers the headers; the values are strings
 
-    @throw HTTP-FAST-ROUTE-ERROR a header is not valid
+    @throw HTTP-FAST-ROUTE-ERROR a header is not valid, or a value contains a NUL, a NEL or another control character
+    than horizontal tab (the value is not given in the exception)
  */
 nothing FastResponseSlot::setDefaults(hash<auto> headers) [flags=NAMED_ARGS] {
     std::vector<std::pair<std::string, std::string>> base;
@@ -151,6 +152,9 @@ nothing FastResponseSlot::setDefaults(hash<auto> headers) [flags=NAMED_ARGS] {
         // the value can be an inline short string, which has no node (issue #7038)
         QoreStringNodeValueHelper t(v, QCS_UTF8, xsink);
         if (*xsink) {
+            return QoreValue();
+        }
+        if (fast_route_check_header_value(QoreStringMaker("header \"%s\"", hi.getKey()).c_str(), **t, xsink)) {
             return QoreValue();
         }
         base.emplace_back(hi.getKey(), std::string(t->c_str(), t->size()));

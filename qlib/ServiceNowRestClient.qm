@@ -160,6 +160,8 @@ public class ServiceNowRestClientBase {
             "oauth2_grant_type": opts.oauth2_grant_type ?? OAuth2DefaultGrantType,
             "oauth2_client_id": opts.oauth2_client_id,
             "oauth2_client_secret": opts.oauth2_client_secret,
+            "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
+                opts.apikey_header ?? DefaultApiKeyHeader),
         };
     }
 }

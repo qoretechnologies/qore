@@ -2653,20 +2653,39 @@ DLLLOCAL bool qore_caller_no_external_info(const QoreProgram* pgm = nullptr);
 
 //! Returns \a path for a message built for the code running on the thread, outside of a module load: its file name
 //! only if the messages are restricted (qore_msg_restricted()) or that code is restricted from external information
-//! (qore_caller_no_external_info())
+//! (qore_caller_no_external_info()), valid in QCS_DEFAULT as qore_msg_path() gives it
 DLLLOCAL std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm = nullptr);
 
-//! Returns \a path for a message: its file name only for code restricted from external information,
-//! and guaranteed valid UTF-8 (invalid UTF-8 bytes escaped as \c \xNN)
-/** @see QoreRestrictedMessageScopeHelper
+//! Returns \a path for a message: its file name only for code restricted from external information, and valid in
+//! QCS_DEFAULT, the encoding of the message
+/** A path that is valid in QCS_DEFAULT is given unchanged (whatever its length and characters, also \c '\\').  A path
+    with a byte that is not valid in QCS_DEFAULT (ex: a file name of the host in another encoding) is escaped: each
+    invalid byte is given as \c \\xNN and each \c '\\' as \c "\\\\" (so that a \c "\\xNN" in the path cannot be
+    taken for an escaped byte), and the escaped form is cut after at most 256 bytes, followed by \c "..."
+
+    @see QoreRestrictedMessageScopeHelper
 */
 DLLLOCAL std::string qore_msg_path(const char* path);
 
-//! Returns \a path for a message, converting from its encoding to QCS_DEFAULT when possible and
-//! guaranteeing valid UTF-8
+//! Returns \a path for a message as qore_msg_path(const char*) gives its bytes: valid in QCS_DEFAULT
+/** The bytes of the string are used unconverted, whatever its encoding, as they are the bytes that the operating
+    system gets for the path: a non-ASCII character of a path in another encoding is given as the escaped bytes that
+    name the file, as the name of a file of the host in another encoding is
+*/
 DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
-//! Returns a new string with \a path for a message, as qore_msg_path() gives it
+//! Returns \a text for a message, valid in QCS_DEFAULT: unchanged if valid, else escaped as qore_msg_path() escapes a
+//! path, but never shortened to a file name
+/** For text that is not a file-system path or that must be shown whole also to restricted code (a name that the code
+    gave, a label that names a path or region): a time zone region, a class name, a source label
+*/
+DLLLOCAL std::string qore_msg_text(const char* text);
+
+//! Returns \a text for a message, converted from its encoding to QCS_DEFAULT when possible, then as
+//! qore_msg_text(const char*) gives it
+DLLLOCAL std::string qore_msg_text(const QoreString& text);
+
+//! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
 
 //! Returns \a text, a detail of a message that another subsystem gave as text, or a note that it was left out
@@ -3887,6 +3906,14 @@ DLLLOCAL bool qore_trusted_build_hides_nothing();
 //! sandboxed code: the origin that a QoreExceptionOriginScope sets (work that the library does on the async I/O thread
 //! for a sandboxed submitter), else qore_caller_is_sandboxed() (qore#7139, qore#7232)
 DLLLOCAL bool qore_code_origin_sandboxed(qore_program_id_t* pgm_id);
+
+//! Returns true if the messages about file-system paths are for code that is not given host paths it did not give
+/** True if the messages are restricted (qore_msg_restricted()), the calling code is restricted from external
+    information (qore_caller_no_external_info()), or the code is sandboxed or acts for sandboxed code
+    (qore_code_origin_sandboxed()): such code is given neither the sandbox root nor the paths that a file-system check
+    refuses (q_check_path()); the unrestricted host gets them for its diagnostics
+*/
+DLLLOCAL bool qore_fs_policy_msg_restricted();
 
 //! Sets the origin of the exceptions that the current thread raises while it exists: work that the library does for a
 //! sandboxed submitter where no sandbox context is applied, such as a C++ step of an operation on the async I/O thread
@@ -5595,11 +5622,27 @@ DLLLOCAL LocalVarValue* thread_try_find_lvar(const LocalVar* local);
 DLLLOCAL QoreObject* runtime_get_stack_object();
 // to get the current runtime class
 DLLLOCAL const qore_class_private* runtime_get_class();
+//! returns the current runtime class of the thread, or nullptr, also on a thread without thread data (a native thread)
+DLLLOCAL const qore_class_private* runtime_get_class_if_any();
 //! returns the class context of the code that made the call running now, or nullptr if it ran in no class
 /** Set for every call that a code context helper (CodeContextHelperBase) runs: in a builtin method, it is the class
     context of the code that called the method
 */
 DLLLOCAL const qore_class_private* runtime_get_caller_class();
+//! returns the object context of the code that made the call running now, or nullptr if it ran outside an object
+/** Set for every call that a code context helper (CodeContextHelperBase) runs: in a builtin method, it is the
+    receiver object of the method that called the builtin (qore#8630)
+*/
+DLLLOCAL QoreObject* runtime_get_caller_object();
+//! Records the caller's object and Program for reflection construction ownership (qore#8630)
+DLLLOCAL void qore_set_reflection_creator_context(const QoreObject* reflection_self, const QoreObject* creator_obj,
+        const QoreProgram* creator_pgm, const QoreObject*& old_reflection_self, const QoreObject*& old_creator_obj,
+        const QoreProgram*& old_creator_pgm);
+//! Restores the previous reflection construction ownership context (qore#8630)
+DLLLOCAL void qore_restore_reflection_creator_context(const QoreObject* old_reflection_self,
+        const QoreObject* old_creator_obj, const QoreProgram* old_creator_pgm);
+//! Resolves the creator Program and receiver object if constructing through reflection (qore#8630)
+DLLLOCAL void qore_resolve_reflection_creator(const QoreProgram*& pgm, const QoreObject*& self);
 DLLLOCAL void runtime_get_object_and_class(QoreObject*& obj, const qore_class_private*& qc);
 //! returns the current Program and class context with one thread-local lookup
 DLLLOCAL void runtime_get_program_and_class(QoreProgram*& pgm, const qore_class_private*& qc);
@@ -5636,6 +5679,7 @@ private:
     QoreObject* old_obj;
     const qore_class_private* old_class;
     const qore_class_private* old_caller_class;
+    QoreObject* old_caller_obj;
     QoreProgram* old_call_program_context;
     QoreObject* old_rc_obj;
     const qore_class_private* old_rc_class;

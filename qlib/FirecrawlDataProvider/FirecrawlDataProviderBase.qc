@@ -145,8 +145,10 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
         "keys": [...]}.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        *string formatted = formatFirecrawlBody(ex.arg.body);
+        *string formatted = formatFirecrawlBody(arg.body);
         if (formatted.val()) {
             desc += ": " + formatted;
         }

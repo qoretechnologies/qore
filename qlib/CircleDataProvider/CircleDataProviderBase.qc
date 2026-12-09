@@ -221,13 +221,15 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
         concrete validation failure, or empty/\c null.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body, ("message",));
+        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("message",));
         if (msg.val()) {
             desc = sprintf("%s: %s", desc, msg);
         }
-        if (ex.arg.body.typeCode() == NT_HASH) {
-            *string details = formatErrorDetails(ex.arg.body.error_details);
+        if (arg.body.typeCode() == NT_HASH) {
+            *string details = formatErrorDetails(arg.body.error_details);
             if (details.val()) {
                 desc += sprintf(" (%s)", details);
             }

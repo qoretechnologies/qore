@@ -188,9 +188,17 @@ string sub get_diagnostic_url(string url) {
     return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
 }
 
+#! Module-private: maps Unstructured connection schemes to their HTTP transport schemes
+string sub normalize_transport_url(string url) {
+    string rv = url;
+    rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
+    rv =~ s/^unstructured:\/\//https:\/\//i;
+    return rv;
+}
+
 #! Module-private URL normalizer shared by Platform URL derivation and known-deployment matching
 string sub normalize_endpoint_url(string url) {
-    string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+    string norm = UnstructuredRestClient::normalize_transport_url(url);
     hash<UrlInfo> info = parse_url(norm);
     string scheme = (info.protocol ?? "").lwr();
     string host = (info.host ?? "").lwr();
@@ -252,11 +260,8 @@ public class UnstructuredRestClientBase {
 
         @since %UnstructuredRestClient 1.0
     */
-    static string normalizeTransportUrl(string url) {
-        string rv = url;
-        rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
-        rv =~ s/^unstructured:\/\//https:\/\//i;
-        return rv;
+    private:hierarchy static string normalizeTransportUrl(string url) {
+        return UnstructuredRestClient::normalize_transport_url(url);
     }
 
     #! Returns the Transform API URL paired with the given partition API URL
@@ -599,11 +604,13 @@ printf("%y\n", result.extracted_data[0].data);
                 try {
                     r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !ex.arg."transient") {
+                    # ex.arg is read as a hash: it is of any type for an exception of another origin (qore#9047)
+                    hash<auto> poll_arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !poll_arg."transient") {
                         rethrow;
                     }
                     # the job may still exist: polled again after the interval, until the bound expires
-                    last_error = ex.arg{"status_code", "code", "message"};
+                    last_error = poll_arg{"status_code", "code", "message"};
                     return {"status": "processing", "pending": True};
                 }
                 remove last_error;
@@ -652,7 +659,10 @@ printf("%y\n", result.extracted_data[0].data);
                 throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
                     "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
-                    job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
+                    job_info + {
+                        "last_status": (ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {}).last_status.status,
+                        "last_error": last_error,
+                    };
             }
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
@@ -743,8 +753,10 @@ printf("%y\n", result.extracted_data[0].data);
         @ref True for the statuses in @ref ExtractTransientPollCodes, which are polled again
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
-        int status_code = ex.arg.status_code ?? 0;
-        auto body = ex.arg.body;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash (qore#9047)
+        hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        int status_code = exarg.status_code.typeCode() == NT_INT ? exarg.status_code : 0;
+        auto body = exarg.body;
         *string code = body.typeCode() == NT_HASH && body.code.typeCode() == NT_STRING ? body.code : NOTHING;
         *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
             ? body.message
@@ -848,7 +860,8 @@ printf("%y\n", result.extracted_data[0].data);
         origin
     */
     private static string getUrlOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
+        string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        *list<*string> parts = (norm =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
                 UnstructuredRestClient::get_diagnostic_url(url));
@@ -857,17 +870,15 @@ printf("%y\n", result.extracted_data[0].data);
     }
 
     #! Returns an origin from a scheme and the authority of a job location, lower case and with the default port
+    /** Only standard HTTP/HTTPS transport schemes match a normalized Transform API URL; Qore connection schemes
+        (\c unstructured://, \c unstructuredhttp://) are never mapped here so a server-sent \c Location header using
+        either scheme is rejected symmetrically as another origin.
+    */
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
         }
         string s = scheme.lwr();
-        # map this module's connection schemes to their HTTP transport schemes
-        if (s == "unstructured") {
-            s = "https";
-        } else if (s == "unstructuredhttp") {
-            s = "http";
-        }
         string a = authority.lwr();
         if (a !~ /:[0-9]+$/) {
             a += s == "http" ? ":80" : ":443";
@@ -1478,8 +1489,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @return @ref True if the server rejected the API key
     */
     private static bool isApiKeyRejection(hash<ExceptionInfo> ex) {
-        return ex.err == "REST-RESPONSE-ERROR"
-            && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code")) {
+            return False;
+        }
+        return ex.arg.status_code == 401 || ex.arg.status_code == 403;
     }
 
     #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls

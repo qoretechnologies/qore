@@ -55,6 +55,11 @@ public namespace ConnectionProvider {
     - \c "proxy": proxy URL to use
     - \c "redirect_passthru": if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
+    - \c "sensitive_headers": a list of names of further headers carrying credentials, matched without regard to
+      case; stripped on cross-origin redirects and redacted in connection information and diagnostics like the
+      headers that carry credentials by their names (see @ref Qore::HTTPClient::isCredentialHeader()
+      "HTTPClient::isCredentialHeader()"); a name that is not a non-empty string or that contains a control character
+      is rejected when the connection is created
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
@@ -387,6 +392,15 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "type": "bool",
                     "desc": "If `True` then redirect responses will be passed to the caller instead of processed",
                     "default_value": False,
+                },
+                "sensitive_headers": <ConnectionOptionInfo>{
+                    "display_name": "Sensitive headers",
+                    "short_desc": "Additional credential-bearing header names",
+                    "type": "softlist",
+                    "desc": "A list of names of further headers carrying credentials, matched without regard to "
+                        "case; stripped on cross-origin redirects and redacted in connection information and "
+                        "diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, "
+                        "`secret`, `api-key`, `apikey`, `password` or `auth`",
                 },
                 "ssl_cert_data": <ConnectionOptionInfo>{
                     "display_name": "SSL certificate data",
@@ -766,6 +780,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given; \c ssl_verify_cert is not a boolean
         value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is not a non-empty string or contains a
+        control character
 
         @since ConnectionProvider 3.1
     */
@@ -814,6 +830,15 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         }
         if (opts.proxy.val()) {
             async_opts.proxy_url = opts.proxy;
+        }
+        # headers that carry credentials by their names are bound to the origin without being declared; the declared
+        # names are checked here too, as the options can be given without a connection object
+        if (exists opts.sensitive_headers) {
+            list<string> sh = HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                opts.sensitive_headers);
+            if (sh) {
+                async_opts.sensitive_headers = sh;
+            }
         }
 
         *SSLCertificate cert = HttpConnection::getAsyncSslCertificate(opts);

@@ -35,6 +35,7 @@
 #include "qore/QoreURL.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreUriReference.h"
+#include "qore/intern/qore_encoding_private.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -211,24 +212,7 @@ private:
             sbuf.erase(fragment_start);
         }
 
-        size_t authority_end;
-        if (parse_parts(sbuf, buf, options, authority_end, xsink)) {
-            return;
-        }
-
-        // the authority ends at a raw '#' or '?' (RFC 3986 section 3.2): when it ends before the '@' that release
-        // 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the '#' or '?' is
-        // the host and the port, so that a user name and a password that looks like a port before a raw '#' or '?'
-        // were given as the host and the port, in the URLs rebuilt from them, in errors and to name resolution, and
-        // taking the user information up to the '@' instead would make the text of a fragment or a query the host;
-        // the URL is refused, with a fixed message that gives no text of it; the proxy URL parser of the HTTP client
-        // connection manager applies the same rule (qore#8827)
-        if (authority_end != std::string::npos && q_url_authority_is_ambiguous(buf, authority_end)) {
-            reset();
-            zero();
-            if (xsink) {
-                xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_ambiguous_authority_text);
-            }
+        if (parse_parts(sbuf, buf, options, xsink)) {
             return;
         }
 
@@ -247,12 +231,9 @@ private:
     }
 
     //! parses the URL without its fragment; returns -1 if the URL cannot be parsed (raising an exception if there is an
-    //! ExceptionSink), 0 if not; authority_end is set to the offset in the URL of the end of its authority, or to
-    //! std::string::npos if it has none or an empty one
-    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, size_t& authority_end,
-            ExceptionSink* xsink) {
+    //! ExceptionSink), 0 if not
+    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, ExceptionSink* xsink) {
         bool keep_brackets = options & QURL_KEEP_BRACKETS;
-        authority_end = std::string::npos;
         // the offset of sbuf in the URL
         size_t base = 0;
 
@@ -323,55 +304,37 @@ private:
             return 0;
         }
 
-        // find end of hostname; look for username and password separator characters first
-        size_t path_start = sbuf.find(':');
-        if (path_start != std::string::npos && path_start) {
-            // ignore if this is the port separator
-            if (!q_url_has_port_text(sbuf.c_str() + path_start + 1)) {
-                path_start = sbuf.find('@', path_start + 1);
-            } else {
-                // ignore if there is no subsequent '@' sign
-                size_t at_sign = sbuf.find('@', path_start + 1);
-                if (at_sign == std::string::npos) {
-                    path_start = std::string::npos;
-                }
-            }
-        }
-
-        if (path_start == std::string::npos) {
-            path_start = 0;
-        }
-
-        // the authority ends at the first '/' or '?' after any user information (RFC 3986 section 3.2); a '/' in a
-        // query was taken as the start of the path when the query came first, so that "https://host?a=/b" gave the
-        // host "host?a=" (qore#8827)
-        path_start = sbuf.find_first_of("/?", path_start);
+        // the authority, with any user information, ends at the first '/' or '?' (RFC 3986 section 3.2; the fragment
+        // has been set aside); the user information was taken up to an '@' after a '/' or a '?' when a ':' came before
+        // it, so that the text of a path or a query became the user information and the text after the '@' the host,
+        // and a client connected to that host (qore#8827)
+        size_t path_start = sbuf.find_first_of("/?");
         if (path_start != std::string::npos) {
-            // issue #3457: make sure there are no ':' and '@' signs after this mark
-            size_t char_pos = sbuf.find(':', path_start + 1);
-            if (char_pos != std::string::npos) {
-                size_t char_pos2 = sbuf.find('@', path_start + 1);
-                if (char_pos2 != std::string::npos) {
-                    if (char_pos2 > char_pos) {
-                        char_pos = char_pos2;
-                    }
-                    path_start = sbuf.find_first_of("/?", char_pos + 1);
-                }
-            }
-
-            if (path_start != std::string::npos) {
-                // get pathname if not at EOS
-                path = new QoreStringNode(sbuf.c_str() + path_start);
-                //printd(5, "QoreURL::parse_intern path: '%s'\n", path->c_str());
-                // get copy of hostname string for localized searching and invasive parsing
-                sbuf = sbuf.substr(0, path_start);
-                //printd(5, "QoreURL::sbuf size: %d\n", sbuf.size());
-            }
+            // get pathname if not at EOS
+            path = new QoreStringNode(sbuf.c_str() + path_start);
+            //printd(5, "QoreURL::parse_intern path: '%s'\n", path->c_str());
+            // get copy of hostname string for localized searching and invasive parsing
+            sbuf = sbuf.substr(0, path_start);
+            //printd(5, "QoreURL::sbuf size: %d\n", sbuf.size());
         }
-        // sbuf is the authority now; a URL with an empty one (a path only) has no host or port that a user name or a
-        // password could be read as
-        if (!sbuf.empty()) {
-            authority_end = base + sbuf.size();
+        // sbuf is the authority now; it ends at a raw '/', '?' or '#' (RFC 3986 section 3.2): when it ends before the
+        // '@' that release 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the
+        // '/', '?' or '#' is the host and the port, so that a user name and a password that looks like a port before a
+        // raw '/', '?' or '#' were given as the host and the port, in the URLs rebuilt from them, in errors and to name
+        // resolution, and taking the user information up to the '@' instead would make the text of a path, a query or
+        // a fragment the host; the URL is refused, with a fixed message that gives no text of it; this is checked
+        // before the host and the port are read, so that a password with a raw '/' or '?', which Qore 2 read up to
+        // the '@' (issues #3457, #4568 and #4673), gets the message that says how to give it, and not the error for a
+        // "port" that is the start of the password; a URL with an empty authority (a path only) has no host or port
+        // that a user name or a password could be read as; the proxy URL parser of the HTTP client connection manager
+        // applies the same rule (qore#8827)
+        if (!sbuf.empty() && q_url_authority_is_ambiguous(buf, base + sbuf.size())) {
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_ambiguous_authority_text);
+            }
+            reset();
+            zero();
+            return -1;
         }
 
         // see if there's a username
@@ -659,10 +622,10 @@ bool q_url_misreads_scheme(const std::string& url) {
 // brackets are skipped only if they close such a host: the ']' comes before any '/', '?', '#' or '@' (a ']' after them
 // would hide the ':' of a password in user information that starts with a '[' and ends with a ']'), the text in them
 // is an IPv6 address, the ']' is followed by the end of the host (a ':' and a port, '/', '?', '#', ',' or the end),
-// and no '@' follows it anywhere; otherwise the text in the brackets is the start of user information, as the parser
-// and release 2.2.1 read it when an '@' is still to come, also after a '/', '?' or '#' (the user information is
-// carried on to a later '@' through a path or a query, and release 2.2.1 did not end it at a '#'), and the password
-// can start in it (also one that has the form of an IPv6 address, with or without a zone)
+// and no '@' follows it anywhere; otherwise the text in the brackets is the start of user information, as release
+// 2.2.1 read it when an '@' is still to come, also after a '/', '?' or '#' (it carried the user information on to a
+// later '@' through a path or a query, and did not end it at a '#'), and the password can start in it (also one that
+// has the form of an IPv6 address, with or without a zone)
 static size_t q_url_first_colon(const std::string& str, size_t start) {
     if (start < str.size() && str[start] == '[') {
         size_t right_bracket = str.find(']', start);
@@ -779,6 +742,19 @@ const char q_url_ambiguous_authority_text[] = "has an ambiguous authority: it en
 bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end) {
     size_t at, pw_pos, pw_len;
     return q_url_legacy_userinfo(url, at, pw_pos, pw_len) && at >= authority_end;
+}
+
+void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* prefix, ExceptionSink& parse_sink) {
+    if (parse_sink) {
+        {
+            // the helper can refer to the description in the exception, so the exception is cleared after it
+            QoreStringValueHelper desc(parse_sink.getExceptionDesc());
+            xsink->raiseException(err, "%s%s", prefix, desc->c_str());
+        }
+        parse_sink.clear();
+        return;
+    }
+    xsink->raiseException(err, "%sURL cannot be parsed", prefix);
 }
 
 bool q_url_parser_reads_user_info(const std::string& url) {
@@ -941,6 +917,89 @@ std::string q_url_message_text(const std::string& url) {
     }
     QoreURL u(url.c_str());
     return u.isValid() ? q_mask_url_password(url) : std::string("<masked>");
+}
+
+bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) {
+    const QoreEncoding* enc = url.getEncoding();
+    // the bytes are the text of the URL only when every ASCII character is the same byte as in UTF-8 and no byte of
+    // another character is an ASCII byte: in UTF-8, and in such an encoding in text with ASCII characters only (in
+    // EBCDIC, UTF-16 or UTF-7 the delimiters of a URL are other bytes, so that a password in it would not be found;
+    // a trail byte of Shift_JIS can be an ASCII delimiter) (qore#9022)
+    if (enc == QCS_UTF8 || (qore_encoding_private::get(*enc)->isAsciiIdentical() && url.isDataAscii())) {
+        utf8.assign(url.c_str(), url.size());
+        converted = false;
+        return true;
+    }
+    ExceptionSink xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &xsink);
+    if (xsink) {
+        // a string that is not valid in its encoding has no text that can be read as a URL
+        xsink.clear();
+        return false;
+    }
+    utf8.assign(tmp->c_str(), tmp->size());
+    converted = true;
+    return true;
+}
+
+bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink) {
+    const QoreEncoding* enc = url.getEncoding();
+    if (enc == QCS_UTF8 || qore_encoding_private::get(*enc)->isAsciiIdentical()) {
+        converted = false;
+        return true;
+    }
+    ExceptionSink conv_xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &conv_xsink);
+    if (conv_xsink) {
+        // an exception that is not a conversion error (ex: the cancellation of the thread) is raised as it is
+        QoreStringDataHelper conv_err(conv_xsink.getExceptionErr());
+        if (!conv_err || strcmp(conv_err.c_str(), "ENCODING-CONVERSION-ERROR")) {
+            xsink->assimilate(conv_xsink);
+            return false;
+        }
+        // a string that is not valid in its encoding has no text that can be read as a URL; the error is not given,
+        // as it can show the string
+        conv_xsink.clear();
+        return false;
+    }
+    text.assign(tmp->c_str(), tmp->size());
+    converted = true;
+    return true;
+}
+
+QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc) {
+    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(utf8, QCS_UTF8));
+    if (enc == QCS_UTF8) {
+        return str.release();
+    }
+    ExceptionSink xsink;
+    QoreStringNode* rv = str->convertEncoding(enc, &xsink);
+    if (!rv) {
+        // the text came from a string in the encoding with ASCII characters added, so this is not expected; the
+        // result is not given in another form
+        xsink.clear();
+        return new QoreStringNode("<masked>", QCS_UTF8);
+    }
+    return rv;
+}
+
+QoreStringNode* q_get_masked_url(const QoreStringNode* url) {
+    std::string utf8;
+    bool converted;
+    if (!q_url_utf8_text(*url, utf8, converted)) {
+        return q_url_text_to_encoding("<masked>", url->getEncoding());
+    }
+    std::string rv = q_url_message_text(utf8);
+    if (!converted) {
+        return new QoreStringNode(rv, url->getEncoding());
+    }
+    // a string that was converted is returned as given when nothing is masked, otherwise the result is given in its
+    // encoding
+    if (rv == utf8) {
+        url->ref();
+        return const_cast<QoreStringNode*>(url);
+    }
+    return q_url_text_to_encoding(rv, url->getEncoding());
 }
 
 std::string q_mask_url_password(const std::string& url) {

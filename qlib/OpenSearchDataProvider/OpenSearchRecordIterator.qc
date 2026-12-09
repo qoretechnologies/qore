@@ -87,10 +87,10 @@ public class OpenSearchRecordIterator inherits DataProvider::AbstractDataProvide
                 "query": query_body,
             };
             if (ex.arg.typeCode() == NT_HASH) {
-                ex_arg += {
-                    "response-code": ex.arg.status_code,
-                    "response-body": ex.arg.body,
-                };
+                # a hashdecl instance of another type has no such members: read a hash copy (qore#9047)
+                hash<auto> arg = {} + ex.arg;
+                ex_arg."response-code" = arg.status_code;
+                ex_arg."response-body" = arg.body;
             }
             rethrow ex.err, ex.desc, ex_arg;
         }

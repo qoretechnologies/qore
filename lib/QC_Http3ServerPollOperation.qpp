@@ -1995,7 +1995,7 @@ nothing Http3ServerPollOperation::onStreamData(string stream_key) [flags=NAMED_A
 //! Returns and clears the list of stream keys with data available
 /** Called by the I/O controller after continuePoll().
 */
-list<string> Http3ServerPollOperation::getAndClearDataReadyStreams() [flags=RET_VALUE_ONLY] {
+list<string> Http3ServerPollOperation::getAndClearDataReadyStreams() {
     std::vector<std::string> ready = priv->getAndClearDataReadyStreams();
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
     for (auto& skey : ready) {

@@ -409,6 +409,8 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
+      as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
       their parts, so a value or a quoted name with an SQL keyword in the select list is given as in the select list;
       a select with \c groupby or \c having is limited by a select from it
@@ -708,13 +710,30 @@ bool sub oracle_supports_lock_wait(AbstractDatasource ds, string mode) {
 # (ex: "OCI-00054"); the jdbc driver gives the Java exception, whose getErrorCode() gives it
 bool sub oracle_is_lock_not_available(hash<ExceptionInfo> ex) {
     *int code = sqlutil_get_vendor_error_code(ex);
-    if (!exists code && ex.arg.typeCode() == NT_HASH && ex.arg.alterr.typeCode() == NT_STRING) {
-        *list<auto> m = (ex.arg.alterr =~ x/^(?:OCI|ORA)-([0-9]+)$/);
-        if (m) {
-            code = m[0].toInt();
+    if (!exists code) {
+        # never raises, whatever the type of ex.arg (qore#9047)
+        *string alterr = sqlutil_get_sql_state(ex);
+        if (alterr) {
+            *list<auto> m = (alterr =~ x/^(?:OCI|ORA)-([0-9]+)$/);
+            if (m) {
+                code = m[0].toInt();
+            }
         }
     }
     return code == 54 || code == 30006;
+}
+
+# returns True if the exception is ORA-00942 (table or view does not exist) or ORA-01031 (insufficient privileges): the
+# oracle driver gives the code in the "alterr" key of the exception's argument; the description is checked too
+# never raises, whatever the type of the exception's argument (qore#9047)
+bool sub oracle_is_no_access_error(hash<ExceptionInfo> ex) {
+    return inlist(sqlutil_get_sql_state(ex), ("OCI-00942", "OCI-01031")) || ex.desc =~ /ORA-0(0942|1031)\b/;
+}
+
+# returns True if the exception is ORA-01031 (insufficient privileges) of the oracle driver; never raises, whatever
+# the type of the exception's argument (qore#9047)
+bool sub oracle_is_insufficient_privileges(hash<ExceptionInfo> ex) {
+    return sqlutil_get_sql_state(ex) == "OCI-01031";
 }
 
 # returns a database link name for SQL, where it is not quoted: letters, digits, underscores, dollar and pound signs,
@@ -3083,7 +3102,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         } catch (hash<ExceptionInfo> ex) {
             # ORA-00942 (table or view does not exist) or ORA-01031 (insufficient privileges): dba_segments needs a
             # privilege that the user does not have, so the schema cannot be measured
-            if (inlist(ex.arg.alterr, ("OCI-00942", "OCI-01031")) || ex.desc =~ /ORA-0(0942|1031)\b/) {
+            if (oracle_is_no_access_error(ex)) {
                 return GET_PHYSICAL_DB_SIZE_NOVAL;
             }
             rethrow;
@@ -3093,7 +3112,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private oracleErrorCallback(int ac, string type, string name, *string table, *string new_name, *string info, string sql, hash<ExceptionInfo> ex) {
         # issue #2643: if there is an ORA-01031 "insufficient privileges" error creating a materialized view,
         # try to drop any table possibly created due to an Oracle bug
-        if (ac == AC_Create && type == "materialized_view" && ex.arg.alterr == "OCI-01031") {
+        if (ac == AC_Create && type == "materialized_view" && oracle_is_insufficient_privileges(ex)) {
             # try to drop any table created to back the materialized view, ignoring ORA-00942
             # "table or view does not exist" errors but rethrowing all others
             # the name is in a string literal, where each single quote is doubled

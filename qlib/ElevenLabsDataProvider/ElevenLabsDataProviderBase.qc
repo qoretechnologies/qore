@@ -323,8 +323,11 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         while (True) {
             try {
                 debug("REST multipart POST %y body size: %d", path, msg.size());
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, msg);
+                    hdr, msg, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -367,8 +370,11 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         while (True) {
             try {
                 debug("REST raw POST %y body size: %d", path, json_body.size());
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, json_body);
+                    hdr, json_body, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -410,8 +416,10 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
           on 422 validation failures
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        *string detail = formatApiDetail(ex.arg.body);
+        *string detail = formatApiDetail(arg.body);
         if (detail.val()) {
             desc += ": " + detail;
         }
