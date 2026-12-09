@@ -7,6 +7,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+# removes the ambient credentials of the Google Cloud clients from the environment unless live calls are enabled;
+# the test connects to nothing
+%requires ../../LiveProviderTest.qm
 %requires RestClientIo
 %requires AftershipDataProvider
 %requires BaseLinkerDataProvider
