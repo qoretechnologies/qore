@@ -4058,8 +4058,7 @@
       code is restricted for @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8565">issue 8565</a>, <a href="https://github.com/qoretechnologies/qore/issues/8592">issue 8592</a>)
     - hashdecl/enum paths, C++ \c getProgram()/\c getNamespace() and reflection typed hash casts no longer read a
-      namespace or Program destroyed in another thread, and @ref Qore::Reflection::TypedHash::getNamespace() and
-      @ref Qore::Reflection::Enum::getNamespace() throw \c PROGRAM-ERROR once the reflection object's Program is deleted
+      namespace or Program destroyed in another thread
       (<a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
