@@ -255,8 +255,10 @@ if (inspection.diagnostics.truncated) {
     "ProviderIndexDiagnosticsInfo"); the number of records is limited by the \a limit argument, by default
     @ref ProviderIndexUtil::DefaultMaxDiagnostics "DefaultMaxDiagnostics".  The memory of an inspection is bounded: it
     tracks up to four times @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records and
-    does not count the different records reported after that, so the number of different records is then at least the
-    one returned.
+    does not count the different records reported after that, so the number of different records reported in the
+    thread of the inspection is then at least the one returned.  The counts that the index workers of a build return
+    are added to it, so with workers it can also be greater than the number of different records, and it is never
+    greater than four million (see @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo::total "total").
 
     The records are made where the diagnostic is reported, from the registration that it is about: they never hold the
     description of an exception, an argument of a message, a connection URL, a file path or a value of a tenant, which

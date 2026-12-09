@@ -53,18 +53,14 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
             "ProviderIndex must not be loaded before the test case");
 
         # code restricted by its parse options loads the module first, by path, so that the module's Program
-        # gets the restrictions of the loader; the load fails when a module that it needs is loaded from source
-        # under those restrictions, and succeeds when it comes from an AOT binary module: in either case a build
-        # by the host that follows gets its diagnostics
-        Program restricted(PO_NEW_STYLE | PO_NO_NETWORK);
+        # gets the restrictions of the loader; terminal I/O is a domain that the module and the modules that it
+        # needs do not use, so the load succeeds whether they are loaded from source or from AOT binary modules
+        Program restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         restricted.parse("sub load(string path) { load_module(path); }", "first-load");
         string path = normalize_dir(get_script_dir() + "/../../../../qlib/ProviderIndex/ProviderIndex.qm");
-        try {
-            restricted.callFunction("load", path);
-        } catch (hash<ExceptionInfo> ex) {
-            # the module's code needs the network domain that the loader is restricted from
-            assertRegex("PO_NO_NETWORK", ex.desc, "restricted first load: " + ex.err);
-        }
+        restricted.callFunction("load", path);
+        assertEq(True, (select get_module_hash().keys(), $1 == "ProviderIndex").size() > 0,
+            "the restricted first load succeeded");
 
         # the fixture registers its apps, and a discovery source that cannot be loaded fails the build
         string fixture_dir = normalize_dir(get_script_dir()) + "/index-diagnostics";
