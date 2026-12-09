@@ -1850,6 +1850,12 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par HTTPClient Refuses Control Characters in Credentials
+    @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
+    "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
+    DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
+    (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is

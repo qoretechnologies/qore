@@ -3850,7 +3850,7 @@ bool HTTPClient::isConnected() [flags=CONSTANT] {
 httpclient.setUserPassword(user, pass);
     @endcode
 
-    @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL character (since %Qore 3.0); the password is not shown in the exception
+    @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL, line break or other control character (except the horizontal tab), DEL or NEL character, or is not valid in its encoding (since %Qore 3.0); the password is not shown in the exception
  */
 nothing HTTPClient::setUserPassword(string username, string password) [flags=NAMED_ARGS] {
     // the user name and password are sent as C strings, which would be cut at a NUL character, and are written to
@@ -3914,7 +3914,7 @@ httpclient.setProxyUserPassword(user, pass);
     @param username the username to use for proxy authentication in the next HTTP connection
     @param password the password to use for proxy authentication in the next HTTP connection
 
-    @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL character (since %Qore 3.0); the password is not shown in the exception
+    @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL, line break or other control character (except the horizontal tab), DEL or NEL character, or is not valid in its encoding (since %Qore 3.0); the password is not shown in the exception
 */
 nothing HTTPClient::setProxyUserPassword(string username, string password) [flags=NAMED_ARGS] {
     // the user name and password are sent as C strings, which would be cut at a NUL character, and are written to
