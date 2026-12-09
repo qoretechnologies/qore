@@ -66,8 +66,9 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     public {
         #! reads the value of the hashdecl of a namespace (given by the format argument)
         const HashDeclExpr = "(new hash<%s::Info>()).value";
-        #! reads a value of the typedef of a namespace (given by the format argument)
-        const TypedefExpr = "(cast<%s::Names>((\"a\", \"b\"))).size()";
+        #! reads a value of the typedef of a namespace (given by the format argument); without double quotes, as
+        #! the grandchild case writes it in a string literal
+        const TypedefExpr = "(cast<%s::Names>(('a', 'b'))).size()";
     }
 
     private {
