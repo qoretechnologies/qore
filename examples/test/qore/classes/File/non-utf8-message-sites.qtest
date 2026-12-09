@@ -19,6 +19,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../../TestInterpreter.qm
+%requires ../../../RefusedQuicPort.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -26,11 +27,88 @@
 
 %exec-class NonUtf8MessageSitesTest
 
+#! serves one connection for each of a list of responses, in order, on a port of its own
+class ResponseServer {
+    public {
+        #! the port of the server on 127.0.0.1
+        int port;
+    }
+
+    private {
+        Socket ls();
+        list<binary> resps;
+        #! the number of connections accepted
+        int accepted = 0;
+        Mutex m();
+        Counter done(1);
+    }
+
+    #! starts the server; each response is sent after a whole request header was read
+    constructor(list<binary> resps) {
+        self.resps = resps;
+        ls.bindINET("127.0.0.1", 0, True);
+        ls.listen();
+        port = ls.getSocketInfo().port;
+        background serve();
+    }
+
+    #! ends the server: the responses that no request took are taken by requests of its own
+    stop() {
+        int rest;
+        {
+            AutoLock al(m);
+            rest = resps.size() - accepted;
+        }
+        while (rest-- > 0) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 30s);
+            on_exit s.close();
+            s.send("GET / HTTP/1.1\r\n\r\n");
+            # the server closes the connection after its response
+            try {
+                while (s.recv(-1, 30s).size()) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-CLOSED") {
+                    rethrow;
+                }
+            }
+        }
+        done.waitForZero();
+    }
+
+    private serve() {
+        on_exit {
+            ls.close();
+            done.dec();
+        }
+        foreach binary resp in (resps) {
+            *Socket s = ls.accept(30s);
+            if (!s) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                ++accepted;
+            }
+            on_exit s.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += s.recv(-1, 30s);
+            }
+            s.send(resp);
+        }
+    }
+}
+
 class NonUtf8MessageSitesTest inherits QUnit::Test {
     private {
         TmpDir tmp;
         string dir;
     }
+
+    #! the number of ports that http3RefusedTest() tries
+    const MaxRefusedAttempts = 5;
 
     constructor() : Test("NonUtf8MessageSitesTest", "1.0") {
         addTestCase("TimeZone: a missing file", \tzMissingTest());
@@ -61,7 +139,13 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
         addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
         addTestCase("SandboxManager: a host with a port that is not valid", \sandboxHostTest());
+        addTestCase("SandboxManager: a host in another encoding", \sandboxHostEncodingTest());
+        addTestCase("SandboxManager: a host with a NUL character", \sandboxHostNulTest());
         addTestCase("HTTPClient: a redirect location", \httpRedirectTest());
+        addTestCase("HTTPClient: a reason phrase", \httpReasonTest());
+        addTestCase("HTTPClient: a reason phrase in a poll operation", \httpPollReasonTest());
+        addTestCase("HTTPClient: the SNI host name of an HTTP/3 target under .localhost", \http3SniTest());
+        addTestCase("HTTPClient: a refused HTTP/3 target under .localhost", \http3RefusedTest());
         addTestCase("HTTPClient: a cleartext target with HTTP/3 required", \httpVersion3TargetTest());
         addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
         addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
@@ -470,6 +554,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     }
 
     #! a host name that the resolver refuses (it is not a valid domain name)
+    /** A name under \c .localhost with the same byte is not refused: it is resolved to the loopback address without a
+        query (RFC 6761); see http3SniTest() and http3RefusedTest()
+    */
     hostNameTest() {
         assertValid("QOREADDRINFO-GETINFO-ERROR", "node: 'nohost-caf\\xe9.invalid'",
             sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
@@ -480,6 +567,160 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { SandboxManager::checkNetworkConnect(bad("nohost-caf", ".invalid"), 0); },
             "SandboxManager::checkNetworkConnect()");
         assertEq("port 0 of host 'nohost-caf\\xe9.invalid' is not a valid TCP port", ex.desc);
+    }
+
+    #! a host in another encoding is converted to the default encoding, as the host of an HTTPClient URL is
+    sandboxHostEncodingTest() {
+        string host = convert_encoding("café.example", "ISO-8859-1");
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "host 'café.example'",
+            sub () { SandboxManager::checkNetworkConnect(host, 0); }, "SandboxManager::checkNetworkConnect()");
+        assertEq("port 0 of host 'café.example' is not a valid TCP port", ex.desc);
+    }
+
+    #! a host with a NUL character is refused, as by a socket target, and not checked cut at the NUL character
+    sandboxHostNulTest() {
+        string host = binary_to_string(binary("localhost") + <00> + binary("evil"), "UTF-8");
+        # with a valid port, the name cut at the NUL character would be resolved and checked
+        foreach int port in ((80, 0)) {
+            hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character at byte offset 9",
+                sub () { SandboxManager::checkNetworkConnect(host, port); },
+                "SandboxManager::checkNetworkConnect(NUL, " + port + ")");
+            assertEq(EINVAL, ex.arg);
+            assertEq("hostname \"localhost\\x00evil\" contains a NUL character at byte offset 9; hostnames cannot "
+                "contain NUL characters", ex.desc);
+        }
+        # also in another encoding, and with an invalid byte, which is escaped
+        host = convert_encoding(binary_to_string(binary("café") + <00> + binary("evil"), "UTF-8"), "ISO-8859-1");
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character at byte offset 5",
+            sub () { SandboxManager::checkNetworkConnect(host, 80); }, "SandboxManager::checkNetworkConnect(NUL)");
+        assertEq(-1, ex.desc.find("evil\xe9"), ex.desc);
+        assertValid("NETWORK-ACCESS-DENIED", "contains a NUL character",
+            sub () {
+                SandboxManager::checkNetworkConnect(binary_to_string(binary("caf") + <e900> + binary("evil"),
+                    "UTF-8"), 80);
+            },
+            "SandboxManager::checkNetworkConnect(invalid, NUL)");
+    }
+
+    #! returns a response with the status code, a reason phrase in ISO-8859-1 with the byte 0xe9 and \a hdrs
+    private static binary reasonResponse(int code, string hdrs = "") {
+        return binary("HTTP/1.1 " + code + " Caf") + <e9> + binary("\r\n" + hdrs
+            + "Content-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    #! the reason phrase that the server sends, in ISO-8859-1 as a header value, is given converted to the default
+    #! encoding in the errors that name it
+    httpReasonTest() {
+        ResponseServer server((reasonResponse(302), reasonResponse(302, "Location: /next\r\n"),
+            reasonResponse(404), reasonResponse(404)));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "max_redirects": 0});
+        # a redirect without a location
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-REDIRECT-ERROR", "message: 'Café'",
+            sub () { hc.get("/a"); }, "HTTPClient::get(redirect without location)");
+        assertEq("no redirect location given for status code 302: message: 'Café'", ex.desc);
+        # a redirect that is not followed
+        ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "(message: 'Café')",
+            sub () { hc.get("/b"); }, "HTTPClient::get(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to '/next' ignored (message: 'Café')",
+            ex.desc);
+        # an error status
+        ex = assertValid("HTTP-CLIENT-RECEIVE-ERROR", "message: Café",
+            sub () { hc.get("/c"); }, "HTTPClient::get(404)");
+        assertEq("HTTP status code 404 received: message: Café", ex.desc);
+        # the response is given unchanged with the error
+        assertEq("ISO-8859-1", ex.arg.status_message.encoding());
+        assertEq("Café", ex.arg.status_message);
+        # an error status for a WebSocket upgrade request
+        ex = assertValid("HTTP-CLIENT-RECEIVE-ERROR", "message: Café",
+            sub () { hc.send(NOTHING, "GET", "/d", {"Connection": "Upgrade", "Upgrade": "websocket"}); },
+            "HTTPClient::send(WebSocket upgrade, 404)");
+        assertEq("HTTP status code 404 received: message: Café", ex.desc);
+    }
+
+    #! the reason phrase is given in the errors of a poll operation too
+    httpPollReasonTest() {
+        ResponseServer server((reasonResponse(302), reasonResponse(302, "Location: /next\r\n")));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "max_redirects": 0});
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-REDIRECT-ERROR", "message: 'Café'",
+            sub () { drive(hc.startPollSendRecv("GET", "/a")); }, "HTTPClient::startPollSendRecv(no location)");
+        assertEq("no redirect location given for status code 302: message: 'Café'", ex.desc);
+        ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "(message: 'Café')",
+            sub () { drive(hc.startPollSendRecv("GET", "/b")); }, "HTTPClient::startPollSendRecv(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to '/next' ignored (message: 'Café')",
+            ex.desc);
+    }
+
+    #! drives a poll operation on this thread until it completes and returns its output
+    private static auto drive(AbstractPollOperation op) {
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - microseconds(clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete (state %y)", op.getGoal(),
+                    op.getState());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    #! a name under .localhost is resolved to the loopback address without a query, whatever bytes it has
+    /** so its SNI host name is set: one longer than 255 bytes is refused, and the error names it
+    */
+    http3SniTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        RefusedUdpPort refused();
+        on_exit refused.close();
+        string label = strmul("a", 60);
+        string host = bad(label + "." + label + "." + label + "." + label + ".x", ".localhost");
+        assertTrue(host.size() > 255);
+        HTTPClient hc({"url": "https://" + host + ":" + refused.port, "http_version": "3", "connect_timeout": 30s});
+        hash<ExceptionInfo> ex = assertValid("QUIC-SSL-ERROR", "failed to set SNI hostname '" + label,
+            sub () { hc.get("/"); }, "HTTPClient(HTTP/3 SNI)");
+        assertEq(-1, ex.desc.find(binary_to_string(<e9>, "UTF-8")), ex.desc);
+    }
+
+    #! the refused target of an HTTP/3 connection is named in the error
+    http3RefusedTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        # a DEBUG build waits for no grace period after the refusal, a release build for 1.5 seconds
+        if (inlist("debug", get_feature_list())) {
+            setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "0");
+        }
+        on_exit unsetenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS");
+        # the name is resolved to ::1 and 127.0.0.1, and a connection attempt is made to each; the port is held on
+        # 127.0.0.1, where the datagrams are refused, but not on ::1, where they are refused too unless a server of
+        # another test has the same port number there: the error of an attempt that reached a server is reported
+        # then, so another port is tried
+        for (int attempt = 1; ; ++attempt) {
+            RefusedUdpPort refused();
+            on_exit refused.close();
+            HTTPClient hc({"url": bad("https://caf", ".localhost:" + refused.port), "http_version": "3",
+                "connect_timeout": 30s});
+            hash<ExceptionInfo> ex;
+            try {
+                hc.get("/");
+                fail("HTTPClient(HTTP/3 refused): no exception was raised");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            if (ex.err != "QUIC-CONNECT-REFUSED" && attempt < MaxRefusedAttempts) {
+                continue;
+            }
+            assertValidDesc(ex, "QUIC-CONNECT-REFUSED", "QUIC handshake target caf\\xe9.localhost:" + refused.port
+                + " refused datagrams", "HTTPClient(HTTP/3 refused)");
+            break;
+        }
     }
 
     #! the location of a redirect that is not followed is named in the error
