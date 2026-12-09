@@ -1425,15 +1425,32 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                     return rv;
                 }
             }
+            # the per-Program cache can be the one of trusted code that called the code of a tenant, which reads it
+            # too: a type that the tenant's own code gets is the tenant's, built for it, kept under a key of the
+            # tenant, which no other caller reads, and left to it; any other type, also one that trusted code acting
+            # for the tenant gets, is kept for every caller of the cache, so it is built outside of the tenant build
+            # scope of a build in a document that a tenant owns, which reached this document, and frozen (qore#8966)
+            bool tenant = AbstractDataProviderType::buildsForCallerTenant();
             string key = (required ? "type-Y-" : "type-N-") + id;
+            if (tenant) {
+                key = getTenantCacheKey(key);
+            }
             if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
-            AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required);
-            # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
-            # sandboxed code calls, so it cannot be changed (qore#6843), unless it belongs to the tenant of the
-            # Program (qore#8966)
-            rv.freezeForCaller();
+            code build = AbstractDataProviderType sub () {
+                return getTypeIntern(path, typestr, format, arrayItems, required);
+            };
+            AbstractDataProviderType rv;
+            if (tenant) {
+                rv = runCallerTenantBuild(build);
+                rv.freezeForCaller();
+            } else {
+                rv = runNonTenantBuild(build);
+                # a value of a per-Program cache can be given to other code of the Program, also to trusted code
+                # that sandboxed code calls, so it cannot be changed (qore#6843)
+                rv.freeze();
+            }
             SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
             return rv;
         }
@@ -1652,7 +1669,17 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 return rv;
             }
         } else if (shared) {
+            # the type is the caller's: the copy that the tenant's own code gets is the tenant's, made for it, kept
+            # under a key of the tenant, which no other caller of the per-Program cache reads, and left to the
+            # tenant; any other copy, also one that trusted code acting for the tenant gets, is kept for every caller
+            # of the cache, which can be the cache of trusted code that called the code of a tenant, so it is made
+            # outside of the tenant build scope of a build in a document that a tenant owns, which reached this
+            # document, and frozen (qore#8966)
+            bool tenant = AbstractDataProviderType::buildsForCallerTenant();
             string key = "response-" + type.uniqueHash();
+            if (tenant) {
+                key = getTenantCacheKey(key);
+            }
             if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
@@ -1664,9 +1691,18 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 }
                 copies = response_types;
             }
-            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
-            # a value of a per-Program cache cannot be changed (see getType())
-            rv.freezeForCaller();
+            code make = AbstractDataProviderType sub () {
+                return SwaggerHashDataType::forResponse(type, \copies);
+            };
+            AbstractDataProviderType rv;
+            if (tenant) {
+                rv = runCallerTenantBuild(make);
+                rv.freezeForCaller();
+            } else {
+                rv = runNonTenantBuild(make);
+                # a value of a per-Program cache cannot be changed (see getType())
+                rv.freeze();
+            }
             SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
             return rv;
         } else if (!shared && needsTypeBuild()) {
@@ -1684,11 +1720,17 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             });
         }
         return update_shared_cache(self, AbstractDataProviderType sub () {
-            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \response_types);
+            # the copies are made in a copy of the cache, which replaces it only when they are complete: a copy is
+            # added to the hash that it is given before its fields are, so a copy whose making fails, such as one
+            # that a tenant's code is refused to complete, would otherwise stay in the document's copies, incomplete
+            # and not frozen, and be returned to every later caller (qore#8966)
+            hash<string, AbstractDataProviderType> copies = response_types;
+            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
             if (SandboxManager::isSharedObject(self)) {
                 # a type of the tenant of an isolation domain cannot be frozen (qore#8966)
                 rv.freeze();
             }
+            response_types = copies;
             return rv;
         });
     }

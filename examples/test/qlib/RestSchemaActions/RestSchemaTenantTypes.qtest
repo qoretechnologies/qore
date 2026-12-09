@@ -62,6 +62,19 @@ bool sub field_tenant_owned(AbstractDataField f) {
         .getMember("tenant_owned")).getValue(f);
 }
 
+#! returns True if a data type has been frozen (its transient frozen member, read through reflection as the host)
+bool sub type_frozen(AbstractDataProviderType t) {
+    return cast<Reflection::NormalMember>(Reflection::Class::forName("DataProvider::AbstractDataProviderType")
+        .getMember("frozen")).getValue(t) ?? False;
+}
+
+#! returns True if a data field has been frozen: it is a shared object, or has the flag that guards it against changes
+bool sub field_frozen(AbstractDataField f) {
+    return SandboxManager::isSharedObject(f)
+        || (cast<Reflection::NormalMember>(Reflection::Class::forName("DataProvider::AbstractDataField")
+            .getMember("shared_object")).getValue(f) ?? False);
+}
+
 #! returns the types in the type cache of an OpenAPI 3 schema (its typemap member, read through reflection)
 list<AbstractDataProviderType> sub cached_types(object schema) {
     list<AbstractDataProviderType> rv = ();
@@ -73,6 +86,13 @@ list<AbstractDataProviderType> sub cached_types(object schema) {
         }
     }
     return rv;
+}
+
+# a REST client of trusted code that gives a request body default
+class HostRestDefaults {
+    auto preprocessRequestBody() {
+        return {"name": "host-default"};
+    }
 }
 
 class RestSchemaTenantTypesTest inherits QUnit::Test {
@@ -113,6 +133,35 @@ object sub make_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> 
     return new RestSchemaActions::RestSchemaActionOperation(schema, info);
 }
 
+# registers an app and an action of the tenant's whose output type is a type of an operation that the tenant built:
+# 'registered', or the error of the registration
+string sub register_op_action(string app, object op) {
+    try {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            'name': app,
+            'display_name': app,
+            'short_desc': 'tenant app',
+            'desc': 'tenant app',
+            'groups': (AppGroup::DataTransformation,),
+            'logo': 'data',
+            'logo_mime_type': 'image/svg+xml',
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            'app': app,
+            'action': 'get-thing',
+            'path': '/get-thing',
+            'display_name': 'Get Thing',
+            'short_desc': 'gets a thing',
+            'desc': 'gets a thing',
+            'action_code': DPAT_API,
+            'output_type': op.getResponseType(),
+        });
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # an operation whose output type is built on the first call of getResponseType()
 object sub make_lazy_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info) {
     return new RestSchemaActions::RestSchemaActionOperation(schema, info, NOTHING, True);
@@ -142,11 +191,37 @@ auto sub swagger_response(object schema, string name) {
     }
 }
 
+# the response copy of a type that the tenant gives a schema, twice, or the error
+auto sub response_of(object schema, AbstractDataProviderType t) {
+    try {
+        return {
+            'first': schema.getResponseDataType(t),
+            'second': schema.getResponseDataType(t),
+        };
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # sets an option of a type: 'set', or the error of the change
 string sub set_option(object t) {
     try {
         t.setOption('qore.no_null', True);
         return 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type that the tenant's own code creates (not with a factory): it is not a type of the tenant
+object sub own_string_type() {
+    return new QoreDataType(StringType);
+}
+
+# freezes a type with freezeForCaller(): True if it was frozen, False if it was left to the tenant, or the error
+auto sub freeze_for_caller(object t) {
+    try {
+        return t.freezeForCaller();
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
@@ -339,6 +414,18 @@ auto sub graft_property(object own, object prop) {
     }
 }
 
+# the type of the Wrapper definition of the tenant's own Swagger schema, one of whose properties is a schema object
+# of another schema: the type, or the error
+auto sub graft_swagger_property(object own, object prop) {
+    object w = own.definitions.Wrapper;
+    w.properties.thing = prop;
+    try {
+        return w.getDataType();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # a type build of a schema that the tenant does not own (one that a loader created for it), whose closure runs the
 # tenant's build in a schema that it owns that reaches a schema object of the first schema: that schema's build is
 # then nested in its own build, within the tenant's build scope; the result, or the error
@@ -354,6 +441,16 @@ auto sub nested_graft(object loaded, object own, object so) {
 auto sub so_type(object so) {
     try {
         return so.getDataType();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# changes the default value of a field: 'set', or the error of the change
+string sub set_field_default(AbstractDataField f) {
+    try {
+        f.setDefaultValue({'id': 'tenant-default'});
+        return 'set';
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
@@ -446,6 +543,10 @@ string sub read_cache_member(object so, string name) {
             \nestedGraftTest());
         addTestCase("the type caches of a schema object are private", \privateCacheMembersTest());
         addTestCase("a tenant's build in progress is not read by another caller", \buildInProgressTest());
+        addTestCase("the per-Program caches of a shared schema hold no type of a tenant",
+            \sharedCallerCacheTest());
+        addTestCase("freezeForCaller() leaves only the caller's own tenant types", \freezeForCallerTest());
+        addTestCase("the tenant's shared operation holds types that only the tenant changes", \sharedOperationTest());
         set_return_value(main());
     }
 
@@ -507,6 +608,18 @@ string sub read_cache_member(object so, string name) {
                         "name": {"type": "string"},
                     }}}}}},
             },
+        });
+    }
+
+    #! the Swagger document of the tenant's schema into which a schema object of another schema is put
+    private static string swaggerWrapperDoc() {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "Wrappers", "version": "1"},
+            "definitions": {
+                "Wrapper": {"type": "object", "properties": {"name": {"type": "string"}}},
+            },
+            "paths": {},
         });
     }
 
@@ -884,6 +997,240 @@ string sub read_cache_member(object so, string name) {
         assertFalse(tenant_owned(t), "the trusted build's Swagger type is no tenant's");
         assertTrue(SandboxManager::isSharedObject(t), "the trusted build's Swagger type is shared");
         checkNoTenantCache(sso, "Swagger after the trusted build");
+    }
+
+    #! the tenant's build in a schema that it owns that reaches a schema object of a schema that trusted code shares
+    #! through the paths that read the schema for a caller outside of its type builds (the field of a property:
+    #! getCallerField(); the type of a scalar: OpenAPI 3 and Swagger getType(); the response copy of a Swagger
+    #! definition type; the REST defaults variant) keeps what it gets there in the per-Program cache of the outermost
+    #! Program on the stack, which is the host's when the host calls the tenant: what the tenant's code gets there is
+    #! the tenant's, kept under keys of the tenant, which no other caller reads; what any other caller gets is built
+    #! outside of a tenant build scope and frozen.  The host and another tenant never get an object of the tenant,
+    #! the tenant cannot change what the host validates with, and the host's own build over the same schema object
+    #! still succeeds (qore#8966 fu2; before it, the host got the tenant's field and type from a key that is no
+    #! tenant's, the tenant changed the host's type, and the host's build failed with
+    #! DATA-PROVIDER-REGISTRATION-DENIED)
+    sharedCallerCacheTest() {
+        # OpenAPI 3: trusted code builds the types of the shared schema object, which the tenant then puts into a
+        # schema that it owns as a property, whose field the tenant's build gets from the shared schema object
+        OpenApi3Schema h = hostSchema();
+        OpenApi3::SchemaObject hso = h.getSchemaObjectAt("#/components/schemas/Thing");
+        assertTrue(SandboxManager::isSharedObject(hso.getDataType()), "the trusted build's type is shared");
+        # the "or nothing" type of the property too: a tenant's build cannot complete a build of a shared schema (see
+        # graftedSharedSchemaTest())
+        assertTrue(SandboxManager::isSharedObject(hso.getDataType(False)), "the trusted build's 'or nothing' type "
+            "is shared");
+        object wrap = pgms.d.callFunction("new_schema", wrapperDoc());
+        auto r = pgms.d.callFunction("graft_property", wrap, hso);
+        assertTrue(r instanceof AbstractDataProviderType, "the tenant's wrapper type: " + r);
+        assertTrue(tenant_owned(r), "the tenant's wrapper type is the tenant's");
+        AbstractDataField tf = r.getFields().thing;
+        checkTenantCallerField(tf, "the field of the shared property in the tenant's type");
+
+        # trusted code asks the shared schema for the same field and a scalar type: it gets no object of the tenant
+        AbstractDataField hf = hso.getField("thing", NOTHING, False);
+        checkSharedCallerObjects(hf, "the host's field of the shared schema object");
+        assertFalse(hf === tf, "the host's field is not the tenant's");
+        AbstractDataField hfr = hso.getField("thing");
+        checkSharedCallerObjects(hfr, "the host's required field of the shared schema object");
+        foreach bool required in (True, False) {
+            AbstractDataProviderType st = h.getType("/", "string", NOTHING, NOTHING, required);
+            assertFalse(tenant_owned(st), "the host's scalar type, required " + required);
+            assertTrue(type_frozen(st), "the host's scalar type is frozen, required " + required);
+            auto before = st.getOptionValue("qore.no_null");
+            assertNeq("set", pgms.d.callFunction("set_option", st),
+                "the tenant cannot change the host's scalar type, required " + required);
+            assertEq(before, st.getOptionValue("qore.no_null"), "the host's scalar type is unchanged, required "
+                + required);
+        }
+
+        # another tenant that the host calls gets no object of the tenant
+        checkOtherTenantResult(pgms.e.callFunction("so_field", hso, "thing"), tf,
+            "the other tenant's field of the shared schema object");
+
+        # a REST client with defaults: the tenant's variant of the shared schema object is not the host's
+        auto rt = pgms.d.callFunction("so_rest_type", hso);
+        AbstractDataProviderType hrt = hso.getDataType(True, new HostRestDefaults());
+        assertFalse(tenant_owned(hrt), "the host's REST defaults variant is no tenant's");
+        assertTrue(type_frozen(hrt), "the host's REST defaults variant is frozen");
+        assertFalse(hrt === rt, "the host's REST defaults variant is not the tenant's");
+        assertTrue(hso.getDataType(True, new HostRestDefaults()) === hrt, "the host gets its variant again");
+
+        # the host's own build over the same shared schema object succeeds, with no object of the tenant
+        OpenApi3Schema hw = OpenApi3Loader::fromString(wrapperDoc(), True);
+        OpenApi3::SchemaObject w = hw.getSchemaObjectAt("#/components/schemas/Wrapper");
+        w.properties.thing = hso;
+        AbstractDataProviderType hwt = hw.getTypeForReference("Wrapper");
+        assertFalse(tenant_owned(hwt), "the host's wrapper type is no tenant's");
+        checkSharedCallerObjects(hwt.getFields().thing, "the field of the shared property in the host's type");
+        assertFalse(hwt.getFields().thing === tf, "the host's wrapper field is not the tenant's");
+
+        # the tenant changes its field: what the host gets is unchanged
+        auto host_default = hf.getDefaultValue();
+        assertEq("set", pgms.d.callFunction("set_field_default", tf), "the tenant changes its own field");
+        assertEq({"id": "tenant-default"}, tf.getDefaultValue(), "the tenant's change");
+        assertEq(host_default, hf.getDefaultValue(), "the host's field is unchanged");
+        assertEq(host_default, hso.getField("thing", NOTHING, False).getDefaultValue(),
+            "the host's field is still unchanged");
+
+        # Swagger: a schema object of a Swagger document that trusted code shares, as a property of the tenant's
+        # schema: the scalar types of its properties are asked for from the document outside of its builds
+        SwaggerSchema sh = SwaggerLoader::fromString(swaggerDoc(True), True);
+        Swagger::SchemaObject sso = sh.definitions.Thing;
+        AbstractDataProviderType sht = sso.getDataType();
+        assertTrue(SandboxManager::isSharedObject(sht), "the trusted build's Swagger type is shared");
+        assertTrue(SandboxManager::isSharedObject(sso.getDataType(False)), "the trusted build's 'or nothing' "
+            "Swagger type is shared");
+        object swrap = pgms.d.callFunction("new_swagger", swaggerWrapperDoc());
+        r = pgms.d.callFunction("graft_swagger_property", swrap, sso);
+        assertTrue(r instanceof AbstractDataProviderType, "the tenant's wrapper type of the Swagger object: " + r);
+        AbstractDataField stf = r.getFields().thing;
+        checkTenantCallerField(stf, "the field of the Swagger property in the tenant's type");
+        foreach bool required in (True, False) {
+            AbstractDataProviderType st = sh.getType("/", "string", NOTHING, NOTHING, required);
+            assertFalse(tenant_owned(st), "the host's Swagger scalar type, required " + required);
+            assertTrue(type_frozen(st), "the host's Swagger scalar type is frozen, required " + required);
+        }
+        AbstractDataField shf = sso.getField("thing", NOTHING, False);
+        checkSharedCallerObjects(shf, "the host's field of the Swagger object");
+        assertFalse(shf === stf, "the host's Swagger field is not the tenant's");
+        # the response copy of a definition type of the shared document is a cache of the document: the tenant cannot
+        # make it (fail closed, see graftedSharedSchemaTest()); once the host made it, every caller gets the shared,
+        # frozen copy, which the tenant cannot change
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.d.callFunction("swagger_response", sh, "Thing"),
+            "the tenant cannot make the response copy of a type of the shared document");
+        AbstractDataProviderType hr = sh.getResponseDataType(sht);
+        assertFalse(tenant_owned(hr), "the host's response copy is no tenant's");
+        assertTrue(type_frozen(hr), "the host's response copy is frozen");
+        # the tenant's refused attempt left no incomplete copy in the document's copies: the host's copy has every
+        # field of a response, also the read-only one that the type leaves out
+        assertEq(("id", "name"), sort(keys hr.getFields()), "the host's response copy is complete, with the "
+            "read-only field");
+        assertTrue(sh.getResponseDataType(sht) === hr, "the host gets its response copy again");
+        auto sr = pgms.d.callFunction("swagger_response", sh, "Thing");
+        assertEq(Type::Hash, sr.type(), "the tenant's response copies after the host's: " + sr);
+        assertTrue(sr.first === hr, "the tenant gets the document's shared copy");
+        assertNeq("set", pgms.d.callFunction("set_option", hr), "the tenant cannot change the shared copy");
+
+        # the response copy of a type of the tenant (its wrapper type) in the shared document: it holds the copy of
+        # the document's "or nothing" type of the property, which the tenant cannot make (a copy of a shared object
+        # is not handed over to it: fail closed), nor leave behind incomplete; once the host made it, the tenant's
+        # copy is its own, kept for it under a key of the tenant; another tenant does not get it
+        AbstractDataProviderType swt = r;
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.d.callFunction("response_of", sh, swt),
+            "the tenant cannot make the copy of a type of the shared document that its type holds");
+        AbstractDataProviderType hro = sh.getResponseDataType(sso.getDataType(False));
+        assertTrue(type_frozen(hro), "the host's response copy of the 'or nothing' type is frozen");
+        auto tr = pgms.d.callFunction("response_of", sh, swt);
+        assertEq(Type::Hash, tr.type(), "the tenant's response copies of its type: " + tr);
+        assertTrue(tenant_owned(tr.first), "the tenant's response copy of its type is the tenant's");
+        assertFalse(type_frozen(tr.first), "the tenant's response copy of its type is not frozen");
+        assertTrue(tr.second === tr.first, "the tenant gets its response copy of its type again");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", tr.first),
+            "another tenant cannot change the tenant's response copy");
+        auto er = pgms.e.callFunction("response_of", sh, swt);
+        checkOtherTenantResult(er.typeCode() == NT_HASH ? er.first : er, tr.first,
+            "the other tenant's response copy of the tenant's type");
+    }
+
+    #! asserts that a field that a shared schema gives a caller outside of its builds, and its type, belong to no
+    #! tenant, are frozen, and that the tenant cannot change the type
+    private checkSharedCallerObjects(AbstractDataField f, string label) {
+        assertFalse(field_tenant_owned(f), label + ": the field is no tenant's");
+        assertTrue(field_frozen(f), label + ": the field is frozen");
+        AbstractDataProviderType t = f.getType();
+        assertFalse(tenant_owned(t), label + ": the type is no tenant's");
+        assertTrue(type_frozen(t), label + ": the type is frozen");
+        auto before = t.getOptionValue("qore.no_null");
+        assertNeq("set", pgms.d.callFunction("set_option", t), label + ": the tenant cannot change the type");
+        assertEq(before, t.getOptionValue("qore.no_null"), label + ": the type is unchanged");
+    }
+
+    #! asserts that a field that a shared schema gives the tenant's build outside of the schema's builds is the
+    #! tenant's: not frozen, and changed only by the tenant; its type is the tenant's too, or the shared schema's own
+    #! type (of an object), which is frozen and no tenant's
+    private checkTenantCallerField(AbstractDataField f, string label) {
+        assertTrue(field_tenant_owned(f), label + ": the field is the tenant's");
+        assertFalse(field_frozen(f), label + ": the field is not frozen");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_field_default", f),
+            label + ": another tenant cannot change the field");
+        AbstractDataProviderType t = f.getType();
+        if (tenant_owned(t)) {
+            assertFalse(type_frozen(t), label + ": the tenant's type is not frozen");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", t),
+                label + ": another tenant cannot change the tenant's type");
+        } else {
+            assertTrue(SandboxManager::isSharedObject(t), label + ": the type is the shared schema's");
+            assertTrue(type_frozen(t), label + ": the shared schema's type is frozen");
+            assertNeq("set", pgms.d.callFunction("set_option", t), label + ": the tenant cannot change the shared type");
+        }
+    }
+
+    #! asserts that what another tenant gets is not the object of the tenant: its own object, or the error of a
+    #! build that fails closed
+    private checkOtherTenantResult(auto v, object tenant_obj, string label) {
+        if (v.typeCode() != NT_OBJECT) {
+            assertEq(Type::String, v.type(), label + ": an error: " + v);
+            return;
+        }
+        assertFalse(v === tenant_obj, label + ": not the tenant's object");
+        AbstractDataProviderType t = v instanceof AbstractDataField ? v.getType() : v;
+        assertNeq("set", pgms.d.callFunction("set_option", t), label + ": the tenant cannot change it");
+    }
+
+    #! freezeForCaller() leaves a type of a tenant unfrozen only for the code of that tenant: the code of another
+    #! tenant freezes it as freeze() does, which refuses a type of a tenant (qore#8966 fu2)
+    freezeForCallerTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        AbstractDataProviderType dt = pgms.d.callFunction("swagger_type", s, "/freeze-for-caller");
+        assertTrue(tenant_owned(dt), "the tenant's type is the tenant's");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", pgms.e.callFunction("freeze_for_caller", dt),
+            "another tenant cannot freeze the tenant's type");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", pgms.governed.callFunction("freeze_for_caller", dt),
+            "governed code without a domain cannot freeze the tenant's type");
+        assertFalse(type_frozen(dt), "the tenant's type is not frozen");
+        assertEq(False, pgms.d.callFunction("freeze_for_caller", dt), "the tenant's own type is left to it");
+        assertFalse(type_frozen(dt), "the tenant's type is still not frozen");
+        assertEq("set", pgms.d.callFunction("set_option", dt), "the tenant still changes its type");
+        # a type of no tenant is frozen, also for a caller with a tenant
+        AbstractDataProviderType st = pgms.d.callFunction("own_string_type");
+        assertFalse(tenant_owned(st), "a type that the tenant's own code creates is no tenant's");
+        assertEq(True, pgms.d.callFunction("freeze_for_caller", st), "a type of no tenant is frozen");
+        assertTrue(type_frozen(st), "the type of no tenant is frozen");
+    }
+
+    #! an operation that the tenant builds is a shared object (the tenant creates shared objects), which guards only
+    #! the operation's own members: the request and response types that it holds are the tenant's, not shared and not
+    #! frozen, and code that gets the operation from the tenant can read them, as the tenant handed them over, but
+    #! cannot change, freeze or share them; the tenant cannot share them either: neither a process-wide registry nor
+    #! the action catalog takes them (qore#8966)
+    sharedOperationTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        object op = pgms.d.callFunction("make_op", s, Info);
+        assertTrue(SandboxManager::isSharedObject(op), "the tenant's operation is a shared object");
+        AbstractDataProviderType rt = op.getResponseType();
+        assertTrue(tenant_owned(rt), "the operation's response type is the tenant's");
+        assertFalse(SandboxManager::isSharedObject(rt), "the tenant's response type is not shared");
+        assertFalse(type_frozen(rt), "the tenant's response type is not frozen");
+        # only the tenant changes the type of its operation
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", rt),
+            "another tenant cannot change the type of the tenant's operation");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.governed.callFunction("set_option", rt),
+            "governed code without a domain cannot change the type of the tenant's operation");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", pgms.e.callFunction("freeze_for_caller", rt),
+            "another tenant cannot freeze the type of the tenant's operation");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", errorOf(sub () { rt.freeze(); }),
+            "trusted code cannot freeze the type of the tenant's operation");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED",
+            errorOf(sub () { DataProvider::registerType("qore-8966/op-type", rt); }),
+            "trusted code cannot register the type of the tenant's operation");
+        # the tenant cannot hand the type to every Program in the action catalog
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", pgms.d.callFunction("register_op_action", "Q8966TenantOps", op),
+            "the tenant cannot register an action with the type of its operation");
+        assertFalse(exists DataProviderActionCatalog::getApp("Q8966TenantOps"),
+            "the tenant's app is not in the action catalog");
+        assertEq("set", pgms.d.callFunction("set_option", rt), "the tenant still changes its type");
+        assertFalse(SandboxManager::isSharedObject(rt), "the tenant's response type is still not shared");
     }
 
     #! the type caches of a schema object are private: neither trusted code nor the tenant's code reads them; they

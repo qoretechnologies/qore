@@ -307,7 +307,9 @@ public class RestSchemaActionSet {
         ++construction_count;
         # a set that trusted code builds, such as the process-wide set that a module builds from its vendored
         # schema, is shared by every Program of the process: sandboxed code cannot change or delete it, nor its
-        # operations, which are marked when they are built (qore#7714)
+        # operations, which are marked when they are built (qore#7714); the types of the operations of a set that
+        # the tenant of an isolation domain builds are that tenant's, which the mark does not share (see
+        # RestSchemaActionOperation::constructor(); qore#8966)
         if (SandboxManager::createsSharedObjects()) {
             SandboxManager::shareObject(self);
         }

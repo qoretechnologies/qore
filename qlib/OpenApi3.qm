@@ -2190,15 +2190,32 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems.uniqueHash(),
                 strict ? "-strict" : "");
         }
+        # the per-Program cache can be the one of trusted code that called the code of a tenant, which reads it too:
+        # a type that the tenant's own code gets is the tenant's, built for it, kept under a key of the tenant, which
+        # no other caller reads, and left to it; any other type, also one that trusted code acting for the tenant
+        # gets, is kept for every caller of the cache, so it is built outside of the tenant build scope of a build in
+        # a document that a tenant owns, which reached this document, and frozen (qore#8966)
+        bool tenant = AbstractDataProviderType::buildsForCallerTenant();
         string key = "type-" + (required ? "Y" : "N") + "-" + id;
+        if (tenant) {
+            key = getTenantCacheKey(key);
+        }
         if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
             return rv;
         }
-        AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required, strict);
-        # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
-        # sandboxed code calls, so it cannot be changed (qore#6843), unless it belongs to the tenant of the Program
-        # (qore#8966)
-        rv.freezeForCaller();
+        code build = AbstractDataProviderType sub () {
+            return getTypeIntern(path, typestr, format, arrayItems, required, strict);
+        };
+        AbstractDataProviderType rv;
+        if (tenant) {
+            rv = runCallerTenantBuild(build);
+            rv.freezeForCaller();
+        } else {
+            rv = runNonTenantBuild(build);
+            # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
+            # sandboxed code calls, so it cannot be changed (qore#6843)
+            rv.freeze();
+        }
         SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
         return rv;
     }
