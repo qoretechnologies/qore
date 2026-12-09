@@ -6207,8 +6207,8 @@
       information; such a location is now refused, and those errors do not give it (see
       @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
     - the errors of the @ref filelocationhandlerintro "FileLocationHandler" module for an option string that cannot be
-      parsed or is not a hash gave it, and it can hold credentials; they no longer do (see
-      @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()";
+      parsed or is not a hash gave it, and it can hold credentials; they no longer do, but name a refused functional
+      domain (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" gave the certificate and
       private key locations with any user information; any password in them is now masked

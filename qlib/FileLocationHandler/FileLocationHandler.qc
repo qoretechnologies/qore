@@ -1833,7 +1833,9 @@ getHandlerNames
         for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
         as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
         \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
-        that cannot be parsed
+        that cannot be parsed; the \c PERMISSION-DENIED error for an option string with an expression with
+        \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain gives its
+        message, which names the domain and gives no text of the option string
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -2098,9 +2100,17 @@ getHandlerNames
         try {
             v = parse_to_qore_value(opt_str);
         } catch (hash<ExceptionInfo> ex) {
-            # the parse error gives the text of the option string
-            throw ex.err, sprintf("the option string of file location %y cannot be parsed",
+            # a parse error gives the text of the option string, and so does an evaluation error, so their messages
+            # are not given; a PERMISSION-DENIED error, raised for an expression with %EVAL= when the calling code is
+            # restricted from the EMBEDDED_LOGIC functional domain, has a fixed message that names the domain and
+            # gives no text of the option string, so it is given, as the caller needs to know which domain is refused
+            # (qore#6954, qore#8827)
+            string desc = sprintf("the option string of file location %y cannot be parsed",
                 get_masked_url(location.substr(0, location.length() - opt_str.length())));
+            if (ex.err == "PERMISSION-DENIED") {
+                desc += ": " + ex.desc;
+            }
+            throw ex.err, desc;
         }
         if (v.typeCode() != NT_HASH) {
             if (!v.strp()) {

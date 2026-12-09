@@ -547,6 +547,32 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         }, "parse error");
         assertEq("PARSE-ERROR", ex.err);
         assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # an expression with %EVAL= that cannot be evaluated: the error of the evaluation gives its text, so its
+        # message is not given
+        ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{a=(%EVAL=" + secret + "x())}");
+        }, "evaluation error");
+        assertEq("EVAL-ERROR", ex.err);
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # code restricted from the EMBEDDED_LOGIC functional domain gets PERMISSION-DENIED for an expression with
+        # %EVAL=, whose fixed message names the domain and is given, but not the option string (qore#6954)
+        foreach string loc in ("file:///nodir/f.txt", "file:///nodir/" + user + ":" + secret + "@" + host + "/f.txt",
+                "/nodir/f.txt") {
+            foreach string opts in ("{a=(%EVAL=1+2)}", "{a=(%EVAL=\"" + secret + "\"),b=1}") {
+                Program p(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+                p.parse("%requires FileLocationHandler\nhash<auto> sub t(string loc) { try { "
+                    "FileLocationHandler::getTextFileFromLocation(loc); } catch (hash<ExceptionInfo> ex) { "
+                    "return {\"err\": ex.err, \"desc\": ex.desc}; } return {}; }", "restricted");
+                string label = sprintf("restricted %y %d", get_masked_url(loc), $#);
+                hash<auto> h = p.callFunction("t", loc + opts);
+                assertEq("PERMISSION-DENIED", h.err, label);
+                assertEq(sprintf("the option string of file location %y cannot be parsed: %%EVAL= cannot be used: "
+                    "the calling code is restricted from the EMBEDDED_LOGIC functional domain", get_masked_url(loc)),
+                    h.desc, label);
+                assertEq(-1, h.desc.find(secret), label + ": no password");
+                assertEq(-1, h.desc.find(opts), label + ": no option string");
+            }
+        }
         # an unknown option of the form of an option name is named
         assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"no_such-opt\"\\]",
             \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");
