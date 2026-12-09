@@ -259,6 +259,12 @@ int FunctionList::importSystemFunctions(const FunctionList& src, qore_ns_private
         if (i->second->hasBuiltin()) {
             fl_map_t::const_iterator ci = fl_map_t::find(i->second->getName());
             if (ci != fl_map_t::end() && !ci->second->getFunction()->injected()) {
+                // a function of a binary module that the Program loaded itself, imported from the parent that has
+                // the module too, is the function to import (qore#8863)
+                if (qore_import_is_own_module_definition(i->second->getFunction()->getModuleName(),
+                        ci->second->getFunction()->getModuleName())) {
+                    continue;
+                }
                 xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system function %s::%s() due to an " \
                     "existing function without the injection flag set", ns->name.c_str(), ci->second->getName());
                 break;

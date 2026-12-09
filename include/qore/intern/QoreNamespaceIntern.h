@@ -103,10 +103,23 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
+
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
 #endif
+
+//! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)
+//! finds in the target namespace is the definition to import (qore#8863)
+/** True if both come from the same binary module, which the importing Program merged itself by loading it (a Program
+    that is not given the system API gets a module's API from the load); a definition that the Program copied from its
+    parent or that no module owns is not, so that an import into a Program that has the system API still fails
+
+    @param source_module the module of the definition to import, or nullptr
+    @param target_module the module of the definition in the target namespace, or nullptr
+*/
+DLLLOCAL bool qore_import_is_own_module_definition(const char* source_module, const char* target_module);
+
 class qore_class_private;
 class QoreModuleContext;
 class BuiltinFunctionVariantBase;
