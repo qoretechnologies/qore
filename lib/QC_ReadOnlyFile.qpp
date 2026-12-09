@@ -1393,6 +1393,11 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     object when the read is complete; an \c INVALID-ENCODING exception is then raised by the poll operation; a
     character cut off by \a max_bytes is not an error
 
+    @note with \a as_string in an encoding with a byte order mark (\c UTF-16, \c UTF-32 and their forms with a byte
+    order), a byte order mark at the start of the text is removed and in \c "UTF-16" or \c "UTF-32" gives the explicit
+    byte-order encoding of the string returned and of later reads; a read starting after the start of the text is
+    tagged with that explicit byte-order encoding (or big-endian if no mark was seen), as with ReadOnlyFile::read()
+
     @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to read a file from the filesystem; the
     @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns the file's
     data after a successful read operation, as a string or binary data according to the \c as_string parameter

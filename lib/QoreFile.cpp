@@ -454,6 +454,16 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
         return nullptr;
     }
 
+    // resolve the text encoding at the position where the read starts, before the first read sets start_passed
+    // (qore#9025)
+    if (to_string && !text_enc_resolved) {
+        text_enc_resolved = true;
+        bool can_bom = file->priv->canStartWithBom();
+        at_text_start = can_bom && file->priv->atTextStart();
+        text_enc = file->priv->getTextEncoding(at_text_start);
+        name_enc = file->priv->getMessageEncoding(text_enc);
+    }
+
     // see if we are able to continue
     int rc = poll_state->continuePoll(xsink);
     //printd(5, "FileReadPollOperationBase::continuePoll() state: %s rc: %d (exp: %d)\n", getStateImpl(), rc,
@@ -471,10 +481,20 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
                 ok = false;
             } else {
                 nbuf[len] = '\0';
-                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, file->getEncoding()));
+                const QoreEncoding* enc = text_enc ? text_enc : file->getEncoding();
+                const QoreEncoding* const read_enc = enc;
+                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, enc));
+                if (at_text_start && len) {
+                    q_remove_bom(*str, enc);
+                    if (enc != read_enc && !qore_encoding_private::get(*read_enc)->iconv_source_code.empty()
+                            && file->priv->charset == read_enc) {
+                        file->priv->line_bom_enc = enc;
+                    }
+                }
                 // a character cut off by the limit of bytes read is not an error
-                if (q_check_read_text(**str, file->priv->encoding_errors, "ReadOnlyFile", "startPollRead",
-                        "text read", xsink, 0, max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
+                if (q_check_read_text(**str, enc == read_enc ? name_enc : nullptr, file->priv->encoding_errors,
+                        "ReadOnlyFile", "startPollRead", "text read", xsink, 0,
+                        max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
                     ok = false;
                 } else {
                     data = str.release();
