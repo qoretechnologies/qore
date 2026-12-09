@@ -3092,7 +3092,7 @@ list<auto> rows = source_table.selectRows({
 # ds is the Datasource of the database
 code error_callback = sub (int ac, string type, string name, *string table, *string new_name, *string info,
         string sql, hash<ExceptionInfo> ex) {
-    if (ac == AbstractDatabase::AC_Create && type == "materialized_view" && ex.arg.alterr == "OCI-01031") {
+    if (ac == AbstractDatabase::AC_Create && type == "materialized_view" && sqlutil_get_sql_state(ex) == "OCI-01031") {
         # try to drop any table created to back the materialized view, ignoring ORA-00942 "table or view does not
         # exist" errors but rethrowing all others; note that Oracle reports SQLCODE as the negative of the ORA number;
         # the name is used only if it is a plain name, and it is in a string literal, in which each single quote is
@@ -6066,14 +6066,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @param ex the exception
 
-        @return the SQLSTATE or the alternative error code, or @ref nothing if the exception has none
+        @return the SQLSTATE or the alternative error code, or @ref nothing if the exception has none; it never
+        raises an exception, whatever the type of the exception's argument (a hash, a hashdecl instance without the
+        \c "alterr" member, an object that is not a Java exception, or @ref nothing)
 
         @since %SqlUtil 3.11.0
     */
     public *string sub sqlutil_get_sql_state(hash<ExceptionInfo> ex) {
         switch (ex.arg.typeCode()) {
-            case NT_HASH:
-                return ex.arg.alterr.typeCode() == NT_STRING ? ex.arg.alterr : NOTHING;
+            case NT_HASH: {
+                # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
+                hash<auto> arg = {} + ex.arg;
+                return arg.alterr.typeCode() == NT_STRING ? arg.alterr : NOTHING;
+            }
             case NT_OBJECT:
                 try {
                     *string rv = ex.arg.getSQLState();
@@ -6091,14 +6096,19 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @param ex the exception
 
-        @return the vendor error code, or @ref nothing if the exception has none
+        @return the vendor error code, or @ref nothing if the exception has none; it never raises an exception,
+        whatever the type of the exception's argument (a hash, a hashdecl instance without the \c "alterr_code"
+        member, an object that is not a Java exception, or @ref nothing)
 
         @since %SqlUtil 3.11.0
     */
     public *int sub sqlutil_get_vendor_error_code(hash<ExceptionInfo> ex) {
         switch (ex.arg.typeCode()) {
-            case NT_HASH:
-                return ex.arg.alterr_code.typeCode() == NT_INT ? ex.arg.alterr_code : NOTHING;
+            case NT_HASH: {
+                # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
+                hash<auto> arg = {} + ex.arg;
+                return arg.alterr_code.typeCode() == NT_INT ? arg.alterr_code : NOTHING;
+            }
             case NT_OBJECT:
                 try {
                     return ex.arg.getErrorCode().toInt();

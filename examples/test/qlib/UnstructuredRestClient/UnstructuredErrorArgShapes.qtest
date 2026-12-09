@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires ConnectionProvider
+%requires Logger
+%requires QoreRagTypes
+%requires QoreRagUtils
+%requires UnstructuredRestClient
+
+%exec-class UnstructuredErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl UnstructuredErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the members of a REST error
+hashdecl UnstructuredErrArgRest {
+    int status_code;
+    auto body;
+}
+
+class UnstructuredErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! reaches the private classification of the connection
+class ProbeUnstructuredConnection inherits UnstructuredRestClient::UnstructuredRestConnection {
+    static bool probeApiKeyRejection(hash<ExceptionInfo> ex) {
+        return UnstructuredRestConnection::isApiKeyRejection(ex);
+    }
+}
+
+#! The classification of the errors of Unstructured reads the argument of an exception of any type without an exception
+#! of its own (qore#9047)
+class UnstructuredErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("UnstructuredErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("isApiKeyRejection()", \apiKeyRejection());
+        addTestCase("throwExtractError()", \extractError());
+        set_return_value(main());
+    }
+
+    private static hash<ExceptionInfo> mkex(string err, auto arg) {
+        try {
+            throw err, "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static hash<string, auto> emptyShapes() {
+        return {
+            "hashdecl without the members": <UnstructuredErrArgOther>{"other": "x"},
+            "empty hash": {},
+            "hash without the members": {"other": "x"},
+            "plain object": new UnstructuredErrArgObject(),
+            "string": "401",
+            "nothing": NOTHING,
+        };
+    }
+
+    apiKeyRejection() {
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertFalse(ProbeUnstructuredConnection::probeApiKeyRejection(mkex("REST-RESPONSE-ERROR", i.value)), i.key);
+        }
+        foreach int status in (401, 403) {
+            assertTrue(ProbeUnstructuredConnection::probeApiKeyRejection(mkex("REST-RESPONSE-ERROR",
+                {"status_code": status})), "hash " + status);
+            assertTrue(ProbeUnstructuredConnection::probeApiKeyRejection(mkex("REST-RESPONSE-ERROR",
+                <UnstructuredErrArgRest>{"status_code": status})), "hashdecl " + status);
+        }
+        assertFalse(ProbeUnstructuredConnection::probeApiKeyRejection(mkex("REST-RESPONSE-ERROR",
+            {"status_code": 500})));
+        assertFalse(ProbeUnstructuredConnection::probeApiKeyRejection(mkex("OTHER-ERROR", {"status_code": 401})));
+    }
+
+    #! returns the exception that throwExtractError() raises, if any
+    private static *hash<ExceptionInfo> callExtract(hash<ExceptionInfo> ex, *hash<auto> job_info) {
+        try {
+            UnstructuredRestClient::UnstructuredRestClientIo::throwExtractError(ex, job_info);
+        } catch (hash<ExceptionInfo> rv) {
+            return rv;
+        }
+    }
+
+    extractError() {
+        # an argument that carries no status: nothing for a request, a poll error (HTTP 0) for a job poll
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            hash<ExceptionInfo> ex = mkex("REST-RESPONSE-ERROR", i.value);
+            assertNothing(callExtract(ex), "request: " + i.key);
+            *hash<ExceptionInfo> rv = callExtract(ex, {"job_id": "j1"});
+            assertEq("UNSTRUCTURED-EXTRACT-POLL-ERROR", rv.err, "poll: " + i.key);
+            assertEq(0, rv.arg.status_code, "poll status: " + i.key);
+            assertEq("j1", rv.arg.job_id, "poll job: " + i.key);
+        }
+
+        # a status code that is not an int is no status
+        assertNothing(callExtract(mkex("REST-RESPONSE-ERROR", {"status_code": "400", "body": {"code": "x"}})));
+
+        # the status and the body of a hash and of a hashdecl instance
+        foreach auto arg in (({"status_code": 402, "body": {"message": "no credit"}},
+                <UnstructuredErrArgRest>{"status_code": 402, "body": {"message": "no credit"}})) {
+            *hash<ExceptionInfo> rv = callExtract(mkex("REST-RESPONSE-ERROR", arg));
+            assertEq("UNSTRUCTURED-INSUFFICIENT-BALANCE", rv.err, sprintf("%y", arg));
+            assertEq(402, rv.arg.status_code);
+        }
+    }
+}

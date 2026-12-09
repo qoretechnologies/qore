@@ -1150,11 +1150,13 @@ public class VoyageEmbedder inherits AbstractEmbedder {
     }
 
     private bool isPermanentEmbedderConfigError(hash<ExceptionInfo> ex) {
-        *int status_code = ex.arg.status_code;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        *int status_code = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         if (status_code != 400 && status_code != 404) {
             return False;
         }
-        auto body = ex.arg.body;
+        auto body = arg.body.typeCode() == NT_HASH ? {} + arg.body : (arg.body.typeCode() == NT_STRING ? arg.body : NOTHING);
         *string error_type = body."type" ?? body.error."type" ?? body.error_type;
         if (error_type == "BadRequestError" || error_type == "InvalidModelError") {
             return True;
@@ -1252,7 +1254,8 @@ public class VoyageTransientRetryPolicy inherits RestClientIo::RestRetryPolicy {
     }
 
     private bool isRetryableError(hash<ExceptionInfo> ex) {
-        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
+        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                && ex.arg.status_code == 429) {
             return False;
         }
         return RestRetryPolicy::isRetryableError(ex);

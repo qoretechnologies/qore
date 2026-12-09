@@ -13453,6 +13453,11 @@ list<auto> l = table.getAlignSql(table2);
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR a trigger \c WHEN expression could not be deparsed on the server for
         a reason other than an error in the expression itself (PostgreSQL: a role lacking \c TEMP privilege, a
         read-only session, or another server error); the alignment also runs temporary DDL on the server
+
+        @note in a transaction of the caller that is already aborted (PostgreSQL: SQLSTATE \c 25P02) the alignment
+        raises an error: the driver's error of the statement that the server refuses, or
+        \c TRIGGER-WHEN-NORMALIZATION-ERROR naming SQLSTATE 25P02; it is never classified as an error in a trigger
+        \c WHEN expression
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         return alignTable(t, opt);
@@ -14305,6 +14310,12 @@ string sql = table.getAlignSqlString(table2);
 
         @throw ALIGN-TABLE-ERROR the argument must be of the same class as the current object; template table has no columns
         @throw OPTION-ERROR invalid or unsupported option passed
+        @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @throw TRIGGER-ERROR as for @ref getAlignSql()
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for @ref getAlignSql(), including the note on an aborted
+        transaction of the caller
     */
     string getAlignSqlString(AbstractTable t, *hash<auto> opt) {
         return getCreateSqlImpl(getAlignSql(t, opt));

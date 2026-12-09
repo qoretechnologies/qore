@@ -19,6 +19,27 @@
 
 %exec-class PgsqlPartitionAlignmentTest
 
+#! A table that deparses a WHEN expression on the server directly
+class PgsqlWhenProbeTable inherits PgsqlTable {
+    constructor(AbstractDatasource ds, string name) : PgsqlTable(ds, name) {
+    }
+
+    #! returns the trigger source with its WHEN clause as the server deparses it, or NOTHING if the server rejects it
+    *string canonicalize(string trigger_name, string src) {
+        string nsrc = regex_subst(src, "\\s+", " ", RE_Global);
+        int when_start = nsrc.find(" when (") + 1;
+        int when_end = nsrc.find(") execute ") + 1;
+        return canonicalizeTriggerWhenOnServer(trigger_name, {
+            "nsrc": nsrc,
+            "header_before_on": nsrc.substr(0, nsrc.find(" on ")),
+            "orientation": "row",
+            "when_start": when_start,
+            "when_end": when_end,
+            "when_clause": nsrc.substr(when_start, when_end - when_start),
+        });
+    }
+}
+
 #! Aligning partitioned PostgreSQL tables whose partitions have catalog rows derived from the partitioned table
 /** PostgreSQL records a foreign constraint that references a partitioned table once more for each partition of the
     referenced table (qore#8773), and clones the triggers of a partitioned table to its partitions with the same
@@ -74,6 +95,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "raises (qore#8788)", \whenInvalidTemplateExpressions());
         addTestCase("a role without TEMP privilege gets a TRIGGER-WHEN-NORMALIZATION-ERROR that names the cause "
             "(qore#8788)", \whenNoTempRole());
+        addTestCase("only an error of the CREATE TRIGGER statement is an error of the template's WHEN expression "
+            "(qore#8848)", \whenEnvironmentErrors());
+        addTestCase("an aborted transaction of the caller raises the server's error of the alignment (qore#8848)",
+            \whenAbortedTransaction());
         set_return_value(main());
     }
 
@@ -1251,6 +1276,13 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "22003": "new.a > '99999999999'::int4",
             "22007": "new.a > 0 and 'x'::date is null",
             "22008": "new.a > 0 and '2020-13-45'::date is null",
+            # the errors that only a name, a parameter or a type of the expression causes in the CREATE TRIGGER
+            # (qore#8848)
+            "42P01": "new.nocol.x is null",
+            "42P02": "$1 > 0",
+            "42704": "old.a::pa_wc_notype is null",
+            "3F000": "old.a::pa_wc_nosch.t is null",
+            "42P21": "'a' collate \"C\" = 'b' collate \"POSIX\"",
         };
         map testInvalidWhen(ds, $1.key, $1.value), exprs.pairIterator();
 
@@ -1274,6 +1306,102 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR",
             "pa_wc.*t_w.*unexpected server error \\(SQLSTATE 55P03\\)",
             sub () { current.getAlignSql(template); }, NOTHING, "an unexpected server error raises");
+        ds.rollback();
+        assertEq(0, countTempTables(ds), "no temporary table is left behind");
+    }
+
+    #! The WHEN of a template that the statements before the CREATE TRIGGER cannot deal with is an error of the environment
+    /** A missing table for the LIKE step of the temporary table gives the SQLSTATE 42P01 that a template WHEN with a
+        missing table reference gives in the CREATE TRIGGER, and the first raises (qore#8848)
+    */
+    whenEnvironmentErrors() {
+        Datasource ds = datasource(110000);
+        code cleanup = createWhenColumnsTable(ds);
+        on_exit cleanup();
+
+        string valid = "before update on pa_wc for each row when (old.a is distinct from new.a) "
+            "execute function pa_wc_tf()";
+        string missing_table_ref = "before update on pa_wc for each row when (new.nocol.x is null) "
+            "execute function pa_wc_tf()";
+
+        # the expression of the CREATE TRIGGER is invalid: the template is a different trigger
+        PgsqlWhenProbeTable table(ds, "pa_wc");
+        assertNothing(table.canonicalize("t_w", missing_table_ref), "42P01 of the CREATE TRIGGER");
+        assertTrue(table.canonicalize("t_w", valid) =~ /is distinct from/i, "a valid expression is deparsed");
+
+        # 42P17 (invalid object definition) of the CREATE TRIGGER: the WHEN of an INSERT trigger cannot reference OLD,
+        # and that of a DELETE trigger cannot reference NEW; the deparse of an
+        # alignment reaches it when the template's event differs from the trigger of the table (below), and the source
+        # is given directly here
+        assertNothing(table.canonicalize("t_w", "before insert on pa_wc for each row when (old.a is null) "
+            "execute function pa_wc_tf()"), "42P17: INSERT with OLD");
+        assertNothing(table.canonicalize("t_w", "before delete on pa_wc for each row when (new.a is null) "
+            "execute function pa_wc_tf()"), "42P17: DELETE with NEW");
+        assertTrue(table.canonicalize("t_w", "before insert on pa_wc for each row when (new.a is null) "
+            "execute function pa_wc_tf()") =~ /is null/i, "INSERT with NEW is deparsed");
+        assertEq(0, countTempTables(ds), "no temporary table is left behind");
+        ds.rollback();
+
+        # the same SQLSTATE of the CREATE TEMP TABLE ... LIKE (the table is missing): the environment, so it raises,
+        # also for a valid expression
+        PgsqlWhenProbeTable missing(ds, "pa_wc_missing");
+        foreach string src in (valid, missing_table_ref) {
+            assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "unexpected server error \\(SQLSTATE 42P01\\)",
+                sub () { missing.canonicalize("t_w", src); }, NOTHING, src);
+            assertFalse(ds.inTransaction(), "no transaction is left behind");
+            ds.rollback();
+        }
+
+        # a read-only session cannot create the temporary table: it raises for an invalid expression too
+        ds.beginTransaction();
+        ds.execRaw("set transaction read only");
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wc.*t_w.*session is read-only",
+            sub () { table.canonicalize("t_w", missing_table_ref); }, NOTHING, "read-only, invalid expression");
+        ds.rollback();
+
+        # the whole alignment, as the report of the issue: the template is dropped and created again, and the SQL of
+        # the CREATE reports the error of the expression
+        hash<auto> desc = whenColumnsTemplate(False);
+        desc.triggers.t_w = missing_table_ref;
+        list<auto> sql = preview(ds, "pa_wc", desc);
+        assertEq(2, sql.size(), sprintf("drop and create: %y", sql));
+
+        # the template is an INSERT trigger whose WHEN references OLD (42P17 of the CREATE TRIGGER) against the
+        # trigger of the table that fires on UPDATE: the triggers differ in the event, the deparse is still run, and
+        # its error is that of the expression, so the alignment drops and creates the trigger
+        desc.triggers.t_w = "before insert on pa_wc for each row when (old.a is null) execute function pa_wc_tf()";
+        sql = preview(ds, "pa_wc", desc);
+        assertEq(2, sql.size(), sprintf("42P17: drop and create: %y", sql));
+    }
+
+    #! A transaction of the caller that is aborted makes the alignment raise the server's error
+    /** The alignment reads the table before it deparses a WHEN expression, and that read raises the server's error
+        for an aborted transaction (SQLSTATE 25P02); the alignment does not treat the trigger as a different one, and
+        does not hide the error behind another (qore#8848)
+    */
+    whenAbortedTransaction() {
+        Datasource ds = datasource(110000);
+        code cleanup = createWhenColumnsTable(ds);
+        on_exit cleanup();
+
+        hash<auto> desc = whenColumnsTemplate(False);
+        desc.triggers.t_w = "before update on pa_wc for each row when (old.a is distinct from new.a or old.id = 0) "
+            "execute function pa_wc_tf()";
+        ds.beginTransaction();
+        try {
+            ds.execRaw("select 1/0");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("22012", ex.arg.alterr, "the statement of the caller failed");
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            preview(ds, "pa_wc", desc);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "the alignment raises");
+        assertTrue(err.arg.alterr == "25P02" || err.desc =~ /25P02/, sprintf("the aborted transaction: %y", err.desc));
+        assertTrue(err.err != "TRIGGER-WHEN-NORMALIZATION-ERROR", "the error of the server, as for any statement");
         ds.rollback();
         assertEq(0, countTempTables(ds), "no temporary table is left behind");
     }
