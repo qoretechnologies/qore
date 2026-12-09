@@ -61,7 +61,7 @@ public namespace ReinjectedNoOriginFunctionNs {
     constant or enum of another module, or a module's class, constant or enum that code outside a module makes
     again, is kept as well, and the redeclaration adds no export (qore#9136), a constant or an enum only with the same
     value (qore#9159); such a typedef is a duplicate, and the parse fails; so is a typedef declared again without
-    \c public.
+    \c public or with another type.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -204,6 +204,15 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             noOriginTypedefRefused("NonPublic", "typedef Names = list<string>;\n",
                 "typedef 'Names' has already been defined in '::ReinjectedNoOriginTypedefNs'");
         });
+        addTestCase("a reinjected module that declares its inherited typedef with another type is refused",
+            \otherTypeTypedefRedeclaration());
+        addTestCase("a module that declares the parent's typedef with another type is refused", sub () {
+            noOriginTypedefRefused("OtherType", "public typedef Names = list<int>;\n",
+                "typedef 'Names' has already been defined in '::ReinjectedNoOriginTypedefNs' as 'list<string>' and "
+                "cannot be declared again as 'list<int>'");
+        });
+        addTestCase("a reinjected module's typedefs that name its class, hashdecl and typedef are kept and exported",
+            \declarationTypedefsReinjected());
         set_return_value(main());
     }
 
@@ -548,9 +557,38 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         assertEq(expectedInfo(), call_function(user + "::info"));
     }
 
+    #! A reinjected module whose source declares its inherited typedef again with another type
+    /** The inherited typedef is kept in place of the redeclaration; the module's code would use a type that it does
+        not declare, so the redeclaration is an error (qore#8975); the reinjection fails, and the module can be
+        reinjected with its source afterwards
+    */
+    otherTypeTypedefRedeclaration() {
+        string api = "ReinjectedOtherTypeTypedefApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        string decl = "    public typedef Names = list<string>;\n";
+        string source = apiSource(api);
+        assertGt(-1, source.find(decl));
+        source = replace(source, decl, "    public typedef Names = list<int>;\n");
+        string other_type_path = writeVariant("other-type", api, source);
+        assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s' as "
+            "'list<string>' and cannot be declared again as 'list<int>'", api),
+            \inheritingProgram().loadApplyToUserModule(), (other_type_path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+
+        # the module's source is reinjected afterwards, and the module exports its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = "ReinjectedOtherTypeTypedefUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
     #! A module declares the typedef that this Program's own code made in a way that is not kept in its place
-    /** A Program created here inherits the public typedef; a module whose source declares it without \c public is
-        refused (qore#8975)
+    /** A Program created here inherits the public typedef; a module whose source declares it without \c public or
+        with another type is refused (qore#8975)
 
         @param kind distinguishes the modules of the case
         @param decl the declaration of the module
@@ -562,6 +600,44 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
         assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().loadApplyToUserModule(), (mod_path, True));
         assertNothing(get_module_hash(){mod});
+    }
+
+    #! A reinjected module's typedefs whose types name the module's class, hashdecl and typedef
+    /** The types of the redeclarations are resolved in the Program, where the names refer to the inherited
+        declarations, which are kept in place of the module's; they have the types of the inherited typedefs, and the
+        module exports them (qore#8975)
+    */
+    declarationTypedefsReinjected() {
+        string api = "ReinjectedDeclarationTypedefApi";
+        string api_path = writeModule(api, moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "    public typedef Names = list<string>;\n"
+            "    public typedef Apis = list<Api>;\n"
+            "    public typedef MaybeNames = *Names;\n"
+            "    public typedef ApiMap = hash<string, Api>;\n"
+            "    public hashdecl Info {\n"
+            "        int value = 7;\n"
+            "    }\n"
+            "    public typedef Infos = list<hash<Info>>;\n"
+            "}\n", api));
+        load_module(api_path);
+        checkInherited(api);
+
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        string user = "ReinjectedDeclarationTypedefUser";
+        load_module(writeModule(user, valueUserSource(user, api_path, sprintf("{"
+            "\"apis\": (cast<%s::Apis>((new %s::Api(),))).size(), "
+            "\"maybe\": (cast<%s::MaybeNames>((\"a\", \"b\"))).size(), "
+            "\"map\": (cast<%s::ApiMap>({\"a\": new %s::Api()})).size(), "
+            "\"infos\": (cast<%s::Infos>((new hash<%s::Info>(),)))[0].value, "
+            "}", api, api, api, api, api, api, api))));
+        assertEq({"apis": 1, "maybe": 2, "map": 1, "infos": 7}, call_function(user + "::value"));
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
