@@ -57,8 +57,9 @@ public namespace ReinjectedNoOriginFunctionNs {
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
     adds no export.  A Program does not export the classes, constants, enums, hashdecls, typedefs and functions that
-    it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A declaration of another module, or a module's
-    declaration that code outside a module makes again, is a duplicate, and the parse fails.
+    it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A
+    declaration of another module, or a module's declaration that code outside a module makes again, is a duplicate,
+    and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
