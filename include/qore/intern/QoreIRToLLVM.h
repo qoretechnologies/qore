@@ -1208,8 +1208,9 @@ private:
     //! (error_return_block), the exception exit (exception_exit_tail), the shared return (return_tail) and the common
     //! cleanup of the landing pads (function_common_cleanup), which the optimizer merges into one exit
     /** In the size reference mode, those of the lowered code: the exception edges of the checks of the coercions that
-        only that mode makes (ref_only_exception_checks), and the edges from the blocks that only they reach, are not
-        counted, so that both modes make the same decision (finalizeExitFrameSlots(), qore#8143)
+        only that mode makes (ref_only_exception_checks), and the edges from the blocks that it creates for them only
+        (RefOnlyExceptionReach::own), are not counted, so that both modes make the same decision
+        (finalizeExitFrameSlots(), qore#8143)
     */
     size_t exitEdges(const llvm::Function* llvm_func) const;
     //! Makes the allocas that the merged exit of \a llvm_func reads slots of its cleanup frame when the exit has more
@@ -1460,11 +1461,12 @@ private:
     //! The blocks of \a llvm_func that getBigFunctionThreshold() is compared with
     /** The number of its blocks, except in the size reference mode with exception checks of coercions that the
         lowered code leaves out (qore#8143): there the blocks of the lowered code, so that both make the same big-fn
-        decisions: the blocks reachable from the entry without the exception edges of those checks, less one for each
-        of those checks reached so (a check splits its block in two), plus the blocks that cannot be reached from the
-        entry at all.  The blocks that only the exception edges of those checks reach (their release chains, which
-        finalizeOrderedErrorReturnEdges() adds once the function is lowered, among them) are not counted; a block
-        that another exception edge also reaches (the error return, a release chain shared with another check) is.
+        decisions: its blocks, less those that it creates for those checks only (RefOnlyExceptionReach::own: their
+        edge blocks and release chains, which finalizeOrderedErrorReturnEdges() adds once the function is lowered,
+        among them), less one for each of those checks in another block (a check splits its block in two).  A block
+        that another exception edge also reaches (the error return, a release chain shared with another check) is
+        counted, and so is a block that the lowered code has without predecessors (the handler of a try block whose
+        only checks are those checks, in code without debugger hooks).
     */
     size_t getBigFunctionBlockCount(const llvm::Function* llvm_func) const;
 
@@ -1473,23 +1475,33 @@ private:
     struct RefOnlyExceptionReach {
         //! the exception edge (successor 0) of each such check, by the block of its branch
         std::unordered_map<const llvm::BasicBlock*, const llvm::BasicBlock*> edge;
-        //! the blocks reachable from the entry
-        std::unordered_set<const llvm::BasicBlock*> all;
-        //! the blocks reachable from the entry without those edges
-        std::unordered_set<const llvm::BasicBlock*> main;
+        //! the blocks that the size reference mode creates for those checks only (ref_only_check_blocks), which the
+        //! lowered code does not have: those whose every predecessor edge is the exception edge of such a check or
+        //! an edge from another such block (the edge blocks of the exception edges, their release chains, the
+        //! blocks of finalizeOrderedErrorReturnEdges()); a block that the lowered code also creates, such as the
+        //! handler of a try block whose only checks are such checks, is not one, even if only such edges reach it:
+        //! the lowered code has it without predecessors
+        std::unordered_set<const llvm::BasicBlock*> own;
     };
     //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
     //! returns false
     bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
-    //! true if \a bb is reachable from the entry only through the exception edges of the checks of \a reach: a block
-    //! that the lowered code does not have (a block that cannot be reached at all is not one)
-    static bool isRefOnlyBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
-        return reach.all.count(bb) && !reach.main.count(bb);
+    //! true if \a bb is a block that the size reference mode creates for the checks of \a reach only (see
+    //! RefOnlyExceptionReach::own), which the lowered code does not have
+    static bool isRefOwnBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
+        return reach.own.count(bb) > 0;
     }
+    //! Calls \a fn with each successor of \a bb in the flow of the lowered code given \a reach (see
+    //! getRefOnlyExceptionReach(); every successor without it): none for a block that only the size reference mode
+    //! has (isRefOwnBlock()), and not the exception edge of a check of \a reach; a block of the lowered code that only
+    //! such edges reach is then one without predecessors, as in the lowered code
+    template <typename F>
+    static void forEachLoweredSuccessor(const RefOnlyExceptionReach* reach, const llvm::BasicBlock* bb, F&& fn);
     //! Returns the predecessor edges of \a head (0 if null); with \a reach (in the size reference mode: see
     //! getRefOnlyExceptionReach()), those of the lowered code only: not the exception edge of a check of \a reach,
-    //! nor an edge from a block that only such edges reach (isRefOnlyBlock()), so that both modes make the same
-    //! decisions on them (exitEdges(), prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray(); qore#8143)
+    //! nor an edge from a block that the size reference mode creates for them only (isRefOwnBlock()), so that both
+    //! modes make the same decisions on them (exitEdges(), prepareBoxedExitCleanupArray(),
+    //! prepareIteratorCleanupArray(); qore#8143)
     /** An edge is counted per branch, as llvm::pred_begin() / llvm::pred_end() count them
     */
     static size_t headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach);
@@ -1534,6 +1546,16 @@ private:
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
     bool ref_only_exception_check = false;
+    //! in size_reference_mode: the blocks created while the exception checks of ref_only_exception_checks are
+    //! emitted, and those that finalizeOrderedErrorReturnEdges() adds to a function with such checks: the candidates
+    //! of RefOnlyExceptionReach::own (qore#8143)
+    std::vector<llvm::WeakVH> ref_only_check_blocks;
+    //! adds the blocks of \a llvm_func after \a last to ref_only_check_blocks
+    void addRefOnlyCheckBlocks(llvm::Function* llvm_func, llvm::BasicBlock* last) {
+        for (auto it = std::next(last->getIterator()); it != llvm_func->end(); ++it) {
+            ref_only_check_blocks.emplace_back(&*it);
+        }
+    }
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {

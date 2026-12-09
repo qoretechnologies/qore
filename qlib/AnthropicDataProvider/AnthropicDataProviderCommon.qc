@@ -444,8 +444,11 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         int retries = 0;
         while (True) {
             try {
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
-                    method, full_path, hdr, msg);
+                    method, full_path, hdr, msg, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 # parse response
                 int status = raw.status_code;
                 if (status >= 400) {
