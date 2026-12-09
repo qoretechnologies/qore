@@ -613,6 +613,51 @@ public class ConnectionSchemeCache {
         init();
     }
 
+    #! Runs the initialization of a pending scheme that has been taken from @ref initmap (see runPendingInit()); if it
+    #! fails for a sandboxed caller, the scheme stays pending for other callers (qore#9062)
+    /** A pending scheme belongs to the trusted code that registered it; what a sandboxed caller's lookup does to it
+        must not change it for the host and the other callers: when the initialization of a sandboxed caller raises an
+        exception and registers neither the scheme nor a new pending initialization for it, \a init is put back in
+        @ref initmap, so that the next caller runs it again; the exception is raised again.  For a caller that no
+        sandbox governs, a failed initialization is not kept, as before.
+
+        The lock of the registry may be held by the caller or not; it is taken for the restoration if not
+
+        @param scheme the scheme of \a init
+        @param init the initialization, taken from @ref initmap
+
+        @throw any exception that \a init raises
+    */
+    private:internal static runPendingInitFor(string scheme, code init) {
+        bool sandboxed = SandboxManager::isSandboxed();
+        try {
+            ConnectionSchemeCache::runPendingInit(init);
+        } catch (hash<ExceptionInfo> ex) {
+            if (sandboxed) {
+                ConnectionSchemeCache::restorePendingInit(scheme, init);
+            }
+            rethrow;
+        }
+    }
+
+    #! Puts the initialization of a pending scheme back in @ref initmap unless the scheme is registered or pending
+    /** The lock of the registry may be held by the caller or not
+    */
+    private:internal static restorePendingInit(string scheme, code init) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        if (!exists cache{scheme} && !exists initmap{scheme}) {
+            initmap{scheme} = init;
+            load_all = False;
+            ++registry_revision;
+        }
+    }
+
     #! Removes a scheme
     /** @param scheme the scheme name
 
@@ -718,7 +763,7 @@ public class ConnectionSchemeCache {
         # registration arriving during an earlier drain could otherwise be skipped forever.
         bool checked_known_schemes = False;
         while (True) {
-            *list<code> init_list;
+            *hash<string, code> init_map;
             {
                 bool needs_lock = !lck.lockOwner();
                 if (needs_lock) {
@@ -734,7 +779,7 @@ public class ConnectionSchemeCache {
                 if (initmap) {
                     # Snapshot and clear pending init closures atomically. Removing pending registry entries is itself
                     # a visible state transition, even if an initializer fails to register a replacement.
-                    init_list = initmap.values();
+                    init_map = initmap;
                     initmap = {};
                     ++registry_revision;
                 } else if (checked_known_schemes) {
@@ -745,10 +790,27 @@ public class ConnectionSchemeCache {
                 }
             }
 
-            if (init_list) {
+            if (init_map) {
                 # Invoke callbacks without the lock. They can register schemes and can add more pending callbacks,
-                # which the next iteration observes.
-                map $1(), init_list;
+                # which the next iteration observes. Each runs as in a lookup (qore#9062): through runPendingInit(),
+                # so that the scheme is registered also when a restricted caller runs it, and on its own, so that a
+                # failed one does not drop the others: after a failure, the others run, and the first exception is
+                # raised again; one that fails for a sandboxed caller stays pending (see runPendingInitFor())
+                list<string> schemes = keys init_map;
+                for (int n = 0; n < schemes.size(); ++n) {
+                    try {
+                        ConnectionSchemeCache::runPendingInitFor(schemes[n], init_map{schemes[n]});
+                    } catch (hash<ExceptionInfo> ex) {
+                        for (int j = n + 1; j < schemes.size(); ++j) {
+                            try {
+                                ConnectionSchemeCache::runPendingInitFor(schemes[j], init_map{schemes[j]});
+                            } catch (hash<ExceptionInfo> ex1) {
+                                # only the first exception is raised
+                            }
+                        }
+                        rethrow;
+                    }
+                }
             } else {
                 # Check the immutable built-in scheme map once. Module initialization can add pending callbacks, so
                 # loop once more before marking the registry fully loaded.
@@ -890,7 +952,7 @@ public class ConnectionSchemeCache {
         }
         if (*code init = remove initmap{scheme}) {
             ++registry_revision;
-            ConnectionSchemeCache::runPendingInit(init);
+            ConnectionSchemeCache::runPendingInitFor(scheme, init);
         }
 
         *hash<ConnectionSchemeInfo> rv = cache{scheme};
@@ -940,7 +1002,7 @@ public class ConnectionSchemeCache {
             # resolved within this same call instead of being reported as an unknown scheme.
             if (*code init = remove initmap{scheme}) {
                 ++registry_revision;
-                ConnectionSchemeCache::runPendingInit(init);
+                ConnectionSchemeCache::runPendingInitFor(scheme, init);
             }
             if (rv = cache{scheme}) {
                 return rv;

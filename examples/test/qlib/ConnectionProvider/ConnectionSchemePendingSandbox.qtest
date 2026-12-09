@@ -1,0 +1,275 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+
+%exec-class ConnectionSchemePendingSandboxTest
+
+#! the pending schemes that the host registers survive the calls of sandboxed code (qore#9062)
+/** ConnectionSchemeCache::getLoadAll() took every pending initialization off the registry and ran it directly, not as
+    a lookup does: for a restricted caller, the registration of the initialization was refused, and the scheme was gone
+    from the cache, the pending schemes and listAllSchemeNames() for the whole process; one failed initialization also
+    dropped the others.  Each row registers pending schemes in the host, lets sandboxed code of one kind make the call,
+    and checks that the host still has the schemes and can use them.
+*/
+public class ConnectionSchemePendingSandboxTest inherits QUnit::Test {
+    public {
+        #! the sandbox kinds: every kind that the registry distinguishes
+        const Kinds = (
+            # a default sandbox (restricted): the initialization runs as trusted deferred initialization
+            "default",
+            # a restricted sandbox whose Program cannot load modules
+            "sandbox+po-no-modules",
+            # a restricted sandbox whose Program is also restricted from process control
+            "sandbox+po-no-proc",
+            # a sandbox with an isolation domain, which cannot run code detached
+            "isolation-domain",
+            # code restricted by its parse options only, with no sandbox manager
+            "po-no-proc-only",
+            # a trusted (governed) sandbox: the initialization runs detached from it
+            "uncontrolled",
+            # a code-safety sandbox
+            "code-safety",
+            # a closure of a default sandbox, called by the host
+            "sandbox-provenance",
+            # a background thread of a default sandbox
+            "background-thread",
+        );
+
+        #! the kinds that sandboxes govern; "po-no-proc-only" is restricted, but not sandboxed
+        const SandboxedKinds = select Kinds, $1 != "po-no-proc-only";
+
+        #! the sandboxed code
+        const SandboxSource = "
+auto sub call(string what, string scheme) {
+    switch (what) {
+        case \"getLoadAll\": return ConnectionSchemeCache::getLoadAll().hasKey(scheme);
+        case \"getScheme\": return exists ConnectionSchemeCache::getScheme(scheme);
+        case \"getSchemeEx\": return exists ConnectionSchemeCache::getSchemeEx(scheme);
+    }
+    throw \"TEST-ERROR\", what;
+}
+code sub make_cb(string what, string scheme) {
+    return auto sub () { return call(what, scheme); };
+}
+auto sub run_bg(string what, string scheme) {
+    Queue q();
+    background sub () {
+        try {
+            q.push({\"ok\": True, \"val\": call(what, scheme)});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({\"ok\": False, \"err\": ex.err, \"desc\": ex.desc});
+        }
+    }();
+    hash<auto> h = q.get();
+    if (!h.ok) {
+        throw h.err, h.desc;
+    }
+    return h.val;
+}
+";
+    }
+
+    private {
+        #! a counter for unique scheme names
+        int seq = 0;
+        #! a prefix for the scheme names of this process
+        string prefix = "pend9062-" + get_random_string(6).lwr() + "-";
+    }
+
+    constructor() : QUnit::Test("ConnectionSchemePendingSandbox", "1.0", \ARGV) {
+        # one test case per row, so that every row is checked on its own
+        foreach string kind in (Kinds) {
+            addTestCase(kind + ": a sandboxed getLoadAll() initializes the host's pending scheme for the host",
+                bindCase(\loadAllKeepsSchemeTest(), kind));
+        }
+        foreach string kind in (SandboxedKinds) {
+            addTestCase(kind + ": a sandboxed getLoadAll() keeps the host's pending scheme whose initialization "
+                "fails for it", bindCase(\loadAllFailedInitKeptTest(), kind));
+            foreach string what in (("getScheme", "getSchemeEx")) {
+                addTestCase(kind + ": a sandboxed " + what + "() keeps the host's pending scheme whose "
+                    "initialization fails for it", bindCase(\lookupFailedInitKeptTest(), kind, what));
+            }
+        }
+        addTestCase("a failed initialization does not drop the others for trusted code", \trustedFailedInitTest());
+        set_return_value(main());
+    }
+
+    #! every kind: getLoadAll() runs the host's initialization, which registers the scheme for every caller
+    loadAllKeepsSchemeTest(string kind) {
+        string scheme = registerPending(kind);
+        hash<auto> res = invoke(kind, "getLoadAll", scheme);
+        assertEq({"ok": True, "val": True}, res, kind + ": the sandboxed getLoadAll() returns the scheme");
+        checkRegistered(kind, scheme);
+    }
+
+    #! every sandboxed kind: an initialization that fails for the sandbox stays pending for the host, and the other
+    #! one of the same call, registered after it, is registered
+    loadAllFailedInitKeptTest(string kind) {
+        string failing = registerPending(kind + "-fail", True);
+        string other = registerPending(kind + "-ok");
+        hash<auto> res = invoke(kind, "getLoadAll", other);
+        assertEq(False, res.ok, kind + ": the sandboxed getLoadAll() fails");
+        assertEq("TEST-SANDBOX-INIT", res.err, kind + ": the initialization's exception is raised");
+        checkPending(kind, failing);
+        assertTrue(inlist(other, ConnectionSchemeCache::listSchemes()),
+            kind + ": the other initialization of the call registered its scheme");
+        checkRegistered(kind, other);
+        checkRegistered(kind, failing);
+    }
+
+    #! every sandboxed kind: a lookup whose initialization fails for the sandbox leaves the scheme pending
+    lookupFailedInitKeptTest(string kind, string what) {
+        string label = kind + " " + what;
+        string scheme = registerPending(label, True);
+        hash<auto> res = invoke(kind, what, scheme);
+        assertEq(False, res.ok, label + ": the sandboxed lookup fails");
+        assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        checkPending(label, scheme);
+        checkRegistered(label, scheme);
+    }
+
+    #! trusted code: the first exception of a failed initialization is raised, the others are registered, and the
+    #! failed one is not kept, as before
+    trustedFailedInitTest() {
+        string failing = registerPending("trusted-fail", False, True);
+        string other1 = registerPending("trusted-ok1");
+        string other2 = registerPending("trusted-ok2");
+        assertThrows("TEST-HOST-INIT", \ConnectionSchemeCache::getLoadAll());
+        assertTrue(inlist(other1, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
+        assertTrue(inlist(other2, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
+        assertFalse(inlist(failing, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted: the failed initialization of trusted code is not kept");
+
+        # a trusted lookup does not keep its failed initialization either
+        failing = registerPending("trusted-fail-lookup", False, True);
+        assertThrows("TEST-HOST-INIT", \ConnectionSchemeCache::getScheme(), failing);
+        assertFalse(inlist(failing, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted lookup: the failed initialization of trusted code is not kept");
+    }
+
+    #! returns a test case that calls the given method with the given arguments; the arguments of a closure created in
+    #! a loop would be the loop's variables, which have their last values when the case runs
+    private code bindCase(code method, string kind, *string what) {
+        return sub () { exists what ? method(kind, what) : method(kind); };
+    }
+
+    #! registers a pending scheme in the host
+    /** @param label for the scheme name
+        @param fail_sandboxed the initialization fails when a sandbox governs the caller
+        @param fail_always the initialization always fails
+
+        @return the scheme
+    */
+    private string registerPending(string label, *bool fail_sandboxed, *bool fail_always) {
+        string scheme = prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/g);
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            if (fail_always) {
+                throw "TEST-HOST-INIT", scheme;
+            }
+            if (fail_sandboxed && SandboxManager::isSandboxed()) {
+                throw "TEST-SANDBOX-INIT", scheme;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()), scheme + ": pending");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), scheme + ": not registered yet");
+        return scheme;
+    }
+
+    #! checks that the scheme is still pending for the host: known, and not registered
+    private checkPending(string label, string scheme) {
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the host's listAllSchemeNames() has the pending scheme");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+            label + ": the pending scheme is not registered");
+        assertFalse(ConnectionSchemeCache::get().hasKey(scheme), label + ": the pending scheme is not in the cache");
+    }
+
+    #! checks that the host has the scheme: it resolves it (running its initialization if it is still pending), and the
+    #! scheme is registered and in the cache, in listAllSchemeNames(), and usable
+    private checkRegistered(string label, string scheme) {
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+        assertEq(HttpConnection::ConnectionScheme.cls, info.cls, label + ": the host resolves the scheme");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+        assertTrue(ConnectionSchemeCache::get().hasKey(scheme), label + ": the scheme is in the cache");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the host's listAllSchemeNames() has the scheme");
+        # the host can use it
+        object conn = info.cls.newObject({
+            "name": scheme,
+            "desc": "test",
+            "url": "http://127.0.0.1:1",
+        }, {"monitor": False});
+        assertEq(HttpConnection::ConnectionScheme.cls.getName(), conn.className(),
+            label + ": the host creates a connection of the scheme");
+    }
+
+    #! runs a call of the given sandboxed code of a kind
+    private hash<auto> invoke(string kind, string what, string scheme) {
+        Program sp = makeProgram(kind);
+        try {
+            auto v;
+            switch (kind) {
+                case "sandbox-provenance": {
+                    code cb = sp.callFunction("make_cb", what, scheme);
+                    v = cb();
+                    break;
+                }
+                case "background-thread":
+                    v = sp.callFunction("run_bg", what, scheme);
+                    break;
+                default:
+                    v = sp.callFunction("call", what, scheme);
+                    break;
+            }
+            return {"ok": True, "val": v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! returns a Program with the sandboxed code of a kind
+    private Program makeProgram(string kind) {
+        int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "sandbox+po-no-proc" || kind == "po-no-proc-only") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program sp(po);
+        string hdr = "%modern\n";
+        if (kind == "sandbox+po-no-modules") {
+            sp.loadModule("ConnectionProvider");
+        } else {
+            hdr += "%requires ConnectionProvider\n";
+        }
+        if (kind != "po-no-proc-only") {
+            SandboxManager sm();
+            switch (kind) {
+                case "isolation-domain":
+                    sm.setIsolationDomain("pend9062-tenant");
+                    break;
+                case "uncontrolled":
+                    sm.setUncontrolledApiPolicy(True);
+                    break;
+                case "code-safety":
+                    sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+                    sm.setUncontrolledApiPolicy(True);
+                    break;
+            }
+            sp.setSandboxManager(sm);
+        }
+        if (kind == "sandbox+po-no-modules") {
+            sp.setParseOptions(PO_NO_MODULES);
+        }
+        sp.parse(hdr + SandboxSource, "sbx-" + kind);
+        return sp;
+    }
+}
