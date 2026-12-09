@@ -176,6 +176,42 @@ AbstractTable sub own_table(string connstr, string name) {
 }
 ";
 
+        #! the functions of code restricted from database access that puts a table object of its own class in the cache
+        const PlantSource = "%requires Sqlite3SqlUtil
+
+# a table of a class of this code, which counts the calls of its code that names the table in SQL
+class PlantedTable inherits Sqlite3Table {
+    public {
+        static int calls = 0;
+    }
+
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+
+    string getSqlName() {
+        ++calls;
+        return \"planted_by_nodb\";
+    }
+}
+
+# puts a table object of this code's own class under the given name in the cache of the connection of the given
+# table; returns the class of the table that put() gave and whether it is the object put, or the code of the error
+hash<auto> sub plant(AbstractTable t, string name) {
+    PlantedTable e(t.getDatasource(), name);
+    try {
+        AbstractTable c = TableCache::put(AbstractSqlUtilBase::makeDatasourceKey(t.getDatasource()), name, e);
+        return {\"class\": c.className(), \"own\": c == e};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+}
+
+# the number of calls of the code of the class of this code that names a table in SQL
+int sub planted_calls() {
+    return PlantedTable::calls;
+}
+";
+
         #! the ways of a partition exchange
         const ExchangeWays = ("exchange", "exchange_spec", "exchange_commit", "sql", "sql_spec");
     }
@@ -192,6 +228,7 @@ AbstractTable sub own_table(string connstr, string name) {
     constructor() : Test("SqlUtil table objects handed to sandboxed code", "1.0") {
         addTestCase("the table cache", \tableCacheTest());
         addTestCase("the accessors of the table cache", \tableCacheAccessTest());
+        addTestCase("a table object of a new name put in the table cache", \tableCachePutNewNameTest());
         addTestCase("the table cache of a foreign-constraint description", \fkCacheTest());
         addTestCase("partition exchange", \exchangeTest());
         set_return_value(main());
@@ -210,6 +247,8 @@ AbstractTable sub own_table(string connstr, string name) {
         ds.exec("insert into secret_t values (1, null)");
         ds.exec("insert into secret_t values (2, null)");
         ds.exec("create table child_t (id integer, secret_id integer references secret_t(id))");
+        ds.exec("create table other_t (id integer)");
+        ds.exec("insert into other_t values (4)");
         ds.commit();
         pub = (new Table(ds, "pub_t")).getTable();
         secret = (new Table(ds, "secret_t")).getTable();
@@ -255,10 +294,10 @@ AbstractTable sub own_table(string connstr, string name) {
     }
 
     #! a Program restricted from database access, without a sandbox
-    private static Program noDatabase() {
+    private static Program noDatabase(string extra = "") {
         Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         p.loadModule("Sqlite3SqlUtil");
-        p.parse(ServedSource, "no-database");
+        p.parse(ServedSource + extra, "no-database");
         return p;
     }
 
@@ -387,6 +426,25 @@ AbstractTable sub own_table(string connstr, string name) {
 
         # the cache still holds the host's object
         assertTrue(cached == TableCache::get(AbstractSqlUtilBase::makeDatasourceKey(ds), "secret_t"));
+    }
+
+    tableCachePutNewNameTest() {
+        skipNoDb();
+        on_exit sqlutil_clear_table_cache(ds);
+        # code restricted from database access without a sandbox that puts an object of a class of its own under a
+        # name that is not cached gets its own object back and does not fill the cache: the host's table of the name
+        # is one that it creates, of the driver's class, and the host runs none of that code
+        string key = AbstractSqlUtilBase::makeDatasourceKey(ds);
+        assertNothing(TableCache::get(key, "other_t"));
+        Program planter = noDatabase(PlantSource);
+        assertEq({"class": "PlantedTable", "own": True}, planter.callFunction("plant", pub, "other_t"));
+        assertNothing(TableCache::get(key, "other_t"));
+        AbstractTable other = sqlutil_get_cached_table(ds, "other_t");
+        assertEq("Sqlite3Table", other.className());
+        assertEq("other_t", other.getSqlName());
+        assertEq((4,), map $1.id.toInt(), other.selectRows());
+        assertTrue(other == TableCache::get(key, "other_t"));
+        assertEq(0, planter.callFunction("planted_calls"));
     }
 
     fkCacheTest() {
