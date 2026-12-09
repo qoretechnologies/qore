@@ -1,0 +1,215 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires ElasticSearchDataProvider
+%requires OpenSearchDataProvider
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+
+%exec-class ProviderErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl ProviderErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the members of a REST error
+hashdecl ProviderErrArgStatus {
+    int status_code;
+}
+
+#! the argument of an exception that is a hashdecl instance with a body
+hashdecl ProviderErrArgBody {
+    auto body;
+}
+
+class ProviderErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! A REST client whose requests fail with the exception given
+class FailingRestClient inherits RestClient::RestClient {
+    public {
+        auto fail_arg;
+        #! the number of POST requests that answer (with one scroll batch) before the others fail
+        int posts_ok = 0;
+    }
+
+    constructor() : RestClient({"url": "http://127.0.0.1:1"}, True) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        throw "REST-RESPONSE-ERROR", "the request failed", fail_arg;
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        if (posts_ok > 0) {
+            --posts_ok;
+            return <RestClient::RestResponseInfo>{
+                "body": {"_scroll_id": "s1", "hits": {"hits": ({"_id": "1", "_source": {"a": 1}},)}},
+            };
+        }
+        throw "SOME-ERROR", "the request failed", fail_arg;
+    }
+
+    #! the scroll iterators clear their scroll with a DELETE (and ignore its error): it never reaches the network
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        throw "REST-RESPONSE-ERROR", "the request failed";
+    }
+}
+
+class OpenAiDetailProbe inherits OpenAiLlmProvider {
+    static string probe(hash<ExceptionInfo> ex) {
+        return OpenAiLlmProvider::requestErrorDetail(ex);
+    }
+}
+
+class AnthropicDetailProbe inherits AnthropicLlmProvider {
+    static string probe(hash<ExceptionInfo> ex) {
+        return AnthropicLlmProvider::requestErrorDetail(ex);
+    }
+}
+
+#! The index providers of ElasticSearch and OpenSearch and the error details of the LLM providers read the argument of
+#! an exception of any type without an exception of their own (qore#9047)
+class ProviderErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("ProviderErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("ElasticSearch getIndex()", \elasticSearchIndex());
+        addTestCase("OpenSearch getIndex()", \openSearchIndex());
+        addTestCase("ElasticSearch and OpenSearch record iterators", \recordIterators());
+        addTestCase("requestErrorDetail() of OpenAI and Anthropic", \requestErrorDetail());
+        set_return_value(main());
+    }
+
+    private static hash<ExceptionInfo> mkex(auto arg) {
+        try {
+            throw "REST-RESPONSE-ERROR", "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static hash<string, auto> shapes() {
+        return {
+            "hashdecl without the members": <ProviderErrArgOther>{"other": "x"},
+            "hash without the members": {"other": "x"},
+            "plain object": new ProviderErrArgObject(),
+            "string": "404",
+            "nothing": NOTHING,
+        };
+    }
+
+    private checkIndex(FailingRestClient rest, AbstractDataProvider prov) {
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            rest.fail_arg = i.value;
+            try {
+                prov.getChildProvider("idx");
+                assertTrue(False, "the request should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+                assertEq("the request failed", ex.desc, i.key);
+            }
+        }
+        # a hashdecl instance with the status code: an unknown index for a 404, the error for another code
+        rest.fail_arg = <ProviderErrArgStatus>{"status_code": 404};
+        assertNothing(prov.getChildProvider("idx"), "hashdecl, 404");
+        rest.fail_arg = {"status_code": 404};
+        assertNothing(prov.getChildProvider("idx"), "hash, 404");
+        rest.fail_arg = <ProviderErrArgStatus>{"status_code": 500};
+        try {
+            prov.getChildProvider("idx");
+            assertTrue(False, "hashdecl, 500");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(500, ex.arg."response-code");
+        }
+    }
+
+    elasticSearchIndex() {
+        FailingRestClient rest();
+        checkIndex(rest, new ElasticSearchIndexesDataProvider(rest));
+    }
+
+    openSearchIndex() {
+        FailingRestClient rest();
+        checkIndex(rest, new OpenSearchIndexesDataProvider(rest));
+    }
+
+    #! The iterators report the response of a failed search from a hash argument only
+    recordIterators() {
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            FailingRestClient rest();
+            rest.fail_arg = i.value;
+            foreach string kind in ("es", "es-scroll", "os", "os-scroll") {
+                try {
+                    switch (kind) {
+                        case "es": new ElasticSearchRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "es-scroll": new ElasticSearchScrollRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "os": new OpenSearchRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "os-scroll": new OpenSearchScrollRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                    }
+                    assertTrue(False, "the search should have failed: " + kind + ": " + i.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SOME-ERROR", ex.err, kind + ": " + i.key);
+                }
+            }
+        }
+
+        # the response of a REST error is reported in the legacy keys
+        FailingRestClient rest();
+        rest.fail_arg = <ProviderErrArgStatus>{"status_code": 500};
+        try {
+            new ElasticSearchRecordIterator(rest, "idx", {}, {}, {}, {});
+            assertTrue(False, "the search should have failed: 500");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(500, ex.arg."response-code");
+        }
+
+        # the next batch of a scroll
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            foreach string kind in ("es", "os") {
+                FailingRestClient r();
+                r.fail_arg = i.value;
+                r.posts_ok = 1;
+                auto it = kind == "es" ? new ElasticSearchScrollRecordIterator(r, "idx", {}, {}, {}, {})
+                    : new OpenSearchScrollRecordIterator(r, "idx", {}, {}, {}, {});
+                try {
+                    while (it.next()) {
+                    }
+                    assertTrue(False, "the scroll should have failed: " + kind + ": " + i.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SOME-ERROR", ex.err, "scroll " + kind + ": " + i.key);
+                }
+            }
+        }
+    }
+
+    requestErrorDetail() {
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            assertEq("the request failed", OpenAiDetailProbe::probe(mkex(i.value)), "openai: " + i.key);
+            assertEq("the request failed", AnthropicDetailProbe::probe(mkex(i.value)), "anthropic: " + i.key);
+        }
+        assertEq("the request failed", OpenAiDetailProbe::probe(mkex(<ProviderErrArgStatus>{"status_code": 400})),
+            "openai: hashdecl without a body");
+        assertEq("the request failed", AnthropicDetailProbe::probe(mkex(<ProviderErrArgStatus>{"status_code": 400})),
+            "anthropic: hashdecl without a body");
+
+        # the message of the provider is reported, from a hash and from a hashdecl instance
+        assertEq("the request failed: bad model", OpenAiDetailProbe::probe(mkex({"body": {"error": {
+            "message": "bad model"}}})));
+        assertEq("the request failed: bad model", OpenAiDetailProbe::probe(mkex(<ProviderErrArgBody>{"body": {
+            "error": {"message": "bad model"}}})));
+        assertEq("the request failed: bad model", AnthropicDetailProbe::probe(mkex({"body": {"error": {
+            "message": "bad model"}}})));
+        assertEq("the request failed: bad model", AnthropicDetailProbe::probe(mkex(<ProviderErrArgBody>{"body": {
+            "error": {"message": "bad model"}}})));
+    }
+}
