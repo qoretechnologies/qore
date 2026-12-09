@@ -45,6 +45,8 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
         addTestCase("TimeZone: code without filesystem access in a sandbox with a time zone budget",
             \tzBudgetNoFilesystemTest());
+        addTestCase("TimeZone: a path with a NUL character from restricted code", \tzRestrictedNulTest());
+        addTestCase("TimeZone: a region with a literal backslash and a NUL character", \tzRegionBackslashTest());
         addTestCase("Socket: a missing UNIX socket", \socketMissingTest());
         addTestCase("Socket: a UNIX socket path that is too long", \socketTooLongTest());
         addTestCase("Socket: a UNIX socket in a missing directory", \socketBindTest());
@@ -198,6 +200,23 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { p.callFunction("t", bad(dir + "/tz-budget-nofs-caf")); }, "TimeZone(budget, PO_NO_FILESYSTEM)");
         assertEq("cannot load a time zone from path '" + dir + "/tz-budget-nofs-caf\\xe9' when sandboxing "
             "restriction PO_NO_FILESYSTEM is set", ex.desc);
+    }
+
+    #! a path with a NUL character that restricted code cannot load is shown whole, not cut at the NUL character
+    tzRestrictedNulTest() {
+        Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        string path = dir + "/tz-nul\x00" + bad("after-caf");
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-nul\\x00after-caf\\xe9",
+            sub () { p.callFunction("t", path); }, "TimeZone(restricted, NUL)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-nul\\x00after-caf\\xe9': restricted code can "
+            "load time zone regions only", ex.desc);
+    }
+
+    #! a literal backslash is doubled where NUL characters are shown, so that a literal "\x00" differs from a NUL
+    tzRegionBackslashTest() {
+        hash<ExceptionInfo> ex = assertValid("TZINFO-ERROR", "region",
+            sub () { TimeZone t("a\\x00b\x00c"); }, "TimeZone(region, literal \\x00 and NUL)");
+        assertEq("unknown time zone region \"a\\\\x00b\\x00c\"", ex.desc);
     }
 
     tzSandboxedTest() {
