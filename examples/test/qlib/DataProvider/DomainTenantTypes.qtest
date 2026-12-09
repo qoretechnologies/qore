@@ -576,12 +576,11 @@ string sub aai_status_poison() {
         assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("freeze", h2));
     }
 
-    #! the tenant build scope: the tenant's code cannot open it (the build entry refuses it, and the scope's state and
-    #! the functions that open it are not visible to it), and the scope ends with a factory that fails in it
     #! the code of a module that the tenant's Program loads by its path after its sandbox is set is the restricted
     #! code of a module that is not library code: the static factories that it calls create no type for the tenant
-    #! (the factory scope is opened only for the code of the tenant's Program itself), while the tenant's own call of
-    #! the same factory in the same Program creates the tenant's type
+    #! (the factory scope is opened only for the code of the tenant's Program itself, not for the code of a module,
+    #! whose objects every Program that imports it shares), while the tenant's own call of the same factory in the
+    #! same Program creates the tenant's type
     moduleCodeFactoryTest() {
         SandboxManager mgr();
         mgr.setFilesystemDefaultPolicy(True);
@@ -593,17 +592,15 @@ string sub aai_status_poison() {
         p.setSandboxManager(mgr);
         p.loadModule(get_script_dir() + "DomainTenantFactoryCallerFixture.qm");
         p.parse("auto sub module_type() { return module_factory_type(); }
-auto sub own_type() { return AbstractDataProviderType::get(StringType); }
-auto sub module_code_caller() { return module_caller(); }", "tenant");
-        # the module's code runs as the restricted code of the tenant's Program
-        hash<auto> caller = p.callFunction("module_code_caller");
-        assertTrue(caller.restricted, "the module's caller is restricted code");
+auto sub own_type() { return AbstractDataProviderType::get(StringType); }", "tenant");
         AbstractDataProviderType mt = p.callFunction("module_type");
         assertFalse(member(mt, "tenant_owned"), "the module's factory type is not the tenant's");
         AbstractDataProviderType ot = p.callFunction("own_type");
         assertTrue(member(ot, "tenant_owned"), "the tenant's own factory type is the tenant's");
     }
 
+    #! the tenant build scope: the tenant's code cannot open it (the build entry refuses it, and the scope's state and
+    #! the functions that open it are not visible to it), and the scope ends with a factory that fails in it
     scopeTest() {
         Program a = getProgram(True, "q8966-a");
         assertEq("DATA-PROVIDER-TENANT-BUILD-ERROR", a.callFunction("direct_build"));

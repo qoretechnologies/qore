@@ -1635,8 +1635,17 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
         bool shared = SandboxManager::isSharedObject(self);
         if (shared && SandboxManager::isSharedObject(type)) {
-            # the response copy of a type of the document that was made before
-            if (*AbstractDataProviderType rv = response_types{type.uniqueHash()}) {
+            # the response copy of a type of the document that was made before, read with the type build lock held
+            # outside of a type build of the calling thread, as the document's caches are (qore#8966)
+            *AbstractDataProviderType rv;
+            {
+                *Mutex build_lock = lockTypeCaches();
+                on_exit if (build_lock) {
+                    build_lock.unlock();
+                }
+                rv = response_types{type.uniqueHash()};
+            }
+            if (rv) {
                 return rv;
             }
         } else if (shared) {
@@ -1644,7 +1653,14 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
-            hash<string, AbstractDataProviderType> copies = response_types;
+            hash<string, AbstractDataProviderType> copies;
+            {
+                *Mutex build_lock = lockTypeCaches();
+                on_exit if (build_lock) {
+                    build_lock.unlock();
+                }
+                copies = response_types;
+            }
             AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
             # a value of a per-Program cache cannot be changed (see getType())
             rv.freezeForCaller();
@@ -4989,17 +5005,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
-    #! Returns the data type for the schema
+    #! Returns the data type for the schema from its caches, or builds it into them
     /** A described reference (see isDescribedReference()) has the type of the schema it refers to; each variant is
-        that schema's own variant, which it builds from itself.
+        that schema's own variant, which it builds from itself.  getDataType() applies the rules of the caches of a
+        shared schema first, also for the tenant of an isolation domain (qore#8966); see
+        @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
     */
-    AbstractDataProviderType getDataType(bool required = True, *object rest) {
+    private AbstractDataProviderType buildDataType(bool required, *object rest) {
         if (!described_reference) {
-            return AbstractRestSchemaObject::getDataType(required, rest);
-        }
-        # the defaults that a REST client gives never reach the caches of a shared schema (qore#6843)
-        if (rest && SandboxManager::isSharedObject(self)) {
-            return getRestDefaultsType(required, rest);
+            return AbstractRestSchemaObject::buildDataType(required, rest);
         }
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
             return t;

@@ -6973,32 +6973,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType(required && !nullable);
     }
 
-    #! Returns the data type for the schema
-    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "AbstractRestSchemaObject::getDataType()"
+    #! Returns the data type for the schema from its caches, or builds it into them
+    /** getDataType() applies the rules of the caches of a shared schema, also for the tenant of an isolation domain
+        (qore#8966); see
+        @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
     */
-    AbstractDataProviderType getDataType(bool required = True, *object rest) {
-        # the defaults that a REST client gives never reach the caches of a shared schema (qore#6843)
-        if (rest && SandboxManager::isSharedObject(self)) {
-            return getRestDefaultsType(required, rest);
-        }
-        *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
-        if (schema) {
-            # a cached type is read without a build; a build runs only if it is not cached
-            if (*AbstractDataProviderType t = schema.getBuiltDataType(self, required)) {
-                return t;
-            }
-            if (schema.needsTypeBuild()) {
-                return schema.runTypeBuild(AbstractDataProviderType sub () {
-                    return getDataType(required, rest);
-                });
-            }
-        } else if (isOrphanedSharedObject()) {
-            # its caches are read, never written (qore#6843)
-            if (*AbstractDataProviderType t = getCachedDataType(required)) {
-                return t;
-            }
-            checkCacheWrite();
-        }
+    private AbstractDataProviderType buildDataType(bool required, *object rest) {
         required = required && !nullable;
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
             return t;
@@ -7114,7 +7094,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return orNothingDataType;
         }
-        return RestSchemaValidator::AbstractRestSchemaObject::getDataType(required, rest);
+        return RestSchemaValidator::AbstractRestSchemaObject::buildDataType(required, rest);
     }
 
     #! Returns the local reference named by a discriminator mapping value

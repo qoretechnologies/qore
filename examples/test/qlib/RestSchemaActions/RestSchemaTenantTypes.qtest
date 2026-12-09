@@ -358,6 +358,31 @@ auto sub so_type(object so) {
         return ex.err;
     }
 }
+
+# a field of a schema object, or the error
+auto sub so_field(object so, string name) {
+    try {
+        return so.getField(name);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a REST client of the tenant that gives a request body default
+class TenantRestDefaults {
+    auto preprocessRequestBody() {
+        return {'name': 'tenant-default'};
+    }
+}
+
+# the mandatory type of a schema object with the defaults of a new REST client of the tenant, or the error
+auto sub so_rest_type(object so) {
+    try {
+        return so.getDataType(True, new TenantRestDefaults());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
     }
 
@@ -378,6 +403,8 @@ auto sub so_type(object so) {
             \ownSchemaCacheIsolationTest());
         addTestCase("the tenant's types are not kept in the caches of a Swagger schema that it owns",
             \ownSwaggerCacheIsolationTest());
+        addTestCase("the schema object paths of the tenant in a schema that it owns",
+            \ownSchemaObjectPathsTest());
         addTestCase("the tenant's build in a schema that trusted code shares", \hostSchemaTest());
         addTestCase("the tenant's build in a schema that a loader created for it", \loaderSchemaTest());
         addTestCase("another tenant's build in the tenant's schema", \otherTenantSchemaTest());
@@ -641,6 +668,84 @@ auto sub so_type(object so) {
         assertTrue(pgms.d.callFunction("swagger_type", s, "/isolation") === dt, "the tenant gets its type again");
         hash<auto> dr2 = pgms.d.callFunction("swagger_response", s, "Thing");
         assertTrue(dr2.first === dr.first, "the tenant gets its response copy again after its change");
+    }
+
+    #! the other ways in which a schema object of a schema that the tenant owns gives a type or a field (its
+    #! getDataType() in OpenAPI 3, a Swagger described reference, its getField(), and its type with the defaults of
+    #! a REST client) build the tenant's types in a type build and keep them for the tenant, never in the caches of
+    #! the schema object, and trusted code and another tenant get none of them; before the fix of the review of
+    #! qore#8966 fu1, a Swagger described reference wrote the tenant's type into its own cache outside of any build,
+    #! the OpenAPI 3 schema object built a new type for the tenant on each call, and the field and the type with
+    #! defaults failed for the tenant
+    ownSchemaObjectPathsTest() {
+        # OpenAPI 3: the tenant gets the same type of its schema object again
+        object s = pgms.d.callFunction("new_schema", doc());
+        object so = s.getSchemaObjectAt("#/components/schemas/Thing");
+        AbstractDataProviderType t = pgms.d.callFunction("so_type", so);
+        assertTrue(tenant_owned(t), "the tenant's type of an OpenAPI 3 schema object");
+        assertTrue(pgms.d.callFunction("so_type", so) === t, "the tenant gets its type of the schema object again");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the tenant's type");
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return so.getDataType(); }),
+            "trusted code gets no type of the tenant from the schema object");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("so_type", so),
+            "another tenant gets no type of the tenant from the schema object");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the other callers");
+
+        # the field of a property
+        auto f = pgms.d.callFunction("so_field", so, "name");
+        assertEq(Type::Object, f.type(), "the tenant gets the field: " + f);
+        assertTrue(field_tenant_owned(f), "the tenant's field is the tenant's");
+        assertTrue(pgms.d.callFunction("so_field", so, "name") === f, "the tenant gets its field again");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the tenant's field");
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return so.getField("name"); }),
+            "trusted code gets no field of the tenant");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("so_field", so, "name"),
+            "another tenant gets no field of the tenant");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the other callers' fields");
+
+        # the type with the defaults of a REST client of the tenant
+        auto rt = pgms.d.callFunction("so_rest_type", so);
+        assertEq(Type::Object, rt.type(), "the tenant gets the type with its defaults: " + rt);
+        assertTrue(tenant_owned(rt), "the type with the tenant's defaults is the tenant's");
+        assertEq("tenant-default", cast<HashDataType>(rt).getField("name").getDefaultValue(),
+            "the type has the tenant's default");
+        assertTrue(pgms.d.callFunction("so_rest_type", so) === rt,
+            "the tenant gets the type with the same defaults again");
+        checkNoTenantCache(so, "the OpenAPI 3 schema object after the type with the tenant's defaults");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("so_rest_type", so),
+            "another tenant gets no type of the tenant with defaults");
+        checkNoTenantSchemaCache(s, "the OpenAPI 3 schema after the schema object paths");
+
+        # Swagger: a property that describes a use of a definition ({allOf: [{$ref}]} with a description)
+        object sw = pgms.d.callFunction("new_swagger", describedReferenceDoc());
+        object ref = sw.definitions.Holder.properties.thing;
+        assertTrue(cast<Reflection::NormalMember>(Reflection::Class::forName("Swagger::SchemaObject")
+            .getMember("described_reference")).getValue(ref), "the property is a described reference");
+        AbstractDataProviderType rtype = pgms.d.callFunction("so_type", ref);
+        assertTrue(tenant_owned(rtype), "the tenant's type of a described reference");
+        assertTrue(pgms.d.callFunction("so_type", ref) === rtype, "the tenant gets its type of the reference again");
+        checkNoTenantCache(ref, "the described reference after the tenant's type");
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return ref.getDataType(); }),
+            "trusted code gets no type of the tenant from the described reference");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("so_type", ref),
+            "another tenant gets no type of the tenant from the described reference");
+        checkNoTenantCache(ref, "the described reference after the other callers");
+        checkNoTenantSchemaCache(sw, "the Swagger schema after the described reference");
+    }
+
+    #! a Swagger document with a property that describes a use of a definition
+    private static string describedReferenceDoc() {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "Holders", "version": "1"},
+            "definitions": {
+                "Thing": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Holder": {"type": "object", "properties": {
+                    "thing": {"allOf": ({"$ref": "#/definitions/Thing"},), "description": "the held thing"},
+                }},
+            },
+            "paths": {},
+        });
     }
 
     #! returns the error code of the exception that \a c raises, or @ref nothing if it raises none

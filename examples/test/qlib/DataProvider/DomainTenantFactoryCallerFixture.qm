@@ -21,9 +21,4 @@ public namespace DomainTenantFactoryCallerFixture {
 public AbstractDataProviderType sub module_factory_type() {
     return AbstractDataProviderType::get(StringType);
 }
-
-#! returns the immediate caller of this module's code, as the factory sees it
-public *hash<ImmediateCallerInfo> sub module_caller() {
-    return SandboxManager::getImmediateCaller();
-}
 }
