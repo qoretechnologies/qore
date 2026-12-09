@@ -314,6 +314,24 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             ({"Upgrade": "zqv"}, "['\"]upgrade['\"]"),
             ({"Keep-Alive": "zqv"}, "['\"]keep-alive['\"]"),
             ({"proxy-connection": "zqv"}, "['\"]proxy-connection['\"]"),
+            # a variant that a server mapping "_" (or other characters) to "-" reads as the field
+            ({"Content_Length": "zqv"}, "['\"]content-length['\"]"),
+            ({"Transfer_Encoding": "zqv"}, "['\"]transfer-encoding['\"]"),
+            ({"content.length": "zqv"}, "['\"]content-length['\"]"),
+            ({"Proxy_Connection": "zqv"}, "['\"]proxy-connection['\"]"),
+            # fields that are processed before the content: authentication, request modifiers and content metadata
+            # (RFC 9110 section 6.5.1)
+            ({"Authorization": "zqv"}, "['\"]authorization['\"]"),
+            ({"Proxy-Authorization": "zqv"}, "['\"]proxy-authorization['\"]"),
+            ({"Cookie": "zqv"}, "['\"]cookie['\"]"),
+            ({"Expect": "zqv"}, "['\"]expect['\"]"),
+            ({"Max-Forwards": "zqv"}, "['\"]max-forwards['\"]"),
+            ({"Range": "zqv"}, "['\"]range['\"]"),
+            ({"If-None-Match": "zqv"}, "['\"]if-none-match['\"]"),
+            ({"Cache-Control": "zqv"}, "['\"]cache-control['\"]"),
+            ({"Content-Type": "zqv"}, "['\"]content-type['\"]"),
+            ({"Content-Encoding": "zqv"}, "['\"]content-encoding['\"]"),
+            ({"Content_Encoding": "zqv"}, "['\"]content-encoding['\"]"),
         );
     }
 

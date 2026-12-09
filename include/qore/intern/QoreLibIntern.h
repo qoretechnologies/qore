@@ -2879,8 +2879,10 @@ DLLLOCAL int q_check_http_fields(const HeaderRange& headers, ExceptionSink* xsin
 }
 
 //! checks a field of an HTTP trailer section to be sent
-/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message or is
-    specific to the connection (RFC 9110 section 6.5.1); the value cannot contain NUL or other control characters
+/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message, is
+    specific to the connection, or carries authentication, a request modifier or content metadata (RFC 9110 section
+    6.5.1), or a variant of one of their names in other characters than letters and digits (ex: \c Content_Length);
+    the value cannot contain NUL or other control characters
     than horizontal tab (see q_check_http_text()).  Neither a name that is not a token nor a value is given in the
     exception.
 

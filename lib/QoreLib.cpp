@@ -2933,12 +2933,45 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
     return 0;
 }
 
-// the fields that frame or route a message or are specific to its connection, which a trailer section cannot have
-// (RFC 9110 section 6.5.1, RFC 9112 sections 6 and 7.1.2)
+// the fields that a trailer section cannot have: a sender cannot generate a trailer field unless the definition of
+// the field allows it (RFC 9110 section 6.5.1), and these are processed before the content, so that a recipient that
+// merges a trailer section into the header section (RFC 9110 section 6.5.2) would act on one only there:
+// - framing and routing (RFC 9110 sections 6.6.2, 7.2 and 8.6, RFC 9112 section 6.1): content-length, host,
+//   trailer, transfer-encoding
+// - fields specific to the connection (RFC 9110 sections 7.6.1, 7.8 and 10.1.4, RFC 9112 appendix C.2.2):
+//   connection, keep-alive, proxy-connection, te, upgrade
+// - authentication (RFC 9110 sections 11.6 and 11.7, RFC 6265 sections 4.1 and 4.2): authorization, cookie,
+//   proxy-authenticate, proxy-authorization, set-cookie, www-authenticate
+// - request modifiers (RFC 9110 sections 7.6.2, 10.1.1, 13.1 and 14.2, RFC 9111 section 5.2): cache-control, expect,
+//   if-match, if-modified-since, if-none-match, if-range, if-unmodified-since, max-forwards, range
+// - content metadata (RFC 9110 sections 8.3, 8.4 and 14.4): content-encoding, content-range, content-type
+// in lower case and sorted; a name is compared with the fold of q_http_field_name_folds_to()
 static constexpr const char* q_http_trailer_refused_fields[] = {
-    "connection", "content-length", "host", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
-    "upgrade",
+    "authorization", "cache-control", "connection", "content-encoding", "content-length", "content-range",
+    "content-type", "cookie", "expect", "host", "if-match", "if-modified-since", "if-none-match", "if-range",
+    "if-unmodified-since", "keep-alive", "max-forwards", "proxy-authenticate", "proxy-authorization",
+    "proxy-connection", "range", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "www-authenticate",
 };
+
+// true if a field name is the given lower-case field name, without regard to case and with every character other
+// than a letter or a digit read as "-", as a server that maps them to "-" (as CGI and WSGI map "_") reads it
+static bool q_http_field_name_folds_to(const char* name, size_t name_len, const char* field) {
+    assert(name || !name_len);
+    assert(field);
+    size_t i = 0;
+    for (; i < name_len; ++i) {
+        unsigned char c = static_cast<unsigned char>(name[i]);
+        char f = field[i];
+        if (!f) {
+            return false;
+        }
+        bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (alnum ? (qore_tolower(c) != f) : (f != '-')) {
+            return false;
+        }
+    }
+    return !field[i];
+}
 
 int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
         const char* err, ExceptionSink* xsink) {
@@ -2962,10 +2995,11 @@ int q_check_http_trailer_field(const char* name, size_t name_len, const char* va
         return -1;
     }
     for (const char* field : q_http_trailer_refused_fields) {
-        if (strlen(field) == name_len && !strncasecmp(field, name, name_len)) {
-            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("HTTP trailer field '%s' frames or "
-                "routes the message or is specific to the connection, and cannot be sent in a trailer section",
-                field));
+        if (q_http_field_name_folds_to(name, name_len, field)) {
+            // the field is named as listed, as the name is that field or a variant of it
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("HTTP trailer field '%s' (or a variant "
+                "of its name) cannot be sent in a trailer section, as it frames or routes the message, is specific "
+                "to the connection, or is processed before the content (RFC 9110 section 6.5.1)", field));
             return -1;
         }
     }

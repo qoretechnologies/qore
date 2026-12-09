@@ -159,10 +159,22 @@ module HttpClientIo {
     sent (only \c :protocol is, for an extended \c CONNECT request), and the authority is taken from \c Host or
     the URL; give the target as \c Host to send it on every protocol.  Over HTTP/1.1 they are not sent.
     The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
-    a name that is not an HTTP token, a field above that frames the message or is specific to the connection,
-    \c Host or \c Trailer (RFC 9110 section 6.5.1), or a value with a control character other than horizontal tab
-    (a CR or LF would end the trailer section and start another request on an HTTP/1.1 connection) is refused with
-    \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name that is not a token.
+    a name that is not an HTTP token, a value with a control character other than horizontal tab (a CR or LF would
+    end the trailer section and start another request on an HTTP/1.1 connection), or a field that a trailer section
+    cannot have is refused with \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name
+    that is not a token.  A sender cannot generate a trailer field unless the definition of the field allows it (RFC
+    9110 section 6.5.1), and a recipient that merges trailer fields into the header section (which RFC 9110 section
+    6.5.2 warns against) would act on these, which are processed before the content, only there:
+    |!Fields|!Why they are refused
+    |\c Content-Length, \c Transfer-Encoding, \c Trailer, \c Host|they frame or route the message
+    |\c Connection, \c Keep-Alive, \c Proxy-Connection, \c TE, \c Upgrade|they are specific to the connection
+    |\c Authorization, \c Proxy-Authorization, \c WWW-Authenticate, \c Proxy-Authenticate, \c Cookie, \c Set-Cookie|authentication, which is checked before the content is processed
+    |\c Expect, \c Max-Forwards, \c Range, \c Cache-Control, \c If-Match, \c If-None-Match, \c If-Modified-Since, \c If-Unmodified-Since, \c If-Range|request modifiers, which decide how the request is handled before its content
+    |\c Content-Type, \c Content-Encoding, \c Content-Range|content metadata, which is needed to read the content
+    A name that differs from one of them only in characters other than letters and digits (ex: \c Content_Length) is
+    refused too, as for request header fields.  The same fields are refused where the HTTP/1.1, HTTP/2 and HTTP/3
+    connections send a trailer section, also when it is given to the connection or to @ref Qore::Socket "Socket"
+    directly.
 
     @section httpclientio_components Components
 
@@ -1500,18 +1512,39 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     }
 
     #! The lower-case names of the fields that a request trailer section cannot have (qore#9020)
-    /** They frame or route the message or are specific to the connection (RFC 9110 section 6.5.1)
+    /** A sender cannot generate a trailer field unless the definition of the field allows it (RFC 9110 section
+        6.5.1); these fields frame or route the message, are specific to the connection, or carry authentication, a
+        request modifier or content metadata, which are processed before the content; see
+        @ref httpclientio_request_headers
     */
     const TrailerRefusedFields = {
+        "authorization": True,
+        "cache-control": True,
         "connection": True,
+        "content-encoding": True,
         "content-length": True,
+        "content-range": True,
+        "content-type": True,
+        "cookie": True,
+        "expect": True,
         "host": True,
+        "if-match": True,
+        "if-modified-since": True,
+        "if-none-match": True,
+        "if-range": True,
+        "if-unmodified-since": True,
         "keep-alive": True,
+        "max-forwards": True,
+        "proxy-authenticate": True,
+        "proxy-authorization": True,
         "proxy-connection": True,
+        "range": True,
+        "set-cookie": True,
         "te": True,
         "trailer": True,
         "transfer-encoding": True,
         "upgrade": True,
+        "www-authenticate": True,
     };
 
     #! Refuses request trailer fields that cannot be sent in a trailer section (qore#9020)
@@ -1533,9 +1566,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     "token (length %d, first character that is not allowed at offset %d)", i.key.length(),
                     (prefix ?? "").length());
             }
-            if (TrailerRefusedFields{i.key.lwr()}) {
-                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y frames or routes the "
-                    "message or is specific to the connection, and cannot be sent in a trailer section", i.key);
+            # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") reads a variant of a
+            # field as that field
+            string fkey = i.key.lwr();
+            fkey =~ s/[^a-z0-9]/-/g;
+            if (TrailerRefusedFields{fkey}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y%s cannot be sent in a "
+                    "trailer section, as it frames or routes the message, is specific to the connection, or is "
+                    "processed before the content (RFC 9110 section 6.5.1)", i.key,
+                    fkey == i.key.lwr() ? "" : sprintf(" (a variant of %y)", fkey));
             }
             # no control character but horizontal tab (RFC 9110 section 5.5)
             if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f]/) {
