@@ -7223,7 +7223,8 @@ nothing Socket::setHttpFastRoutes(*HttpFastRoutes[QoreHttpFastRoutes] routes) {
 listener.setHttpFastExtraHeaders({"Alt-Svc": "h3=\":8443\"; ma=3600"});
     @endcode
 
-    @throw HTTP-FAST-ROUTE-ERROR a header is not valid
+    @throw HTTP-FAST-ROUTE-ERROR a header is not valid, or a value contains a NUL, a NEL or another control character
+    than horizontal tab (the value is not given in the exception)
 
     @since %Qore 3.0
 */
@@ -7241,6 +7242,9 @@ nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] 
             // the value can be an inline short string, which has no node (issue #7038)
             QoreStringNodeValueHelper t(v, QCS_UTF8, xsink);
             if (*xsink) {
+                return QoreValue();
+            }
+            if (fast_route_check_header_value(QoreStringMaker("header \"%s\"", hi.getKey()).c_str(), **t, xsink)) {
                 return QoreValue();
             }
             list.emplace_back(hi.getKey(), std::string(t->c_str(), t->size()));
