@@ -3143,6 +3143,12 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       literal <tt>\\xe9</tt> in a name differs from the byte \c 0xe9
     - the escaped text is cut after 256 bytes, followed by \c "..."
 
+    Only text that needs it is escaped: valid text is given unchanged, its backslashes too, so a
+    literal <tt>\\x00</tt> or <tt>\\xe9</tt> in valid text reads like an escape.  In escaped text
+    every backslash is doubled, so there a single backslash always starts an escape (a time zone
+    region or path with a NUL character is escaped in the same way, each NUL character shown as
+    <tt>\\x00</tt>).
+
     A path is given as the bytes that the operating system gets for it: where a path string in another
     encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
     characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
