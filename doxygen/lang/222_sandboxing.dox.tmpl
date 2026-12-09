@@ -1307,7 +1307,16 @@ authenticate();
       @ref DataProvider::DataProvider::TypeMap "TypeMap" that is not loaded (\c PROVIDER-ERROR) and load no type
       module of the environment; the provider registries of \c QoreLlmTypes and \c QoreRagTypes
       (\c LlmProviderRegistry::getFactory() and the \c RagProviderRegistry factory getters) load no provider module
-      for such a caller either (\c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR)
+      for such a caller either (\c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR), and neither does the connection scheme
+      registry: @ref ConnectionProvider::ConnectionSchemeCache::getScheme() "ConnectionSchemeCache::getScheme()"
+      returns @ref nothing for a scheme whose module is not loaded (the module of
+      @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap" or one that the provider index names),
+      @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" and the methods that use it throw
+      \c SCHEME-ERROR (\c "... is not loaded and cannot be loaded from a sandbox" for a scheme of \c SchemeMap), and
+      @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "getLoadAll()" returns the schemes that are
+      registered without loading the modules of \c SchemeMap; so a scheme lookup cannot load a provider module that
+      these registries refuse.  The host loads the modules of the factories, apps, types, schemes and providers that
+      its sandboxes use; a sandbox gets the ones that are loaded in the process
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

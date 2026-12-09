@@ -16,7 +16,9 @@
 #! The LLM and RAG provider registries load no provider module for sandboxed callers (qore#9062)
 /** LlmProviderRegistry (QoreLlmTypes) and RagProviderRegistry (QoreRagTypes) lazy-load the module of a mode or
     backend that is not registered; code that a sandbox governs is refused instead, and trusted code loads the module
-    as before.  Each check runs in a child process, so that no module is loaded before it
+    as before.  A connection scheme lookup (ConnectionSchemeCache) loads no provider module for such code either, so
+    it cannot load one that the registries refuse.  Each check runs in a child process, so that no module is loaded
+    before it
 */
 class ProviderRegistrySandboxLoadTest inherits QUnit::Test {
     private {
@@ -28,9 +30,10 @@ class ProviderRegistrySandboxLoadTest inherits QUnit::Test {
     const ChildSource = "
 %requires QoreLlmTypes
 %requires QoreRagTypes
+%requires ConnectionProvider
 %requires json
 
-const Kinds = (\"default\", \"uncontrolled\", \"code-safety\", \"sandbox+po-no-modules\");
+const Kinds = (\"default\", \"uncontrolled\", \"code-safety\", \"sandbox+po-no-modules\", \"background-thread\");
 
 Program sub make_program(string kind) {
     Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
@@ -46,8 +49,9 @@ Program sub make_program(string kind) {
         # the host loads the modules into a Program that cannot load modules itself
         p.loadModule(\"QoreLlmTypes\");
         p.loadModule(\"QoreRagTypes\");
+        p.loadModule(\"ConnectionProvider\");
     } else {
-        hdr += \"%requires QoreLlmTypes\\n%requires QoreRagTypes\\n\";
+        hdr += \"%requires QoreLlmTypes\\n%requires QoreRagTypes\\n%requires ConnectionProvider\\n\";
     }
     p.setSandboxManager(sm);
     if (kind == \"sandbox+po-no-modules\") {
@@ -85,23 +89,44 @@ hash<auto> sub probe(string what) {
             case 'vector-store': v = RagProviderRegistry::getVectorStoreFactory('chroma'); break;
             case 'chunker': v = RagProviderRegistry::getChunkerFactory('llama-parse'); break;
             case 'rag-unknown': v = RagProviderRegistry::getEmbedderFactory('no-such-9062'); break;
+            # a scheme lookup loads no provider module that the registry refuses
+            case 'scheme-then-llm':
+                ConnectionSchemeCache::getScheme('anthropic');
+                v = LlmProviderRegistry::getFactory('anthropic');
+                break;
+            case 'load-all-then-llm':
+                ConnectionSchemeCache::getLoadAll();
+                v = LlmProviderRegistry::getFactory('anthropic');
+                break;
+            case 'scheme-then-embedder':
+                ConnectionSchemeCache::getScheme('jina');
+                v = RagProviderRegistry::getEmbedderFactory('jina');
+                break;
         }
         return {'ok': True, 'val': v.typeCode() == NT_OBJECT ? v.className() : v};
     } catch (hash<ExceptionInfo> ex) {
         return {'ok': False, 'err': ex.err, 'desc': ex.desc};
     }
 }
+
+# the probe in a background thread of the sandboxed Program
+hash<auto> sub probe_bg(string what) {
+    Queue q();
+    background sub () { q.push(probe(what)); }();
+    return q.get();
+}
 \";
 
 const Probes = (\"llm\", \"llm-ex\", \"llm-unknown\", \"llm-bulk\", \"embedder\", \"embedder-ex\", \"reranker\",
-    \"vector-store\", \"chunker\", \"rag-unknown\");
+    \"vector-store\", \"chunker\", \"rag-unknown\", \"scheme-then-llm\", \"load-all-then-llm\",
+    \"scheme-then-embedder\");
 
 list<hash<auto>> rows = ();
 foreach string kind in (Kinds) {
     Program p = make_program(kind);
     foreach string what in (Probes) {
         list<string> before = keys get_module_hash();
-        hash<auto> res = p.callFunction(\"probe\", what);
+        hash<auto> res = p.callFunction(kind == \"background-thread\" ? \"probe_bg\" : \"probe\", what);
         rows += {
             \"kind\": kind,
             \"probe\": what,
@@ -124,6 +149,9 @@ foreach hash<auto> c in ((
             return RagProviderRegistry::getVectorStoreFactory(\"chroma\"); }},
         {\"name\": \"chunker\", \"mod\": \"LlamaParseRestClient\", \"get\": auto sub () {
             return RagProviderRegistry::getChunkerFactory(\"llama-parse\"); }},
+        {\"name\": \"scheme-then-llm\", \"mod\": \"AnthropicRestClient\", \"get\": auto sub () {
+            ConnectionSchemeCache::getScheme(\"anthropic\");
+            return LlmProviderRegistry::getFactory(\"anthropic\"); }},
     )) {
     bool before = get_module_hash().hasKey(c.mod);
     auto v = c.get();
@@ -170,7 +198,7 @@ printf(\"%s\\n\", make_json({
         string err = ReadOnlyFile::readTextFile(err_path) ?? "";
         assertEq(0, rc, "child stderr: " + err);
         hash<auto> data = parse_json(ReadOnlyFile::readTextFile(out_path));
-        assertEq(40, data.rows.size(), "premise: every probe ran");
+        assertEq(65, data.rows.size(), "premise: every probe ran");
         foreach hash<auto> row in (data.rows) {
             string lbl = sprintf("%s %s", row.kind, row.probe);
             assertEq((), row.new_mods, lbl + ": no module loaded");
@@ -180,6 +208,19 @@ printf(\"%s\\n\", make_json({
                     assertFalse(row.res.ok, lbl + " refused");
                     assertEq("LLM-CONFIG-ERROR", row.res.err, lbl + " exact error code");
                     assertEq("provider module \"MistralRestClient\" for mode \"mistral\" is not loaded and cannot be "
+                        "loaded from a sandbox", row.res.desc, lbl);
+                    break;
+                case "scheme-then-llm":
+                case "load-all-then-llm":
+                    assertFalse(row.res.ok, lbl + " refused");
+                    assertEq("LLM-CONFIG-ERROR", row.res.err, lbl + " exact error code");
+                    assertEq("provider module \"AnthropicRestClient\" for mode \"anthropic\" is not loaded and cannot "
+                        "be loaded from a sandbox", row.res.desc, lbl);
+                    break;
+                case "scheme-then-embedder":
+                    assertFalse(row.res.ok, lbl + " refused");
+                    assertEq("RAG-CONFIG-ERROR", row.res.err, lbl + " exact error code");
+                    assertEq("provider module \"JinaRestClient\" for embedder \"jina\" is not loaded and cannot be "
                         "loaded from a sandbox", row.res.desc, lbl);
                     break;
                 case "llm-bulk":

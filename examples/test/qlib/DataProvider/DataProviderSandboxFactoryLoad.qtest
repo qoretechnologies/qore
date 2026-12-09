@@ -1027,13 +1027,20 @@ printf(\"%s\\n\", make_json({
             # DataProvider::tryLoadProviderForConnectionFromEnv() loads ConnectionProvider and DatasourceProvider for
             # every caller, so they are loaded first
             string script = "%modern\n%requires DataProvider\n%requires ProviderIndexUtil\n%requires ConnectionProvider\n"
-                "%requires DatasourceProvider\n%requires json\n" + sandboxHarnessHelper() + child;
+                "%requires DatasourceProvider\n%requires QoreLlmTypes\n%requires json\n" + sandboxHarnessHelper()
+                + child;
+            hash<string, string> env = {"QORE_DATA_PROVIDERS": "SbxEnvFixtureMod"};
+            # the trusted getLoadAll() control loads every module of ConnectionSchemeCache::SchemeMap, so it runs in
+            # one mode only; the index does not change what it loads
+            if (!exists idx_dir) {
+                env.SBX_9062_LOAD_ALL_CONTROL = "1";
+            }
             hash<auto> r = runChild(script, idx_dir, {
                 "SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod"),
                 "SbxSchemeFixtureMod.qm": bareModSource("SbxSchemeFixtureMod"),
                 "SbxLoadFixtureMod.qm": bareModSource("SbxLoadFixtureMod"),
                 "SbxEnvFixtureMod.qm": bareModSource("SbxEnvFixtureMod"),
-            }, {"QORE_DATA_PROVIDERS": "SbxEnvFixtureMod"});
+            }, env);
             assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
             hash<auto> data = parse_json(r.out);
             assertGt(0, data.rows.size(), mode_label + " premise: probes ran");
@@ -1055,6 +1062,22 @@ printf(\"%s\\n\", make_json({
             assertFalse(data.controls.getType.before, mode_label + " control premise: FtpPollerUtil not loaded");
             assertEq("hash<auto>", data.controls.getType.rv, mode_label + " control: trusted getType()");
             assertTrue(data.controls.getType.after, mode_label + " control: trusted code loads FtpPollerUtil");
+            assertFalse(data.controls.getScheme.before, mode_label + " control premise: GitHubRestClient not loaded");
+            assertTrue(data.controls.getScheme.rv, mode_label + " control: trusted getScheme() resolves the scheme");
+            assertTrue(data.controls.getScheme.after, mode_label + " control: trusted code loads GitHubRestClient");
+            assertFalse(data.controls.schemeThenLlm.before,
+                mode_label + " control premise: AnthropicRestClient not loaded");
+            assertEq("AnthropicLlmProviderFactory", data.controls.schemeThenLlm.rv,
+                mode_label + " control: trusted code gets the LLM factory");
+            assertTrue(data.controls.schemeThenLlm.after,
+                mode_label + " control: trusted code loads AnthropicRestClient");
+            if (!exists idx_dir) {
+                assertFalse(data.controls.getLoadAll.before,
+                    mode_label + " control premise: AftershipRestClient not loaded");
+                assertTrue(data.controls.getLoadAll.rv, mode_label + " control: trusted getLoadAll() has the scheme");
+                assertTrue(data.controls.getLoadAll.after,
+                    mode_label + " control: trusted getLoadAll() loads AftershipRestClient");
+            }
             assertFalse(data.controls.getActionHash.before, mode_label + " control premise: app fixture");
             # the module of the fixture registers the app's action
             assertEq(exists idx_dir ? ("run",) : (), data.controls.getActionHash.rv,
@@ -1090,6 +1113,33 @@ printf(\"%s\\n\", make_json({
             case "getScheme":
                 assertTrue(row.res.ok, lbl);
                 assertNothing(row.res.val, lbl + " scheme not resolved");
+                break;
+            case "getScheme-map":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertFalse(row.res.val, lbl + " scheme not resolved");
+                break;
+            case "getSchemeEx-map":
+            case "getDefaultOptionValues-map":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq("SCHEME-ERROR", row.res.err, lbl + " exact error code");
+                assertEq("module \"GitHubRestClient\" of connection provider scheme \"github\" is not loaded and "
+                    "cannot be loaded from a sandbox", row.res.desc, lbl);
+                break;
+            case "getSchemeEx-indexed":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq("SCHEME-ERROR", row.res.err, lbl + " exact error code");
+                assertEq("Connection provider scheme \"sbxscheme\" is not registered", row.res.desc, lbl);
+                break;
+            case "getLoadAll":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertEq({"github": False, "http": True}, row.res.val, lbl + " only the registered schemes");
+                break;
+            case "getScheme-then-llm":
+            case "getLoadAll-then-llm":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq("LLM-CONFIG-ERROR", row.res.err, lbl + " exact error code");
+                assertEq("provider module \"AnthropicRestClient\" for mode \"anthropic\" is not loaded and cannot "
+                    "be loaded from a sandbox", row.res.desc, lbl);
                 break;
             case "getActionHash":
             case "getActions":

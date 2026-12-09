@@ -7,8 +7,8 @@
 # by sandboxed code of every kind, and the modules loaded by each call are recorded; then trusted code makes the same
 # calls as a control.  The test appends this file to the parse directives and sandboxHarnessHelper()
 
-# the sandboxed code also looks connection schemes up
-sbx_mods += "ConnectionProvider";
+# the sandboxed code also looks connection schemes and LLM provider factories up
+sbx_mods += ("ConnectionProvider", "QoreLlmTypes");
 
 #! the sandbox kinds
 const Kinds = (
@@ -75,6 +75,54 @@ list<hash<auto>> probes = (
         "name": "getScheme",
         "code": "return ConnectionSchemeCache::getScheme('sbxscheme');",
         "cap": auto sub () { return ConnectionSchemeCache::getScheme("sbxscheme"); },
+    },
+    # qore#9062 B3: a lookup of a scheme of ConnectionSchemeCache::SchemeMap loaded its module, and getLoadAll()
+    # loaded the module of every scheme of the map
+    {
+        "name": "getScheme-map",
+        "code": "return exists ConnectionSchemeCache::getScheme('github');",
+        "cap": auto sub () { return exists ConnectionSchemeCache::getScheme("github"); },
+    },
+    {
+        "name": "getSchemeEx-map",
+        "code": "return exists ConnectionSchemeCache::getSchemeEx('github');",
+        "cap": auto sub () { return exists ConnectionSchemeCache::getSchemeEx("github"); },
+    },
+    {
+        "name": "getSchemeEx-indexed",
+        "code": "return exists ConnectionSchemeCache::getSchemeEx('sbxscheme');",
+        "cap": auto sub () { return exists ConnectionSchemeCache::getSchemeEx("sbxscheme"); },
+    },
+    {
+        "name": "getDefaultOptionValues-map",
+        "code": "return ConnectionSchemeCache::getDefaultOptionValues('github');",
+        "cap": auto sub () { return ConnectionSchemeCache::getDefaultOptionValues("github"); },
+    },
+    {
+        "name": "getLoadAll",
+        "code": "hash<auto> h = ConnectionSchemeCache::getLoadAll(); "
+            "return {'github': h.hasKey('github'), 'http': h.hasKey('http')};",
+        "cap": auto sub () {
+            hash<auto> h = ConnectionSchemeCache::getLoadAll();
+            return {"github": h.hasKey("github"), "http": h.hasKey("http")};
+        },
+    },
+    # B3: a scheme lookup loaded the module of an LLM provider that LlmProviderRegistry refuses to load
+    {
+        "name": "getScheme-then-llm",
+        "code": "ConnectionSchemeCache::getScheme('anthropic'); return LlmProviderRegistry::getFactory('anthropic');",
+        "cap": auto sub () {
+            ConnectionSchemeCache::getScheme("anthropic");
+            return LlmProviderRegistry::getFactory("anthropic");
+        },
+    },
+    {
+        "name": "getLoadAll-then-llm",
+        "code": "ConnectionSchemeCache::getLoadAll(); return LlmProviderRegistry::getFactory('anthropic');",
+        "cap": auto sub () {
+            ConnectionSchemeCache::getLoadAll();
+            return LlmProviderRegistry::getFactory("anthropic");
+        },
     },
     # B2: the action getters answer from the index
     {
@@ -269,6 +317,38 @@ hash<auto> controls;
         "before": before,
         "rv": t ? t.getName() : NOTHING,
         "after": get_module_hash().hasKey("FtpPollerUtil"),
+    };
+}
+
+# trusted code loads the modules of the schemes of ConnectionSchemeCache::SchemeMap, as before qore#9062
+{
+    bool before = get_module_hash().hasKey("GitHubRestClient");
+    *hash<auto> info = ConnectionSchemeCache::getScheme("github");
+    controls.getScheme = {
+        "before": before,
+        "rv": exists info,
+        "after": get_module_hash().hasKey("GitHubRestClient"),
+    };
+}
+{
+    bool before = get_module_hash().hasKey("AnthropicRestClient");
+    ConnectionSchemeCache::getScheme("anthropic");
+    *AbstractLlmProviderFactory factory = LlmProviderRegistry::getFactory("anthropic");
+    controls.schemeThenLlm = {
+        "before": before,
+        "rv": factory ? factory.className() : NOTHING,
+        "after": get_module_hash().hasKey("AnthropicRestClient"),
+    };
+}
+# the sandboxed getLoadAll() calls did not mark the registry as fully loaded: trusted code still loads the modules of
+# the map (in one mode only, as it loads every module of the map)
+if (ENV.SBX_9062_LOAD_ALL_CONTROL) {
+    bool before = get_module_hash().hasKey("AftershipRestClient");
+    hash<auto> all = ConnectionSchemeCache::getLoadAll();
+    controls.getLoadAll = {
+        "before": before,
+        "rv": all.hasKey("aftership"),
+        "after": get_module_hash().hasKey("AftershipRestClient"),
     };
 }
 
