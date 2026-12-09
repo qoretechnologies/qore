@@ -3046,9 +3046,16 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
                     }
                 }
                 name_xsink.clear();
+                if (p == end) {
+                    // no byte of the name is a control or NEL character: the name is not text in its encoding (it
+                    // cannot be converted to UTF-8), and no offset is given
+                    xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not "
+                        "text in its encoding \"%s\" (%zu bytes)", QCS_DEFAULT->getCode(), key_len));
+                    return -1;
+                }
                 xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name contains "
-                    "a control character or a NEL character, or is not text in its encoding (%zu bytes, first byte "
-                    "that is not allowed at offset %zu)", key_len, static_cast<size_t>(p - key)));
+                    "a control character or a NEL character (%zu bytes, first byte that is not allowed at offset "
+                    "%zu)", key_len, static_cast<size_t>(p - key)));
                 return -1;
             }
         }

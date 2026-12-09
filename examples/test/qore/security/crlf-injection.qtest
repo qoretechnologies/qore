@@ -213,7 +213,7 @@ class CrLfInjectionTest inherits QUnit::Test {
         # no character of a name is given, only its length and the offset of its first byte that is not allowed, as a
         # value or a secret can be in it (a field given as "name: value"; qore#9020)
         assertThrows("SOCKET-SEND-ERROR", "^an HTTP header field name contains a control character or a NEL "
-            "character, or is not text in its encoding \\(13 bytes, first byte that is not allowed at offset 3\\)",
+            "character \\(13 bytes, first byte that is not allowed at offset 3\\)",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
