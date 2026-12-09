@@ -7143,8 +7143,9 @@ printf("%d connection(s) migrated\n", migrated);
         string key = race.key;
         callAsyncRaceStepHook(key, "finish");
         # once the winner is pooled, other callers can take it as soon as the pool's lock is released: a failure from
-        # then on ends the race without closing it (the teardown of the step then finds no race; qore#8891)
-        bool pooled;
+        # then on ends the race without closing it (the teardown of the step then finds no race; qore#8891); False until
+        # then, also when the full pool refuses the winner, as the return value of the method
+        bool pooled = False;
         on_error if (pooled) {
             removeAsyncRaceLocked(key);
         }
