@@ -1753,6 +1753,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 return getResponseDataType(type);
             });
         }
+        # they are written in a type build of the document, with its lock held, as its other caches are (qore#6947)
+        if (!isTypeBuildActive()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return getResponseDataType(type);
+            });
+        }
         return update_shared_cache(self, AbstractDataProviderType sub () {
             # the copies are made in a copy of the cache, which replaces it only when they are complete: a copy is
             # added to the hash that it is given before its fields are, so a copy whose making fails, such as one

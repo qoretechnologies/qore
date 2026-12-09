@@ -2546,6 +2546,8 @@ public namespace RestSchemaValidator {
             if (!dataType && !orNothingDataType) {
                 return;
             }
+            # an orphaned shared object writes nothing: checked before the first write (qore#6947)
+            checkCacheWrite();
             if (schema) {
                 # the given type is not built by the schema, so the schema cannot know what it refers to; see
                 # AbstractRestSchemaValidator::stopOpaqueTypeCaches()
