@@ -1314,9 +1314,22 @@ authenticate();
       @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" and the methods that use it throw
       \c SCHEME-ERROR (\c "... is not loaded and cannot be loaded from a sandbox" for a scheme of \c SchemeMap), and
       @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "getLoadAll()" returns the schemes that are
-      registered without loading the modules of \c SchemeMap; so a scheme lookup cannot load a provider module that
-      these registries refuse.  The host loads the modules of the factories, apps, types, schemes and providers that
-      its sandboxes use; a sandbox gets the ones that are loaded in the process
+      registered without loading the modules of \c SchemeMap; so a scheme lookup loads no module of \c SchemeMap or
+      of the provider index
+    - the host loads what its sandboxes use: a sandbox gets the factories, apps, types, schemes and providers whose
+      modules are loaded in the process, so the host loads them before it runs the sandboxed code, with
+      @ref Qore::load_module() "load_module()" of the module that the error names (\c PROVIDER-ERROR,
+      \c SCHEME-ERROR, \c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR), or, for every connection scheme of
+      @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap",
+      with a call of @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "ConnectionSchemeCache::getLoadAll()"
+      from its own code, which loads all of their modules.  The one exception is a scheme that the host registered as
+      pending with
+      @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "ConnectionSchemeCache::registerPendingScheme()":
+      a sandboxed lookup of it (\c getScheme(), \c getSchemeEx() and the methods that use it, and \c getLoadAll())
+      runs the host's initialization, which may load the module that the host wrote into it; the lookups made in that
+      initialization still load nothing, as they are made for the sandbox, so an initialization that looks up a scheme
+      whose module is not loaded gets it only when trusted code runs it.  An initialization that fails for a sandboxed
+      caller stays pending for the host and the other callers
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
