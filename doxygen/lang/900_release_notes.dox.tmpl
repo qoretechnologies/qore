@@ -5767,6 +5767,10 @@
     - @ref restclientintro "RestClient" module
       - fixed non-blocking polling with connections that use basic auth
         (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+      - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+        \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+        \c INVALID-MEMBER; the original error is now raised as it is
+        (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
