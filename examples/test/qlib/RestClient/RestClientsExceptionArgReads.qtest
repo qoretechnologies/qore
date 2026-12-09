@@ -16,12 +16,18 @@
 %requires ShipStationRestClient
 %requires AzureDocumentIntelligenceRestClient
 %requires BflRestClient
+%requires InstantlyRestClient
 
 %exec-class RestClientsExceptionArgReadsTest
 
 #! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
 hashdecl RcErrArgOther {
     string other;
+}
+
+#! the argument of an error response that has a status code and no other member
+hashdecl RcErrArgStatus {
+    int status_code;
 }
 
 class RcErrArgObject {
@@ -90,6 +96,23 @@ class SendCloudProbe inherits SendCloudRestClient::SendCloudRestClient {
 
     constructor() : SendCloudRestClient::SendCloudRestClient({"url": "http://127.0.0.1:1", "public_key": "k",
         "secret_key": "s"}, True) {
+    }
+
+    private checkLogin(*reference<hash<auto>> info) {
+        string err = ++calls > 1 && second_err ? second_err : fail_err;
+        throw err, "the request failed", fail_arg;
+    }
+}
+
+class InstantlyProbe inherits InstantlyRestClient::InstantlyRestClient {
+    public {
+        auto fail_arg;
+        string fail_err = "REQUEST-FAILED";
+        *string second_err;
+        int calls;
+    }
+
+    constructor() : InstantlyRestClient::InstantlyRestClient({"url": "http://127.0.0.1:1", "apikey": "k"}, True) {
     }
 
     private checkLogin(*reference<hash<auto>> info) {
@@ -185,6 +208,11 @@ class RestClientsExceptionArgReadsTest inherits QUnit::Test {
             shipstation.fail_arg = arg;
             shipstation.doRequest("GET", "/x");
         }, "REQUEST-FAILED");
+        InstantlyProbe instantly();
+        checkShapes("Instantly", nothing sub (auto arg) {
+            instantly.fail_arg = arg;
+            instantly.doRequest("GET", "/x");
+        }, "REQUEST-FAILED");
         assertEq((), failures);
         failures = ();
     }
@@ -193,25 +221,51 @@ class RestClientsExceptionArgReadsTest inherits QUnit::Test {
     # read from the argument of the error
     retriedStatus() {
         failures = ();
-        retried("Chargebee", new ChargebeeProbe());
-        retried("CustomerIo", new CustomerIoProbe());
-        retried("SendCloud", new SendCloudProbe());
-        retried("ShipStation", new ShipStationProbe());
+        foreach auto arg in ({"status_code": 429}, <RcErrArgStatus>{"status_code": 429}) {
+            retried("Chargebee", new ChargebeeProbe(), arg);
+            retried("CustomerIo", new CustomerIoProbe(), arg);
+            retried("SendCloud", new SendCloudProbe(), arg);
+            retried("ShipStation", new ShipStationProbe(), arg);
+            retried("Instantly", new InstantlyProbe(), arg);
+        }
+        # an error response whose argument has no status code is no 429: it is raised as it is
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            rethrown("Chargebee", new ChargebeeProbe(), i);
+            rethrown("CustomerIo", new CustomerIoProbe(), i);
+            rethrown("SendCloud", new SendCloudProbe(), i);
+            rethrown("ShipStation", new ShipStationProbe(), i);
+            rethrown("Instantly", new InstantlyProbe(), i);
+        }
         assertEq((), failures);
         failures = ();
     }
 
-    private retried(string what, auto client) {
+    private rethrown(string what, auto client, hash<auto> shape) {
         client.fail_err = "HTTP-CLIENT-RECEIVE-ERROR";
-        client.fail_arg = {"status_code": 429};
+        client.fail_arg = shape.value;
+        try {
+            client.doRequest("GET", "/x");
+            failures += sprintf("%s: %s: no error", what, shape.key);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP-CLIENT-RECEIVE-ERROR") {
+                failures += sprintf("%s: %s: %s: %s", what, shape.key, ex.err, ex.desc);
+            }
+        }
+    }
+
+    # the retry delay is read from the argument as from the headers of the response: a hashdecl instance has no
+    # such member
+    private retried(string what, auto client, auto arg) {
+        client.fail_err = "HTTP-CLIENT-RECEIVE-ERROR";
+        client.fail_arg = arg;
         client.second_err = "RETRIED";
         try {
             client.doRequest("GET", "/x");
-            failures += sprintf("%s: no error", what);
+            failures += sprintf("%s: %s: no error", what, arg.fullType());
         } catch (hash<ExceptionInfo> ex) {
             # the request was made again: the error of the second request is the one that is raised
             if (ex.err != "RETRIED") {
-                failures += sprintf("%s: %s: %s", what, ex.err, ex.desc);
+                failures += sprintf("%s: %s: %s: %s", what, arg.fullType(), ex.err, ex.desc);
             }
         }
     }

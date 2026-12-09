@@ -468,7 +468,7 @@ SendCloudRestClient sendcloud({"public_key": "pub-key", "secret_key": "sec-key"}
                 if ((ex.err != "REST-RESPONSE-ERROR" && ex.err != "HTTP-CLIENT-RECEIVE-ERROR") || status != 429) {
                     rethrow;
                 }
-                response_headers = info."response-headers" ?? ex.arg;
+                response_headers = info."response-headers" ?? get_exception_arg_hash(ex.arg);
                 error = ex;
             }
             if (status != 429) {
