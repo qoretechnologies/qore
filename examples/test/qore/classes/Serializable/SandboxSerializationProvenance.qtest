@@ -223,6 +223,7 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
         addTestCase("a sandbox that trusts its code", \trustedPolicyTest());
         addTestCase("calls that sandboxed code sets up", \sandboxSetupTest());
         addTestCase("the owner rule with the method form", \ownerRuleMethodTest());
+        addTestCase("the owner rule for a tenant that trusts its code", \ownerRuleTrustingTest());
         set_return_value(main());
     }
 
@@ -497,6 +498,63 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
         assertEq("SERIALIZATION-ERROR", r);
     }
 
+    #! the owner rule of tenant isolation (qore#7033) for a tenant whose sandbox trusts its code: it acts for a restricted
+    #! tenant that calls it (qore#8947) and gets the non-public state of that tenant's objects, but not of the objects of
+    #! a tenant that it calls itself: the method that it calls on another tenant's object, and its own code that such a
+    #! method calls back, do not make it code that the other tenant called
+    ownerRuleTrustingTest() {
+        Program a = newOwnerTenant(False);
+        Program b = newOwnerTenant(False);
+        Program bt = newOwnerTenant(True);
+
+        object oa = a.callFunction("make", "A-STATE");
+        object ob = b.callFunction("make", "B-STATE");
+        object ta = a.callFunction("make_class", "TA-STATE");
+        # another tenant's object: the method form (also binary), the static form and nested in its own object
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", oa), "method form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_bin", oa), "method form, binary");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", oa), "static form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", ta), "method form, the tenant's class");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", ta), "static form, the tenant's class");
+        object own = bt.callFunction("make", "BT-STATE");
+        own.nested = oa;
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", own), "nested, method form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", own), "nested, static form");
+        # its own code that a method of the other tenant's object calls back
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via", ta, oa), "callback, another object");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via", ta, ta), "callback, the receiver");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via_bin", ta, oa), "callback, binary");
+        # an object of the host, which no tenant owns
+        object host = new SspOpen("H-STATE");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", host), "the host's object");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", host), "the host's object, static form");
+        # its own objects
+        assertEq("BT-STATE", bt.callFunction("ser", bt.callFunction("make", "BT-STATE")), "own");
+        assertEq("BT-STATE", bt.callFunction("ser_static", bt.callFunction("make", "BT-STATE")), "own, static form");
+
+        # called by restricted tenant A, it acts for A (qore#8947): A's objects, not those of tenant B or of the host
+        code ser = bt.getCallReference("ser");
+        code ser_static = bt.getCallReference("ser_static");
+        assertEq("A-STATE", a.callFunction("call_arg", ser, oa), "acts for A, A's object");
+        assertEq("A-STATE", a.callFunction("call_arg", ser_static, oa), "acts for A, A's object, static form");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, ob), "acts for A, B's object");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser_static, ob),
+            "acts for A, B's object, static form");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, host), "acts for A, the host's object");
+        object nested = a.callFunction("make", "A-STATE");
+        nested.nested = ob;
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, nested), "acts for A, B's object nested");
+        # and its code that a method of B's object calls back while it runs for A: not for B
+        code ser_via = bt.getCallReference("ser_via");
+        object tb = b.callFunction("make_class", "TB-STATE");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call", auto sub () { return ser_via(tb, ob); }),
+            "acts for A, callback, B");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call", auto sub () { return ser_via(tb, tb); }),
+            "acts for A, callback, B's receiver");
+        # and in a callback of A's own method, for A
+        assertEq("A-STATE", a.callFunction("call", auto sub () { return ser_via(ta, oa); }), "acts for A, callback, A");
+    }
+
     #! returns a tenant at tenant isolation; \a trusting: its sandbox trusts its code
     private Program newOwnerTenant(bool trusting) {
         SandboxManager sm();
@@ -511,9 +569,11 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
             "    private { string secret; }\n"
             "    constructor(string secret) { self.secret = secret; }\n"
             "    hash<SerializationInfo> m() { return self.serializeToData(); }\n"
+            "    auto run(code c) { return c(); }\n"
             "}\n"
             "object sub make(string secret) { return new SspOpen(secret); }\n"
             "auto sub call(code c) { return c(); }\n"
+            "auto sub call_arg(code c, auto a) { return c(a); }\n"
             "object sub make_class(string secret) { return new TClass(secret); }\n"
             "string sub ser(object o) {\n"
             "    try {\n"
@@ -522,7 +582,25 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
             "    } catch (hash<ExceptionInfo> ex) {\n"
             "        return ex.err;\n"
             "    }\n"
-            "}\n", "tenant");
+            "}\n"
+            "string sub ser_static(object o) {\n"
+            "    try {\n"
+            "        string str = sprintf(\"%N\", Serializable::serializeToData(o));\n"
+            "        return (str =~ x/([A-Z]+-STATE)/)[0] ?? \"NO-STATE\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n"
+            "string sub ser_bin(object o) {\n"
+            "    try {\n"
+            "        return o.serialize() ? \"SERIALIZED\" : \"EMPTY\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n"
+            "string sub ser_via(object via, object o) { return via.run(string sub () { return ser(o); }); }\n"
+            "string sub ser_via_bin(object via, object o) { return via.run(string sub () { return ser_bin(o); }); }\n",
+            "tenant");
         return t;
     }
 }

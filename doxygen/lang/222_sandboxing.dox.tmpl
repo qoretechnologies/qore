@@ -3714,7 +3714,10 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     closure of that %Program) is refused them as well, except the sandbox introspection and barrier methods described
     below, while its own sandbox still applies its I/O policies, limits and interrupts; such code owns, for the owner
     checks (see @ref sandbox_object_ownership), what its own sandbox owns and what the restricted code that it runs
-    for owns.  The same holds for the work that it continues for restricted code: a thread that it starts, and a
+    for owns.  Only restricted code that called it counts: a method of another tenant's object that the code calls
+    itself (also a builtin method such as @ref Qore::Serializable::serializeToData() "Serializable::serializeToData()"
+    that serializes its receiver), and the code's own code that such a method calls back, restrict the code but give
+    it none of that tenant's objects.  The same holds for the work that it continues for restricted code: a thread that it starts, and a
     closure, call reference or object that it creates while it runs for restricted code, are restricted whenever they
     run, also when the host or another caller runs them later and in a policy barrier, which lifts the policy of the
     callers but not that of work created for restricted code.  Work that code creates inside a policy barrier or a
