@@ -3004,10 +3004,12 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         }
 
-        // check class capabilities against parse options
-        if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by " \
-                "current parse options", qc->getName());
+        // check class capabilities against parse options; the error names the domains that the parse options deny,
+        // and the options that deny them (qore#152)
+        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
+            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
+                "current parse options; functional domain: %s", qc->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str());
             return -1;
         }
 
@@ -3029,10 +3031,12 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         scope = nullptr;
     } else {
         assert(!scope);
-        // check class capabilities against parse options
-        if (qore_program_private::parseAddDomain(parse_context.pgm, method->getClass()->getDomain())) {
-            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by " \
-                "current parse options", method->getClass()->getName());
+        // check class capabilities against parse options, as above (qore#152)
+        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm,
+                method->getClass()->getDomain())) {
+            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
+                "current parse options; functional domain: %s", method->getClass()->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str());
             err = -1;
         }
     }
