@@ -6165,9 +6165,10 @@
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
-    - URLs with an \c "\@" after the authority were parsed with the wrong host by
-      @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients, which then connected to that host; they are
-      now refused (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - URLs with a \c ":" before an \c "\@" after the end of the authority (the first \c "/", \c "?" or \c "#"), in which %Qore 2
+      read user information up to that \c "\@", were parsed with the wrong host by @ref Qore::parse_url() "parse_url()" and the HTTP
+      and FTP clients, which connected to it; they are now refused (other URLs with an \c "\@" there are accepted as before), and a
+      raw \c "/" or \c "?" in a password must be percent-encoded (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

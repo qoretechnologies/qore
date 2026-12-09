@@ -25,6 +25,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("a raw '#' before the '@' in a Windows drive or UNC path form", \windowsPathFormTest());
         addTestCase("a raw '#' or '?' in the authority before a ':' and an '@'", \authorityDelimiterTest());
         addTestCase("ordinary URLs", \ordinaryUrlTest());
+        addTestCase("a password of digits before a raw '/' or '?'", \digitPasswordTest());
         set_return_value(main());
     }
 
@@ -63,6 +64,48 @@ class GetMaskedUrlTest inherits QUnit::Test {
             assertEq(url, get_masked_url(url), url);
             assertEq(url, get_safe_url(url), url);
         }
+    }
+
+    #! a password that starts with digits before a raw '/' or '?' is read as a port by the parser, as release 2.2.1 read
+    #! it, with the rest of it in the path or the query, so it is not masked: such a URL cannot be told from one with a
+    #! port and an '@' in its path or query, which are not masked either, as documented for get_masked_url() and
+    #! parse_url() (qore#8827); a '?' followed by a '/' after the '@' makes the URL ambiguous, so it is refused
+    digitPasswordTest() {
+        foreach string prefix in ("https://", "http://", "", "ftp://") {
+            foreach string pw in ("1234?rest", "1234/rest", "1/rest", "65535/a?b", "8080/a/b?c", "1234/x#frag") {
+                foreach string rest in ("@proxy.example.com", "@proxy.example.com/p?q=1") {
+                    string url = prefix + "user:" + pw + rest;
+                    hash<UrlInfo> info;
+                    try {
+                        info = parse_url(url);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # only a '?' before the '@' with a '/' after it, where release 2.2.1 read the user information
+                        # up to the '@'
+                        assertRegex("^[0-9]+\\?", pw, url + ": refused");
+                        assertRegex("/", rest, url + ": refused");
+                        assertEq("PARSE-URL-ERROR", ex.err, url + ": refused");
+                        assertRegex("ambiguous authority", ex.desc, url + ": refused");
+                        assertEq("<masked>", get_masked_url(url), url + ": refused");
+                        continue;
+                    }
+                    (*string digits, *string after) = (pw =~ x/^([0-9]+)(.*)$/s);
+                    assertEq("user", info.host, url + ": host");
+                    assertEq(digits.toInt(), info.port, url + ": port");
+                    assertFalse(exists info.username, url + ": username");
+                    assertFalse(exists info.password, url + ": password");
+                    assertEq(after + rest, info.path, url + ": path");
+                    assertEq(url, get_masked_url(url), url + ": get_masked_url()");
+                    assertEq(url, get_safe_url(url), url + ": get_safe_url()");
+                }
+            }
+        }
+        # the form named in the documentation, and the ordinary URL that it cannot be told from
+        hash<UrlInfo> info = parse_url("https://user:1234?pw@host");
+        assertEq(("user", 1234, "?pw@host"), (info.host, info.port, info.path));
+        map assertEq($1, get_masked_url($1), $1), ("https://user:1234?pw@host", "http://host:8080/users/a@b.com");
+        # encoded, the password is found and masked
+        assertEq("https://user:<masked>@host", get_masked_url("https://user:1234%3Fpw@host"));
+        assertEq("https://user:<masked>@host/x", get_masked_url("https://user:1234%2Fpw@host/x"));
     }
 
     #! the exact results of get_masked_url() and get_safe_url() for ordinary URLs: only a password is masked, and the

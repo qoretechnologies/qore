@@ -106,6 +106,15 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             ("/sp ace/ü", "http://a.example/sp%20ace/%C3%BC"),
             ("/enc%2Fkept", "http://a.example/enc%2Fkept"),
             ("http://b.example", "http://b.example/"),
+            # a ':' before an '@' in the path or the query of a location: the location is resolved and its authority
+            # found as RFC 3986 defines them, so the host is the one before the path, where parse_url() refuses the
+            # URL, as release 2.2.1 read user information up to the '@' and took the text after it for the host
+            # (qore#8827)
+            ("/u/a:b@c.example/x", "http://a.example/u/a:b@c.example/x"),
+            ("?t=12:00&e=a@c.example", "http://a.example/p/q?t=12:00&e=a@c.example"),
+            ("http://b.example/p?t=12:00&e=x@c.example", "http://b.example/p?t=12:00&e=x@c.example"),
+            ("//b.example/a:b@c.example", "http://b.example/a:b@c.example"),
+            ("http://b.example:8080/u:x/a@c.example:81", "http://b.example:8080/u:x/a@c.example:81"),
         );
         foreach list<string> c in (cases) {
             HttpRedirectFollower rf("http://a.example", "/p/q", "GET");
@@ -118,6 +127,20 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             assertEq(c[0], r.location, c[0]);
             assertEq(c[1], r.target_url, c[0]);
             assertEq({"location": c[0]}, r.headers, c[0]);
+        }
+
+        # the targets with a ':' before an '@' after the authority: parse_url() refuses them, and the origin is the host
+        # before the path (qore#8827)
+        foreach string loc in ("/u/a:b@c.example/x", "?t=12:00&e=a@c.example",
+                "http://b.example/p?t=12:00&e=x@c.example", "//b.example/a:b@c.example",
+                "http://b.example:8080/u:x/a@c.example:81") {
+            HttpRedirectFollower rf("http://a.example", "/p/q", "GET", {"Authorization": "x"});
+            rf.follow(302, NOTHING, {"location": loc});
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), rf.getRequestUrl(), loc);
+            assertEq(loc =~ /b\.example/ ? (loc =~ /:8080/ ? "http://b.example:8080" : "http://b.example")
+                : "http://a.example", rf.getOrigin(), loc);
+            # the origin-bound header is sent only to the original origin
+            assertEq(loc =~ /b\.example/ ? NOTHING : "x", rf.getHeaders().Authorization, loc);
         }
 
         # user information in a location is never used

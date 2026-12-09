@@ -739,16 +739,30 @@ public class UrlDownloader {
     }
 
     #! Returns a URL without its user information
+    /** The user information is removed as @ref Qore::parse_url() "parse_url()" read it in \a info, which the user
+        name and the password of the request are taken from: it ends at the last \c "@" before the end of the
+        authority, so a raw \c "@" in the user name or the password is removed with it (qore#8827)
+
+        @throw DOWNLOAD-URL-ERROR the user information is not found where the parser read it; the message gives no
+        form of the URL
+    */
     private:internal static string getUrlWithoutUserInfo(string url, hash<UrlInfo> info) {
         if (!exists info.username && !exists info.password) {
             return url;
         }
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
+        *list<*string> parts;
         try {
-            return regex_subst(url, "^([^:]+://)[^@/]*@", "$1");
+            parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }
+        # parse_url() returns the user name and the password as given in the URL (it does not decode them)
+        string user_info = (info.username ?? "") + (exists info.password ? ":" + info.password : "") + "@";
+        if (!parts || !parts[1].startsWith(user_info)) {
+            throw "DOWNLOAD-URL-ERROR", "the user information of the URL is not where the URL parser read it";
+        }
+        return parts[0] + parts[1].substr(user_info.length());
     }
 }
 

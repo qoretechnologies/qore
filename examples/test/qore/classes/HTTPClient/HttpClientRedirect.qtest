@@ -417,6 +417,13 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             (sprintf("//127.0.0.1:%d/net?2#f", port_b), "b", "/net?2"),
             (sprintf("HTTP://127.0.0.1:%d/upper", port_b), "b", "/upper"),
             (sprintf("http://127.0.0.1:%d/b/../c", port_b), "b", "/c"),
+            # a ':' before an '@' in the path or the query: the location is resolved and its authority found as
+            # RFC 3986 defines them, as in HttpRedirectFollower, so the request goes to the host before the path,
+            # where parse_url() refuses the URL, as release 2.2.1 took the text after the '@' for the host (qore#8827)
+            ("/u/a:b@127.0.0.2/x?t=12:00&e=a@c.example", "a", "/u/a:b@127.0.0.2/x?t=12:00&e=a@c.example"),
+            ("?t=12:00&e=x@c.example", "a", "/a/b/c?t=12:00&e=x@c.example"),
+            (sprintf("http://127.0.0.1:%d/p?t=12:00&e=x@127.0.0.1:%d", port_b, port_a), "b",
+                sprintf("/p?t=12:00&e=x@127.0.0.1:%d", port_a)),
         );
         foreach list<string> c in (cases) {
             string location = c[0];
