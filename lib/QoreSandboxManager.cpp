@@ -4764,6 +4764,91 @@ int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsink) {
     return 0;
 }
 
+std::string qore_caller_program_isolation_domain() {
+    std::string domain;
+    try {
+        // code that restricted code created or declared, which runs in another Program as restricted code does
+        // (qore#7202): decided as the code that it acts for, as for SandboxManager::checkSecretAccess()
+        const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
+            || qore_calling_class_is_restricted();
+        QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();
+        if (!pgm) {
+            return qore_caller_isolation_domain();
+        }
+        // the sandbox that governs the Program's code (referenced); its domain, or mixed for a composition of the
+        // sandboxes of different domains
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*pgm)->getSandboxManagerRef(), nullptr);
+        if (*sm) {
+            QoreSandboxComposition::foldIsolationDomain(*sm, domain);
+        }
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        domain = QoreSandboxComposition::MixedIsolationDomain;
+    }
+    return domain;
+}
+
+int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink) {
+    assert(xsink);
+    // the code that transfers: trusted code that serves no sandboxed code (the host provisions the object for the
+    // Program, not for a caller; an object for a sandboxed caller that it serves is transferred with
+    // qore_transfer_object_to_caller())
+    const QoreProgram* cur = getProgram();
+    const qore_class_private* class_ctx = runtime_get_class();
+    if ((cur && qore_program_is_sandboxed(cur)) || (class_ctx && class_ctx->isSandboxedCode())
+            || qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+            "transfer an object to a Program");
+        return -1;
+    }
+    // a process-wide object is never given to one tenant
+    if (obj.isSystemObject()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "a system constant object (class '%s') cannot be transferred",
+            obj.getClassName());
+        return -1;
+    }
+    qore_object_private* priv = qore_object_private::get(obj);
+    if (priv->isShared()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "a shared object (class '%s') cannot be transferred",
+            obj.getClassName());
+        return -1;
+    }
+    if (priv->getSandboxOwner()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    QoreSandboxProgramOwnerError err;
+    QoreSandboxContext* owner = qore_sandbox_program_owner_context(pgm, priv->sandbox_provenance, err);
+    if (!owner) {
+        switch (err) {
+            case QoreSandboxProgramOwnerError::OtherSandbox:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that was created for the code "
+                    "of another sandbox cannot be transferred to the Program", obj.getClassName());
+                break;
+            case QoreSandboxProgramOwnerError::NoMemory:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "the sandboxes of an object of class '%s' and of the "
+                    "Program could not be compared (out of memory); the object is not transferred",
+                    obj.getClassName());
+                break;
+            default:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' can only be transferred to a "
+                    "Program whose code a sandbox at the enforcement level of tenant isolation governs",
+                    obj.getClassName());
+                break;
+        }
+        return -1;
+    }
+    QoreSandboxContext* expected = nullptr;
+    if (!priv->sandbox_owner.compare_exchange_strong(expected, owner, std::memory_order_acq_rel)) {
+        owner->deref();
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    return 0;
+}
+
 int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
     assert(what);
     assert(xsink);

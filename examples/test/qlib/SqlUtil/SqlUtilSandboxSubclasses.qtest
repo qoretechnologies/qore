@@ -493,29 +493,29 @@ string sub call(code c) { return (new Caller()).call(c); }";
             "N3: DbTableDataProvider execDdlSql()": "execDdlSql()",
             "N3: DbTableDataProvider table replaced while alignTable() runs": "table",
             # SQL text on the connection of a lent database object: restricted code gives none, a tenant gives it only
-            # on a database object that it owns, and the host's code, which owns it, runs it
+            # on a connection that it owns (DB-SANDBOX-ERROR, qore#9135), and the host's code, which owns it, runs it
             "N4: DbExecSqlDataProvider request": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "PERMISSION-DENIED",
+                "tenant": "DB-SANDBOX-ERROR",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider sql search option": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "PERMISSION-DENIED",
+                "tenant": "DB-SANDBOX-ERROR",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider bulk sql search option": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "PERMISSION-DENIED",
+                "tenant": "DB-SANDBOX-ERROR",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider index expression": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "PERMISSION-DENIED",
+                "tenant": "DB-SANDBOX-ERROR",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbExecSqlDataProvider doRequestImpl() reimplemented": "final DbExecSqlDataProvider::doRequestImpl",
@@ -883,15 +883,16 @@ string sub call(code c) { return (new Caller()).call(c); }";
         }
 
         # SQL text of a closure of one tenant that the code of another tenant calls: the calling code mixes the code
-        # of two tenants, which has no isolation domain of its own and may not give it either
+        # of two tenants, which has no isolation domain of its own and may not give it either; SQL text follows the
+        # connection, the host's, which neither tenant owns (DB-SANDBOX-ERROR, qore#9135)
         {
             Program a = tenant(name, MixedTenantSource, "tenant-a-" + name);
             Program b = tenant(name, MixedTenantSource, "tenant-b-" + name);
             code c = b.callFunction("runner", AbstractDatabase::getDatabase(ds));
-            assertEq("PERMISSION-DENIED", a.callFunction("call", c), "tenant code of two tenants: SQL text");
+            assertEq("DB-SANDBOX-ERROR", a.callFunction("call", c), "tenant code of two tenants: SQL text");
             ds.rollback();
             # the closure's own tenant is refused as well
-            assertEq("PERMISSION-DENIED", b.callFunction("call", c), "tenant: SQL text in its own closure");
+            assertEq("DB-SANDBOX-ERROR", b.callFunction("call", c), "tenant: SQL text in its own closure");
             ds.rollback();
         }
     }

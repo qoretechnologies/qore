@@ -3130,6 +3130,57 @@ static *string SandboxManager::getCallerIsolationDomain() {
     return new QoreStringNode(domain.c_str(), QCS_UTF8);
 }
 
+//! Returns the @ref sandbox_isolation_domains "isolation domain" of the %Program of the code that calls the library
+/** The %Program is that of getCallerProgramId(): the nearest %Program on the call stack whose code is not a module's.
+    Unlike getCallerIsolationDomain(), which gives the domain of every sandbox that governs the calling code, also of
+    the sandboxed code that it serves, this method gives the domain of the sandbox that governs that %Program itself
+    (its own sandbox manager, combined with the sandbox of the code that created it): host code that a tenant calls
+    (a closure or a function of the host that the tenant was given) is the host's code, with no domain, while the
+    tenant's own code, also when the host calls it, has the tenant's domain.  Library code that decides by the
+    %Program of its caller (as getCallerProgramId() and checkSecretAccess() do), such as the rule of the SQL text that
+    a tenant gives (see @ref sqlutil_sandbox_sql_text), uses it to tell the host's code that serves a tenant from the
+    tenant's code.
+
+    It fails closed: for code that restricted code created or declared and that runs in another %Program (the method of
+    a class that it declared, or code compiled in its %Program), where the %Program is not known, or where the
+    sandboxes cannot be resolved, it gives the domain of getCallerIsolationDomain().
+
+    It reveals only the isolation domain that governs the caller, so it is not restricted itself.
+
+    @return the isolation domain of the sandbox that governs the %Program of the calling code, or @ref nothing if no
+    sandbox governs it or its sandbox has no domain
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different tenants govern the %Program together, or the domain is
+    decided as getCallerIsolationDomain() decides it, and the sandboxes of different tenants govern the calling code
+    together
+
+    @par Example:
+    @code{.py}
+# the tenant's own code, not host code that serves it
+bool tenant_code = exists SandboxManager::getCallerProgramIsolationDomain();
+    @endcode
+
+    @see
+    - getCallerIsolationDomain()
+    - getCallerProgramId()
+
+    @since %Qore 3.0
+*/
+static *string SandboxManager::getCallerProgramIsolationDomain() {
+    std::string domain = qore_caller_program_isolation_domain();
+    if (domain.empty()) {
+        return QoreValue();
+    }
+    // fails closed: no value names a tenant for code that belongs to none (qore#7009)
+    if (qore_isolation_domain_is_mixed(domain)) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "SandboxManager::getCallerProgramIsolationDomain(): the "
+            "sandboxes of more than one isolation domain govern the calling code together, so it belongs to no "
+            "isolation domain");
+        return QoreValue();
+    }
+    return new QoreStringNode(domain.c_str(), QCS_UTF8);
+}
+
 //! Refuses a change to a process-wide registry of callbacks, hooks, handlers or listeners by sandboxed code
 /** A registry that a module keeps for the whole process (in a static class member or a module variable) is shared by
     the code of every %Program: a module from the module path is loaded once per process, and what its registry holds
@@ -4108,6 +4159,56 @@ prov.setLogger(logger);
 */
 static nothing SandboxManager::transferObjectToCaller(object obj) {
     qore_transfer_object_to_caller(*obj, xsink);
+}
+
+//! Hands an object that trusted code created to the code of a Program, whose sandbox then owns it
+/** The host provisions an object, such as a datasource or a datasource pool, for the code of a sandboxed %Program
+    with this method, so that the code of that %Program owns it as if its sandbox had created it (see
+    isObjectOwnedByCaller() and @ref sandbox_object_ownership): unlike transferObjectToCaller(), it needs no call of
+    the %Program's code to serve, so the host can transfer an object that it creates when it sets the %Program up, or
+    that a helper %Program of its own creates (a pool, for example).  The transfer is one-way: the code of the
+    %Program can then change the object, close it or delete it, as it can its own objects, and the host keeps no rights
+    to it that it would not have to any object of that %Program.
+
+    The object is owned by the sandbox that governs the code of \a pgm (its own sandbox manager, combined with the
+    sandbox of the code that created the %Program, if any): the code of \a pgm, and of every %Program that the same
+    sandbox governs, owns it; code of other sandboxes does not.  Only a sandbox at the
+    @ref sandbox_enforcement_level "enforcement level" of tenant isolation owns objects, so \a pgm must be governed by
+    one.
+
+    The transfer is refused if:
+    - the calling code is sandboxed or acts for sandboxed code (use transferObjectToCaller() to hand an object to the
+      sandboxed code that the calling code serves)
+    - \a obj is a system constant object or a @ref sandbox_shared_objects "shared object", or a sandbox owns it already
+    - \a obj was created while trusted code served the code of a sandbox at the enforcement level of tenant isolation
+      that does not govern \a pgm (an object made for another tenant is never handed to this one)
+    - no sandbox at the enforcement level of tenant isolation governs the code of \a pgm
+
+    @param obj the object to hand over
+    @param pgm the %Program whose code is to own \a obj
+
+    @throw SANDBOX-ACCESS-ERROR the transfer is refused; see above
+
+    @par Example:
+    @code{.py}
+# the host provisions a datasource for a tenant's Program, whose code then owns it
+Datasource ds(connstr);
+SandboxManager::transferObjectToProgram(ds, tenant_pgm);
+tenant_pgm.callFunction("setup", ds);
+    @endcode
+
+    @see
+    - transferObjectToCaller()
+    - isObjectOwnedByCaller()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreProgram] pgm) {
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*pgm, xsink, "transferring an object to a Program")) {
+        return QoreValue();
+    }
+    qore_transfer_object_to_program(*obj, **pgm, xsink);
 }
 
 //! Returns the code that made the call immediately before the running code

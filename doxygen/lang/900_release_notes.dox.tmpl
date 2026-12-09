@@ -650,6 +650,12 @@
     created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
     another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
+    @par A Tenant Gives SQL Text Only on a Connection of Its Own
+    SQL text through DbDataProvider (\c exec-sql, the \c sql search option, index expressions) follows its
+    connection: a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it on a datasource that it
+    created or that the host transferred or lent to it, and on no other (\c DB-SANDBOX-ERROR; see
+    @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
     string that is not valid in its encoding, which it took as one that does not match, and a pattern with \c \\C
@@ -2708,6 +2714,12 @@
     create, setters check @ref Qore::SandboxManager::checkObjectOwnedByCaller(), and trusted code hands objects over
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
+
+    @par The Host Hands Objects to a Sandboxed Program
+    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created, also in a helper
+    %Program, to the code of a sandboxed %Program, whose sandbox then owns it, such as a datasource provisioned for a
+    tenant (see @ref sqlutil_sandbox_connection_provisioning;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
     At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object

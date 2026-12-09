@@ -1,0 +1,438 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# SQL text that a tenant gives (DbExecSqlDataProvider, the "sql" search option of DbDataProvider, DbSelectRecordIterator
+# and DbSelectBulkRecordInterface) follows the connection alone (qore#9135): a tenant, also one whose sandbox does not
+# allow uncontrolled APIs, gives it on a datasource of its own, one that the host transferred to its Program
+# (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created) or to
+# it while it served it (SandboxManager::transferObjectToCaller()), and one that the host lent to its Program
+# (sqlutil_lend_datasource(), until it is returned); on a datasource that the host only passed to it, another tenant's,
+# or the host's, it is refused with DB-SANDBOX-ERROR, also through the tenant's own objects, while the tenant's own
+# objects still select from it.  Host code that a tenant calls is the host's code, which gives SQL text as before.
+# Restricted code that is not a tenant gives no SQL text (qore#6578), and the host gives it anywhere.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires DbDataProvider
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilTenantSqlTest
+
+class SqlUtilTenantSqlTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires DbDataProvider
+const Sql = \"select id from t_data order by id\";
+
+# \"ok\" if the call gives the ids of t_data, otherwise the code of its error
+string sub r(code c) {
+    try {
+        auto v = c();
+        return v == (1,) ? \"ok\" : sprintf(\"WRONG %y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens a datasource of the code's own, with the table t_data
+Datasource sub open(string connstr, bool create) {
+    Datasource ds(connstr);
+    if (create) {
+        ds.exec(\"create table t_data (id integer)\");
+        ds.exec(\"insert into t_data values (1)\");
+        ds.commit();
+    }
+    return ds;
+}
+
+# creates a datasource pool and hands it to the Program (the code of a helper Program of the host)
+DatasourcePool sub provision_pool(string connstr, Program p) {
+    DatasourcePool pool(connstr);
+    SandboxManager::transferObjectToProgram(pool, p);
+    return pool;
+}
+
+# creates an object that runs SQL text on the datasource
+DbExecSqlDataProvider sub exec_provider(AbstractDatasource ds) {
+    return new DbExecSqlDataProvider(ds);
+}
+
+# calls the code (of the host), which serves this code then
+auto sub invoke(code c) {
+    return c();
+}
+
+# every use of SQL text on the datasource, through objects that the code creates on it, and a select
+hash<string, string> sub use_sql(AbstractDatasource ds) {
+    on_exit ds.rollback();
+    return {
+        \"exec-sql\": r(auto sub () { return (new DbExecSqlDataProvider(ds)).doRequest({\"sql\": Sql}).result.id; }),
+        \"exec-sql (database)\": r(auto sub () {
+            return (new DbExecSqlDataProvider(AbstractDatabase::getDatabase(ds))).doRequest({\"sql\": Sql}).result.id;
+        }),
+        \"sql search\": r(auto sub () { return map $1.id, (new DbDataProvider(ds)).searchRecords(NOTHING,
+            {\"sql\": Sql}); }),
+        \"bulk sql search\": r(auto sub () { return (new DbDataProvider(ds)).searchRecordsBulk(10, NOTHING,
+            {\"sql\": Sql}).getValue().id; }),
+        \"iterator\": r(auto sub () {
+            DbSelectRecordIterator i(ds, NOTHING, {\"sql\": Sql});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"bulk iterator\": r(auto sub () {
+            return (new DbSelectBulkRecordInterface(10, ds, NOTHING, {\"sql\": Sql})).getValue().id; }),
+        \"select\": r(auto sub () { return (new Table(ds, \"t_data\")).select({\"columns\": \"id\"}).id; }),
+        \"may give sql\": sqlutil_caller_may_give_sql(ds) ? \"ok\" : \"no\",
+        \"database may give sql\": AbstractDatabase::getDatabase(ds).callerMayGiveSql() ? \"ok\" : \"no\",
+    };
+}
+";
+
+        #! the uses that give SQL text
+        const SqlUses = ("exec-sql", "exec-sql (database)", "sql search", "bulk sql search", "iterator",
+            "bulk iterator");
+
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+    }
+
+    private {
+        #! the host's connections, by the name of the database
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SQL text of a tenant", "1.0") {
+        foreach string name in (("sqlite", "pgsql")) {
+            string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
+            addTestCase(db_name + ": own datasources", \ownTest(), name);
+            addTestCase(db_name + ": datasources transferred to a Program", \programTransferTest(), name);
+            addTestCase(db_name + ": transferred and lent datasources", \transferLendTest(), name);
+            addTestCase(db_name + ": datasources of others", \refusedTest(), name);
+            addTestCase(db_name + ": the host and restricted code", \notTenantTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        dbs.sqlite = hostDatasource(connstr("sqlite"), True);
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilTenantSql");
+            dbs.pgsql = hostDatasource(connstr("pgsql"), True);
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the host's datasource
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a datasource string for a new connection: a new SQLite file in the root of the sandboxes, or the run's
+    #! PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            return sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a new connection of the host's own
+    private Datasource hostDatasource(string connstr, bool create = False) {
+        Datasource ds(connstr);
+        if (create) {
+            ds.exec("create table t_data (id integer)");
+            ds.exec("insert into t_data values (1)");
+            ds.commit();
+        }
+        return ds;
+    }
+
+    #! a sandbox of a tenant, with an isolation domain, that allows raw datasources and the test's database; \a strict
+    #! leaves out the uncontrolled APIs, so that the code is also restricted
+    private SandboxManager tenantSandbox(string name, string domain, bool strict) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        return sm;
+    }
+
+    #! a Program of a tenant
+    private Program tenant(string name, string domain, bool strict) {
+        return program(name, tenantSandbox(name, domain, strict));
+    }
+
+    #! a Program of restricted code that is not a tenant: a sandbox without an isolation domain and without the
+    #! uncontrolled APIs, which allows raw datasources and the test's database
+    private Program restricted(string name) {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        return program(name, sm);
+    }
+
+    private Program program(string name, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+        p.parse(Source, "code");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! a datasource that the tenant opens itself (SQLite: a file of its own with the table, PostgreSQL: the run's
+    #! schema, whose table the host created)
+    private Datasource tenantDatasource(Program p, string name) {
+        return p.callFunction("open", connstr(name), name == "sqlite");
+    }
+
+    #! a new datasource of the host with the table
+    private Datasource newHostDatasource(string name) {
+        return hostDatasource(connstr(name), name == "sqlite");
+    }
+
+    #! the results of use_sql(): SQL text and the predicates as \a sql gives, the select always works
+    private static hash<string, string> results(string sql) {
+        hash<string, string> rv = map {$1: sql}, SqlUses;
+        rv.select = "ok";
+        rv."may give sql" = rv."database may give sql" = (sql == "ok" ? "ok" : "no");
+        return rv;
+    }
+
+    #! the code kinds of a tenant
+    private static list<bool> strictness() {
+        return (False, True);
+    }
+
+    ownTest(string name) {
+        db(name);
+        foreach bool strict in (strictness()) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "own-" + kind + "-" + name, strict);
+            Datasource own = tenantDatasource(p, name);
+            on_exit own.rollback();
+            # a datasource that the tenant opened itself, also when its sandbox does not allow uncontrolled APIs
+            assertEq(results("ok"), p.callFunction("use_sql", own), kind + ": own datasource");
+        }
+    }
+
+    programTransferTest(string name) {
+        db(name);
+        foreach bool strict in (strictness()) {
+            string kind = strict ? "strict tenant" : "tenant";
+            SandboxManager sm = tenantSandbox(name, "program-" + kind + "-" + name, strict);
+            Program p = program(name, sm);
+            # another Program of the same sandbox, and another tenant
+            Program p2 = program(name, sm);
+            Program q = tenant(name, "program-other-" + kind + "-" + name, strict);
+
+            # a datasource that the host creates when it sets the tenant up, transferred to its Program
+            Datasource tds = newHostDatasource(name);
+            on_exit tds.rollback();
+            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", tds), kind + ": before the transfer");
+            SandboxManager::transferObjectToProgram(tds, p);
+            assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": transferred datasource");
+            assertEq(results("ok"), p2.callFunction("use_sql", tds), kind + ": another Program of the sandbox");
+            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", tds), kind + ": another tenant");
+            # the host still uses it
+            assertEq(results("ok"), program(name).callFunction("use_sql", tds), kind + ": the host");
+
+            # a datasource pool that a helper Program of the host creates and transfers
+            Program helper = program(name);
+            DatasourcePool pool = helper.callFunction("provision_pool", connstr(name), p);
+            on_exit pool.rollback();
+            # SQLite: a pool on a new file has no table yet
+            if (name == "sqlite") {
+                pool.exec("create table t_data (id integer)");
+                pool.exec("insert into t_data values (1)");
+                pool.commit();
+            }
+            assertEq(results("ok"), p.callFunction("use_sql", pool), kind + ": the helper's pool");
+            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", pool), kind + ": another tenant, pool");
+        }
+    }
+
+    transferLendTest(string name) {
+        db(name);
+        foreach bool strict in (strictness()) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "lend-" + kind + "-" + name, strict);
+            Program q = tenant(name, "lend-other-" + kind + "-" + name, strict);
+
+            # transferred while the host served the tenant
+            string cs = connstr(name);
+            bool create = name == "sqlite";
+            code provision = Datasource sub () {
+                Datasource d = hostDatasource(cs, create);
+                SandboxManager::transferObjectToCaller(d);
+                return d;
+            };
+            Datasource tds = p.callFunction("invoke", provision);
+            on_exit tds.rollback();
+            assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": transferred to the caller");
+            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", tds),
+                kind + ": transferred to the caller, another tenant");
+
+            # lent to the tenant's Program, until it is returned
+            Datasource lent = newHostDatasource(name);
+            on_exit lent.rollback();
+            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", lent), kind + ": before the lend");
+            sqlutil_lend_datasource(lent, p);
+            {
+                on_exit sqlutil_return_datasource(lent, p);
+                assertEq(results("ok"), p.callFunction("use_sql", lent), kind + ": lent datasource");
+                assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", lent),
+                    kind + ": lent datasource, another tenant");
+            }
+            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", lent), kind + ": returned datasource");
+        }
+    }
+
+    refusedTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (strictness()) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "refused-" + kind + "-" + name, strict);
+            # the host's datasource that the host only passes to the tenant: its own objects select, but give no SQL
+            # text
+            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", ds), kind + ": the host's datasource");
+            # a datasource of a Program of the host
+            {
+                Datasource hds = program(name).callFunction("open", connstr(name), name == "sqlite");
+                on_exit hds.rollback();
+                assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", hds),
+                    kind + ": a host Program's datasource");
+            }
+            # another tenant's datasource, which that tenant uses
+            {
+                Program q = tenant(name, "refused-other-" + kind + "-" + name, False);
+                Datasource qds = tenantDatasource(q, name);
+                on_exit qds.rollback();
+                assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", qds),
+                    kind + ": another tenant's datasource");
+                assertEq(results("ok"), q.callFunction("use_sql", qds), kind + ": the other tenant's own");
+            }
+            # host code that the tenant calls is the host's code (SandboxManager::getCallerProgramIsolationDomain()): it
+            # gives SQL text of its own on the host's datasource as before, unless it is restricted because it serves a
+            # tenant whose sandbox does not allow uncontrolled APIs (qore#6578)
+            code host_sql = string sub () {
+                on_exit ds.rollback();
+                try {
+                    return (new DbExecSqlDataProvider(ds)).doRequest({"sql": "select id from t_data"}).result.id
+                        == (1,) ? "ok" : "WRONG";
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            };
+            assertEq(strict ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("invoke", host_sql),
+                kind + ": host code that the tenant calls");
+            # host code that the tenant calls may give SQL text, but not through an object of the tenant on the
+            # host's datasource, whose connection it may not use while it serves the tenant (qore#8977)
+            DbExecSqlDataProvider tenant_prov = p.callFunction("exec_provider", ds);
+            code tenant_obj_sql = string sub () {
+                on_exit ds.rollback();
+                try {
+                    return tenant_prov.doRequest({"sql": "select id from t_data"}).result.id == (1,) ? "ok" : "WRONG";
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            };
+            assertEq(strict ? "DB-SANDBOX-ERROR" : "PERMISSION-DENIED", p.callFunction("invoke", tenant_obj_sql),
+                kind + ": the tenant's object in host code that the tenant calls");
+        }
+    }
+
+    notTenantTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        # the host gives SQL text on every datasource
+        Program h = program(name);
+        assertEq(results("ok"), h.callFunction("use_sql", ds), "host: own datasource");
+        {
+            Program p = tenant(name, "host-view-" + name, True);
+            Datasource tds = tenantDatasource(p, name);
+            on_exit tds.rollback();
+            assertEq(results("ok"), h.callFunction("use_sql", tds), "host: a tenant's datasource");
+        }
+        # restricted code that is not a tenant gives no SQL text, also on a datasource of its own (qore#6578)
+        {
+            Program r = restricted(name);
+            Datasource own = tenantDatasource(r, name);
+            on_exit own.rollback();
+            assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", own), "restricted: own datasource");
+            assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", ds), "restricted: the host's datasource");
+        }
+    }
+}

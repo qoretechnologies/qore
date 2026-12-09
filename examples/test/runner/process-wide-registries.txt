@@ -672,6 +672,7 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql
 helper - qlib/SqlUtil/SqlUtil.qm sqlutil_check_lending_caller
 entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_lend_datasource lent-datasources
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver

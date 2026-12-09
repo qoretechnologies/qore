@@ -329,12 +329,13 @@ module SqlUtil {
     @ref SqlUtil::Database "Database" wrappers, of the mappers of @ref TableMapper, the bulk operations of
     @ref BulkSqlUtil, the schemas of @ref Schema and the objects of @ref SchemaReverse; see
     @ref SqlUtil::sqlutil_connection_owner() "sqlutil_connection_owner()"),
-    @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()",
-    which the SQL text of @ref DbDataProvider "DbDataProvider" is checked with, and the policy of the table names (see
-    @ref sqlutil_sandbox_table_names):
+    @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"
+    and the policy of the table names (see @ref sqlutil_sandbox_table_names); SQL text follows the connection alone
+    (see @ref sqlutil_sandbox_sql_text):
     - a datasource that the tenant's sandbox created is its own: one that it opened itself, one that it created from
       a connection or a datasource name that the host provided for it, or one that the host transferred to it
-      (@ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"); so is a
+      (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
+      @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"); so is a
       datasource that the host lent to its %Program with @ref SqlUtil::sqlutil_lend_datasource()
       "sqlutil_lend_datasource()", until the host returns it (see @ref sqlutil_sandbox_connection_provisioning); so is
       the connection of every object on such a datasource, also of an object that other code, such as the host,
@@ -399,18 +400,24 @@ module SqlUtil {
     @ref sqlutil_sandbox_table_names).
 
     SQL text through the @ref DbDataProvider "DbDataProvider" classes (\c DbExecSqlDataProvider requests, the
-    \c "sql" search option, index expressions) is refused to restricted code also on a connection that it owns
-    (\c DB-SANDBOX-ERROR, qore#6578): a tenant whose sandbox does not allow uncontrolled APIs is restricted code.
+    \c "sql" search option, index expressions) follows the connection only, not the owner of the object: see
+    @ref sqlutil_sandbox_sql_text.
 
     @anchor sqlutil_sandbox_connection_provisioning
     @par Provisioning a Datasource for a Tenant: Transfer and Lend
     A datasource that the host only passes to the tenant (as an argument, for example) is not the tenant's: the
     objects that the tenant creates on it are its own and use the connection, as the tenant could use the datasource
     itself, but an object that the host created on it gives the tenant nothing, as for any datasource of the host.  The
-    host makes a datasource the tenant's in one of two ways:
-    - a transfer: host code that the tenant calls creates the datasource while it serves the tenant and hands it over
-      with @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"; the
-      tenant's sandbox owns it for good, and no other code can take it back
+    host makes a datasource the tenant's in one of three ways:
+    - a transfer to the tenant's %Program: the host, or a helper %Program of its own that creates its datasources or
+      datasource pools, hands a datasource that it created to the code of the tenant's %Program with
+      @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", at any time,
+      such as when it sets the %Program up; the sandbox of that %Program owns it for good (also for the other
+      %Programs that the same sandbox governs), and no other code can take it back.  A host that wraps a datasource in
+      an object of its own transfers the datasource that the library's objects are created on
+    - a transfer to the caller: host code that the tenant calls creates the datasource while it serves the tenant and
+      hands it over with @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()";
+      the tenant's sandbox owns it for good, and no other code can take it back
     - a lend: the host lends a datasource of its own to the %Program of the tenant with
       @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and returns it with
       @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()"; the lend is for the code of that
@@ -433,6 +440,11 @@ module SqlUtil {
     datasource to.
 
     @code{.py}
+# a transfer to the tenant's Program when the host sets it up (also a DatasourcePool that a helper Program created)
+Datasource pds(connstr);
+SandboxManager::transferObjectToProgram(pds, tenant_pgm);
+tenant_pgm.callFunction("setup", pds);
+
 # a transfer: host code that the tenant calls creates the datasource for it
 code provision = Datasource sub () {
     Datasource ds(connstr);
@@ -448,6 +460,37 @@ Datasource ds(connstr);
 sqlutil_lend_datasource(ds, tenant_pgm);
 on_exit sqlutil_return_datasource(ds, tenant_pgm);
 tenant_pgm.callFunction("run", new Table(ds, "orders"));
+    @endcode
+
+    @section sqlutil_sandbox_sql_text SQL Text in Code of a Tenant
+
+    SQL text, an SQL statement or query that the calling code gives and that the database runs as it is, is not
+    confined to the tables that the code may use, so it follows the connection alone (qore#9135; see
+    @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" and
+    @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()"):
+    - code of a tenant (also code that mixes the code of several tenants) gives SQL text only on a connection that it
+      owns: one that its sandbox created, one that the host transferred to it
+      (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
+      @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()") or one that the
+      host lent to its %Program (@ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()"; see
+      @ref sqlutil_sandbox_connection_provisioning), whether or not its sandbox allows uncontrolled APIs
+    - on any other connection (the host's, a system datasource or another tenant's, also one that the host only passed
+      to the tenant, and also through an object that the tenant created on it) SQL text is refused with
+      \c DB-SANDBOX-ERROR
+    - the code of a tenant is the code of a %Program that a sandbox with an isolation domain governs (see
+      @ref Qore::SandboxManager::getCallerProgramIsolationDomain()
+      "SandboxManager::getCallerProgramIsolationDomain()"): host code that a tenant calls (a closure or a function of the host) is the host's code, which decides what SQL
+      text it gives, as for any other object of the host (a host must not run SQL text that a tenant gives it this way)
+    - other restricted code gives no SQL text (\c DB-SANDBOX-ERROR, qore#6578), also host code that serves a tenant
+      whose sandbox does not allow uncontrolled APIs, and code that no restricting sandbox governs gives it as before
+
+    The SQL text paths of @ref DbDataProvider "DbDataProvider" (\c DbExecSqlDataProvider requests, the \c "sql"
+    search option of a database and of its record iterators, index expressions) use this rule.
+
+    @code{.py}
+# a tenant's own datasource takes SQL text from the tenant's code
+DbDataProvider db(ds);
+db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     @endcode
 
     @section sqlutil_sandbox_subclasses Subclasses of the Library's Classes in Restricted Code and Code of a Tenant
@@ -640,6 +683,12 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
       @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" (see
       @ref sqlutil_sandbox_connection_owner;
       <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - SQL text that a tenant gives follows the connection alone: added
+      @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()",
+      @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()",
+      @ref SqlUtil::AbstractSqlUtilBase::callerMayGiveSql() "AbstractSqlUtilBase::callerMayGiveSql()" and
+      @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()" (see
+      @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
       "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
@@ -9675,7 +9724,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         (@ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"): a datasource
         that it opened itself, one that it created from a connection or a datasource name that the host provided for
         it, or one that the host transferred to it
-        (@ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), or if the host
+        (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
+        @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), or if the host
         lent the datasource to the %Program of the calling code with sqlutil_lend_datasource() (the code itself, not
         trusted code that acts for it).  Code that no sandbox governs owns every connection.  It is the one test of
         the library for the owner of a connection, with the owner of the object (see
@@ -9700,6 +9750,78 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         # governs owns every object, and SandboxManager::checkSecretAccess() gives it any connection anyway
         return ds && !SandboxManager::isCallerRestricted(DOM_DATABASE)
             && (SandboxManager::isObjectOwnedByCaller(ds) || sqlutil_datasource_lent_to_caller(ds));
+    }
+
+    #! Returns @ref True if the calling code may give SQL text to run on the given connection
+    /** SQL text (an SQL statement or query that the caller gives, which the database runs as it is) is not confined to
+        the tables that the caller may use, so the code of a tenant (the code of a %Program that a sandbox with an
+        isolation domain governs, see @ref Qore::SandboxManager::getCallerProgramIsolationDomain()
+        "SandboxManager::getCallerProgramIsolationDomain()"; also code that mixes the code of several tenants; not
+        host code that a tenant calls) gives it only on a connection of its own: one that it owns
+        (see sqlutil_caller_owns_connection(): its sandbox created the datasource, the host transferred the datasource
+        to it, with
+        @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
+        @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()", or the host lent
+        it to the code's %Program with sqlutil_lend_datasource()); the owner of a SqlUtil object on the connection does
+        not count, so a datasource that the host only passed to a tenant takes no SQL text from it, also through the
+        tenant's own objects.  Other code may give SQL text unless a sandbox restricts it
+        (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as before (qore#6578).
+
+        This is the one test for SQL text that the calling code gives: the SQL text paths of the DbDataProvider module
+        (see sqlutil_check_caller_sql()) use it.  It reveals only whether the calling code may give
+        SQL text on the connection.
+
+        @param ds the connection that the SQL text would run on; @ref nothing for a connection that is not known yet,
+        which a tenant may not give SQL text on
+
+        @return @ref True if the calling code may give SQL text to run on \a ds
+
+        @see @ref sqlutil_sandbox_sql_text
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_caller_may_give_sql(*Qore::SQL::AbstractDatasource ds) {
+        # the code of a tenant (also mixed tenant code): only on a connection of its own (qore#9135)
+        if (sqlutil_caller_program_is_tenant()) {
+            return sqlutil_caller_owns_connection(ds);
+        }
+        # other code: unless a sandbox restricts it (qore#6578)
+        return !SandboxManager::isRestricted();
+    }
+
+    # returns True if the calling code is the code of a tenant's Program
+    # (SandboxManager::getCallerProgramIsolationDomain()): host code that a tenant calls is the host's; code that mixes
+    # the code of several tenants is a tenant's (fails closed)
+    bool sub sqlutil_caller_program_is_tenant() {
+        try {
+            return exists SandboxManager::getCallerProgramIsolationDomain();
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if the calling code may not give SQL text to run on the given connection
+    /** Decides as sqlutil_caller_may_give_sql() does.
+
+        @param ds the connection that the SQL text would run on; @ref nothing for a connection that is not known yet
+        @param what what the caller gives, for the error message (ex: \c "an SQL statement to execute")
+
+        @throw DB-SANDBOX-ERROR the calling code may not give SQL text on \a ds
+
+        @see @ref sqlutil_sandbox_sql_text
+
+        @since %SqlUtil 3.11.0
+    */
+    public nothing sub sqlutil_check_caller_sql(*Qore::SQL::AbstractDatasource ds, string what) {
+        if (!sqlutil_caller_may_give_sql(ds)) {
+            if (sqlutil_caller_program_is_tenant()) {
+                throw "DB-SANDBOX-ERROR", sprintf("code of a tenant cannot give %s on a connection that its sandbox "
+                    "did not create and that the host did not transfer or lend to it: it is SQL text, which the "
+                    "database runs as it is", what);
+            }
+            throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which the "
+                "database runs as it is", what);
+        }
     }
 
     # a datasource that the host lent with sqlutil_lend_datasource() (qore#8977); not public
@@ -9835,15 +9957,18 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     }
 
     #! Lends a datasource of the host to the code of a %Program, which then owns its connection (for the host)
-    /** The host lends a datasource to sandboxed code (a tenant, or restricted code) in one of two ways (see
+    /** The host lends a datasource to sandboxed code (a tenant, or restricted code) in one of three ways (see
         @ref sqlutil_sandbox_connection_provisioning):
+        - it transfers a datasource that it created to the code of a %Program
+          (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()"), whose
+          sandbox then owns it for good
         - it transfers a datasource that it created while it served that code
           (@ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), which the
           code's sandbox then owns for good
         - it lends a datasource with this function, for the code of the given %Program, until it returns it with
           sqlutil_return_datasource()
 
-        In both cases the code of that %Program owns the datasource's connection (see sqlutil_caller_owns_connection()):
+        In each case the code of that %Program owns the datasource's connection (see sqlutil_caller_owns_connection()):
         every object of @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil, @ref Schema and
         @ref DbDataProvider "DbDataProvider" on the datasource, also one that the host created, gives it the
         connection, runs the SQL that it gives and resolves the names of the other tables of the connection for it.

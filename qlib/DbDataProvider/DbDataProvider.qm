@@ -518,8 +518,9 @@ mv.doRequest({"concurrent": True});
     it structured read and write access to every table of that connection, also to tables that it gets by name and
     that it would not get from a lent table (see @ref sqlutil_sandbox_table_names).  A host that gives such code only
     some tables lends it a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" for each of them instead.
-    The provider gives such code no connection and runs no SQL text of its own on a connection that it does not own
-    (see @ref sqlutil_sandbox_connection_owner).
+    The provider gives such code no connection (see @ref sqlutil_sandbox_connection_owner) and runs SQL text of a
+    tenant only on a connection that the tenant owns or that the host transferred or lent to it (see
+    @ref sqlutil_sandbox_sql_text).
 
     The following classes are provided by this module:
     - @ref DbDataProvider::AbstractDbTableBulkOperation "AbstractDbTableBulkOperation"
@@ -548,10 +549,8 @@ mv.doRequest({"concurrent": True});
       @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider" are \c private:internal, as are the private
       methods of DbTableDataProvider that run DDL; DbTableDataProvider keeps the database object of its table's
       connection, which belongs to the table's owner, in a \c private:internal member instead of the member \c db of
-      its base class; code of a tenant gives SQL text (an @ref DbDataProvider::DbExecSqlDataProvider
-      "DbExecSqlDataProvider" request, the \c "sql" search option, an index expression) only on a connection that it
-      may use: a datasource of its own or one that the host provided for it, and on no other (\c PERMISSION-DENIED;
-      see @ref sqlutil_sandbox_connection_owner), and the methods that run it are final, so that restricted code and
+      its base class; code that was only lent a database object gives no SQL text on its connection
+      (\c PERMISSION-DENIED; see @ref sqlutil_sandbox_connection_owner), and the methods that run SQL text are final, so that restricted code and
       tenants that were lent a table or a database object get no statement and run no SQL of their own on its
       connection, also through their own subclasses (see @ref sqlutil_sandbox_subclasses); the table of a view that
       @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider" gives belongs to the database object's owner; the
@@ -568,8 +567,11 @@ mv.doRequest({"concurrent": True});
       @ref datasource_mask_options hold: the driver is loaded, registers the option with option flags without
       declaring it sensitive, the option name names no credential, and the value is a plain string, number or boolean
       that a datasource string can show (issue #7017, issue #7070)
-    - code that a sandbox governs cannot give SQL text: the \c exec-sql child provider, the \c sql search option and
-      an index column that is not a field (an expression) raise \c DB-SANDBOX-ERROR (issue #6578)
+    - SQL text (the \c exec-sql child provider, the \c sql search option and an index column that is not a field, an
+      expression) follows its connection: code of a tenant gives it only on a connection that its sandbox created or
+      that the host transferred or lent to it, other code that a sandbox restricts gives none, and every refusal
+      raises \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; issue #6578,
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - code that is restricted or that may not access a database (\c PO_NO_DATABASE) names
       no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
       (also in the expression form) or a

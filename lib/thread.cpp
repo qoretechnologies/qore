@@ -16822,6 +16822,65 @@ QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext
     }
 }
 
+QoreSandboxContext* qore_sandbox_program_owner_context(QoreProgram& pgm, const QoreSandboxContext* creation,
+        QoreSandboxProgramOwnerError& err) {
+    err = QoreSandboxProgramOwnerError::None;
+    try {
+        // the sandbox that governs the Program's code; referenced, and released unless it is given to the context
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(pgm)->getSandboxManagerRef(), nullptr);
+        if (!*sm) {
+            err = QoreSandboxProgramOwnerError::NoTenantSandbox;
+            return nullptr;
+        }
+        // only a sandbox at the enforcement level of tenant isolation owns objects
+        std::vector<const QoreSandboxManager*> target;
+        if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(*sm)) {
+            target.insert(target.end(), members->begin(), members->end());
+        } else {
+            target.push_back(*sm);
+        }
+        target.erase(std::remove_if(target.begin(), target.end(),
+            [](const QoreSandboxManager* m) { return !qore_sandbox_owner_rules_apply(*m); }), target.end());
+        if (target.empty()) {
+            err = QoreSandboxProgramOwnerError::NoTenantSandbox;
+            return nullptr;
+        }
+        // an object created while trusted code served sandboxed code at that level is for that code: it is handed
+        // only to a Program that the same sandboxes govern
+        if (creation) {
+            std::vector<const QoreSandboxManager*> creation_managers;
+            qore_add_sandbox_context_managers(*creation, creation_managers);
+            for (const QoreSandboxManager* m : creation_managers) {
+                if (qore_sandbox_owner_rules_apply(*m)
+                        && std::find(target.begin(), target.end(), m) == target.end()) {
+                    err = QoreSandboxProgramOwnerError::OtherSandbox;
+                    return nullptr;
+                }
+            }
+        }
+        // a context that governs as no sandbox does, with the Program's sandbox as its manager; the owner rules
+        // compare only the managers that it names
+        QoreSandboxContext* ctx = new QoreSandboxContext(nullptr, QoreSandboxContext::CopyGoverning::Copy);
+        // released by the context's destructor from here on
+        ctx->manager = sm.release();
+        try {
+            ctx->pgm_id = pgm.getProgramId();
+            ctx->program_ids.push_back(ctx->pgm_id);
+            if (creation) {
+                ctx->origin_restrictions = creation->origin_restrictions;
+            }
+        } catch (...) {
+            ctx->deref();
+            throw;
+        }
+        return ctx;
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        err = QoreSandboxProgramOwnerError::NoMemory;
+        return nullptr;
+    }
+}
+
 #ifdef DEBUG
 //! the number of calls of qore_sandbox_owned_creation_context() that fail as if no memory could be allocated
 static std::atomic<int> dbg_fail_owned_creation_contexts{0};
