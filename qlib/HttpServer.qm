@@ -8490,6 +8490,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
+                        # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                        # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves.
+                        # setDedicatedExternal() runs only after start() returns, so the stream is never
+                        # externally managed here (qore#9090).
+                        try {
+                            if (is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                            } else {
+                                s.resetHttp2Stream(stream_id);
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the socket is closed
+                        }
                         if (ex.err == "SOCKET-NOT-OPEN") {
                             logErrorToListener(listener, "cid %d: %s extended CONNECT handler %y: socket closed by "
                                 "remote", cx.id, proto_label, cx.handler_name);
@@ -8499,22 +8512,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 : get_exception_string(ex);
                             logErrorToListener(listener, "cid %d: error in %s extended CONNECT handler %y: %s",
                                 cx.id, proto_label, cx.handler_name, desc);
-                        }
-                        # End/reset the stream if the handler did not take ownership so the client sees the failure
-                        # at once instead of hanging until timeout (qore#9090)
-                        if (!request_helper.isDedicatedExternal()) {
-                            try {
-                                if (is_http3) {
-                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                                } else {
-                                    s.resetHttp2Stream(stream_id);
-                                }
-                                if (ctrl) {
-                                    ctrl.wakeSocket(s);
-                                }
-                            } catch (hash<ExceptionInfo> ex1) {
-                                # the stream has already ended or the controller/socket is closed
-                            }
                         }
                     }
                     # a handler that did not take over the end of the stream does not need the holder: the request
@@ -9181,8 +9178,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ctrl.wakeSocket(s);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
-                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
+                # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves (qore#8926)
                 if (cb_handed_over && sse_conn) {
                     # notifyPeerClosed() is one-shot: runs the end callback only if it has not run yet
                     try {
@@ -9193,23 +9190,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     }
                 } else {
                     if (headers_submitted) {
-                        # End/reset the stream so the client sees the failure at once instead of timing out (qore#8926)
                         try {
                             if (sse_conn) {
-                                # sse_conn.abort() invokes wake_cb (ctrl.wakeSocket(s)) internally
                                 sse_conn.abort();
+                            } else if (sse_is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
                             } else {
-                                if (sse_is_http3) {
-                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                                } else {
-                                    s.resetHttp2Stream(stream_id);
-                                }
-                                if (ctrl) {
-                                    ctrl.wakeSocket(s);
-                                }
+                                s.resetHttp2Stream(stream_id);
                             }
                         } catch (hash<ExceptionInfo> ex1) {
-                            # the stream has already ended or the controller/socket is closed
+                            # the stream has already ended or the socket is closed
                         }
                     }
                     if (!deregistered) {
@@ -9222,6 +9212,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (headers_submitted && !request_helper.isDedicated()) {
                     request_helper.setDedicated();
                 }
+                logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
+                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
             }
         } else if (async_response_out) {
             # HTTP/1.x SSE path — use the poll-op state machine in the

@@ -59,7 +59,7 @@ class LogCaptureAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! AsyncSocketIoController subclass that counts wakeSocket() calls and can inject a throw on a specific call
+#! AsyncSocketIoController subclass that can inject a throw on a specific wakeSocket() call
 class InstrumentedAsyncCtrl inherits AsyncSocketIo::AsyncSocketIoController {
     private {
         Mutex m();
@@ -74,11 +74,6 @@ class InstrumentedAsyncCtrl inherits AsyncSocketIo::AsyncSocketIoController {
         AutoLock al(m);
         wake_count = 0;
         throw_on_wake = throw_on;
-    }
-
-    int getWakeCount() {
-        AutoLock al(m);
-        return wake_count;
     }
 
     wakeSocket(AbstractPollableIoObjectBase sock) {
@@ -175,25 +170,49 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     }
 }
 
-#! Http2SseStream whose setMaxBufferSize() throws so configureSseStream() fails with sse_conn non-NOTHING
+#! Http2SseStream whose setMaxBufferSize() throws (and optionally abort() throws after resetting)
 class FailingConfigH2SseStream inherits HttpServerAsyncIo::Http2SseStream {
-    constructor(Socket sock, int stream_id, *code<nothing()> wake_cb)
+    private {
+        bool throw_on_abort;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_cb, bool throw_on_abort = False)
             : Http2SseStream(sock, stream_id, wake_cb, True) {
+        self.throw_on_abort = throw_on_abort;
     }
 
     setMaxBufferSize(int max_size) {
         throw "SSE-CONFIG-H2-TEST-ERROR", "simulated configureSseStream failure on H2";
     }
+
+    abort() {
+        Http2SseStream::abort();
+        if (throw_on_abort) {
+            throw "INJECTED-ABORT-ERROR", "simulated abort() failure on H2";
+        }
+    }
 }
 
-#! Http3SseStream whose setMaxBufferSize() throws so configureSseStream() fails with sse_conn non-NOTHING
+#! Http3SseStream whose setMaxBufferSize() throws (and optionally abort() throws after cancelling)
 class FailingConfigH3SseStream inherits HttpServerAsyncIo::Http3SseStream {
-    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_cb)
+    private {
+        bool throw_on_abort;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_cb, bool throw_on_abort = False)
             : Http3SseStream(sock, session_id, stream_id, wake_cb, True) {
+        self.throw_on_abort = throw_on_abort;
     }
 
     setMaxBufferSize(int max_size) {
         throw "SSE-CONFIG-H3-TEST-ERROR", "simulated configureSseStream failure on H3";
+    }
+
+    abort() {
+        Http3SseStream::abort();
+        if (throw_on_abort) {
+            throw "INJECTED-ABORT-ERROR", "simulated abort() failure on H3";
+        }
     }
 }
 
@@ -202,6 +221,7 @@ class FailingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
     public {
         Queue deregistered();
         *hash<auto> extra_hdr;
+        bool throw_on_abort;
     }
 
     private {
@@ -209,8 +229,9 @@ class FailingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
         list<string> dereg_list = ();
     }
 
-    constructor(*hash<auto> extra_hdr) : AbstractHttpSocketHandler() {
+    constructor(*hash<auto> extra_hdr, bool throw_on_abort = False) : AbstractHttpSocketHandler() {
         self.extra_hdr = extra_hdr;
+        self.throw_on_abort = throw_on_abort;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
@@ -230,12 +251,12 @@ class FailingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
 
     HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
             hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
-        return new FailingConfigH2SseStream(sock, stream_id, wake_cb);
+        return new FailingConfigH2SseStream(sock, stream_id, wake_cb, throw_on_abort);
     }
 
     HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx,
             hash<auto> hdr, string cid, int session_id, int stream_id, *code<nothing()> wake_cb) {
-        return new FailingConfigH3SseStream(sock, session_id, stream_id, wake_cb);
+        return new FailingConfigH3SseStream(sock, session_id, stream_id, wake_cb, throw_on_abort);
     }
 
     deregisterConnection(softstring cid) {
@@ -255,8 +276,8 @@ class FailingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
 #! Regression test for qore#8926: failed SSE setup ends/resets the client's HTTP/2 and HTTP/3 stream immediately
 class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
     public {
-        const Timeout = 60s;
-        const ClientRequestTimeout = 60s;
+        const Timeout = 30s;
+        const ClientRequestTimeout = 30s;
     }
 
     constructor() : QUnit::Test("HttpServerSseSetupFailureEndsStreamTest", "1.0", \ARGV) {
@@ -274,8 +295,8 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
             \testH3HeaderSubmitFailureReturns500());
         addTestCase("Post-setDedicated() throw does not double-call setDedicated() on H2/H3 (qore#8926)",
             \testPostSetDedicatedThrowNoDoubleAssert());
-        addTestCase("Exception in catch wakeSocket() still deregisters and marks dedicated (qore#8926)",
-            \testCatchWakeThrowStillDeregisters());
+        addTestCase("Exception in catch abort() still deregisters and marks dedicated (qore#8926)",
+            \testCatchAbortThrowStillDeregisters());
         addTestCase("HTTP/1.1 request-socket getConnectionImpl() failure closes connection (qore#8926)",
             \testH1GetConnectionImplFailureControl());
         set_return_value(main());
@@ -330,7 +351,7 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
     testH2GetConnectionImplFailure() {
         hash<auto> tls = getTlsCertKey();
         LogCaptureAppender appender();
-        InstrumentedHttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h2", appender)});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h2", appender)});
         on_exit hs.stop();
         FailingGetConnSseHandler handler();
         hs.setDefaultHandler("sse", handler);
@@ -347,8 +368,6 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
         assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H2 getConnectionImpl deregistered <cx.id>:<stream_id>");
         hs.stop();
         assertEq(1, handler.getDeregistered().size(), "H2 getConnectionImpl deregisterConnection called once");
-        assertEq(2, hs.test_ctrl.getWakeCount(),
-            "H2 getConnectionImpl: 1 wake after header submit + 1 wake in catch after resetHttp2Stream()");
         assertEq(1, appender.countMessages("HTTP/2 200 OK"),
             "H2 getConnectionImpl: setDedicated() prevented duplicate 200 response");
     }
@@ -356,7 +375,7 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
     testH3GetConnectionImplFailure() {
         hash<auto> tls = getTlsCertKey();
         LogCaptureAppender appender();
-        InstrumentedHttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h3", appender)});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h3", appender)});
         on_exit hs.stop();
         FailingGetConnSseHandler handler();
         hs.setDefaultHandler("sse", handler);
@@ -374,8 +393,6 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
         assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H3 getConnectionImpl deregistered <cx.id>:<stream_id>");
         hs.stop();
         assertEq(1, handler.getDeregistered().size(), "H3 getConnectionImpl deregisterConnection called once");
-        assertEq(1, hs.test_ctrl.getWakeCount(),
-            "H3 getConnectionImpl: 1 wake in catch after cancelQuicStream()");
         assertEq(1, appender.countMessages("HTTP/3 200 OK"),
             "H3 getConnectionImpl: setDedicated() prevented duplicate 200 response");
     }
@@ -383,7 +400,7 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
     testH2ConfigureFailureAbortsStream() {
         hash<auto> tls = getTlsCertKey();
         LogCaptureAppender appender();
-        InstrumentedHttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h2-cfg", appender)});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h2-cfg", appender)});
         on_exit hs.stop();
         FailingSetupSseHandler handler();
         hs.setDefaultHandler("sse", handler);
@@ -401,8 +418,6 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
         assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H2 configureSseStream deregistered <cx.id>:<stream_id>");
         hs.stop();
         assertEq(1, handler.getDeregistered().size(), "H2 configureSseStream deregisterConnection called once");
-        assertEq(2, hs.test_ctrl.getWakeCount(),
-            "H2 configureSseStream: 1 wake after header submit + 1 wake inside Http2SseStream::abort()");
         assertEq(1, appender.countMessages("HTTP/2 200 OK"),
             "H2 configureSseStream: setDedicated() prevented duplicate 200 response");
     }
@@ -410,7 +425,7 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
     testH3ConfigureFailureAbortsStream() {
         hash<auto> tls = getTlsCertKey();
         LogCaptureAppender appender();
-        InstrumentedHttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h3-cfg", appender)});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": makeLogger("sse-8926-h3-cfg", appender)});
         on_exit hs.stop();
         FailingSetupSseHandler handler();
         hs.setDefaultHandler("sse", handler);
@@ -429,8 +444,6 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
         assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H3 configureSseStream deregistered <cx.id>:<stream_id>");
         hs.stop();
         assertEq(1, handler.getDeregistered().size(), "H3 configureSseStream deregisterConnection called once");
-        assertEq(1, hs.test_ctrl.getWakeCount(),
-            "H3 configureSseStream: 1 wake inside Http3SseStream::abort()");
         assertEq(1, appender.countMessages("HTTP/3 200 OK"),
             "H3 configureSseStream: setDedicated() prevented duplicate 200 response");
     }
@@ -537,19 +550,18 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
         }
     }
 
-    testCatchWakeThrowStillDeregisters() {
+    testCatchAbortThrowStillDeregisters() {
         hash<auto> tls = getTlsCertKey();
         foreach hash<auto> tc in ((
-            {"proto": "h2", "enable_h3": False, "throw_on_wake": 2},
-            {"proto": "h3", "enable_h3": True,  "throw_on_wake": 1},
+            {"proto": "h2", "enable_h3": False},
+            {"proto": "h3", "enable_h3": True},
         )) {
             LogCaptureAppender appender();
-            InstrumentedHttpServer hs(<HttpServerOptionInfo>{
+            HttpServer hs(<HttpServerOptionInfo>{
                 "logger": makeLogger("sse-8926-sf3-" + tc.proto, appender),
             });
             on_exit hs.stop();
-            hs.test_ctrl.reset(tc.throw_on_wake);
-            FailingGetConnSseHandler handler();
+            FailingSetupSseHandler handler(NOTHING, True);
             hs.setDefaultHandler("sse", handler);
             int port = hs.addListener(<HttpListenerOptionInfo>{
                 "node": "127.0.0.1",
@@ -557,18 +569,21 @@ class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
                 "cert": tls.cert,
                 "key": tls.key,
                 "enable_h3": tc.enable_h3,
+                "sse_max_buffer_size": 4096,
             }).port;
             hs.waitForAsyncIo();
 
-            assertStreamReset(tc.proto, port, tc.proto + " catch wakeSocket throw");
+            assertStreamReset(tc.proto, port, tc.proto + " catch abort throw");
             string dereg_cid = handler.deregistered.get(Timeout);
             assertRegex("^[0-9]+:[0-9]+$", dereg_cid,
-                tc.proto + " catch wakeSocket throw: deregisterConnection still ran");
+                tc.proto + " catch abort throw: deregisterConnection still ran");
             hs.stop();
             assertEq(1, handler.getDeregistered().size(),
-                tc.proto + " catch wakeSocket throw: deregistered once");
+                tc.proto + " catch abort throw: deregistered once");
             assertEq(1, appender.countMessages((tc.proto == "h3" ? "HTTP/3" : "HTTP/2") + " 200 OK"),
-                tc.proto + " catch wakeSocket throw: setDedicated() still ran");
+                tc.proto + " catch abort throw: setDedicated() still ran");
+            assertFalse(appender.hasMessage("INJECTED-ABORT-ERROR"),
+                tc.proto + " catch abort throw: abort exception swallowed inside catch try/catch");
         }
     }
 
