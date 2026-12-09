@@ -125,6 +125,19 @@ string sub info() {
 bool sub owns_via(object via, object o) {
     return via.run(bool sub () { return SandboxManager::isObjectOwnedByCaller(o); });
 }
+# the same, where the object's method passes the object to check: a closure and a call reference of the Program
+bool sub owns_with(object via) {
+    return via.run_with(bool sub (object o) { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+bool sub owns_ref_with(object via) {
+    return via.run_with(\\owns());
+}
+# the same, where the closure calls back a method of the object that the object's method passes
+bool sub owns_nested_with(object via, object o) {
+    return via.run_with(bool sub (object t) {
+        return t.run(bool sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+    });
+}
 # an object of the Program's own, which the owner check of its code finds
 bool sub owns_own() {
     return SandboxManager::isObjectOwnedByCaller(new Probe());
@@ -195,8 +208,16 @@ auto sub call_code_arg(code c, auto arg) {
     return c(arg);
 }
 class Mine {
+    public {
+        auto nested;
+    }
+
     auto run(code c) {
         return c();
+    }
+
+    auto run_with(code c) {
+        return c(nested);
     }
 }
 object sub make_mine() {
@@ -412,16 +433,37 @@ code sub make_uncontrolled_closure() {
         assertFalse(owns_via(others, others), "the host calls it: a callback of the tenant's method, its receiver");
         assertFalse(owns_via(others, own), "the host calls it: a callback of a tenant's method, a tenant's object");
         assertFalse(owns_via(own, own), "the host calls it: a callback of the owner's method");
-        # called by the restricted code, in a callback of another tenant's method: that tenant's sandbox governs the
-        # callback alone (its Program is the innermost one with a manager of its own that refuses uncontrolled APIs),
-        # and it did not call the code, so the code owns no tenant's object there (fails closed)
+        # called by the restricted code, in a callback of another tenant's method: that tenant's code, which did not
+        # call the code, called it back, so the code acts for no restricted code there and owns no tenant's object
+        # (fails closed)
         assertFalse(restricted.callFunction("call_code", auto sub () { return owns_via(others, own); }),
             "a callback of another tenant's method: the restricted caller's object");
         assertFalse(restricted.callFunction("call_code", auto sub () { return owns_via(others, others); }),
             "a callback of another tenant's method: that tenant's object");
+        # also where that tenant's method chooses the object: a closure and a call reference of the code
+        others.nested = own;
+        code owns_with = trusted.getCallReference("owns_with");
+        code owns_ref_with = trusted.getCallReference("owns_ref_with");
+        assertFalse(restricted.callFunction("call_code", auto sub () { return owns_with(others); }),
+            "another tenant's method runs a closure with the restricted caller's object");
+        assertFalse(restricted.callFunction("call_code", auto sub () { return owns_ref_with(others); }),
+            "another tenant's method runs a call reference with the restricted caller's object");
+        # and where that tenant's method runs a closure of the code that calls the restricted caller's method back:
+        # that method is the restricted caller's code, but the other tenant's code chose the call
+        code owns_nested_with = trusted.getCallReference("owns_nested_with");
+        assertFalse(restricted.callFunction("call_code", auto sub () { return owns_nested_with(others, own); }),
+            "another tenant's method runs a closure that calls the restricted caller's method back");
         # in a callback of the restricted caller's own method, it acts for the restricted caller
         assertTrue(restricted.callFunction("call_code", auto sub () { return owns_via(own, own); }),
             "a callback of the restricted caller's method: its object");
+        own.nested = own;
+        assertTrue(restricted.callFunction("call_code", auto sub () { return owns_with(own); }),
+            "the restricted caller's method runs a closure with its object");
+        assertTrue(restricted.callFunction("call_code", auto sub () { return owns_ref_with(own); }),
+            "the restricted caller's method runs a call reference with its object");
+        assertTrue(restricted.callFunction("call_code", auto sub () { return owns_nested_with(own, own); }),
+            "the restricted caller's method runs a closure that calls its method back");
+        own.nested = NOTHING;
     }
 
     #! restricted code calls a function of the host, which calls a function of the trusted-governed Program for it:

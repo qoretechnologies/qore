@@ -16308,10 +16308,11 @@ bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm) {
 //! Leaves in \a acting only the managers of the code that called the trusted code that runs now (qore#8947)
 /** The walks of the thread's sandboxes (visit_thread_sandbox_stack(), visit_thread_provenance()) visit the sandboxes
     that govern the current code whatever their place on the stack: also those of the provenance frames that the
-    trusted code itself applied after it was entered, for the receivers of the methods that it calls (an object of another tenant
-    whose method it calls, such as a builtin method of Serializable that serializes its receiver) and for the closures
-    and call references that it calls.  Such a frame restricts the code, but it is not code that the trusted code runs
-    for: the trusted code entered it, so it must not give the trusted code the objects of the sandbox that it names.
+    trusted code itself applied after it was entered, for the receivers of the methods that it calls (an object of
+    another tenant whose method it calls, such as a builtin method of Serializable that serializes its receiver) and
+    for the closures and call references that it calls.  Such a frame restricts the code, but it is not code that the
+    trusted code runs for: the trusted code entered it, so it must not give the trusted code the objects of the sandbox
+    that it names.
 
     The thread's frames are put in the order in which they were entered: the frames of the code of the Programs that
     the thread switched between (qore_get_program_switches()), each with the provenance frames applied while its code
@@ -16324,10 +16325,19 @@ bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm) {
     sandbox that they do not reach (a caller's further out than a Program whose own manager governs alone) does not
     become a caller here either.
 
+    The code between the trusted code's innermost frame and its entry is code that the trusted code called and that
+    called it back: a method of an object of another tenant that runs a closure or a call reference of the trusted
+    code, with arguments of its choice.  If a restricting manager that does not also govern a caller governs such code,
+    that code would make the trusted code act for the callers with the arguments and at the time that it chooses (it
+    would get a caller's objects through the trusted code): \a acting is then cleared, and the trusted code acts for
+    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not.
+
     Fails closed: if the order of the frames is not known (a broken nesting) \a acting is cleared, and the code of
     another Program that runs in the current one (ThreadData::runtime_po_state::code_pgm,
     ThreadData::foreign_code_entries), whose place among the frames is not tracked here, is never a caller: a trusted
-    manager of such code counts as entered at the outermost frame.
+    manager of such code counts as entered at the outermost frame, and a restricting manager of such code that does not
+    also govern a caller counts as one of code between the trusted code's innermost frame and its entry, which it may
+    be.
 
     @param td the thread's data
     @param acting the restricting managers that the walks found; on return only those of the callers of the trusted
@@ -16468,14 +16478,34 @@ static void qore_sandbox_owner_keep_trusted_callers(ThreadData* td, std::vector<
         acting.clear();
         return;
     }
-    // the restricting managers of the frames below the entry, which are known as callers
-    acting.erase(std::remove_if(acting.begin(), acting.end(), [&seen, entry](const QoreSandboxManager* sm) {
+    // true if a restricting manager governs a frame below the entry, which is known as a caller
+    auto is_caller = [&seen, entry](const QoreSandboxManager* sm) -> bool {
         for (const Seen& e : seen.v) {
             if (!e.trusted && e.sm == sm && e.place > entry && e.place != outermost) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
+    };
+    // code between the innermost trusted frame and the entry, which the trusted code called and which called it back
+    // (also code whose place is not known, which may be there), that a restricting manager governs that is not also a
+    // caller's: that code may choose what the trusted code does for its callers, so it acts for none of them (fails
+    // closed); the restricting managers at the entry's place are those of the trusted code's own frame (members of a
+    // composition with its trusted manager), which are not callers either
+    for (const Seen& e : seen.v) {
+        if (e.trusted || e.place <= innermost_trusted || (e.place >= entry && e.place != outermost)) {
+            continue;
+        }
+        if (!is_caller(e.sm)) {
+            acting.clear();
+            return;
+        }
+    }
+    // the restricting managers of the frames below the entry, which are known as callers; a policy manager that the
+    // walks found is not noted with the frames (getSandboxManagerRefs() without the policy managers), so it is never
+    // kept (fails closed)
+    acting.erase(std::remove_if(acting.begin(), acting.end(), [&is_caller](const QoreSandboxManager* sm) {
+        return !is_caller(sm);
     }), acting.end());
 }
 
