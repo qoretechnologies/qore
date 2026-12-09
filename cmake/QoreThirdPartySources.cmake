@@ -14,6 +14,12 @@
 #   QORE_THIRD_PARTY_MIRROR is set and the mirror provides it; otherwise the upstream URL.  The SHA-256 is verified
 #   whichever URL is used.
 #
+# qore_third_party_no_warnings(<source dir>)
+#   compiles the libraries that the project fetched into <source dir> (added with FetchContent_MakeAvailable()) and its
+#   subdirectories define without warnings: the upstream projects add warning flags of their own (ngtcp2, nghttp3 and
+#   nghttp2 give their sources the -W options of their WARNCFLAGS, among them -Winline), and the warnings that third-
+#   party code gives are not Qore's to fix; Qore's own targets and flags are unchanged (qore#9102)
+#
 # QORE_THIRD_PARTY_MIRROR: the base URL of the mirror (<mirror>/<name>/<version>/<file>); when it is not set with -D,
 # it is taken from the environment.  The mirror is read with the header "JOB-TOKEN: $CI_JOB_TOKEN" in a CI job, or
 # "PRIVATE-TOKEN: $QORE_THIRD_PARTY_MIRROR_TOKEN" when that is set.  The token goes only to the mirror: the archive is
@@ -164,6 +170,38 @@ function(qore_third_party_source_args name var)
         endif()
     endif()
     set(${var} URL "${_url}" URL_HASH "SHA256=${_tp_SHA256}" PARENT_SCOPE)
+endfunction()
+
+function(qore_third_party_no_warnings dir)
+    if (NOT IS_DIRECTORY "${dir}")
+        message(FATAL_ERROR "qore_third_party_no_warnings(): not a directory: ${dir}")
+    endif()
+    set(_dirs "${dir}")
+    set(_count 0)
+    while (_dirs)
+        list(GET _dirs 0 _d)
+        list(REMOVE_AT _dirs 0)
+        get_property(_targets DIRECTORY "${_d}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach (_t IN LISTS _targets)
+            get_target_property(_type "${_t}" TYPE)
+            if (_type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+                # with GCC and Clang, -w disables every warning, also those of the -W options that come after it on
+                # the command line, such as the COMPILE_FLAGS that the upstream projects set on their sources (with
+                # MSVC, a later /W<n> overrides /w)
+                target_compile_options("${_t}" PRIVATE
+                    $<$<AND:$<COMPILE_LANGUAGE:C>,$<C_COMPILER_ID:MSVC>>:/w>
+                    $<$<AND:$<COMPILE_LANGUAGE:C>,$<NOT:$<C_COMPILER_ID:MSVC>>>:-w>
+                    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/w>
+                    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-w>)
+                math(EXPR _count "${_count} + 1")
+            endif()
+        endforeach()
+        get_property(_subdirs DIRECTORY "${_d}" PROPERTY SUBDIRECTORIES)
+        list(APPEND _dirs ${_subdirs})
+    endwhile()
+    if (NOT _count)
+        message(FATAL_ERROR "qore_third_party_no_warnings(): no library or executable targets in ${dir}")
+    endif()
 endfunction()
 
 include("${QORE_THIRD_PARTY_SOURCES_FILE}")

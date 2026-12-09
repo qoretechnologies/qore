@@ -799,6 +799,7 @@ if (NOT CARES_FOUND_SYSTEM)
         EXCLUDE_FROM_ALL
     )
     FetchContent_MakeAvailable(cares)
+    qore_third_party_no_warnings("${cares_SOURCE_DIR}")
 
     # Restore cache variables
     if (DEFINED _SAVE_CARES_BUILD_TESTING)
@@ -1301,6 +1302,7 @@ if (NOT NGHTTP2_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(nghttp2)
+    qore_third_party_no_warnings("${nghttp2_SOURCE_DIR}")
 
     # Restore cache variables
     if (DEFINED _SAVE_NG2_BUILD_TESTING)
@@ -1479,6 +1481,7 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(nghttp3)
+    qore_third_party_no_warnings("${nghttp3_SOURCE_DIR}")
 
     # --- ngtcp2 (with OpenSSL crypto backend) ---
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
@@ -1494,6 +1497,7 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
+    qore_third_party_no_warnings("${ngtcp2_SOURCE_DIR}")
 
     # Restore cache variables
     if (DEFINED _SAVE_BUILD_TESTING)
