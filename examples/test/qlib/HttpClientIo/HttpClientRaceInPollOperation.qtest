@@ -368,9 +368,12 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             });
             on_exit mgr.closeAll();
             assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+            list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(plain_url);
+            assertEq(1, info.size(), "the request's connection is pooled");
             *HttpClientConnection conn;
             *EventNotifier n = mgr.acquireConnectionAsync(plain_url, \conn);
             assertTrue(exists conn, "a connection was given");
+            assertNeq(info[0].connection_id, conn.getConnectionId(), "the expired connection was not given");
         }
     }
 
