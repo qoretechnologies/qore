@@ -43,6 +43,15 @@
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
 
+#ifdef DEBUG
+//! the test hook of a new instance of a generic hashdecl (qore#8866)
+static std::atomic<qore_dbg_hashdecl_instance_hook_t> qore_dbg_hashdecl_instance_hook{nullptr};
+
+void qore_dbg_set_hashdecl_instance_hook(qore_dbg_hashdecl_instance_hook_t hook) {
+    qore_dbg_hashdecl_instance_hook.store(hook, std::memory_order_release);
+}
+#endif
+
 HashDeclTypeParamContextHelper::HashDeclTypeParamContextHelper(const typed_hash_decl_private* n_context)
         : old_context(parse_hashdecl_type_param_context) {
     parse_hashdecl_type_param_context = n_context;
@@ -516,6 +525,12 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
             throw;
         }
     }
+#ifdef DEBUG
+    // the instance has been made and is published next (qore#8866)
+    if (qore_dbg_hashdecl_instance_hook_t hook = qore_dbg_hashdecl_instance_hook.load(std::memory_order_acquire)) {
+        hook(this, priv, refs_taken);
+    }
+#endif
 
     TypedHashDecl* existing = nullptr;
     ParameterizedHashDeclCache* registration;

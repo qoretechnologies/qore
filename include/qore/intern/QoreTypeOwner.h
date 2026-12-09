@@ -252,8 +252,10 @@ public:
 
     //! Returns the ID of the Program that owns the namespace of the declaration, or 0 if it has none (anymore) or one
     //! that no Program owns
-    /** An ID is not reused, unlike the address of a deleted Program: a thread unknown to Qore, which cannot keep the
-        Program from being freed, compares IDs (qore_type_owner_take_runtime_refs(), qore#8866)
+    /** Read under the lock of the namespace of a hashdecl or an enum; for a class, the ID of its cached namespace owner
+        (qore_class_private::getNamespaceOwner()), whose namespace is not dereferenced.  An ID is not reused, unlike the
+        address of a deleted Program: a thread unknown to Qore, which cannot keep the Program from being freed, compares
+        IDs (qore_type_owner_take_runtime_refs(), qore#8866)
     */
     DLLLOCAL virtual qore_program_id_t getTypeOwnerProgramId() const = 0;
 

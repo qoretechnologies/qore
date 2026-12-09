@@ -547,10 +547,9 @@ static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* nam
     pgm->getRootNS()->addNamespace(ns.release());
 }
 
-//! adds the namespace \a name with the class DbgRtFtClass, the hashdecl DbgRtFtHash, the enum DbgRtFtEnum and the
-//! generic hashdecl DbgRtFtGen<T>, whose members \c c, \c h and \c e name them, to the root namespace of \a pgm at
-//! run time (dbg_add_runtime_namespace() variant 7, qore#8866)
-static void dbg_add_runtime_namespace_variant7(QoreProgram* pgm, const char* name) {
+//! returns a new namespace \a name with the class DbgRtFtClass, the hashdecl DbgRtFtHash, the enum DbgRtFtEnum and the
+//! generic hashdecl DbgRtFtGen<T> (\a gen), whose members \c c, \c h and \c e name them (qore#8866)
+static std::unique_ptr<QoreNamespace> dbg_make_runtime_namespace_variant7(const char* name, TypedHashDecl*& gen) {
     std::string path = std::string("::") + name;
     std::unique_ptr<QoreNamespace> ns(new QoreNamespace(name));
     QoreClass* qc = new QoreClass("DbgRtFtClass", (path + "::DbgRtFtClass").c_str());
@@ -561,13 +560,20 @@ static void dbg_add_runtime_namespace_variant7(QoreProgram* pgm, const char* nam
     QoreEnumDecl* en = new QoreEnumDecl("DbgRtFtEnum", (path + "::DbgRtFtEnum").c_str(), bigIntTypeInfo);
     en->addMember("A", static_cast<int64>(1));
     ns->addSystemEnum(en);
-    TypedHashDecl* gen = new TypedHashDecl("DbgRtFtGen", (path + "::DbgRtFtGen").c_str());
+    gen = new TypedHashDecl("DbgRtFtGen", (path + "::DbgRtFtGen").c_str());
     gen->addTypeParameter("T");
     gen->addMember("c", qc->getTypeInfo(), QoreValue());
     gen->addMember("h", hd->getTypeInfo(), QoreValue());
     gen->addMember("e", en->getTypeInfo(), QoreValue());
     ns->addSystemHashDecl(gen);
-    pgm->getRootNS()->addNamespace(ns.release());
+    return ns;
+}
+
+//! adds the namespace of dbg_make_runtime_namespace_variant7() to the root namespace of \a pgm at run time
+//! (dbg_add_runtime_namespace() variant 7, qore#8866)
+static void dbg_add_runtime_namespace_variant7(QoreProgram* pgm, const char* name) {
+    TypedHashDecl* gen;
+    pgm->getRootNS()->addNamespace(dbg_make_runtime_namespace_variant7(name, gen).release());
 }
 
 static QoreValue f_dbg_add_runtime_namespace(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -44829,6 +44835,131 @@ void dbg_generic_instance_release_locked(DbgGenericInstanceHold& h) {
 }
 }
 
+//! returns the name of the class, hashdecl or enum that each member type of the instance \a inst of a generic hashdecl
+//! names, read through the member types (qore#8866)
+static QoreHashNode* dbg_instance_member_decls(const TypedHashDecl* inst, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> members(new QoreHashNode(stringTypeInfo), xsink);
+    for (auto& mi : typed_hash_decl_private::get(*inst)->getMembers().member_list) {
+        const QoreTypeInfo* mti = mi.second ? mi.second->getTypeInfo() : nullptr;
+        const char* decl_name = nullptr;
+        if (const QoreClass* mc = QoreTypeInfo::getUniqueReturnClass(mti)) {
+            decl_name = mc->getName();
+        } else if (const TypedHashDecl* mhd = QoreTypeInfo::getUniqueReturnHashDecl(mti)) {
+            decl_name = mhd->getName();
+        } else if (const QoreEnumDecl* med = QoreTypeInfo::getUniqueReturnEnum(mti)) {
+            decl_name = med->getName();
+        }
+        members->setKeyValue(mi.first, new QoreStringNode(decl_name ? decl_name : ""), xsink);
+    }
+    return members.release();
+}
+
+namespace {
+//! the latch of dbg_generic_instance_late(): holds the native thread that makes an instance of the armed generic
+//! hashdecl after it has been made and before it is published (qore#8866)
+struct DbgLateInstanceLatch {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the generic hashdecl whose new instance is held
+    const typed_hash_decl_private* armed = nullptr;
+    //! set by the held thread
+    bool reached = false;
+    //! the references of the instance were taken before the hold
+    bool refs_taken = false;
+    //! set by the test to release the held thread
+    bool go = false;
+};
+
+DbgLateInstanceLatch& dbg_late_instance_latch() {
+    // not destroyed: code run at exit can use it (qore#8450)
+    static QoreNeverDestroyed<DbgLateInstanceLatch> l;
+    return l.value;
+}
+
+//! the hook of qore_dbg_set_hashdecl_instance_hook() of dbg_generic_instance_late()
+void dbg_late_instance_hook(const typed_hash_decl_private* base, const typed_hash_decl_private* inst, bool refs_taken) {
+    DbgLateInstanceLatch& l = dbg_late_instance_latch();
+    std::unique_lock<std::mutex> lk(l.m);
+    if (base != l.armed || l.reached) {
+        return;
+    }
+    l.reached = true;
+    l.refs_taken = refs_taken;
+    l.cv.notify_all();
+    l.cv.wait(lk, [&l] () { return l.go; });
+}
+}
+
+//! makes the namespace \a name of dbg_make_runtime_namespace_variant7(), not attached to a Program, and an instance of
+//! its generic hashdecl DbgRtFtGen with the type argument string on a native thread that Qore does not know; the
+//! native thread is held after the instance has been made and before it is published while the namespace is added to
+//! the root namespace of \a pgm, which marks the generic hashdecl mortal, so the instance takes its references after
+//! it is published (qore#8866)
+/** Returns a hash with \c refs_taken_before (True if the instance took its references before it was published, as
+    its base was mortal), \c refs_taken (True if it has taken them: QoreTypeOwner::type_owner_module_refs_taken),
+    \c xrefs (QoreTypeOwner::type_owner_xrefs) and \c members (see dbg_instance_member_decls())
+*/
+static QoreValue f_dbg_generic_instance_late(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm_holder(xsink);
+    QoreProgram* pgm = dbg_target_program(params, 0, pgm_holder, xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreStringValueHelper name(get_hard_value_param(params, 1));
+    TypedHashDecl* gen;
+    std::unique_ptr<QoreNamespace> ns = dbg_make_runtime_namespace_variant7(name->c_str(), gen);
+    const typed_hash_decl_private* gpriv = typed_hash_decl_private::get(*gen);
+    DbgLateInstanceLatch& l = dbg_late_instance_latch();
+    {
+        std::lock_guard<std::mutex> lk(l.m);
+        l.armed = gpriv;
+        l.reached = l.refs_taken = l.go = false;
+    }
+    qore_dbg_set_hashdecl_instance_hook(dbg_late_instance_hook);
+    const TypedHashDecl* inst = nullptr;
+    bool failed = false;
+    // a thread that is not registered with Qore: it has no thread data
+    std::thread t([&] () {
+        assert(!is_valid_qore_thread());
+        try {
+            inst = gpriv->getParameterizedHashDecl(type_vec_t{stringTypeInfo});
+        } catch (...) {
+            failed = true;
+        }
+    });
+    bool reached;
+    {
+        std::unique_lock<std::mutex> lk(l.m);
+        // a limit that is never reached unless the test fails: the native thread is not held otherwise
+        reached = l.cv.wait_for(lk, std::chrono::seconds(60), [&l] () { return l.reached; });
+    }
+    if (reached) {
+        // the generic hashdecl becomes mortal while the instance is held
+        pgm->getRootNS()->addNamespace(ns.release());
+    }
+    {
+        std::lock_guard<std::mutex> lk(l.m);
+        l.go = true;
+        l.armed = nullptr;
+        l.cv.notify_all();
+    }
+    t.join();
+    qore_dbg_set_hashdecl_instance_hook(nullptr);
+    if (!reached) {
+        return xsink->raiseException("DBG-GENERIC-INSTANCE-ERROR", "the native thread did not reach the hook");
+    }
+    if (failed || !inst) {
+        return xsink->raiseException("DBG-GENERIC-INSTANCE-ERROR", "the instance could not be made");
+    }
+    const QoreTypeOwner* o = &typed_hash_decl_private::get(*inst)->type_owner;
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("refs_taken_before", l.refs_taken, xsink);
+    rv->setKeyValue("refs_taken", o->type_owner_module_refs_taken, xsink);
+    rv->setKeyValue("xrefs", static_cast<int64>(qore_dbg_type_owner_xrefs(o)), xsink);
+    rv->setKeyValue("members", dbg_instance_member_decls(inst, xsink), xsink);
+    return rv.release();
+}
+
 //! references the generic hashdecl at \a gen_path of the given Program, so that dbg_generic_instance_refs() can make
 //! instances of the generic also after the Program is deleted, and the class at \a class_path if \a hold_class
 //! (qore#8866)
@@ -44942,20 +45073,7 @@ static QoreValue f_dbg_generic_instance_refs(const QoreListNode* params, Runtime
         rv->setKeyValue("class_refs_before", static_cast<int64>(before), xsink);
         rv->setKeyValue("class_refs_after", static_cast<int64>(after), xsink);
     }
-    ReferenceHolder<QoreHashNode> members(new QoreHashNode(stringTypeInfo), xsink);
-    for (auto& mi : typed_hash_decl_private::get(*inst)->getMembers().member_list) {
-        const QoreTypeInfo* mti = mi.second ? mi.second->getTypeInfo() : nullptr;
-        const char* decl_name = nullptr;
-        if (const QoreClass* mc = QoreTypeInfo::getUniqueReturnClass(mti)) {
-            decl_name = mc->getName();
-        } else if (const TypedHashDecl* mhd = QoreTypeInfo::getUniqueReturnHashDecl(mti)) {
-            decl_name = mhd->getName();
-        } else if (const QoreEnumDecl* med = QoreTypeInfo::getUniqueReturnEnum(mti)) {
-            decl_name = med->getName();
-        }
-        members->setKeyValue(mi.first, new QoreStringNode(decl_name ? decl_name : ""), xsink);
-    }
-    rv->setKeyValue("members", members.release(), xsink);
+    rv->setKeyValue("members", dbg_instance_member_decls(inst, xsink), xsink);
     return rv.release();
 }
 
@@ -56832,6 +56950,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_generic_instance_hold", f_dbg_generic_instance_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "gen_path", stringTypeInfo, QORE_PARAM_NO_ARG, "class_path", boolTypeInfo, QORE_PARAM_NO_ARG, "hold_class");
+    qns.addBuiltinVariant("dbg_generic_instance_late", f_dbg_generic_instance_late, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "name");
     qns.addBuiltinVariant("dbg_generic_instance_release", f_dbg_generic_instance_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_generic_instance_refs", f_dbg_generic_instance_refs, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

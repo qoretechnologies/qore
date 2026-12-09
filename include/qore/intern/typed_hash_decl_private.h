@@ -1439,4 +1439,17 @@ protected:
             bool values_prechecked) const;
 };
 
+#ifdef DEBUG
+//! The test hook called when a new instance \a inst of the generic hashdecl \a base has been made, with \a refs_taken
+//! true if it took its references because its base is mortal, before it is published (qore#8866)
+/** The base can be marked mortal (added to a Program at run time) while the hook runs: the instance then takes its
+    references after it is published (debug builds only)
+*/
+typedef void (*qore_dbg_hashdecl_instance_hook_t)(const typed_hash_decl_private* base,
+        const typed_hash_decl_private* inst, bool refs_taken);
+
+//! Sets the test hook called when a new instance of a generic hashdecl has been made, or none (qore#8866)
+DLLLOCAL void qore_dbg_set_hashdecl_instance_hook(qore_dbg_hashdecl_instance_hook_t hook);
+#endif
+
 #endif

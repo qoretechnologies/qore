@@ -30,6 +30,8 @@ public class DeclOwnerForeignThreadTest inherits QUnit::Test {
             \deletedProgramTest());
         addTestCase("the declarations named by an instance made on a thread unknown to Qore survive the Program",
             \survivorTest());
+        addTestCase("an instance made on a thread unknown to Qore while its generic hashdecl is added to a Program",
+            \lateMarkTest());
         set_return_value(main());
     }
 
@@ -123,5 +125,19 @@ public class DeclOwnerForeignThreadTest inherits QUnit::Test {
         h = instance("int", True);
         assertEq(3, h.xrefs, "new native thread instance, Program deleted");
         assertEq(Members, h.members, "new native thread instance, Program deleted");
+    }
+
+    #! an instance of a generic hashdecl made on a native thread, which the library holds after the instance has been
+    #! made and before it is published while the namespace of the generic hashdecl is added to a Program at run time:
+    #! the instance takes its references after it is published, and none to the declarations of that Program
+    lateMarkTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        hash<auto> h = call_function("dbg_generic_instance_late", p, "DbgFtL");
+        assertEq({"refs_taken_before": False, "refs_taken": True, "xrefs": 0},
+            h{"refs_taken_before", "refs_taken", "xrefs"});
+        assertEq(Members, h.members);
+        delete p;
     }
 }
