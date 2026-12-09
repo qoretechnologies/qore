@@ -251,6 +251,7 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
+gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
@@ -377,11 +378,14 @@ gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::n
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock

@@ -556,7 +556,15 @@ static int qore_sandbox_module_names(const QoreListNode* modules, std::vector<st
         names.reserve(modules->size());
         ConstListIterator li(modules);
         while (li.next()) {
-            TempEncodingHelper str(li.getValue().get<const QoreStringNode>(), QCS_DEFAULT, xsink);
+            // an element of the list<string> argument can be an inline short string, which no QoreStringNode holds
+            // (qore#7038): the value is read with a string helper, and anything else is refused
+            const QoreValue v = li.getValue();
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "element %zu of the list of module names is type "
+                    "'%s'; expecting 'string'", static_cast<size_t>(li.index()), v.getFullTypeName());
+                return -1;
+            }
+            QoreStringValueHelper str(v, QCS_DEFAULT, xsink);
             if (*xsink) {
                 return -1;
             }
