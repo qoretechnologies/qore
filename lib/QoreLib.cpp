@@ -2854,6 +2854,46 @@ int q_check_secret_no_nul(const char* str, size_t len, const char* what, const c
     return -1;
 }
 
+// true for a character that cannot be in a line or field of an HTTP message: NUL, CR, LF and every other control
+// character than horizontal tab (RFC 9110 section 5.5, RFC 9112 sections 3 and 4)
+static bool q_http_bad_char(char ch) {
+    unsigned char c = static_cast<unsigned char>(ch);
+    return (c < 0x20 && c != '\t') || c == 0x7f;
+}
+
+static bool q_http_text_ok(const char* str, size_t len) {
+    assert(str || !len);
+    return std::find_if(str, str + len, q_http_bad_char) == str + len;
+}
+
+// raises the error for a header value that is not q_http_text_ok(); the label is built only here, for an error
+static int q_raise_http_header_value(const char* name, const char* value, size_t value_len, const char* err,
+        ExceptionSink* xsink) {
+    QoreStringMaker what("HTTP header '%s' value", name);
+    int rc = q_check_http_text(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
+    assert(rc);
+    return rc;
+}
+
+int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len, const char* err,
+        ExceptionSink* xsink) {
+    assert(name || !name_len);
+    assert(err);
+    assert(xsink);
+    // a NUL character would cut the name, and a CR or LF in it would start another field; no character of the name
+    // is given, as a value or a secret can be in it (a field given as "name: value")
+    if (!q_http_text_ok(name, name_len)) {
+        int rc = q_check_http_text(name, name_len, "HTTP header name", "HTTP header names", err, true, xsink);
+        assert(rc);
+        return rc;
+    }
+    if (q_http_text_ok(value, value_len)) {
+        return 0;
+    }
+    // the name has no NUL character now, so it is given whole
+    return q_raise_http_header_value(name, value, value_len, err, xsink);
+}
+
 int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
     if (!headers) {
         return 0;
@@ -2866,8 +2906,10 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         }
         // a string can be held in inline short string storage, which has no QoreStringNode
         QoreStringDataHelper str(v);
-        QoreStringMaker what("HTTP header '%s' value", name);
-        return q_check_http_text(str.c_str(), str.size(), what.c_str(), "HTTP header values", err, true, xsink);
+        if (q_http_text_ok(str.c_str(), str.size())) {
+            return 0;
+        }
+        return q_raise_http_header_value(name, str.c_str(), str.size(), err, xsink);
     };
     ConstHashIterator hi(headers);
     while (hi.next()) {
@@ -3008,10 +3050,7 @@ int q_check_http_text(const char* str, size_t len, const char* what, const char*
     // injection); no other control character than horizontal tab can be in a line or field either (RFC 9110 section
     // 5.5, RFC 9112 sections 3 and 4)
     const char* end = str + len;
-    const char* p = std::find_if(str, end, [](char ch) {
-        unsigned char c = static_cast<unsigned char>(ch);
-        return (c < 0x20 && c != '\t') || c == 0x7f;
-    });
+    const char* p = std::find_if(str, end, q_http_bad_char);
     if (p == end) {
         return 0;
     }

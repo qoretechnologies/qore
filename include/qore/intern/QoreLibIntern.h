@@ -2848,6 +2848,36 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 */
 DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
 
+//! checks the name and value of an HTTP header field to be sent
+/** Neither can contain NUL or other control characters than horizontal tab (see q_check_http_text()); neither is
+    shown in the exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and so can a name
+    given as <tt>"name: value"</tt>
+
+    @return 0 if the field can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        const char* err, ExceptionSink* xsink);
+
+//! checks the fields of an HTTP/2 or HTTP/3 header block to be submitted, with q_check_http_field()
+/** Every request, response and push promise that Http2Session and QuicSession submit is checked here, whichever API
+    gives it (the Socket class, the poll operations and the client connections), so that a CR or LF in a field cannot
+    reach an intermediary that writes the message to HTTP/1.1, where it would end the field and start another one
+
+    @param headers a range of name and value pairs of std::string, pseudo-header fields included
+
+    @return 0 if the fields can be sent, -1 if not and an exception was raised
+*/
+template<typename HeaderRange>
+DLLLOCAL int q_check_http_fields(const HeaderRange& headers, ExceptionSink* xsink) {
+    for (const auto& h : headers) {
+        if (q_check_http_field(h.first.data(), h.first.size(), h.second.data(), h.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 //! checks a field of an HTTP trailer section to be sent
 /** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message or is
     specific to the connection (RFC 9110 section 6.5.1); the value cannot contain NUL or other control characters

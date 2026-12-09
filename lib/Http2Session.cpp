@@ -782,6 +782,10 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         const void* body, size_t body_len, ExceptionSink* xsink,
         bool streaming) {
     // Build headers outside the lock - no session state access needed here
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
+        return -1;
+    }
     std::vector<nghttp2_nv> nva;
     nva.reserve(headers.size() + 5);
 

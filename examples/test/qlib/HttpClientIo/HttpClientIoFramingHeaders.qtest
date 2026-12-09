@@ -111,6 +111,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("streamed bodies", \testStreaming());
         addTestCase("fields that say what the client does are sent", \testAllowed());
         addTestCase("control characters in values", \testControlCharacters());
+        addTestCase("control characters through the Socket API of HTTP/2 and HTTP/3", \testSocketControlCharacters());
         set_return_value(main());
     }
 
@@ -347,6 +348,67 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             }
             # the connection is still usable after the refusals
             assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", {"X-Foo": "a\tb"}, "abc").body, protocol);
+        }
+    }
+
+    #! returns the socket of a connection that has answered a request
+    private Socket getSocket(HttpClientConnectionManager mgr, string url) {
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        assertEq("cl=- te=- body=0", sh.request("GET", "/").body, url);
+        return sh.getConnection().getSocket();
+    }
+
+    #! asserts that a submission of the Socket API is refused before anything is sent
+    private assertSocketRefused(code call, string label) {
+        int before = handler.count.getCount();
+        try {
+            call();
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-HEADER-ERROR", ex.err, label);
+            assertRegex("(control|NUL) character", ex.desc, label);
+            assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
+        }
+        assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+    }
+
+    testSocketControlCharacters() {
+        # the fields of a request are checked where the HTTP/2 and HTTP/3 sessions submit it, so that the Socket API
+        # below the client refuses them as the client does
+        list<hash<auto>> bad = (
+            {"x-foo": "a\r\nX-Zqv: " + Marker},
+            {"x-foo": Marker + "\n"},
+            {"x-foo": ("ok", Marker + "\r")},
+            {"x-foo": Marker + chr(1)},
+            {"x-foo": Marker + "\0"},
+            {"x-foo\r\nX-Zqv": "1"},
+        );
+        if (urls.h2) {
+            HttpClientConnectionManager mgr = getManager("h2");
+            on_exit mgr.closeAll();
+            Socket sock = getSocket(mgr, urls.h2);
+            hash<auto> req = {":method": "GET", ":scheme": "https", ":authority": "127.0.0.1", ":path": "/"};
+            foreach hash<auto> hdr in (bad) {
+                assertSocketRefused(sub () { sock.submitHttp2Request(req + hdr); },
+                    sprintf("h2 submitHttp2Request() %y", hdr));
+            }
+            # a pseudo-header is kept whole, so that a NUL character is refused and does not cut it
+            assertSocketRefused(sub () { sock.submitHttp2Request(req + {":path": "/\0" + Marker}); },
+                "h2 submitHttp2Request() :path with NUL");
+            # the connection is still usable after the refusals
+            assertEq("cl=3 te=- body=3", mgr.request(urls.h2, "POST", "/", NOTHING, "abc").body, "h2");
+        }
+        if (urls.h3) {
+            HttpClientConnectionManager mgr = getManager("h3");
+            on_exit mgr.closeAll();
+            Socket sock = getSocket(mgr, urls.h3);
+            foreach hash<auto> hdr in (bad) {
+                assertSocketRefused(sub () { sock.submitQuicRequest("GET", "/", hdr); },
+                    sprintf("h3 submitQuicRequest() %y", hdr));
+                assertSocketRefused(sub () { sock.submitQuicRequestStreaming("POST", "/", hdr); },
+                    sprintf("h3 submitQuicRequestStreaming() %y", hdr));
+            }
+            assertEq("cl=3 te=- body=3", mgr.request(urls.h3, "POST", "/", NOTHING, "abc").body, "h3");
         }
     }
 }

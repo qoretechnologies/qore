@@ -153,8 +153,10 @@ static void qore_append_http_header(const char* key, QoreValue value, qore_http_
     auto append = [&](QoreValue v) {
         if (strings_only) {
             if (v.getType() == NT_STRING) {
-                // Protocol controls are passed to nghttp2 as C strings.
-                out.emplace_back(key, QoreStringDataHelper(v).c_str());
+                // a protocol control is kept whole, so that a NUL character in it is refused when the request is
+                // submitted (see q_check_http_fields()) and does not cut it
+                QoreStringDataHelper data(v);
+                out.emplace_back(key, std::string(data.c_str(), data.size()));
             }
             return;
         }

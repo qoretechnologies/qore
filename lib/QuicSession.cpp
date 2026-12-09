@@ -3740,6 +3740,10 @@ QuicTimerWriteResult QuicSession::processTimerAndWrite(QuicPacketBatch& packets,
 int64_t QuicSession::submitRequest(const char* method, const char* path,
                                    const qore_http_header_pairs_t& headers,
                                    const void* body, size_t body_len, ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
+        return -1;
+    }
     // the pseudo-headers of the request are built here, and others are not sent: an extended CONNECT request
     // (RFC 9220) without its :protocol would be a malformed CONNECT (RFC 9114 section 4.4)
     {
@@ -3910,6 +3914,10 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
 int64_t QuicSession::submitRequestStreaming(const char* method, const char* path,
                                             const qore_http_header_pairs_t& headers,
                                             ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitRequest)
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 4);
