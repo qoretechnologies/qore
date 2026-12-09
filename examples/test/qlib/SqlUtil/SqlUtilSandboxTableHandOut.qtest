@@ -1,0 +1,708 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Code that has no access of its own to the application's data (restricted code, also trusted code that acts for it,
+# and code restricted from database access) gets no table object from the process-wide table cache, through any of
+# its accessors, but a new object that is created for it or none; a description of foreign constraints with a table
+# cache adds to the cache an object of another table only as a table name would give it, unless the code created the
+# described table with a datasource that it gave (a template table, Tables, schema alignment); and a partition
+# exchange uses its exchange table under the policy of a table object in a query (qore#8947).
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+
+%exec-class SqlUtilSandboxTableHandOutTest
+
+%ifndef NoSqlite
+%requires Sqlite3SqlUtil
+
+#! a table whose description of its foreign constraints does not fill the table cache, which the caller then fills
+class UncachedFkTable inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opts) {
+        return Sqlite3Table::getForeignConstraintsImpl(opts - "table_cache");
+    }
+}
+%endif
+
+class SqlUtilSandboxTableHandOutTest inherits QUnit::Test {
+    public {
+        #! the functions of the code that is served
+        const ServedSource = "%requires SqlUtil
+
+# the table that the table cache gives for the connection of the given table, and the result of its use in an
+# in_select sub-select of the given table
+hash<auto> sub cached(AbstractTable t, string name) {
+    AbstractTable c = sqlutil_get_cached_table(t.getDatasource(), name);
+    auto res;
+    try {
+        res = map $1.id.toInt(), t.selectRows({\"where\": {\"id\": op_in_select(c, {\"columns\": \"id\"})},
+            \"orderby\": \"id\"});
+    } catch (hash<ExceptionInfo> ex) {
+        res = ex.err;
+    }
+    return {\"table\": c, \"use\": res};
+}
+
+# the table that TableCache::get() or TableCache::put() (with a new table object of the name) gives for the connection
+# of the given table, and the result of its use in an in_select sub-select of the given table; the code of the error
+# if the call raised one, and no table if it gave none
+hash<auto> sub cache_access(AbstractTable t, string name, string how) {
+    string key = AbstractSqlUtilBase::makeDatasourceKey(t.getDatasource());
+    *AbstractTable c;
+    try {
+        switch (how) {
+            case \"get\":
+                c = TableCache::get(key, name);
+                break;
+            case \"put\":
+                c = TableCache::put(key, name, (new Table(t.getDatasource(), name)).getTable());
+                break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+    if (!c) {
+        return {};
+    }
+    auto res;
+    try {
+        res = map $1.id.toInt(), t.selectRows({\"where\": {\"id\": op_in_select(c, {\"columns\": \"id\"})},
+            \"orderby\": \"id\"});
+    } catch (hash<ExceptionInfo> ex) {
+        res = ex.err;
+    }
+    return {\"table\": c, \"use\": res};
+}
+
+# describes the foreign constraints of the given table with a table cache, or adds one with the given column and
+# target column to it or to a template table of its connection, and selects from the target table that the cache
+# gets; returns the ids, or the code of the error if the cache did not get it
+auto sub fk_cache(AbstractTable t, string how, string target, string col = \"secret_id\", string tcol = \"id\") {
+    Tables c();
+    *string err;
+    try {
+        switch (how) {
+            case \"describe\":
+                t.getForeignConstraints({\"table_cache\": c});
+                break;
+            case \"add\":
+                t.getAddForeignConstraintSql(\"fk_new\", col, target, tcol, {\"table_cache\": c});
+                break;
+            case \"template\":
+                new Table(t.getDatasource(), {
+                    \"columns\": {
+                        \"id\": {\"qore_type\": Type::Int},
+                        col: {\"qore_type\": Type::Int},
+                    },
+                    \"foreign_constraints\": {
+                        \"fk_new\": {\"columns\": col, \"table\": target, \"target_columns\": tcol},
+                    },
+                }, \"new_t\", {\"table_cache\": c});
+                break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    *AbstractTable o = c.getHash(){target};
+    if (!o) {
+        return err ?? \"none\";
+    }
+    return map $1.id.toInt(), o.selectRows({\"orderby\": \"id\"});
+}
+
+# the description of a new table with a foreign constraint on the given target table, with the columns of the host's
+# child table
+hash<auto> sub new_desc(string target) {
+    return {
+        \"columns\": {
+            \"id\": {\"native_type\": \"integer\"},
+            \"secret_id\": {\"native_type\": \"integer\"},
+        },
+        \"foreign_constraints\": {
+            \"fk_new\": {\"columns\": \"secret_id\", \"table\": target, \"target_columns\": \"id\"},
+        },
+    };
+}
+
+# uses the given datasource, which the host lent this code, as given, with a table cache, and selects from the target
+# table that the cache gets; returns the ids, the result of the call if the cache did not get the target, or the code
+# of the error
+auto sub lent_ds(AbstractDatasource ds, string how, string target) {
+    Tables c();
+    auto res;
+    try {
+        switch (how) {
+            case \"template\":
+                res = (new Table(ds, new_desc(target), \"new_t\")).getName();
+                break;
+            case \"template_cache\":
+                new Table(ds, new_desc(target), \"new_t\", {\"table_cache\": c});
+                break;
+            case \"make_table\":
+                (new Database(ds)).makeTable(\"new_t\", new_desc(target), {\"table_cache\": c});
+                break;
+            case \"get\":
+                c.get(ds, \"child_t\");
+                break;
+            case \"get_if_exists\":
+                c.getIfExists(ds, \"child_t\");
+                break;
+            case \"populate\":
+                c.populate(ds);
+                break;
+            case \"populate_desc\":
+                c.populate(ds, {\"new_t\": new_desc(target)});
+                break;
+            case \"align\":
+                res = (new Database(ds)).getAlignSql({\"tables\": {
+                    \"new_t\": new_desc(target),
+                    \"child_t\": new_desc(target),
+                }}, NOTHING, c);
+                break;
+            case \"align_rename\":
+                res = (new Database(ds)).getAlignSql({
+                    \"tables\": {\"child2_t\": new_desc(target)},
+                    \"table_map\": {\"child_t\": \"child2_t\"},
+                });
+                break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    *AbstractTable o = c.getHash(){target};
+    if (!o) {
+        return res ?? \"none\";
+    }
+    return map $1.id.toInt(), o.selectRows({\"orderby\": \"id\"});
+}
+
+# the SQL of the schema alignment of the given datasource, which the host lent this code, for the host's child table
+# and a new table with a foreign constraint on the given target table, or the code of the error
+auto sub lent_align(AbstractDatasource ds, string target) {
+    try {
+        return (new Database(ds)).getAlignSql({\"tables\": {
+            \"new_t\": new_desc(target),
+            \"child_t\": new_desc(target),
+        }});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# adds a foreign constraint on the given table under the table's own name, as given, with a table cache, and then one
+# on the other given table to the object that the cache got for the own name, with a table cache of its own; returns
+# the ids of the other table that the second cache gets, or the code of the error
+auto sub fk_own_then(AbstractTable t, string own, string other) {
+    Tables c();
+    try {
+        t.getAddForeignConstraintSql(\"fk_own\", \"parent_id\", own, \"id\", {\"table_cache\": c});
+    } catch (hash<ExceptionInfo> ex) {
+        # the driver may not support the SQL; the cache got the target first
+    }
+    *AbstractTable o = c.getHash(){own};
+    return o ? fk_cache(o, \"add\", other, \"parent_id\") : \"none\";
+}
+
+# the table of the given name that Tables::get() gives for the given datasource, which the host lent this code, and
+# the target table of its foreign constraint that the table cache gets
+hash<auto> sub lent_get(AbstractDatasource ds, string name) {
+    Tables c();
+    AbstractTable t = c.get(ds, name);
+    return {\"table\": t, \"target\": c.getHash().secret_t};
+}
+
+# fk_cache() with \"add\" on a copy of the given table that this code makes
+auto sub fk_cache_copy(AbstractTable t, string target, string col) {
+    return fk_cache(t.copy(), \"add\", target, col);
+}
+
+# the names of the foreign constraints of the given table, described without a table cache
+auto sub fk_names(AbstractTable t) {
+    try {
+        return map $1.getName(), t.getForeignConstraints().iterator();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# exchanges a partition of the given table with the given table, as given; returns the code of the error
+string sub exchange(AbstractTable t, AbstractTable o, string how) {
+    try {
+        switch (how) {
+            case \"exchange\":
+                t.exchangePartition(\"p1\", o);
+                break;
+            case \"exchange_spec\":
+                t.exchangePartition({\"name\": \"p1\"}, o);
+                break;
+            case \"exchange_commit\":
+                t.exchangePartitionCommit(\"p1\", o);
+                break;
+            case \"sql\":
+                t.getExchangePartitionSql(\"p1\", o);
+                break;
+            case \"sql_spec\":
+                t.getExchangePartitionSql({\"name\": \"p1\"}, o);
+                break;
+        }
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a table object of the connection of the given table with the given name
+AbstractTable sub table_of(AbstractTable t, string name) {
+    return (new Table(t.getDatasource(), name)).getTable();
+}
+
+# calls the given code, as code that acts for this code
+auto sub call_code(code c, auto a, auto b, auto c2) {
+    return c(a, b, c2);
+}
+";
+
+        #! the functions of the code that opens a connection of its own
+        const OwnConnectionSource = "
+# a table object of a connection of its own with the given name
+AbstractTable sub own_table(string connstr, string name) {
+    return (new Table(new Datasource(connstr), name)).getTable();
+}
+";
+
+        #! the functions of code restricted from database access that puts a table object of its own class in the cache
+        const PlantSource = "%requires Sqlite3SqlUtil
+
+# a table of a class of this code, which counts the calls of its code that names the table in SQL
+class PlantedTable inherits Sqlite3Table {
+    public {
+        static int calls = 0;
+    }
+
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+
+    string getSqlName() {
+        ++calls;
+        return \"planted_by_nodb\";
+    }
+}
+
+# puts a table object of this code's own class under the given name in the cache of the connection of the given
+# table; returns the class of the table that put() gave and whether it is the object put, or the code of the error
+hash<auto> sub plant(AbstractTable t, string name) {
+    PlantedTable e(t.getDatasource(), name);
+    try {
+        AbstractTable c = TableCache::put(AbstractSqlUtilBase::makeDatasourceKey(t.getDatasource()), name, e);
+        return {\"class\": c.className(), \"own\": c == e};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+}
+
+# the number of calls of the code of the class of this code that names a table in SQL
+int sub planted_calls() {
+    return PlantedTable::calls;
+}
+";
+
+        #! the ways of a partition exchange
+        const ExchangeWays = ("exchange", "exchange_spec", "exchange_commit", "sql", "sql_spec");
+    }
+
+    private {
+        *Datasource ds;
+        string dir;
+        string own_dir;
+        string own_connstr;
+        *AbstractTable pub;
+        *AbstractTable secret;
+    }
+
+    constructor() : Test("SqlUtil table objects handed to sandboxed code", "1.0") {
+        addTestCase("the table cache", \tableCacheTest());
+        addTestCase("the accessors of the table cache", \tableCacheAccessTest());
+        addTestCase("a table object of a new name put in the table cache", \tableCachePutNewNameTest());
+        addTestCase("the table cache of a foreign-constraint description", \fkCacheTest());
+        addTestCase("partition exchange", \exchangeTest());
+        addTestCase("a datasource that the host lends", \lentDatasourceTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+        own_dir = dir + DirSep + "own";
+        mkdir(own_dir);
+%ifndef NoSqlite
+        ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        ds.exec("create table pub_t (id integer, parent_id integer)");
+        ds.exec("insert into pub_t values (1, null)");
+        ds.exec("insert into pub_t values (3, null)");
+        ds.exec("create table secret_t (id integer primary key, parent_id integer)");
+        ds.exec("insert into secret_t values (1, null)");
+        ds.exec("insert into secret_t values (2, null)");
+        ds.exec("create table child_t (id integer, secret_id integer references secret_t(id))");
+        ds.exec("create table other_t (id integer)");
+        ds.exec("insert into other_t values (4)");
+        ds.commit();
+        pub = (new Table(ds, "pub_t")).getTable();
+        secret = (new Table(ds, "secret_t")).getTable();
+
+        # the restricted code's own connection, with tables named as the host's
+        own_connstr = sprintf("sqlite3:x/x@%s", own_dir + DirSep + "own.db");
+        Datasource own(own_connstr);
+        own.exec("create table secret_t (id integer primary key, parent_id integer)");
+        own.exec("insert into secret_t values (5, null)");
+        own.exec("insert into secret_t values (6, null)");
+        own.exec("create table child_t (id integer, secret_id integer references secret_t(id))");
+        own.commit();
+        own.close();
+%endif
+    }
+
+    globalTearDown() {
+        delete pub;
+        delete secret;
+        if (ds) {
+            sqlutil_clear_table_cache(ds);
+            ds.close();
+        }
+        remove_tree(dir);
+    }
+
+    private skipNoDb() {
+        if (!ds) {
+            testSkip("the sqlite3 module is not available");
+        }
+    }
+
+    #! a Program that a restricting sandbox governs, which may open a connection of its own
+    private Program tenant() {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setFilesystemSandboxRoot(own_dir);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(ServedSource + OwnConnectionSource, "tenant");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a Program restricted from database access, without a sandbox
+    private static Program noDatabase(string extra = "") {
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(ServedSource + extra, "no-database");
+        return p;
+    }
+
+    #! a Program that a trusted sandbox governs
+    private static Program trustedGoverned() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(ServedSource, "trusted-governed");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a Program that no sandbox governs, as the host's own code
+    private static Program host() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(ServedSource, "host");
+        return p;
+    }
+
+    #! a new table object of the host's child table, whose foreign constraints are not yet described
+    private AbstractTable child() {
+        return (new Table(ds, "child_t")).getTable();
+    }
+
+    #! a new table object of the host's child table of a class whose driver description does not fill the cache
+    private AbstractTable uncachedChild() {
+%ifndef NoSqlite
+        return new UncachedFkTable(ds, "child_t");
+%else
+        throw "SKIP", "the sqlite3 module is not available";
+%endif
+    }
+
+    tableCacheTest() {
+        skipNoDb();
+        on_exit sqlutil_clear_table_cache(ds);
+        # the host caches the table and gets the cached object again
+        AbstractTable cached = sqlutil_get_cached_table(ds, "secret_t");
+        assertTrue(cached == sqlutil_get_cached_table(ds, "secret_t"));
+        hash<auto> res = host().callFunction("cached", pub, "secret_t");
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+
+        # restricted code gets a new object, created for it, which it cannot use as one that it was given
+        Program p = tenant();
+        res = p.callFunction("cached", pub, "secret_t");
+        assertFalse(res.table == cached);
+        assertEq("TABLE-ACCESS-DENIED", res.use);
+        # and the object is not cached
+        assertTrue(cached == sqlutil_get_cached_table(ds, "secret_t"));
+
+        # also code restricted from database access without a sandbox
+        res = noDatabase().callFunction("cached", pub, "secret_t");
+        assertFalse(res.table == cached);
+        assertEq("TABLE-ACCESS-DENIED", res.use);
+
+        # also the host's code and the code that a trusted sandbox governs when restricted code calls it
+        Program h = host();
+        code host_cached = hash<auto> sub (AbstractTable t, string name, auto unused) {
+            return h.callFunction("cached", t, name);
+        };
+        res = p.callFunction("call_code", host_cached, pub, "secret_t", NOTHING);
+        assertFalse(res.table == cached);
+        assertEq("TABLE-ACCESS-DENIED", res.use);
+        Program t = trustedGoverned();
+        res = p.callFunction("call_code", t.getCallReference("cached"), pub, "secret_t", NOTHING);
+        assertFalse(res.table == cached);
+        assertEq("TABLE-ACCESS-DENIED", res.use);
+
+        # the same code gets the cached object when restricted code does not call it
+        res = host_cached(pub, "secret_t", NOTHING);
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+        res = t.callFunction("cached", pub, "secret_t");
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+
+        # the new object is of the table of the name, on the connection
+        res = p.callFunction("cached", pub, "secret_t");
+        assertEq("secret_t", res.table.getName());
+        assertTrue(res.table.getDatasource() == ds);
+    }
+
+    tableCacheAccessTest() {
+        skipNoDb();
+        on_exit sqlutil_clear_table_cache(ds);
+        AbstractTable cached = sqlutil_get_cached_table(ds, "secret_t");
+        Program h = host();
+        # the host gets the cached object from get() and from put(), which keeps it
+        hash<auto> res = h.callFunction("cache_access", pub, "secret_t", "get");
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+        res = h.callFunction("cache_access", pub, "secret_t", "put");
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+
+        # code restricted from database access without a sandbox gets no cached object: none from get(), and its own
+        # object from put(), which is not cached and which it cannot use as one that it was given
+        Program nodb = noDatabase();
+        res = nodb.callFunction("cache_access", pub, "secret_t", "get");
+        assertEq({}, res);
+        res = nodb.callFunction("cache_access", pub, "secret_t", "put");
+        assertFalse(res.table == cached);
+        assertEq("TABLE-ACCESS-DENIED", res.use);
+        assertTrue(cached == sqlutil_get_cached_table(ds, "secret_t"));
+        assertTrue(cached == TableCache::get(AbstractSqlUtilBase::makeDatasourceKey(ds), "secret_t"));
+
+        # the host's code that such code calls is the host's own code (no sandbox records that it acts for the
+        # caller), and gets the cached object as it gets the tables of names
+        code host_access = hash<auto> sub (AbstractTable t, string name, string how) {
+            return h.callFunction("cache_access", t, name, how);
+        };
+        res = nodb.callFunction("call_code", host_access, pub, "secret_t", "get");
+        assertTrue(res.table == cached);
+        assertEq((1,), res.use);
+
+        # restricted code may not read or fill the process-wide cache at all (qore#6747)
+        Program p = tenant();
+        assertEq("PERMISSION-DENIED", p.callFunction("cache_access", pub, "secret_t", "get").err);
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("cache_access", pub, "secret_t", "put").err);
+
+        # the cache still holds the host's object
+        assertTrue(cached == TableCache::get(AbstractSqlUtilBase::makeDatasourceKey(ds), "secret_t"));
+    }
+
+    tableCachePutNewNameTest() {
+        skipNoDb();
+        on_exit sqlutil_clear_table_cache(ds);
+        # code restricted from database access without a sandbox that puts an object of a class of its own under a
+        # name that is not cached gets its own object back and does not fill the cache: the host's table of the name
+        # is one that it creates, of the driver's class, and the host runs none of that code
+        string key = AbstractSqlUtilBase::makeDatasourceKey(ds);
+        assertNothing(TableCache::get(key, "other_t"));
+        Program planter = noDatabase(PlantSource);
+        assertEq({"class": "PlantedTable", "own": True}, planter.callFunction("plant", pub, "other_t"));
+        assertNothing(TableCache::get(key, "other_t"));
+        AbstractTable other = sqlutil_get_cached_table(ds, "other_t");
+        assertEq("Sqlite3Table", other.className());
+        assertEq("other_t", other.getSqlName());
+        assertEq((4,), map $1.id.toInt(), other.selectRows());
+        assertTrue(other == TableCache::get(key, "other_t"));
+        assertEq(0, planter.callFunction("planted_calls"));
+    }
+
+    fkCacheTest() {
+        skipNoDb();
+        # the host gets the target table in its cache
+        Program h = host();
+        assertEq((1, 2), h.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq((1, 2), h.callFunction("fk_cache", child(), "add", "secret_t"));
+        assertEq((1, 2), h.callFunction("fk_cache", child(), "template", "secret_t"));
+        assertEq((1, 2), h.callFunction("fk_cache", uncachedChild(), "describe", "secret_t"));
+
+        # restricted code does not, in the driver's description, in the description of the table, and when it adds a
+        # foreign constraint
+        Program p = tenant();
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", uncachedChild(), "describe",
+            "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", child(), "add", "secret_t"));
+        # a template table that it creates with the table's datasource, which it holds, is one that it creates with a
+        # datasource that it gave: it reaches the target table by its name with the datasource as well (see
+        # lentDatasourceTest())
+        assertEq((1, 2), p.callFunction("fk_cache", child(), "template", "secret_t"));
+        # nor does code restricted from database access
+        Program nodb = noDatabase();
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "add", "secret_t"));
+        # nor the host's code that restricted code calls
+        code host_fk = auto sub (AbstractTable t, string how, string target) {
+            return h.callFunction("fk_cache", t, how, target);
+        };
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("call_code", host_fk, child(), "describe", "secret_t"));
+
+        # a refusal leaves the foreign constraints of the table undescribed: a second call is refused again, and a
+        # later call of the host fills its own cache
+        AbstractTable u = uncachedChild();
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", u, "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", u, "describe", "secret_t"));
+        assertEq((1, 2), h.callFunction("fk_cache", u, "describe", "secret_t"));
+
+        # code that a trusted sandbox governs gets the target table in its cache as the host does when restricted code
+        # does not call it
+        Program t = trustedGoverned();
+        assertEq((1, 2), t.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq((1, 2), t.callFunction("fk_cache", uncachedChild(), "describe", "secret_t"));
+        assertEq((1, 2), t.callFunction("fk_cache", child(), "add", "secret_t"));
+        assertEq((1, 2), t.callFunction("fk_cache", child(), "template", "secret_t"));
+
+        # the description without a table cache gives the foreign constraints, with no table object
+        assertEq(("sqlite_fk_0",), p.callFunction("fk_names", child()));
+        # a target table with a name that is the table's own name is described for its cache
+        assertEq((1, 2), p.callFunction("fk_cache", secret, "add", "SECRET_T", "parent_id", "id"));
+        # and the object that the cache gets for it is not one that the code created with a datasource that it gave:
+        # its own table cache gets no other table
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_own_then", secret, "SECRET_T", "other_t"));
+        assertEq("TABLE-ACCESS-DENIED", noDatabase().callFunction("fk_own_then", secret, "SECRET_T", "other_t"));
+        assertEq((4,), h.callFunction("fk_own_then", secret, "SECRET_T", "other_t"));
+
+        # restricted code on a connection that its sandbox created gets the table of that connection
+        AbstractTable own_child = p.callFunction("own_table", own_connstr, "child_t");
+        assertEq((5, 6), p.callFunction("fk_cache", own_child, "describe", "secret_t"));
+        assertEq((5, 6), p.callFunction("fk_cache", p.callFunction("own_table", own_connstr, "child_t"), "add",
+            "secret_t"));
+        assertEq((5, 6), p.callFunction("fk_cache", own_child, "template", "secret_t"));
+    }
+
+    lentDatasourceTest() {
+        skipNoDb();
+        # the template tables, the table caches of Tables and the schema alignment of code that the host lends a
+        # datasource reach the tables of the connection, as the code reaches them by their names with the datasource
+        # (new Table(ds, name)); restricted code, code restricted from database access and the host get the same
+        Program h = host();
+        Program p = tenant();
+        Program nodb = noDatabase();
+        Program t = trustedGoverned();
+        hash<string, auto> expected = {
+            "template": "new_t",
+            "template_cache": (1, 2),
+            "make_table": (1, 2),
+            "get": (1, 2),
+            "get_if_exists": (1, 2),
+            "populate": (1, 2),
+            "populate_desc": (1, 2),
+            "align": (1, 2),
+            # the table that the alignment renames has a foreign constraint, which it describes with its table cache
+            "align_rename": ("alter table child_t rename to child2_t",),
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, h.callFunction("lent_ds", ds, i.key, "secret_t"), "host " + i.key);
+            assertEq(i.value, p.callFunction("lent_ds", ds, i.key, "secret_t"), "restricted " + i.key);
+            assertEq(i.value, nodb.callFunction("lent_ds", ds, i.key, "secret_t"), "no database " + i.key);
+            assertEq(i.value, t.callFunction("lent_ds", ds, i.key, "secret_t"), "trusted " + i.key);
+        }
+        # the schema alignment gives the same SQL
+        auto sql = h.callFunction("lent_align", ds, "secret_t");
+        assertEq(Type::List, sql.type());
+        assertTrue(sql.size() > 0);
+        assertEq(sql, p.callFunction("lent_align", ds, "secret_t"));
+        assertEq(sql, nodb.callFunction("lent_align", ds, "secret_t"));
+
+        # a table of Tables::get() and the target tables that the cache gets for it are tables that the code created
+        # with a datasource that it gave: their own table caches get their targets, also when other such code uses them
+        foreach Program prog in ((p, nodb)) {
+            hash<auto> got = prog.callFunction("lent_get", ds, "child_t");
+            assertEq((4,), prog.callFunction("fk_cache", got.table, "add", "other_t", "secret_id"));
+            assertEq((4,), prog.callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
+            assertEq((4,), tenant().callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
+            # and a copy of them
+            assertEq((4,), prog.callFunction("fk_cache_copy", got.target, "other_t", "parent_id"));
+        }
+
+        # a table object that the host created, also a template table and a table of the host's Tables, and lent such
+        # code is not one that the code created with a datasource that it gave: its table cache gets no other table
+        Tables host_tables();
+        AbstractTable host_template = (new Table(ds, {
+            "columns": {
+                "id": {"qore_type": Type::Int},
+                "secret_id": {"qore_type": Type::Int},
+            },
+        }, "tmpl_t")).getTable();
+        AbstractTable host_pub = host_tables.get(ds, "pub_t");
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", host_template, "add", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", host_template, "add", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", host_pub, "add", "secret_t", "parent_id"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", host_pub, "add", "secret_t", "parent_id"));
+        # nor is a copy of it that the code makes
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache_copy", host_pub, "secret_t", "parent_id"));
+        # the host's own code gets the target
+        assertEq((1, 2), h.callFunction("fk_cache", host_template, "add", "secret_t"));
+        assertEq((1, 2), h.callFunction("fk_cache", host_pub, "add", "secret_t", "parent_id"));
+
+        # a table object that the code was lent and whose datasource it was not lent: refused as before (see
+        # fkCacheTest())
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
+    }
+
+    exchangeTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractTable created = p.callFunction("table_of", pub, "secret_t");
+        Program h = host();
+        foreach string how in (ExchangeWays) {
+            # restricted code may not move the data of a partition into a table of an object that was created for it;
+            # the caller's policy for the object comes first
+            assertEq("TABLE-ACCESS-DENIED", p.callFunction("exchange", pub, created, how), how);
+            assertEq("TABLE-ACCESS-DENIED", noDatabase().callFunction("exchange", pub, created, how), how);
+            # SQLite has no partitions: an object that the host gave it is used and the driver refuses the exchange
+            assertEq("PARTITION-NOT-SUPPORTED", p.callFunction("exchange", pub, secret, how), how);
+            # the host uses any object
+            assertEq("PARTITION-NOT-SUPPORTED", h.callFunction("exchange", pub, created, how), how);
+        }
+    }
+}

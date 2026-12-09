@@ -241,7 +241,28 @@ module SqlUtil {
       restricted code did not declare), or, for restricted code, a table object of a connection that its sandbox
       created (one that its sandbox created or of a class that restricted code did not declare); any other table
       object raises \c TABLE-ACCESS-DENIED
-      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()")
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); the same
+      rules apply to the table that a partition exchange moves the data of a partition into
+      (@ref SqlUtil::AbstractTable::exchangePartition() "AbstractTable::exchangePartition()")
+    - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" gives a new table object that is created
+      for such code, never one of the cache; @ref SqlUtil::TableCache::get() "TableCache::get()" returns nothing for
+      it and @ref SqlUtil::TableCache::put() "TableCache::put()" returns the table given without caching it; and a
+      description of the foreign constraints of a table with a table cache
+      (@ref SqlUtil::AbstractTable::getForeignConstraints() "AbstractTable::getForeignConstraints()") adds to the
+      cache a table object of another table only as a table name would give it; otherwise it raises
+      \c TABLE-ACCESS-DENIED.  This does not apply to a table that the code created with a datasource that it gave,
+      with which it reaches every table of the connection by its name: a template table
+      (the @ref SqlUtil::Table "Table" constructor with a description,
+      @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()"), a table of
+      @ref SqlUtil::Tables "Tables" from a method that takes a datasource
+      (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
+      @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
+      (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
+      the cache gets for them: so such code that the host lends a datasource or a database object uses them as
+      other code does.  A table object of the @ref SqlUtil::Table "Table" constructor with a table name is not such
+      a table, as the module creates them for such code on the connections of the tables that it holds as well; such
+      code that holds the datasource gets a table with a table cache from
+      @ref SqlUtil::Tables::get() "Tables::get()"
 
     These rules keep such code to the tables that it was given only where it has no access to their connection.  A
     table object gives its connection to the code that holds it
@@ -333,9 +354,13 @@ module SqlUtil {
       table (a name that the database resolves to it, also with its schema; see
       @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
       table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED, and a table
-      object in such a query (also the source of an insert-select or a create-as-select) is used only if it was given
-      to the code on the table's connection, or, for restricted code, if its sandbox created the connection
-      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; see
+      object in such a query (also the source of an insert-select or a create-as-select, and the table of a partition
+      exchange) is used only if it was given to the code on the table's connection, or, for restricted code, if its
+      sandbox created the connection
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); such code gets
+      no cached table object from @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" or
+      @ref SqlUtil::TableCache "TableCache" and no object of another table in the table cache of a foreign-constraint
+      description, unless it created the described table with a datasource that it gave (see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
@@ -9031,12 +9056,17 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         #! Returns the cached table for the given connection key and table name, if any
         /** Declares the \c PROCESS_CONTROL domain as put() does: the table holds the connection of the code that
             cached it, and a description can be given for any connection; code restricted from the domain gets cached
-            tables only through getCached(), for its own datasource (qore#6337)
+            tables only through getCached(), for its own datasource (qore#6337).  Code that has no access of its own
+            to the application's data (see @ref sqlutil_sandbox_table_names) gets no cached table, as from getCached():
+            this method returns nothing for it, and it resolves its tables itself (since %SqlUtil 3.11.0)
 
             @param dskey the key of the connection, as returned by
             @ref SqlUtil::AbstractSqlUtilBase::makeDatasourceKey() "AbstractSqlUtilBase::makeDatasourceKey()" (since
             %SqlUtil 3.11.0; before, the description of the connection, which no longer identifies it, issue #6988)
             @param name the table name
+
+            @return the cached table, or nothing if there is none or the calling code has no access of its own to the
+            application's data
         */
         static *AbstractTable get(string dskey, string name) [dom=PROCESS_CONTROL] {
             # a table cached by other code holds its connection: sandboxed code gets cached tables only through
@@ -9045,6 +9075,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
                 # the key is not shown, as it has the user name and the database name of the connection (issue #6988)
                 throw "PERMISSION-DENIED", sprintf("sandboxed code cannot read table %y of a connection from the "
                     "process-wide table cache; use sqlutil_get_cached_table() with its own datasource", name);
+            }
+            # never a cached table for code without access of its own to the application's data, as in getCached():
+            # such code would use an object that other code created as one that it was given (qore#8947; see
+            # AbstractTable::getSubtableFromObject())
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return;
             }
             return TableCache::getIntern(dskey, name);
         }
@@ -9062,11 +9098,22 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()", which resolves tables for the code
             that generates SQL, also for code restricted from the \c PROCESS_CONTROL domain of put(): such code
             gets a table from the cache only if its datasource is the one given, and a table that it resolves is
-            not cached, as the key is the one that the datasource gives (qore#6337)
+            not cached, as the key is the one that the datasource gives (qore#6337).  Code that has no access of its
+            own to the application's data (see @ref sqlutil_sandbox_table_names) gets a new table object that is
+            created for it, never a cached one, which it would use as a table object that it was given (see
+            @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; since
+            %SqlUtil 3.11.0)
 
             @since %SqlUtil 3.2.0
         */
         static AbstractTable getCached(AbstractDatasource ds, string name) {
+            # code without access of its own to the application's data gets a new table object, which is created for
+            # it and not cached: a cached object was created by other code, and such code would use it in a query
+            # of another table as an object that it was given (qore#8947; see
+            # AbstractTable::getSubtableFromObject())
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return new Table(ds, name).getTable();
+            }
             string dskey = AbstractSqlUtilBase::makeDatasourceKey(ds);
             *AbstractTable cached = TableCache::getIntern(dskey, name);
             # the key is the one that the datasource gives, which a subclass of AbstractDatasource chooses:
@@ -9086,10 +9133,27 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         }
 
         #! Caches the given table unless another thread cached one first; returns the table in the cache
+        /** Code that has no access of its own to the application's data (see @ref sqlutil_sandbox_table_names)
+            neither fills the cache nor gets a cached table from it: the table given is returned and not cached (since
+            %SqlUtil 3.11.0)
+
+            @param dskey the key of the connection, as returned by
+            @ref SqlUtil::AbstractSqlUtilBase::makeDatasourceKey() "AbstractSqlUtilBase::makeDatasourceKey()"
+            @param name the table name
+            @param t the table to cache
+
+            @return the table in the cache, or \a t if the calling code has no access of its own to the application's
+            data
+        */
         static AbstractTable put(string dskey, string name, AbstractTable t) [dom=PROCESS_CONTROL] {
             # a table placed by sandboxed code would be given to other callers (qore#6747); any manager: a cache of
             # the tables that callers resolve on their own threads (qore#7838)
             DataProvider::checkSharedRegistration("SqlUtil table cache", "table", name);
+            # code without access of its own to the application's data would get the table that other code cached,
+            # as from get(), and a table that it placed would be given to other callers (qore#8947)
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return t;
+            }
             return TableCache::putIntern(dskey, name, t);
         }
 
@@ -9227,7 +9291,9 @@ sqlutil_register_table_resolver(\sqlutil_get_cached_table());
         @param ds the connection to resolve the table on
         @param name the table name as given
 
-        @return the table for the given name, resolved once per connection and name
+        @return the table for the given name, resolved once per connection and name; for code that has no access of its
+        own to the application's data (see @ref sqlutil_sandbox_table_names), a new table object that is created for
+        it and not cached (since %SqlUtil 3.11.0)
 
         @note
         - cached tables keep the description they were created with, exactly as any other table object does;
@@ -9883,7 +9949,8 @@ int num = l.size();
                     h{name}.cache();
                     continue;
                 }
-                Table t(ds, name);
+                # a table created with the datasource that the calling code gave (qore#8947)
+                Table t(ds, name, {"caller_datasource": True});
                 t.cache(("table_cache": self));
                 h{name} = t.getTable();
             }
@@ -9953,11 +10020,16 @@ AbstractTable t = tables.table_name;
         }
 
         #! gets a table from the database or from the cache if already cached; if the table does not exist, then @ref nothing is returned
+        /** @note The table is created with the datasource that the calling code gives, so the cache gets the target
+            tables of its foreign constraints also for code without access of its own to the application's data (see
+            @ref sqlutil_sandbox_table_names)
+        */
         *AbstractTable getIfExists(AbstractDatasource ds, string name) {
             if (h{name})
                 return h{name};
 
-            Table t(ds, name);
+            # a table created with the datasource that the calling code gave (qore#8947)
+            Table t(ds, name, {"caller_datasource": True});
             if (!t.checkExistence())
                 return;
             t.cache(("table_cache": self));
@@ -9965,11 +10037,16 @@ AbstractTable t = tables.table_name;
         }
 
         #! gets a table from the database or from the cache if already cached
+        /** @note The table is created with the datasource that the calling code gives, so the cache gets the target
+            tables of its foreign constraints also for code without access of its own to the application's data (see
+            @ref sqlutil_sandbox_table_names)
+        */
         AbstractTable get(AbstractDatasource ds, string name) {
             if (h{name})
                 return h{name};
 
-            Table t(ds, name);
+            # a table created with the datasource that the calling code gave (qore#8947)
+            Table t(ds, name, {"caller_datasource": True});
             t.cache(("table_cache": self));
             return h{name} = t.getTable();
         }
