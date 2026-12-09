@@ -387,12 +387,9 @@ class DataProviderSandboxState {
                 "code of the schema modules (%y), not by code that is sandboxed or acts for sandboxed code",
                 keys TenantBuildModules);
         }
-        if (!callerHasTenant()) {
-            return DataProviderSandboxState::runOutsideTenantBuildScope(build);
-        }
         # the tenant's own code, which called the build through the code of the schema modules only
-        *hash<ImmediateCallerInfo> tenant = SandboxManager::getImmediateCallerPast(TenantBuildModuleList);
-        if (!tenant || tenant.library || exists tenant.module || !tenant.restricted) {
+        *hash<ImmediateCallerInfo> tenant = getTenantBuildCaller();
+        if (!tenant) {
             return DataProviderSandboxState::runOutsideTenantBuildScope(build);
         }
         *hash<TenantBuildScope> saved = Priv::_tenant_build_scope;
@@ -407,6 +404,37 @@ class DataProviderSandboxState {
         };
         on_exit Priv::_tenant_build_scope = saved;
         return build();
+    }
+
+    #! Returns @ref True if a type build that the schema modules run now builds the types of the tenant of the calling code
+    /** In a tenant build scope that is open on the current thread, whose build the tenant's own code started (see
+        runTenantTypeBuild()), it does if the calling code has a tenant (see callerHasTenant()), as the walk of the
+        callers ends at the start of the build; outside of one, if the tenant's own code called the code of the schema
+        modules alone (see getTenantBuildCaller()); called by the code of the schema modules (qore#8966)
+    */
+    static bool buildsForCallerTenant() {
+        if (inTenantBuildScope()) {
+            return callerHasTenant();
+        }
+        return exists getTenantBuildCaller();
+    }
+
+    #! Returns the tenant's own code that called the code of the schema modules that calls this module, if it has a tenant
+    /** The restricted code of a %Program, not of a module, that has a tenant (see callerHasTenant()), and that called
+        the code of the schema modules alone (Qore::SandboxManager::getImmediateCallerPast()); anything else between
+        them, such as another library or module, trusted code that calls a method of an object of the tenant's (which
+        acts for the tenant, as the object has the tenant's provenance), a call reference or closure of restricted code,
+        or a caller that is not known, gives @ref nothing (fail closed) (qore#8966)
+    */
+    private static *hash<ImmediateCallerInfo> getTenantBuildCaller() {
+        if (!callerHasTenant()) {
+            return NOTHING;
+        }
+        *hash<ImmediateCallerInfo> tenant = SandboxManager::getImmediateCallerPast(TenantBuildModuleList);
+        if (!tenant || tenant.library || exists tenant.module || !tenant.restricted) {
+            return NOTHING;
+        }
+        return tenant;
     }
 
     #! Runs a type build that builds for no tenant: a tenant build scope that is open on the current thread is suspended for it

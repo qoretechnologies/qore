@@ -1498,7 +1498,7 @@ authenticate();
     enforcement level of tenant isolation, only where library code builds them for that code: in a static factory of
     \c AbstractDataProviderType (such as \c get()) that the tenant's code calls itself, and in a type build of the
     schema modules (\c RestSchemaValidator, \c OpenApi3, \c Swagger and \c RestSchemaActions) of a schema that the
-    tenant owns (one that its own code constructs), whose caches no other tenant's build fills, when every frame
+    tenant owns (one that its own code constructs), when every frame
     between the tenant's code and the build is the code of one of these modules (see
     @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()"), and only what
     these modules create while the build runs and is reached from it through their own frames alone (see
@@ -1514,7 +1514,13 @@ authenticate();
     schema object of a shared schema that the tenant put into a schema of its own, for example) runs outside of the
     tenant's scope (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of
     the tenant, until such types are built in a copy of the schema that is private to the
-    tenant's %Program (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).  The tenant's types and fields belong to it: it changes them and the code of
+    tenant's %Program (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).  The caches
+    of a schema are read by every caller of the schema, also of one that the tenant owns, so they never keep a type of
+    a tenant: the tenant's build undoes its cache writes when it ends, also when it succeeds, the schema methods that
+    read the caches outside of a build hold the schema's type build lock, and the types that the tenant asks for are
+    kept in the per-%Program cache under a key that holds its isolation domain (see
+    @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"), so that trusted code
+    and another tenant that use the schema get types that are not the tenant's.  The tenant's types and fields belong to it: it changes them and the code of
     another tenant or domain cannot; they are not shared objects, and they cannot be frozen for every Program of the process or registered in
     the process-wide type cache (\c DATA-PROVIDER-REGISTRATION-DENIED).  Library code that keeps types for every
     caller therefore freezes them (which refuses a type of a tenant) or builds them with

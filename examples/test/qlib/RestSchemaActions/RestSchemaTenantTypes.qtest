@@ -374,6 +374,10 @@ auto sub so_type(object so) {
 
         addTestCase("the tenant's build in a schema that it owns", \ownSchemaTest());
         addTestCase("the tenant's build in a Swagger schema that it owns", \ownSwaggerTest());
+        addTestCase("the tenant's types are not kept in the caches of a schema that it owns",
+            \ownSchemaCacheIsolationTest());
+        addTestCase("the tenant's types are not kept in the caches of a Swagger schema that it owns",
+            \ownSwaggerCacheIsolationTest());
         addTestCase("the tenant's build in a schema that trusted code shares", \hostSchemaTest());
         addTestCase("the tenant's build in a schema that a loader created for it", \loaderSchemaTest());
         addTestCase("another tenant's build in the tenant's schema", \otherTenantSchemaTest());
@@ -550,6 +554,102 @@ auto sub so_type(object so) {
         assertTrue(r.second === r.first, "the schema keeps the response copy");
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", r.first),
             "another tenant cannot change the response copy");
+    }
+
+    #! asserts that the type cache of a schema (and the response copies of a Swagger schema) hold no type of a tenant
+    private checkNoTenantSchemaCache(object s, string label) {
+        foreach AbstractDataProviderType t in (cached_types(s)) {
+            assertFalse(tenant_owned(t), label + ": the schema's type cache holds no type of the tenant");
+        }
+        if (s instanceof SwaggerSchema) {
+            auto copies = cast<Reflection::NormalMember>(Reflection::Class::forName("Swagger::SwaggerSchema")
+                .getMember("response_types")).getValue(s);
+            foreach AbstractDataProviderType t in ((copies ?? {}).iterator()) {
+                assertFalse(tenant_owned(t), label + ": the schema's response copies hold no type of the tenant");
+            }
+        }
+    }
+
+    #! the types that the tenant's builds create in a schema that it owns (a shared object, as the tenant creates
+    #! shared objects) are kept for the tenant only, never in the caches of the schema, which every caller of the
+    #! schema reads: another tenant and trusted code that calls the methods of the tenant's schema (which acts for
+    #! the tenant, but is not the tenant's own code) get no type of the tenant: their builds fail closed, as the
+    #! tenant's build in a schema that trusted code shares does (see hostSchemaTest()), and leave nothing in the
+    #! caches; before qore#8966 fu1, both got the tenant's types from the caches of the schema
+    ownSchemaCacheIsolationTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        assertTrue(SandboxManager::isSharedObject(s), "the tenant's schema is a shared object");
+        AbstractDataProviderType dt = pgms.d.callFunction("swagger_type", s, "/isolation");
+        assertTrue(tenant_owned(dt), "the tenant's type is the tenant's");
+        AbstractDataProviderType dop = pgms.d.callFunction("op_type", s, Info);
+        checkTenantOwned(dop, True, "the tenant's operation");
+        checkNoTenantSchemaCache(s, "after the tenant's builds");
+        object so = s.getSchemaObjectAt("#/components/schemas/Thing");
+        checkNoTenantCache(so, "the tenant's schema object after the tenant's builds");
+
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("swagger_type", s, "/isolation"),
+            "another tenant gets no type of the tenant");
+        checkNoTenantSchemaCache(s, "after another tenant's build");
+
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return s.getType("/isolation", "integer"); }),
+            "trusted code that acts for the tenant gets no type of the tenant");
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            errorOf(auto sub () { return new RestSchemaActionOperation(s, Info).getResponseType(); }),
+            "trusted code that acts for the tenant builds no operation with the tenant's types");
+        checkNoTenantSchemaCache(s, "after the other builds");
+        checkNoTenantCache(so, "the tenant's schema object after the other builds");
+
+        # the tenant changes its type; the others still get nothing of the tenant's, and the tenant keeps its type
+        assertEq("set", pgms.d.callFunction("set_option", dt), "the tenant changes its type");
+        assertEq(True, dt.getOptionValue("qore.no_null"), "the tenant's change");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("swagger_type", s, "/isolation"),
+            "another tenant gets no type of the tenant after its change");
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return s.getType("/isolation", "integer"); }),
+            "trusted code gets no type of the tenant after its change");
+        checkNoTenantSchemaCache(s, "after the tenant's change");
+        assertTrue(pgms.d.callFunction("swagger_type", s, "/isolation") === dt, "the tenant gets its type again");
+        # a new operation of the tenant's builds the tenant's types again, with the tenant's type of the schema
+        checkTenantOwned(pgms.d.callFunction("op_type", s, Info), True, "the tenant's next operation");
+        checkNoTenantSchemaCache(s, "after the tenant's next operation");
+    }
+
+    #! as ownSchemaCacheIsolationTest() for a Swagger schema: its type cache and its response copies
+    ownSwaggerCacheIsolationTest() {
+        object s = pgms.d.callFunction("new_swagger", swaggerDoc(True));
+        assertTrue(SandboxManager::isSharedObject(s), "the tenant's schema is a shared object");
+        AbstractDataProviderType dt = pgms.d.callFunction("swagger_type", s, "/isolation");
+        assertTrue(tenant_owned(dt), "the tenant's type is the tenant's");
+        hash<auto> dr = pgms.d.callFunction("swagger_response", s, "Thing");
+        assertTrue(tenant_owned(dr.type), "the tenant's definition type is the tenant's");
+        assertTrue(tenant_owned(dr.first), "the tenant's response copy is the tenant's");
+        assertTrue(dr.second === dr.first, "the tenant gets its response copy again");
+        checkNoTenantSchemaCache(s, "after the tenant's builds");
+
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("swagger_type", s, "/isolation"),
+            "another tenant gets no type of the tenant");
+        assertEq("SANDBOX-REGISTRATION-ERROR", errorOf(auto sub () { return s.getType("/isolation", "integer"); }),
+            "trusted code that acts for the tenant gets no type of the tenant");
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            errorOf(auto sub () { return s.definitions.Thing.getDataType(); }),
+            "trusted code that acts for the tenant gets no definition type of the tenant");
+        checkNoTenantSchemaCache(s, "after the other builds");
+
+        assertEq("set", pgms.d.callFunction("set_option", dt), "the tenant changes its type");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.e.callFunction("swagger_type", s, "/isolation"),
+            "another tenant gets no type of the tenant after its change");
+        checkNoTenantSchemaCache(s, "after the tenant's change");
+        assertTrue(pgms.d.callFunction("swagger_type", s, "/isolation") === dt, "the tenant gets its type again");
+        hash<auto> dr2 = pgms.d.callFunction("swagger_response", s, "Thing");
+        assertTrue(dr2.first === dr.first, "the tenant gets its response copy again after its change");
+    }
+
+    #! returns the error code of the exception that \a c raises, or @ref nothing if it raises none
+    private static *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
     }
 
     #! returns the unique hashes of the types in the type cache of a schema
@@ -735,10 +835,10 @@ auto sub so_type(object so) {
             if (mode != "nested") {
                 assertEq(other_before, cachedIds(other), mode + ": nothing is left in the shared schema's caches");
             } else {
-                # the nested build undid its writes: the tenant's schema keeps the tenant's types only
-                foreach AbstractDataProviderType ct in (cached_types(s)) {
-                    assertTrue(tenant_owned(ct), mode + ": the tenant's schema keeps no type of the library code's");
-                }
+                # the nested build undid its writes, and the tenant's build undid its own when it ended (qore#8966
+                # fu1): the caches of the tenant's schema, which every caller of the schema reads, hold nothing
+                assertEq({}, cachedIds(s), mode + ": the tenant's schema keeps no type in its type cache");
+                checkNoTenantSchemaCache(s, mode);
             }
         }
     }

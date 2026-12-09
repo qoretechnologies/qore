@@ -2126,13 +2126,19 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         a type asked for outside a type build of the document is taken from its type cache if it is there, and
         otherwise built with no type build and no cache write, and kept in the per-Program cache of the calling code
         (qore#6843); the types that the tenant of an isolation domain asks for in a document that it owns are built in
-        a type build, as in a document that is not shared, so that they belong to the tenant (qore#8966; see
+        a type build, so that they belong to the tenant, and are kept in the per-Program cache under a key of
+        the tenant, never in the document's type cache, which every caller of the document reads (qore#8966; see
         @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()")
     */
     AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
             bool required = True, *bool strict) {
-        if (!isTypeBuildActive() && SandboxManager::isSharedObject(self) && !buildsTenantTypes()) {
-            return getCallerType(path, typestr, format, arrayItems, required, strict);
+        if (!isTypeBuildActive()) {
+            if (buildsTenantTypes()) {
+                return getTenantType(path, typestr, format, arrayItems, required, strict);
+            }
+            if (SandboxManager::isSharedObject(self)) {
+                return getCallerType(path, typestr, format, arrayItems, required, strict);
+            }
         }
         if (needsTypeBuild()) {
             return runTypeBuild(AbstractDataProviderType sub () {
@@ -2148,6 +2154,27 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         return rv;
     }
 
+    #! Returns a type that the tenant of an isolation domain asks for in a document that it owns; see getType()
+    /** The tenant's type build writes its types into the document's caches only until it ends (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+        so the type is kept in the per-Program cache under a key of the tenant (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::getTenantCacheKey() "AbstractRestSchemaValidator::getTenantCacheKey()";
+        qore#8966)
+    */
+    private AbstractDataProviderType getTenantType(string path, string typestr, *string format,
+            *SchemaObject arrayItems, bool required, *bool strict) {
+        string key = getTenantCacheKey(sprintf("type-%s-%s-%s-%s-%s%s", required ? "Y" : "N", path, typestr,
+            format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x", strict ? "-strict" : ""));
+        if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
+            return rv;
+        }
+        AbstractDataProviderType rv = runTypeBuild(AbstractDataProviderType sub () {
+            return getType(path, typestr, format, arrayItems, required, strict);
+        });
+        SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
+        return rv;
+    }
+
     #! Returns a type asked for outside a type build of a shared document; see getType()
     private AbstractDataProviderType getCallerType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, *bool strict) {
@@ -2155,7 +2182,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         bool own_items = !arrayItems || SandboxManager::isSharedObject(arrayItems);
         string id;
         if (own_items) {
-            if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id, strict)) {
+            if (*AbstractDataProviderType rv = checkBuiltType(path, typestr, format, arrayItems, required, \id,
+                    strict)) {
                 return rv;
             }
         } else {
@@ -2173,6 +2201,20 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         rv.freezeForCaller();
         SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
         return rv;
+    }
+
+    #! Checks the type cache outside of a type build of the calling thread, with the type build lock held
+    /** The type build of the tenant of an isolation domain writes its types into the type cache only until it ends
+        (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+        so a type read outside of a build is never one of a build in progress (qore#8966)
+    */
+    private *AbstractDataProviderType checkBuiltType(string path, string typestr, *string format,
+            *SchemaObject arrayItems, bool required, reference<string> id, *bool strict) {
+        *Mutex build_lock = lockTypeCaches();
+        on_exit if (build_lock) {
+            build_lock.unlock();
+        }
+        return checkType(path, typestr, format, arrayItems, required, \id, strict);
     }
 
     #! Checks the type cache

@@ -1849,6 +1849,10 @@ public namespace RestSchemaValidator {
             #! The number of fields built from a sandboxed caller's data that a shared schema object keeps for a Program
             /** see getCallerField() and ProgramCacheSize */
             const CallerFieldCacheSize = ProgramCacheSize;
+
+            #! The number of types that a schema object keeps for the Program of the tenant of an isolation domain
+            /** see getTenantDataType() and ProgramCacheSize */
+            const TenantTypeCacheSize = ProgramCacheSize;
         }
 
         public {
@@ -2054,6 +2058,11 @@ public namespace RestSchemaValidator {
                     return t;
                 }
                 if (schema.needsTypeBuild()) {
+                    # the types that the tenant of an isolation domain builds in a schema that it owns are kept for
+                    # its Program, not in the caches of the schema (qore#8966)
+                    if (!schema.isTypeBuildActive() && schema.buildsTenantTypes()) {
+                        return getTenantDataType(schema, required, rest);
+                    }
                     return schema.runTypeBuild(AbstractDataProviderType sub () {
                         return getDataType(required, rest);
                     });
@@ -2082,6 +2091,37 @@ public namespace RestSchemaValidator {
                 getDataTypeIntern("/", False, rest);
             }
             return orNothingDataType;
+        }
+
+        #! Returns the type of this schema object for the tenant of an isolation domain that builds in a schema that it owns
+        /** The build of the tenant writes its types into the caches of the schema only until it ends (see
+            @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+            so the type is kept in the per-%Program cache under a key of the tenant (see
+            @ref RestSchemaValidator::AbstractRestSchemaValidator::getTenantCacheKey() "AbstractRestSchemaValidator::getTenantCacheKey()";
+            qore#8966)
+
+            @param schema the schema of the schema object
+            @param required @ref True for the mandatory type, @ref False for the "or nothing" type
+            @param rest a REST client object whose request body defaults become the default values of the fields of
+            the type (see getDataType()); a type built with one is not kept
+
+            @since RestSchemaValidator 2.5
+        */
+        private AbstractDataProviderType getTenantDataType(AbstractRestSchemaValidator schema, bool required,
+                *object rest) {
+            string key = AbstractRestSchemaValidator::getTenantCacheKey(required ? "type-Y" : "type-N");
+            if (!rest) {
+                if (*AbstractDataProviderType t = SandboxManager::getProgramCacheValue(self, key)) {
+                    return t;
+                }
+            }
+            AbstractDataProviderType t = schema.runTypeBuild(AbstractDataProviderType sub () {
+                return getDataType(required, rest);
+            });
+            if (!rest) {
+                SandboxManager::setProgramCacheValue(self, key, t, TenantTypeCacheSize, schema);
+            }
+            return t;
         }
 
         #! Restores the object; a shared object restores no type or field in its caches (qore#6843)
@@ -2790,14 +2830,15 @@ public namespace RestSchemaValidator {
         private AbstractDataField getCallerField(string name, *string desc, bool required, auto default_value) {
             string rstr = required ? "Y" : "N";
             string ukey = AbstractRestSchemaObject::getFieldUseKey(name, desc, default_value);
-            if (*AbstractDataField rv = getCacheField(True, ukey, rstr)) {
+            if (*AbstractDataField rv = getCallerCacheField(True, ukey, rstr)) {
                 return rv;
             }
             string key = "field-" + rstr + "-" + ukey;
             if (*AbstractDataField rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
-            AbstractDataField canonical = getCacheField(False, name, rstr) ?? getCallerCanonicalField(name, required);
+            AbstractDataField canonical = getCallerCacheField(False, name, rstr) ?? getCallerCanonicalField(name,
+                required);
             AbstractDataField rv = ukey == AbstractRestSchemaObject::getFieldUseKey(name, NOTHING, NOTHING)
                 ? canonical
                 : getUseField(canonical, name, desc, required, default_value);
@@ -3063,6 +3104,30 @@ public namespace RestSchemaValidator {
             # other one: a derived field is not the field the schema gives, so a field would depend on which
             # variant was built first
             return use ? usemap{cache_key}{key} : fieldmap{cache_key}{key};
+        }
+
+        #! Returns a canonical or per-use field that a type build cached, or @ref nothing
+        /** Called by @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "AbstractRestSchemaValidator::getBuiltField()"
+            with the schema's type build lock held, when no type build of another thread is in progress (qore#8966)
+
+            @param use @ref True for the per-use cache (keyed by the use key), @ref False for the canonical cache
+            (keyed by the field name)
+            @param cache_key the field name or use key
+            @param key the requiredness key: \c "Y" or \c "N"
+
+            @since RestSchemaValidator 2.5
+        */
+        *AbstractDataField getCachedField(bool use, string cache_key, string key) {
+            return getCacheField(use, cache_key, key);
+        }
+
+        #! Returns a field from the caches for a caller outside of a type build of the schema; see getCallerField()
+        /** Read with the schema's type build lock held (see
+            @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "AbstractRestSchemaValidator::getBuiltField()")
+        */
+        private *AbstractDataField getCallerCacheField(bool use, string cache_key, string key) {
+            *AbstractRestSchemaValidator schema = getTypeBuildSchema();
+            return schema ? schema.getBuiltField(self, use, cache_key, key) : getCacheField(use, cache_key, key);
         }
 
         #! Sets fields of a schema object
@@ -3651,8 +3716,14 @@ public namespace RestSchemaValidator {
             @ref sandbox_isolation_domains "isolation domain" owns (see buildsTenantTypes()) creates for that tenant
             belong to the tenant (see
             @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"),
-            so that its code can change them; they are kept only in the caches of that schema, and are not frozen
-            (qore#8966).  The types that a build of any other schema creates are classified as before.  A build that
+            so that its code can change them, and are not frozen (qore#8966).  The caches of a schema are read by
+            every caller of the schema (also of one that the tenant owns, which is shared if the tenant creates shared
+            objects), so they never keep a type of a tenant: the outermost build of a tenant undoes its cache writes
+            when it ends, also when it succeeds, as any build does when it fails, and the schema methods that read the
+            caches outside of a build read them with the type build lock held, so they never see a build in progress.
+            The types that a tenant asks for are kept in the per-%Program cache under a key of the tenant instead
+            (see getTenantCacheKey() and
+            @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()").  The types that a build of any other schema creates are classified as before.  A build that
             the tenant's own code gives to a schema that it owns runs in the same scope, but the scope hands over only
             what the code of the schema modules creates for the tenant's code that called the build: what the tenant's
             own build creates, and what the schema modules create for it, is classified as before.
@@ -3677,8 +3748,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # sandboxed code cannot hold the schema's lock (qore#6843)
             SandboxManager::checkSharedObjectCallback(self, build, "run a type build");
             # the types and fields that the build of this module's code creates for the tenant of an isolation domain
-            # in a schema that the tenant owns belong to the tenant, so that the build can complete them; they are
-            # kept only in the caches of this schema, which no other tenant reads (qore#8966)
+            # in a schema that the tenant owns belong to the tenant, so that the build can complete them; the build
+            # undoes its writes to the caches of this schema, which every caller of the schema reads, when it ends, so
+            # that only the code that asked for a type gets it (qore#8966)
             bool tenant = buildsTenantTypes();
             if (type_build_lock.lockOwner()) {
                 # a nested build undoes its own writes if it fails, which the enclosing build can then handle
@@ -3711,12 +3783,15 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
         #! Returns @ref True if the types that the calling code builds from this schema belong to its tenant
         /** They do if the sandbox of an @ref sandbox_isolation_domains "isolation domain" governs the calling code at
-            the enforcement level of tenant isolation (see
-            @ref DataProvider::AbstractDataProviderType::createsTenantTypes() "AbstractDataProviderType::createsTenantTypes()")
+            the enforcement level of tenant isolation, and the tenant's own code called the schema modules alone (see
+            @ref DataProvider::AbstractDataProviderType::buildsForCallerTenant() "AbstractDataProviderType::buildsForCallerTenant()":
+            not trusted code that calls a method of this schema, which acts for the tenant that constructed it)
             and the code owns this schema (by the owner rule of
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
-            that its own code constructs), so that the caches of the schema, which hold the types, are filled by the
-            builds of no other tenant.  The types that such code builds from any other schema, such as one that a
+            that its own code constructs).  The caches of the schema, which every caller of the schema reads, never
+            keep the tenant's types: the tenant's build undoes its cache writes when it ends, and the types are kept in
+            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types that such code builds from
+            any other schema, such as one that a
             loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
             \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
             such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
@@ -3732,7 +3807,32 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         bool buildsTenantTypes() {
-            return AbstractDataProviderType::createsTenantTypes() && SandboxManager::isObjectOwnedByCaller(self);
+            return AbstractDataProviderType::buildsForCallerTenant() && SandboxManager::isObjectOwnedByCaller(self);
+        }
+
+        #! Returns the key of a type or field that a schema keeps for the tenant of the calling code in the per-%Program cache
+        /** The code that a trusted (governed) sandbox governs, such as the code of the tenant of an isolation domain
+            that builds types (see buildsTenantTypes()), uses the per-%Program cache of the outermost %Program on the
+            call stack (see @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"),
+            which can be the %Program of trusted code that called the tenant's code, or of the code of another tenant
+            that it called: the key of a value of the tenant therefore holds the tenant's isolation domain, which is the
+            tenant boundary, so that no other caller gets it (qore#8966)
+
+            @param key the key of the value
+
+            @return the key of the value for the tenant of the calling code
+
+            @throw SANDBOX-ISOLATION-ERROR the calling code has no tenant (see buildsTenantTypes())
+
+            @since RestSchemaValidator 2.5
+        */
+        static string getTenantCacheKey(string key) {
+            *string domain = SandboxManager::getCallerIsolationDomain();
+            if (!domain) {
+                throw "SANDBOX-ISOLATION-ERROR", "the calling code is not governed by the sandbox of an isolation "
+                    "domain";
+            }
+            return sprintf("tenant-%d-%s-%s", domain.size(), domain, key);
         }
 
         #! Returns @ref True if a build of this schema's types must start a type build with runTypeBuild() first
@@ -3790,6 +3890,13 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         } else {
                             map $1.freeze(), cached;
                         }
+                    }
+                    # the caches of the schema are read by every caller of the schema, so the build of a tenant
+                    # undoes its writes when it succeeds, as any build does when it fails: they hold no type of a
+                    # tenant once the build ends, and the readers outside of a build read them with the type build
+                    # lock held (qore#8966)
+                    if (tenant) {
+                        undoTypeBuildWrites(0);
                     }
                     return rv;
                 } catch (hash<ExceptionInfo> ex) {
@@ -3859,6 +3966,48 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             build_lock.lock();
             on_exit build_lock.unlock();
             return so.getCachedDataType(required);
+        }
+
+        #! Returns a canonical or per-use field of a schema object that a finished type build cached, or @ref nothing
+        /** Reads the cache with the type build lock held, as getBuiltDataType() does: the build of the tenant of an
+            isolation domain writes its fields into the caches only until it ends (see runTypeBuild()), so a field
+            read outside of a build is never one of a build in progress (qore#8966)
+
+            In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
+            of another thread
+
+            @param so the schema object
+            @param use @ref True for the per-use cache (keyed by the use key), @ref False for the canonical cache
+            (keyed by the field name)
+            @param cache_key the field name or use key
+            @param key the requiredness key: \c "Y" or \c "N"
+
+            @since RestSchemaValidator 2.5
+        */
+        *AbstractDataField getBuiltField(AbstractRestSchemaObject so, bool use, string cache_key, string key) {
+            *Mutex build_lock = lockTypeCaches();
+            on_exit if (build_lock) {
+                build_lock.unlock();
+            }
+            return so.getCachedField(use, cache_key, key);
+        }
+
+        #! Locks the type build lock to read the caches of the schema outside of a type build of the calling thread
+        /** The build of the tenant of an isolation domain writes its types into the caches only until it ends (see
+            runTypeBuild()), so the code that reads the caches outside of a type build of its thread holds the lock
+            while it reads them (qore#8966)
+
+            @return the lock, which the caller unlocks once it has read the caches, or @ref nothing if the calling
+            thread runs a type build of the schema, and holds the lock already
+        */
+        private *Mutex lockTypeCaches() {
+            if (type_build_lock.lockOwner()) {
+                return NOTHING;
+            }
+            # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
+            Mutex build_lock = type_build_lock;
+            build_lock.lock();
+            return build_lock;
         }
 
         #! Returns @ref True if the calling thread is building types of this schema
