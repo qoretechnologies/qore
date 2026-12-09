@@ -83,10 +83,10 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
     : SocketPollOperationBase(self), current_op(connect_op), sock_obj(sock),
       ssl_required(ssl_required), proxy_tunnel(proxy_tunnel), proxy_ssl(proxy_ssl && proxy_tunnel),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     credential_connection_id = my_socket_priv::getPriv(*sock)->takeHttpHandshakeCredentials(client_cert, client_pk);
     // sock and connect_op are ref'd by the caller; ownership transferred
-    // connection_priv is a raw (unrefed) pointer to the C++ priv data;
+    // connection_link is a weak link to the C++ priv data (qore#9092): a use takes a reference from it;
     // the strong QoreObject ref (for DGC cycle detection) is held in the
     // Qore-level connection_ref member (private, stored in the data hash)
 }
@@ -97,7 +97,7 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
     : SocketPollOperationBase(self), current_op(nullptr), sock_obj(sock),
       ssl_required(true), proxy_tunnel(false),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     // Adopt-socket path: no connect op, socket already SSL-handshook and
     // ALPN-confirmed h2.  h2_state stays at CONNECTING; the multiplex
     // inner op is installed by initAdoptedMultiplex() once the owning
@@ -216,7 +216,10 @@ void Http2ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         error_info->deref(xsink);
         error_info = nullptr;
     }
-    connection_priv = nullptr;  // raw pointer — Qore data member (connection_ref) holds the ref
+    if (connection_link) {
+        connection_link->deref();
+        connection_link = nullptr;
+    }
     releaseCurrentOp(xsink);
     if (sock_obj) {
         sock_obj->deref(xsink);
@@ -844,9 +847,9 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     if (!goaway_seen && static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isGoawayReceived()) {
         goaway_seen = true;
         printd(5, "Http2ClientPollOperationPriv::handleReading() GOAWAY received; draining\n");
-        AutoLocker al(stream_lock);
-        if (connection_priv) {
-            connection_priv->setDraining();  // Pure C++, I/O-thread safe
+        if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+            conn->setDraining();  // Pure C++, I/O-thread safe
+            conn->deref(xsink);
         }
     }
 
@@ -1362,7 +1365,7 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
 
     // a request that has reserved a stream of the connection and not yet submitted is not closed under: the
     // connection then starts a new idle period (#6184)
-    if (expired && !AbstractHttpPollConnectionPriv::idleCloseAllowed(stream_lock, connection_priv, h2_op_active_streams,
+    if (expired && !qore_http_poll_idle_close_allowed(connection_link, h2_op_active_streams,
             this, xsink)) {
         ASYNC_IO_TRACE("H2 handleReading: IDLE-TIMEOUT deadline reached with a reserved stream fd=%d\n",
             sock_obj ? sock_obj->getPollableDescriptor() : -1);
@@ -1495,11 +1498,9 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
 }
 
 void Http2ClientPollOperationPriv::closeConnectionPriv(ExceptionSink* xsink) {
-    // the connection is marked closed without holding stream_lock: setClosed() can release the last reference held
-    // by others (the connection manager evicts a closed connection), so the reference released here can be the last
-    // one, and the destructor of the connection takes stream_lock in disarmConnectionPriv()
-    AbstractHttpPollConnectionPriv* conn = AbstractHttpPollConnectionPriv::takeBackPointer(stream_lock,
-        connection_priv);
+    // the connection is taken with a reference of its own, which is released after it is marked closed: setClosed()
+    // can release the last reference held by others (the connection manager evicts a closed connection)
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->takeRef() : nullptr;
     if (conn) {
         conn->setClosed();
         conn->deref(xsink);
@@ -1622,10 +1623,11 @@ void Http2ClientPollOperationPriv::fireReadyCallback(ExceptionSink* xsink) {
     // where the connection leads, which a pool checks before it hands the connection to other code
     std::shared_ptr<const QoreConnectionDestinations> destinations
         = sock_obj ? qore_socket_object_private(sock_obj).getConnectedDestinations() : nullptr;
-    AutoLocker al(stream_lock);
-    if (connection_priv) {
-        connection_priv->setDestinations(std::move(destinations));
-        connection_priv->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+    if (conn) {
+        conn->setDestinations(std::move(destinations));
+        conn->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+        conn->deref(xsink);
     }
 }
 

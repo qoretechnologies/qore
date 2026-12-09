@@ -33,6 +33,7 @@
 
 #include "qore/Qore.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
+#include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/ql_debug.h"
@@ -62,6 +63,50 @@ void AbstractHttpPollConnectionPriv::onConnectionReady() {
         ptr->deref(&xsink);
         obj->deref(&xsink);
     }
+}
+
+AbstractHttpPollConnectionPriv* AbstractHttpPollConnectionLink::getRef() {
+    AutoLocker al(lock);
+    // a connection whose last reference is gone is being destroyed: its destructor disarms the link
+    if (conn && !conn->optRef()) {
+        return nullptr;
+    }
+    return conn;
+}
+
+AbstractHttpPollConnectionPriv* AbstractHttpPollConnectionLink::takeRef() {
+    AutoLocker al(lock);
+    AbstractHttpPollConnectionPriv* rv = conn;
+    conn = nullptr;
+    if (rv && !rv->optRef()) {
+        return nullptr;
+    }
+    return rv;
+}
+
+AbstractHttpPollConnectionPriv::~AbstractHttpPollConnectionPriv() {
+    // the operations that hold the link no longer reach the connection (qore#9092); its lock is taken after the
+    // reference count of the connection reached zero, so no operation can have taken a reference since
+    if (AbstractHttpPollConnectionLink* l = link.exchange(nullptr)) {
+        l->disarm();
+        l->deref();
+    }
+}
+
+AbstractHttpPollConnectionLink* AbstractHttpPollConnectionPriv::getLink() {
+    AbstractHttpPollConnectionLink* l = link.load(std::memory_order_acquire);
+    if (!l) {
+        AbstractHttpPollConnectionLink* n = new AbstractHttpPollConnectionLink(this);
+        // one reference for the connection
+        if (link.compare_exchange_strong(l, n, std::memory_order_acq_rel)) {
+            l = n;
+        } else {
+            // another thread created it first
+            n->deref();
+        }
+    }
+    l->ref();
+    return l;
 }
 
 void AbstractHttpPollConnectionPriv::setClosed() {

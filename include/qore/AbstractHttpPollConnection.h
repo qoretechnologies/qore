@@ -61,8 +61,10 @@ class QoreConnectionDestinations;
        atomic loads — no lock contention from app threads.
 
     3. <b>DGC-visible ownership</b>: Poll ops store the connection in a Qore
-       internal_members slot (DGC can follow the ref) and keep only a raw
-       C++ pointer to this priv data for I/O-thread calls.
+       internal_members slot (DGC can follow the ref) and keep only a weak
+       link (AbstractHttpPollConnectionLink) to this priv data for I/O-thread
+       calls: each use takes a reference from the link, which the connection
+       clears when it is destroyed (qore#9092).
 
     State values match Qore's HttpClientConnectionState enum:
     - CONNECTING = 0
@@ -77,8 +79,21 @@ class QoreConnectionDestinations;
 
     @since %Qore 3.0
 */
+class AbstractHttpPollConnectionPriv;
+class AbstractHttpPollConnectionLink;
+
 class AbstractHttpPollConnectionPriv : public AbstractPrivateData {
 public:
+    //! Disarms the link of the connection (see AbstractHttpPollConnectionLink)
+    DLLEXPORT ~AbstractHttpPollConnectionPriv();
+
+    //! Returns the link of the connection, with a reference of its own that the caller must release
+    /** Created at the first call.  @return the link
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT AbstractHttpPollConnectionLink* getLink();
+
     //! Connection states — values match Qore HttpClientConnectionState enum
     enum State : int {
         CONNECTING = 0,
@@ -325,6 +340,9 @@ public:
     }
 
 private:
+    //! The weak back-link for the poll operations; created by getLink(), disarmed by the destructor
+    std::atomic<AbstractHttpPollConnectionLink*> link{nullptr};
+
     //! Where the connection leads; guarded by @ref destinations_lock
     std::shared_ptr<const QoreConnectionDestinations> destinations;
 

@@ -159,31 +159,15 @@ Http3ClientPollOperationPriv::Http3ClientPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, SocketQuicClientPollOperation* inner,
         AbstractHttpPollConnectionPriv* conn_priv)
     : SocketPollOperationBase(self), inner_op(inner), sock_obj(sock),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     // Both sock and inner are already ref'd by the caller; ownership transferred.
     //
-    // connection_priv lifetime: the Qore-level connection_ref member (a
-    // private data-hash slot) holds the strong QoreObject ref for DGC cycle
-    // detection.  That guarantees the connection's QoreObject outlives this
-    // poll op as far as user code can observe — but it is NOT enough on its
-    // own.  The I/O thread's continuePoll path can call
-    // @c connection_priv->setClosed() (via @c handleConnecting →
-    // @c setError) on its own raw pointer.  If the connection's last
-    // refcounted reference drops between the broadcast inside the FIRST
-    // setClosed and the I/O thread reaching its NEXT mutex acquisition
-    // (e.g., the manager's
-    // createConnection timeout path doing closeConnection+deref after
-    // waitForReadyOrError returns false), the AbstractHttpPollConnectionPriv
-    // mutex is destroyed under us and the next pthread_mutex_lock returns
-    // EINVAL → assert.
-    //
-    // Hold an explicit reference on the connection priv for the lifetime of
-    // this poll op so the I/O thread's raw back-pointer stays valid.  The
-    // ref is released in @ref cleanup (or the destructor's defensive
-    // cleanup path).
-    if (connection_priv) {
-        connection_priv->ref();
-    }
+    // connection_link is a weak link to the connection priv (qore#9092): the I/O thread's continuePoll path calls
+    // setClosed() of the connection, which a reference held by the connection's object does not keep alive (the
+    // object can be released while the operation still runs), and a reference held here for the lifetime of the
+    // operation would keep a connection that owns the operation alive for as long as the operation lives (a
+    // cycle).  So each use takes a reference from the link, which the connection clears when it is destroyed, and
+    // releases it when the use ends.
 }
 
 Http3ClientPollOperationPriv::~Http3ClientPollOperationPriv() {
@@ -268,13 +252,9 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     if (old_error_info) {
         old_error_info->deref(xsink);
     }
-    // Release the explicit reference taken in the constructor.  See the
-    // constructor comment for why a raw pointer alone is unsafe — the I/O
-    // thread can still be inside @c connection_priv->setClosed() while the
-    // last user-visible reference drops.
-    if (connection_priv) {
-        connection_priv->deref(xsink);
-        connection_priv = nullptr;
+    if (connection_link) {
+        connection_link->deref();
+        connection_link = nullptr;
     }
     if (inner_op) {
         inner_op->deref(xsink);
@@ -604,9 +584,9 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     // long-running operation completes only when the connection closes, so the poll-result
                     // hook that checks for GOAWAY would mark it draining only then, and until then the
                     // connection manager gave it new requests, which the HTTP/3 layer refused
-                    AutoLocker al(stream_lock);
-                    if (connection_priv) {
-                        connection_priv->setDraining();  // Pure C++, I/O-thread safe
+                    if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+                        conn->setDraining();  // Pure C++, I/O-thread safe
+                        conn->deref(xsink);
                     }
                 }
             }
@@ -901,18 +881,13 @@ void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     }
     // Close before notifying, so a caller woken by notifyPendingStreams() cannot
     // check out this connection again — see setError() for the full rationale.
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
     }
     notifyPendingStreams("HTTP3-ABORT", "connection aborted", xsink);
     if (cp) {
-        cp->deref(xsink);  // release the ref taken in the constructor
+        cp->deref(xsink);  // release the reference taken above
     }
     cleanupPendingState();
     // Note: do NOT close socket or delete inner_op here to avoid
@@ -950,19 +925,13 @@ void Http3ClientPollOperationPriv::setError(const char* err, const char* desc, E
     // back from its next checkout and fails on it with the error stored above,
     // without reaching the wire.  See Http1ClientPollOperationPriv::setError()
     // for the full rationale.
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
     }
     notifyPendingStreams(err, desc, xsink);
-    // the constructor's ref is released only after the waiters have been
-    // notified, so the connection cannot be freed while this call is still
-    // running
+    // the reference is released only after the waiters have been notified, so the connection cannot be freed while
+    // this call is still running
     if (cp) {
         cp->deref(xsink);
     }
@@ -1133,10 +1102,11 @@ void Http3ClientPollOperationPriv::fireReadyCallback(ExceptionSink* xsink) {
     // where the connection leads, which a pool checks before it hands the connection to other code
     std::shared_ptr<const QoreConnectionDestinations> destinations
         = sock_obj ? qore_socket_object_private(sock_obj).getConnectedDestinations() : nullptr;
-    AutoLocker al(stream_lock);
-    if (connection_priv) {
-        connection_priv->setDestinations(std::move(destinations));
-        connection_priv->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+    if (conn) {
+        conn->setDestinations(std::move(destinations));
+        conn->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+        conn->deref(xsink);
     }
 }
 
@@ -2166,17 +2136,12 @@ void Http3ClientPollOperationPriv::setSubmitError(const char* err, const char* d
     // the connection is closed as when the I/O thread finds the close (see setError()): its manager gives it out no
     // more, and the other requests on it get the error; before, it stayed ready in the manager's pool, and every later
     // request on it failed with HTTP3-STATE-ERROR (qore#7385)
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
         ExceptionSink xsink;
         notifyPendingStreams(err, desc, &xsink);
-        // the constructor's ref is released only after the waiters have been notified (see setError())
+        // the reference is released only after the waiters have been notified (see setError())
         cp->deref(&xsink);
     }
 }
