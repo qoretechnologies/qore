@@ -1065,7 +1065,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     private static bool isConnectRejectionEx(hash<ExceptionInfo> ex) {
         # HTTP 415/406/501 in exception arg
         if (ex.arg.typeCode() == NT_HASH) {
-            *int status = ex.arg.status_code;
+            # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+            *int status = ex.arg.hasKey("status_code") && ex.arg.status_code.typeCode() == NT_INT
+                ? ex.arg.status_code : NOTHING;
             if (status == 415 || status == 406 || status == 501) {
                 return True;
             }
@@ -1083,7 +1085,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     #! Returns True only when Connect is rejected globally by the peer
     private static bool shouldCacheDataStreamFallback(hash<ExceptionInfo> ex) {
         if (ex.arg.typeCode() == NT_HASH) {
-            *int status = ex.arg.status_code;
+            # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+            *int status = ex.arg.hasKey("status_code") && ex.arg.status_code.typeCode() == NT_INT
+                ? ex.arg.status_code : NOTHING;
             return status == 415 || status == 406 || status == 501;
         }
         return False;
