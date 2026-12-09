@@ -107,6 +107,14 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
+//! calls the test hook of the destruction of the root namespace of a Program with point 9 if a reader holds the read
+//! lock \a rwl of its runtime namespace, which the root namespace waits for (qore#8591); see
+//! qore_dbg_set_root_ns_hook()
+DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& rwl);
+//! calls the test hook of the readers of the path of a hashdecl (point 9) or an enum (point 10) after they have read
+//! its namespace and before they use it (qore#8592), or of the walk of a namespace of a declaration in a Program
+//! (point 12, qore_program_find_namespace(), qore#8591); see qore_dbg_set_decl_path_hook()
+DLLLOCAL void qore_decl_path_test_hook(const char* name, int point);
 #endif
 
 //! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)
@@ -3123,6 +3131,7 @@ public:
             // be destroyed by that thread before the release
             assert(runtime_ns_lock->writer_tid.load(std::memory_order_acquire) != q_gettid());
 #ifdef DEBUG
+            qore_root_ns_reader_test_hook(pgm, runtime_ns_lock->rwl);
             qore_root_ns_test_hook(pgm, 6);
 #endif
             [[maybe_unused]] int rc = runtime_ns_lock->rwl.wrlock();
@@ -4443,6 +4452,22 @@ public:
         rns.rpriv->runtimeNamespaceWriteLock();
     }
 
+#ifdef DEBUG
+    //! Returns true if a thread holds the read or write lock of the runtime namespace of \a rns; tests only
+    //! (qore#8591)
+    /** The write lock is tried without waiting and released at once if it was free
+    */
+    DLLLOCAL static bool dbgRuntimeNamespaceLockHeld(const RootQoreNamespace& rns) {
+        QoreRWLock& rwl = rns.rpriv->runtime_ns_lock->rwl;
+        if (rwl.trywrlock()) {
+            return true;
+        }
+        [[maybe_unused]] int rc = rwl.unlock();
+        assert(!rc);
+        return false;
+    }
+#endif
+
     //! Releases the namespace write lock after a runtime parse/module mutation
     DLLLOCAL static void runtimeNamespaceWriteUnlock(RootQoreNamespace& rns) {
         rns.rpriv->runtimeNamespaceWriteUnlock();
@@ -4598,6 +4623,21 @@ public:
             }
         }
     }
+
+    //! Returns the namespace \a decl_ns of a hashdecl or an enum, written under \a m, which the caller can dereference
+    //! while the entry is in scope, or nullptr if there is none or if the Program that owns it has been deleted
+    //! (qore#8591)
+    /** As qore_class_private::enterNamespace() for a class: nothing is taken if no Program owns the namespace (the
+        static system namespace, a namespace that is not attached to a root namespace) or if it is the current Program
+        of the thread, which does not destroy its namespaces while the thread is in it; otherwise the runtime namespace
+        lock of the root namespace is referenced under \a m, which the root namespace takes to clear the namespace
+        before it is destroyed (qore_root_ns_private::clearClassNamespaces()), and its read lock is taken then.  A
+        thread unknown to Qore gets nullptr for a namespace that a Program owns.
+
+        @param m the lock of the declaration's namespace, which namespaceDeleted() takes
+        @param decl_ns the namespace of the declaration
+    */
+    DLLLOCAL qore_ns_private* enterDeclNamespace(std::mutex& m, const std::atomic<qore_ns_private*>& decl_ns);
 
 private:
     //! the runtime namespace lock that the entry holds, in one word, so that an unused entry costs one store and one

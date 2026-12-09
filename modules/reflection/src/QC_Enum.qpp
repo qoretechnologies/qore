@@ -34,8 +34,8 @@
 #include "QC_Type.h"
 #include "QC_Namespace.h"
 
-QoreReflectionEnum::QoreReflectionEnum(ExceptionSink* xsink, const char* path, QoreProgram* pgm)
-    : AbstractReflectionObject(pgm) {
+QoreReflectionEnum::QoreReflectionEnum(ExceptionSink* xsink, const char* path, QoreProgram* pgm,
+        const QoreNamespace*& ns) : AbstractReflectionObject(pgm) {
     ed = pgm->findEnum(path, ns);
 
     if (!ed) {
@@ -76,12 +76,13 @@ Enum::constructor(string path) {
     QoreProgram* lookup_pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
     // the export boundary of a user module applies only to a lookup in another module's Program
     ReflectionLookupCaller caller(lookup_pgm);
-    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), lookup_pgm), xsink);
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), lookup_pgm, ns), xsink);
     if (*xsink) {
         return;
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(lookup_pgm, en->ns, reflection_exported(en->ed))) {
+    if (!caller.canSeeDeclaration(lookup_pgm, ns, reflection_exported(en->ed))) {
         xsink->raiseException("UNKNOWN-ENUM", "cannot resolve enum '%s'", npath->c_str());
         return;
     }
@@ -338,9 +339,9 @@ Namespace ns = e.getNamespace();
     @endcode
 
     @return the namespace for the enum
-    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the enum has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
+    @throw PROGRAM-ERROR the Program of the reflection object has been deleted (since %Qore 3.0)
  */
 Namespace Enum::getNamespace() [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
@@ -348,14 +349,17 @@ Namespace Enum::getNamespace() [flags=RET_VALUE_ONLY] {
     if (reflection_check_structural_access(caller, e->pgm, "navigate the namespaces of", xsink)) {
         return QoreValue();
     }
-    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    // get read access to the Program of the reflection object: its namespaces, classes and symbols are freed when it
+    // is deleted (qore#8836); the namespace is read there, not kept by the handle, as the Program that owns it can
+    // destroy it while the handle lives (qore#8591)
     QoreExternalProgramContextHelper tch(xsink, e->pgm);
     if (*xsink) {
         return QoreValue();
     }
-    // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the
-    // Program of the reflection object
-    const QoreNamespace* ns = reflection_program_namespace(e->pgm, e->ns, xsink);
+    // the declaring namespace of an inherited symbol belongs to the declaring Program, which can destroy it in another
+    // thread: it is looked up in the Program of the reflection object while it cannot be destroyed, and navigation
+    // stays in the Program of the reflection object (qore#8591)
+    const QoreNamespace* ns = reflection_decl_namespace(e->pgm, *e->ed, xsink);
     if (!ns) {
         return QoreValue();
     }
@@ -477,12 +481,13 @@ static Enum Enum::forName(string path) [flags=RET_VALUE_ONLY] {
     QoreProgram* lookup_pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
     // the export boundary of a user module applies only to a lookup in another module's Program
     ReflectionLookupCaller caller(lookup_pgm);
-    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), lookup_pgm), xsink);
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), lookup_pgm, ns), xsink);
     if (*xsink) {
         return QoreValue();
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(lookup_pgm, en->ns, reflection_exported(en->ed))) {
+    if (!caller.canSeeDeclaration(lookup_pgm, ns, reflection_exported(en->ed))) {
         xsink->raiseException("UNKNOWN-ENUM", "cannot resolve enum '%s'", npath->c_str());
         return QoreValue();
     }
@@ -522,12 +527,13 @@ static Enum Enum::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALU
         return QoreValue();
     }
 
-    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), *pgm), xsink);
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionEnum> en(new QoreReflectionEnum(xsink, npath->c_str(), *pgm, ns), xsink);
     if (*xsink) {
         return QoreValue();
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(*pgm, en->ns, reflection_exported(en->ed))) {
+    if (!caller.canSeeDeclaration(*pgm, ns, reflection_exported(en->ed))) {
         xsink->raiseException("UNKNOWN-ENUM", "cannot resolve enum '%s'", npath->c_str());
         return QoreValue();
     }

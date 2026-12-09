@@ -3264,6 +3264,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     // the callback must not hold plock.  ptid must not be set yet,
     // otherwise workers on other threads fail with PROGRAM-ERROR.
     if (need_cleanup) {
+#ifdef DEBUG
+        if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {
+            hook(pgm, DbgTeardownPoint::BeforeCleanupCallback);
+        }
+#endif
         qore_call_program_cleanup_callback(pgm);
 #ifdef DEBUG
         if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {

@@ -2506,6 +2506,16 @@ const QoreProgram* qore_call_reference_code_program(const ResolvedCallReferenceN
     return pgm ? pgm : cls->getProgram();
 }
 
+bool qore_call_reference_code_owner_deleted(const ResolvedCallReferenceNode* rcr) {
+    assert(rcr);
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return false;
+    }
+    const qore_class_private* c = qore_class_private::get(*m->getClass());
+    return c && c->ownerDeleted();
+}
+
 //! returns the user variant of a call reference to a user function (not a closure or a method), or nullptr
 static const UserVariantBase* qore_call_reference_function_variant(const ResolvedCallReferenceNode* rcr) {
     if (rcr->getType() == NT_RUNTIME_CLOSURE) {

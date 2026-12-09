@@ -147,6 +147,12 @@ public:
     DLLEXPORT const char* getModuleName() const;
 
     //! Returns the namespace owning the enum declaration
+    /** @return the owning namespace, or @c nullptr if there is none
+
+        @note the namespace is destroyed with the %Program that owns it (getProgram()), possibly in another thread,
+        while the enum declaration, or a copy of it in another %Program, is still in use: the caller uses the namespace
+        returned only while it keeps that %Program from being destroyed, for example from code running in it
+    */
     DLLEXPORT const QoreNamespace* getNamespace() const;
 
     //! Validates that the given value is valid for this enum
