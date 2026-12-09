@@ -1048,13 +1048,11 @@ rest.setContentEncoding("gzip");
     */
     private static bool isConnectRejection(hash<ExceptionInfo> ex) {
         # HTTP 415/406/501 — server explicitly rejected Connect content type or doesn't support it
-        {
-            # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
-            hash<auto> arg = get_exception_arg_hash(ex.arg);
-            *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
-            if (status == 415 || status == 406 || status == 501) {
-                return True;
-            }
+        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+        if (status == 415 || status == 406 || status == 501) {
+            return True;
         }
         # Connect frame parse errors — server responded with non-Connect body
         if (ex.err == "CONNECT-FRAMING-ERROR") {

@@ -1065,13 +1065,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     #! Check if an exception indicates Connect rejection
     private static bool isConnectRejectionEx(hash<ExceptionInfo> ex) {
         # HTTP 415/406/501 in exception arg
-        {
-            # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
-            hash<auto> arg = get_exception_arg_hash(ex.arg);
-            *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
-            if (status == 415 || status == 406 || status == 501) {
-                return True;
-            }
+        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+        if (status == 415 || status == 406 || status == 501) {
+            return True;
         }
         if (ex.err == "CONNECT-PROTOCOL-FALLBACK") {
             return True;

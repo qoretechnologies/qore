@@ -660,7 +660,7 @@ printf("%y\n", result.extracted_data[0].data);
                     "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
                     job_info + {
-                        "last_status": (get_exception_arg_hash(ex.arg)).last_status.status,
+                        "last_status": get_exception_arg_hash(ex.arg).last_status.status,
                         "last_error": last_error,
                     };
             }

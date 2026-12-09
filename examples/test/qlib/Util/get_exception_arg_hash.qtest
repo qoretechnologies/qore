@@ -30,6 +30,7 @@ class GeahObject {
 class GetExceptionArgHashTest inherits QUnit::Test {
     constructor() : Test("get_exception_arg_hash", "1.0") {
         addTestCase("hashes", \hashes());
+        addTestCase("typed hashes", \typedHashes());
         addTestCase("other types", \otherTypes());
         addTestCase("the original is not changed", \copyOfArg());
         addTestCase("catch", \caught());
@@ -47,6 +48,26 @@ class GetExceptionArgHashTest inherits QUnit::Test {
         assertEq({"other": "x"}, h);
         assertEq(NOTHING, h.status_code);
         assertEq(NOTHING, h.body);
+    }
+
+    # the result takes no narrower type from the argument: a member of any type and key can be written to it
+    typedHashes() {
+        hash<string, string> typed = {"a": "b"};
+        hash<auto> h = get_exception_arg_hash(typed);
+        assertEq({"a": "b"}, h);
+        h.n = 1;
+        h.l = (1, 2);
+        h."1" = NOTHING;
+        assertEq(1, h.n);
+        assertEq((1, 2), h.l);
+        hash<string, int> ints = {"a": 1};
+        h = get_exception_arg_hash(ints);
+        h.s = "x";
+        assertEq({"a": 1, "s": "x"}, h);
+        h = get_exception_arg_hash(<GeahStatus>{"status_code": 500});
+        h.extra = ("x",);
+        assertEq(("x",), h.extra);
+        assertEq(500, h.status_code);
     }
 
     otherTypes() {
