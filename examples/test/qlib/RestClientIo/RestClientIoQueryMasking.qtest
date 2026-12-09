@@ -56,6 +56,12 @@ class QueryHandler inherits AbstractHttpRequestHandler {
         string path = (cx.raw_path =~ x/^([^?]*)/)[0];
         if (path == "/stall") {
             stall.waitForZero(60s);
+        } else if (path == "/redir404") {
+            # a redirect whose location has a sensitive query value of the server
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {"Location": "/missing?sig=" + RestClientIoQueryMaskingTest::Sig + "&page=3"},
+            };
         }
         return <HttpResponseInfo>{
             "code": path =~ /^\/missing/ ? 404 : 200,
@@ -90,6 +96,9 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("the inactivity timeout of a request masks query values", \ioTimeoutMasked());
         addTestCase("HttpClientIo messages mask query values", \httpClientIoMasked());
         addTestCase("a failed ping masks query values", \pingMasked());
+        addTestCase("the redirects of an exception mask query values", \redirectsMasked());
+        addTestCase("the SSE response timeout masks query values", \sseTimeoutMasked());
+        addTestCase("a failed custom token request masks query values", \customTokenMasked());
         set_return_value(main());
     }
 
@@ -193,6 +202,8 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         on_exit mgr.closeAll();
 
         assertEq(200, mgr.request(url, "GET", "/a?token=" + Token).status_code);
+        # a redirect is logged with the sensitive query values of its location masked
+        assertEq(404, mgr.request(url, "GET", "/redir404?token=" + Token).status_code);
 
         HttpCancellableFuture f = mgr.requestAsync(url, "GET", "/stall?sig=" + Sig);
         f.cancel();
@@ -210,7 +221,59 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         list<string> messages = log.snapshot();
         assertTrue((select messages, $1 =~ /\/a\?token=<masked>/).size() > 0,
             sprintf("the target is logged with its query masked: %N", messages));
+        assertTrue((select messages, $1 =~ /redirect 1\/[0-9]+: 302 -> \/missing\?sig=<masked>&page=3$/).size() > 0,
+            sprintf("the redirect is logged with its location masked: %N", messages));
         checkNoSecret(messages + (ex.desc, sex.desc));
+    }
+
+    #! The redirects in the argument of a response exception give no sensitive query value, also without a URL path
+    #! mask
+    redirectsMasked() {
+        RestClientIo rest = getClient();
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () { rest.restGet("redir404?token=" + Token + "&page=2"); });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(404, ex.arg.status_code);
+        assertEq(1, ex.arg.redirects.size());
+        hash<auto> rd = ex.arg.redirects[0];
+        assertEq(url + "/redir404?token=<masked>&page=2", rd.request_url);
+        assertEq("/missing?sig=<masked>&page=3", rd.location);
+        assertEq(url + "/missing?sig=<masked>&page=3", rd.target_url);
+        assertEq(("/missing?sig=<masked>&page=3",),
+            (map $1.value, rd.headers.pairIterator(), $1.key.lwr() == "location"));
+        checkNoSecret((ex.desc, make_json(ex.arg - "response_body_raw")));
+    }
+
+    #! The timeout of the response of an event stream gives no sensitive query value, nor its request log
+    sseTimeoutMasked() {
+        LogCapture log();
+        RestClientIo rest = getClient(log);
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.restSseReaderWithTimeout("GET", "stall?token=" + Token + "&page=2", NOTHING, NOTHING, 300);
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("/stall\\?token=<masked>&page=2", ex.desc);
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages + ex.desc);
+        assertTrue((select messages, $1 =~ /streaming request: GET \/stall\?token=<masked>&page=2/).size() > 0,
+            sprintf("the event stream request is logged with its query masked: %N", messages));
+    }
+
+    #! The error of a custom token request that fails gives no sensitive query value
+    customTokenMasked() {
+        hash<ExceptionInfo> ex = getException(sub () {
+            getClient(NOTHING, {
+                "username": "fake-user",
+                "password": "fake-pass-9001",
+                "custom_token_auth": "body-user-pass",
+                "custom_token_method": "POST",
+                "custom_token_path": "/missing?token=" + Token + "&page=2",
+                "custom_token_location": "body-direct",
+            });
+        });
+        assertRegex("custom token refresh POST /missing\\?token=<masked>&page=2", ex.desc, ex.err);
+        checkNoSecret((ex.desc,));
     }
 
     #! The error of a ping that the server refuses gives its path with its sensitive query values masked

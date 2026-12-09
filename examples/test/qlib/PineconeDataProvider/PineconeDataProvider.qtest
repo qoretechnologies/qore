@@ -510,6 +510,12 @@ public class PineconeDataProviderTest inherits QUnit::Test {
                 "\"http://<masked>@idx.svc.pinecone.io\""),
             ("evil.example/x?api_key=fake-key-9001&page=2", "not .* or a subdomain", "fake-key-9001",
                 "\"evil.example/x?api_key=<masked>&page=2\""),
+            # a password with a raw "/", "#" or "?", where the user information cannot be told from the rest
+            ("https://u4:fake-pw/9001@idx.svc.pinecone.io", "carries credentials", "fake-pw/9001",
+                "\"https://<masked>@idx.svc.pinecone.io\""),
+            ("https://u5:fake-pw#9001@idx.svc.pinecone.io", "carries credentials", "fake-pw#9001", "<masked>"),
+            ("https://u6:fake-pw?9001@idx.svc.pinecone.io", "carries credentials", "fake-pw?9001", "<masked>"),
+            ("u7:fake-pw/9001@evil.example", "carries credentials", "fake-pw/9001", "\"<masked>@evil.example\""),
         );
         foreach list<string> c in (cases) {
             try {
@@ -519,6 +525,8 @@ public class PineconeDataProviderTest inherits QUnit::Test {
                 assertEq("VECTOR-STORE-ERROR", ex.err, c[1]);
                 assertRegex(c[1], ex.desc, c[1]);
                 assertEq(-1, ex.desc.find(c[2]), c[1] + ": the message has no credential: " + ex.desc);
+                # no part of a password either
+                assertEq(-1, ex.desc.find("fake-pw"), c[1] + ": the message has no part of a password: " + ex.desc);
                 assertNeq(-1, ex.desc.find(c[3]), c[1] + ": the message gives the masked host: " + ex.desc);
             }
         }

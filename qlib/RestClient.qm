@@ -35,7 +35,7 @@
 %allow-weak-references
 
 %requires Mime >= 1.7
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -262,6 +262,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       from the client masks with its mask (issues
       <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a> and
       <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
+    - the request targets in the logs and exception messages of a client have the values of their sensitive query
+      parameters masked, also without a URL path mask (see @ref RestClient::RestClient::maskDiagnosticPath()
+      "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -1419,7 +1422,11 @@ public hashdecl RestResponseInfo {
     *string request_method;
 
     #! The request path
-    /** @since RestClient 2.4
+    /** A diagnostic value: \c RestClientIo gives it with its secret URL path segments (see the URL path mask of the
+        client) and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
+
+        @since RestClient 2.4
     */
     *string request_path;
 
@@ -1451,14 +1458,17 @@ public hashdecl RestResponseInfo {
     *string status_message;
 
     #! The absolute URL of the request that produced the response, after any redirects, without user information
-    /** Set by \c RestClientIo, which follows redirects with all of its request APIs
+    /** Set by \c RestClientIo, which follows redirects with all of its request APIs; a diagnostic value, with any
+        password, the secret URL path segments and the values of the sensitive query parameters masked as in
+        \c request_path
 
         @since RestClient 2.7
     */
     *string effective_url;
 
     #! The redirects followed to get the response, in the order followed; not set if no redirect was followed
-    /** Set by \c RestClientIo
+    /** Set by \c RestClientIo; diagnostic values: the URLs and locations of the redirects and their \c Location
+        headers are masked as \c effective_url is
 
         @since RestClient 2.7
     */
@@ -3331,33 +3341,41 @@ rest.addSensitiveHeaders("Qorus-Token");
         return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
     }
 
-    #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
-    /** Fails closed to \c "/<masked>" if the callback raises an exception.
+    #! Masks secret segments and sensitive query values in a diagnostic URL path
+    /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
+        \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in the
+        result are masked as with @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()"
+        (the default @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode), also without a callback.
 
         @since %RestClient 2.7
     */
     string maskDiagnosticPath(string path) {
         *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+        return mask_sensitive_url_query_values(mask ? RestDiagnostics::maskUrlPath(mask, path) : path);
     }
 
-    #! Masks password and any secret URL path segments in a diagnostic URL string
-    /** @since %RestClient 2.7
+    #! Masks the password, any secret URL path segments and sensitive query values in a diagnostic URL string
+    /** The query values are masked after the path, as with @ref maskDiagnosticPath().
+
+        @since %RestClient 2.7
     */
     string maskDiagnosticUrl(string url_str) {
-        return RestDiagnostics::maskUrl(url_path_mask, url_str);
+        return mask_sensitive_url_query_values(RestDiagnostics::maskUrl(url_path_mask, url_str));
     }
 
     #! Masks sensitive URL path segments in an HTTP request-line string (such as \c "GET /path HTTP/1.1")
     /** @param req_uri the HTTP request-line string from \c info."request-uri"
 
-        @return the request-line string with its request target masked if a URL path mask is configured
+        @return the request-line string with its request target masked with the URL path mask, if one is configured,
+        and then with the values of its sensitive query parameters masked, as with @ref maskDiagnosticPath()
 
         @since %RestClient 2.7
     */
     string maskDiagnosticRequestUri(string req_uri) {
         *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+        string rv = mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+        *list<string> m = (rv =~ x/^([A-Z]+ )(\S+)( .*)$/);
+        return m ? m[0] + mask_sensitive_url_query_values(m[1]) + m[2] : mask_sensitive_url_query_values(rv);
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics

@@ -531,7 +531,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             rejectIntern(translateError(<ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
                 "desc": sprintf("no response received for %s %s within the timeout", getFollower().getMethod(),
-                    getFollower().getRequestUrl()),
+                    http_client_diagnostic_target(getFollower().getRequestUrl())),
             }));
         }
     }
@@ -596,6 +596,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             });
             rf = new HttpRedirectFollower(url, path, method, headers, body,
                 opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+            # the URLs in its errors are given with their sensitive query values masked
+            rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
         return rf;
     }
@@ -744,7 +746,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         int max_size = opts.max_response_body_size ?? mgr.getMaxResponseBodySize();
         if (max_size > 0 && !opts.keep_stream && !opts.headers_only && body_size > max_size) {
             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the maximum "
-                "response body size of %d bytes", rf.getRequestUrl(), max_size);
+                "response body size of %d bytes", http_client_diagnostic_target(rf.getRequestUrl()), max_size);
         }
         body_chunks += bin;
     }
@@ -926,7 +928,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
-                ? "connection" : "response", opts.connect_only ? rf.getOrigin() : rf.getRequestUrl());
+                ? "connection" : "response",
+                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
             # a connection that was not established after a retried attempt gives the error of that attempt
             if (state == ST_CONNECTING && retried_error) {
                 throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
@@ -945,7 +948,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (io_timeout > 0 && state == ST_RECEIVING && stream
                 && stream.getInactiveTimeSince(sent_us) >= io_timeout * 1000) {
             throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)", io_timeout,
-                rf.getRequestUrl());
+                http_client_diagnostic_target(rf.getRequestUrl()));
         }
     }
 
@@ -1035,13 +1038,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         };
     }
 
-    #! Returns a URL without user information, for error messages
+    #! Returns a URL without user information and with its sensitive query values masked, for error messages
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
         try {
             # any password is masked first, as the expression ends the user information at a '/', '?' or '#', which
             # a password can have (a raw '#' as before Qore 3; qore#8827)
-            return regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1");
+            return http_client_diagnostic_target(regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1"));
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }
