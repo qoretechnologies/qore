@@ -265,6 +265,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
         addTestCase("a request with a body limit in a poll operation does not wait for another one",
             \bodyLimitRequestTest());
+        addTestCase("the winner of an async race that finds the pool full is closed, and the caller gets the pooled "
+            "connection", \raceWinnerPoolFullTest());
         set_return_value(main());
     }
 
@@ -691,6 +693,130 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
         assertEq(conn.getConnectionId(), held_conn.getConnectionId(), "both got the same connection");
         assertEq(1, mgr.getConnectionInfo(plain_url).size(), "one connection");
+    }
+
+    #! The winner of an async race that finds the pool full is closed, and the caller gets the pooled connection
+    /** A synchronous request that claimed the creation of the connection before the race started makes and pools its
+        connection while the race runs; with \c max_connections_per_host 1, the winner of the race then finds the pool
+        full.  finishAsyncRace() returned an unassigned value then, and the poll operation that started the race got
+        \c RUNTIME-TYPE-ERROR instead of the pooled connection (qore#8913)
+    */
+    raceWinnerPoolFullTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        Mutex hm();
+        # a synchronous request claims the creation of the connection and is held there
+        Counter claimed(1);
+        Counter release(1);
+        bool held;
+        setCreationClaimedHook(sub (string key) {
+            {
+                AutoLock al(hm);
+                if (held) {
+                    return;
+                }
+                held = True;
+            }
+            claimed.dec();
+            release.waitForZero(120s);
+        });
+        on_exit setCreationClaimedHook();
+        # the async race of the poll operation is held before its winner is committed and pooled
+        Counter committed(1);
+        Counter commit(1);
+        bool commit_held;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point != "commit") {
+                return;
+            }
+            {
+                AutoLock al(hm);
+                if (commit_held) {
+                    return;
+                }
+                commit_held = True;
+            }
+            committed.dec();
+            commit.waitForZero(120s);
+        });
+        on_exit setAsyncRaceStepHook();
+
+        Counter creator(1);
+        *hash<auto> creator_resp;
+        *hash<ExceptionInfo> creator_ex;
+        background sub () {
+            on_exit creator.dec();
+            try {
+                creator_resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                creator_ex = ex;
+            }
+        }();
+        # the threads are released and joined once, also when an assertion fails; the race first, as the creator does
+        # not wait for it
+        Counter op_done(1);
+        bool released;
+        code release_all = sub () {
+            if (!released) {
+                released = True;
+                if (release.getCount()) {
+                    release.dec();
+                }
+                if (commit.getCount()) {
+                    commit.dec();
+                }
+                creator.waitForZero();
+                op_done.waitForZero();
+            }
+        };
+        on_exit release_all();
+        if (claimed.waitForZero(60s)) {
+            fail("the synchronous request did not claim the creation of the connection");
+            return;
+        }
+
+        # the poll operation does not wait for the creation: it starts an async race
+        *hash<auto> op_resp;
+        *hash<ExceptionInfo> op_ex;
+        background sub () {
+            on_exit op_done.dec();
+            try {
+                op_resp = runOnWorkers(mgr, url, 60s);
+            } catch (hash<ExceptionInfo> ex) {
+                op_ex = ex;
+            }
+        }();
+        if (committed.waitForZero(60s)) {
+            fail("the async race did not reach the commit of its winner");
+            return;
+        }
+
+        # the synchronous request makes and pools its connection, which fills the pool
+        release.dec();
+        if (creator.waitForZero(60s)) {
+            fail("the synchronous request did not end");
+            return;
+        }
+        assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
+        assertEq(200, creator_resp.status_code, "the synchronous request");
+        list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(url);
+        assertEq(1, info.size(), "the synchronous request's connection fills the pool");
+
+        # the winner of the race finds the pool full: it is closed, and the poll operation gets the pooled connection
+        commit.dec();
+        if (op_done.waitForZero(90s)) {
+            fail("the poll operation did not end");
+            return;
+        }
+        assertEq(NOTHING, op_ex, "the poll operation: " + (op_ex ? get_exception_string(op_ex) : ""));
+        assertEq(200, op_resp.status_code, "the poll operation");
+        assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the pool holds the synchronous request's connection only");
     }
 
     #! A request() with its own max_response_body_size made in a poll operation does not wait for another one
