@@ -91,14 +91,54 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         try {
             c();
         } catch (hash<ExceptionInfo> ex) {
-            assertEq(err, ex.err, label + ": error code");
-            assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
-            if (ex.desc.isEncodingValid()) {
-                assertTrue(ex.desc.find(frag) >= 0, sprintf("%s: the description %y has %y", label, ex.desc, frag));
-            }
+            assertValidDesc(ex, err, frag, label);
             return ex;
         }
         fail(label + ": no exception was raised");
+    }
+
+    #! asserts that \a ex is \a err with a valid description that has \a frag
+    private assertValidDesc(hash<ExceptionInfo> ex, string err, string frag, string label) {
+        assertEq(err, ex.err, label + ": error code");
+        assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
+        if (ex.desc.isEncodingValid()) {
+            assertTrue(ex.desc.find(frag) >= 0, sprintf("%s: the description %y has %y", label, ex.desc, frag));
+        }
+    }
+
+    #! creates an entry whose name is not valid UTF-8 with \a create; returns True if it was created
+    /** A file system that keeps its names in UTF-8 (APFS and HFS+ on macOS) refuses such a name with \c EILSEQ.  The
+        error of the creation is then itself an error that names a path that is not valid UTF-8: its description is
+        asserted to be valid with the name, and False is returned, so that the caller skips only the assertions that
+        need the entry to exist
+    */
+    private bool createNonUtf8Entry(string err, string frag, code create, string label) {
+        try {
+            create();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != err || ex.arg !== EILSEQ) {
+                rethrow;
+            }
+            assertValidDesc(ex, err, frag, label + " (refused by the file system)");
+            return False;
+        }
+    }
+
+    #! creates the directory \a path, whose name has \a frag (see createNonUtf8Entry())
+    private bool makeDir(string path, string frag) {
+        return createNonUtf8Entry("DIR-CREATE-FAILURE", frag, sub () { mkdir_ex(path); }, "mkdir_ex()");
+    }
+
+    #! creates the file \a path with \a data, whose name has \a frag (see createNonUtf8Entry())
+    private bool makeFile(string path, data data, string frag) {
+        return createNonUtf8Entry("FILE-OPEN2-ERROR", frag, sub () { createFile(path, data); }, "File::open2()");
+    }
+
+    #! The reason of a skip of the assertions that need entries that the file system refused to create
+    private static string refusedReason(list<string> skipped) {
+        return sprintf("the file system refuses names that are not valid UTF-8 (EILSEQ, as APFS and HFS+ do), so "
+            "the assertions that need such an entry to exist are skipped: %s", (foldl $1 + ", " + $2, skipped));
     }
 
     #! creates a file with \a data
@@ -126,14 +166,18 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzDirectoryTest() {
         string path = bad(dir + "/tz-dir-caf");
-        mkdir(path);
+        if (!makeDir(path, "tz-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(directory)",)));
+        }
         on_exit rmdir(path);
         assertValid("TZINFO-ERROR", "tz-dir-caf\\xe9", sub () { TimeZone t(path); }, "TimeZone(directory)");
     }
 
     tzGarbageTest() {
         string path = bad(dir + "/tz-garbage-caf");
-        createFile(path, "not a zoneinfo file");
+        if (!makeFile(path, "not a zoneinfo file", "tz-garbage-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(garbage)",)));
+        }
         on_exit unlink(path);
         assertValid("TZINFO-ERROR", "tz-garbage-caf\\xe9: invalid file magic", sub () { TimeZone t(path); },
             "TimeZone(garbage)");
@@ -141,7 +185,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzTruncatedTest() {
         string path = bad(dir + "/tz-trunc-caf");
-        createFile(path, "TZif2");
+        if (!makeFile(path, "TZif2", "tz-trunc-caf\\xe9")) {
+            testSkip("%s", refusedReason(("TimeZone(truncated)",)));
+        }
         on_exit unlink(path);
         assertValid("TZINFO-ERROR", "tz-trunc-caf\\xe9: truncated TZif file", sub () { TimeZone t(path); },
             "TimeZone(truncated)");
@@ -248,8 +294,12 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzSandboxedTest() {
         string path = bad(dir + "/tz-sandboxed-caf");
-        createFile(path, "not a zoneinfo file");
-        on_exit unlink(path);
+        # a sandbox that denies everything refuses the path before it is opened, so the assertions do not need the
+        # file: they run also where the file system refuses its name
+        bool made = makeFile(path, "not a zoneinfo file", "tz-sandboxed-caf\\xe9");
+        on_exit if (made) {
+            unlink(path);
+        }
         {
             SandboxManager sm();
             sm.setFilesystemDefaultPolicy(False);
@@ -344,7 +394,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     sslFileTest() {
         string path = bad(dir + "/no-cert-caf", ".pem");
-        createFile(path, "no certificate\n");
+        if (!makeFile(path, "no certificate\n", "no-cert-caf\\xe9.pem")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::fromFile(no certificate)",)));
+        }
         on_exit unlink(path);
         assertValid("SSLTRUSTSTORE-ERROR", "no-cert-caf\\xe9.pem", sub () { SSLTrustStore::fromFile(path); },
             "SSLTrustStore::fromFile(no certificate)");
@@ -352,7 +404,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     sslDirTest() {
         string path = bad(dir + "/no-certs-caf");
-        mkdir(path);
+        if (!makeDir(path, "no-certs-caf\\xe9")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::fromDirectory(empty)",)));
+        }
         on_exit rmdir(path);
         assertValid("SSLTRUSTSTORE-ERROR", "no-certs-caf\\xe9", sub () { SSLTrustStore::fromDirectory(path); },
             "SSLTrustStore::fromDirectory(empty)");
@@ -362,7 +416,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     sslDefaultTest() {
         string file_path = bad(dir + "/default-file-caf");
         string dir_path = bad(dir + "/default-dir-caf");
-        mkdir(dir_path);
+        if (!makeDir(dir_path, "default-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("SSLTrustStore::getDefault()",)));
+        }
         on_exit rmdir(dir_path);
         *string old_file = ENV.SSL_CERT_FILE;
         *string old_dir = ENV.SSL_CERT_DIR;
@@ -398,7 +454,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     #! sandboxed Socket::setSslCaLocations() with an empty CA directory
     sslCaLocationsTest() {
         string cadir = bad(dir + "/ca-dir-caf");
-        mkdir(cadir);
+        if (!makeDir(cadir, "ca-dir-caf\\xe9")) {
+            testSkip("%s", refusedReason(("Socket::setSslCaLocations()",)));
+        }
         on_exit rmdir(cadir);
         SandboxManager sm();
         sm.setFilesystemSandboxRoot(dir);
@@ -469,7 +527,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     #! a parse command for a user module, which supports none, names the module and its file
     moduleCmdTest() {
         string mdir = bad(dir + "/mods-caf");
-        mkdir(mdir);
+        if (!makeDir(mdir, "mods-caf\\xe9")) {
+            testSkip("%s", refusedReason(("%module-cmd",)));
+        }
         on_exit rmdir(mdir);
         string path = mdir + "/NonUtf8MsgMod9064.qm";
         createFile(path, "%new-style\nmodule NonUtf8MsgMod9064 { version = \"1.0\"; desc = \"test\"; "
@@ -486,7 +546,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     #! the error of a module that cannot be found lists the module path and a module built for another module API
     moduleSearchPathTest() {
         string mdir = bad(dir + "/api-caf");
-        mkdir(mdir);
+        if (!makeDir(mdir, "api-caf\\xe9")) {
+            testSkip("%s", refusedReason(("load_module() from a module path directory",)));
+        }
         on_exit rmdir(mdir);
         string mod = mdir + "/NonUtf8Api9064-api-0.1.qmod";
         createFile(mod, "not a module");
@@ -516,10 +578,16 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     programModulePathTest() {
         string pre = bad(dir + "/pre-caf");
         string app = bad(dir + "/app-caf");
-        mkdir(pre);
-        on_exit rmdir(pre);
-        mkdir(app);
-        on_exit rmdir(app);
+        # the directories need not exist for the message, so the assertions run also where the file system refuses
+        # their names
+        bool made_pre = makeDir(pre, "pre-caf\\xe9");
+        on_exit if (made_pre) {
+            rmdir(pre);
+        }
+        bool made_app = makeDir(app, "app-caf\\xe9");
+        on_exit if (made_app) {
+            rmdir(app);
+        }
         # the directories are given in environment variables, as source text must be valid
         setenv("Q9064_PRE", pre);
         on_exit unsetenv("Q9064_PRE");
@@ -568,7 +636,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         on_exit fc.disconnect();
         fc.put(src, "remote.txt");
         string local = bad(dir + "/ftp-local-caf");
-        mkdir(local);
+        if (!makeDir(local, "ftp-local-caf\\xe9")) {
+            testSkip("%s", refusedReason(("FtpClient::get(to a directory)",)));
+        }
         on_exit rmdir(local);
         assertValid("FTP-FILE-OPEN-ERROR", "ftp-local-caf\\xe9", sub () { fc.get("remote.txt", local); },
             "FtpClient::get(to a directory)");
