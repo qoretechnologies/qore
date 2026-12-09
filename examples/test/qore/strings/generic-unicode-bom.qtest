@@ -686,16 +686,27 @@ class GenericUnicodeBomTest inherits QUnit::Test {
             string j_le = join(le_sep, ("A", "B", "C"));
             assertEq(f.le, j_le.encoding(), f.enc + " join LE sep encoding");
             assertEq("A,B,C", convert_encoding(j_le, "UTF-8"), f.enc + " join LE sep");
-            string fj_le = (map $1, ("A", "B", "C")).join(le_sep);
+            string fj_le = (map $1 + "", ("A", "B", "C")).join(le_sep);
             assertEq(f.le, fj_le.encoding(), f.enc + " fused list::join LE sep encoding");
             assertEq("A,B,C", convert_encoding(fj_le, "UTF-8"), f.enc + " fused list::join LE sep");
             string be_sep = tag(f.bom_be + binary(convert_encoding(",", f.be)), f.enc);
             string j_be = join(be_sep, ("A", "B", "C"));
             assertEq(f.be, j_be.encoding(), f.enc + " join BE sep encoding");
             assertEq("A,B,C", convert_encoding(j_be, "UTF-8"), f.enc + " join BE sep");
-            string fj_be = (map $1, ("A", "B", "C")).join(be_sep);
+            string fj_be = (map $1 + "", ("A", "B", "C")).join(be_sep);
             assertEq(f.be, fj_be.encoding(), f.enc + " fused list::join BE sep encoding");
             assertEq("A,B,C", convert_encoding(fj_be, "UTF-8"), f.enc + " fused list::join BE sep");
+            # no-BOM generic separator: leading U+FEFF element promotes to explicit BE; ordinary text keeps generic tag
+            string nobom_sep = tag(binary(convert_encoding(",", f.be)), f.enc);
+            string j_nobom_bom = join(nobom_sep, ("\uFEFFb", "c"));
+            assertEq(f.be, j_nobom_bom.encoding(), f.enc + " join no-BOM sep with leading U+FEFF promotes to BE");
+            assertEq("\uFEFFb,c", convert_encoding(j_nobom_bom, "UTF-8"), f.enc + " join no-BOM sep keeps U+FEFF");
+            string fj_nobom_bom = (map $1 + "", ("\uFEFFb", "c")).join(nobom_sep);
+            assertEq(f.be, fj_nobom_bom.encoding(), f.enc + " fused join no-BOM sep with leading U+FEFF promotes to BE");
+            assertEq("\uFEFFb,c", convert_encoding(fj_nobom_bom, "UTF-8"), f.enc + " fused join no-BOM sep keeps U+FEFF");
+            string j_nobom_plain = join(nobom_sep, ("a", "b"));
+            assertEq(canon_enc, j_nobom_plain.encoding(), f.enc + " join no-BOM sep ordinary text keeps generic tag");
+            assertEq("a,b", convert_encoding(j_nobom_plain, "UTF-8"), f.enc + " join no-BOM sep ordinary text");
 
             string le_unit = tag(f.bom_le + binary(convert_encoding("ab,", f.le)), f.enc);
             string m_le = strmul(le_unit, 3, 1);

@@ -848,6 +848,11 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
         }
     }
 
+    if (out_enc != eff_enc && str->size()
+            && qore_encoding_private::get(*out_enc)->startsWithBom(str->c_str(), str->size())) {
+        qore_string_private::get(*str)->encoding = eff_enc;
+    }
+
     return str.release();
 }
 
