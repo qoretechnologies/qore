@@ -420,6 +420,7 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     }
 }
 
+// process-wide registry getter (qore#8245)
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
         const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
     int tid = q_gettid();

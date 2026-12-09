@@ -738,7 +738,10 @@ fails for a marked definition that the list does not have as a getter, for a lis
 marker that is neither directly above a definition nor directly above its doc comment.  **A new getter of a registry
 gets both the marker and a `getter` line**: dropping either one fails the test.
 `test_process_wide_registry_inventory.py` scans `include`, `lib` and `modules/*/src` (`.cpp`, `.h`, `.hpp`, `.c`, `.mm`,
-`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check, another check that refuses
+`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check (the publication counts as one:
+`SandboxManager::freezePublishedObjects()` and `checkPublication()`, matched by name so that `DataProvider`'s wrappers of
+the same names count too, and C++ `qore_freeze_published_objects()`, check the caller and the value as
+`checkProcessWideRegistrationOf()` does before they mark anything), another check that refuses
 sandboxed, restricted or untrusted callers or callers restricted from process control (the C++ caller checks such as
 `qore_caller_is_restricted()`, `qore_caller_is_restricted_or_untrusted()` and `qore_check_process_control()`;
 `SandboxManager::isSandboxed()`, `isRestricted()`, `isGoverned()` and `isUncontrolledApiAllowed()`; and the checks of
