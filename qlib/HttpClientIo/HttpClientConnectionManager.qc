@@ -8007,9 +8007,10 @@ printf("%d connection(s) migrated\n", migrated);
         that has already started keeps the names that applied when it started.  A REST client of the
         @ref restclientiointro "RestClientIo" module declares its sensitive headers only with a manager that it
         created, or that the client it was copied from with
-        @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" created; a manager that is given to it, and so can be shared with other clients, is not changed, as the names
-        of a client apply only to that client.  Code that sends requests with a shared manager directly gives the
-        names of the client with each request, with the \c sensitive_headers request option
+        @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" created; a manager that is given to it, and
+        so can be shared with other clients, is not changed, as the names of a client apply only to that client.
+        Code that sends requests with a shared manager directly gives the names of the client with each request,
+        with the \c sensitive_headers request option
         (@ref HttpClientRequestOptions) and the client's @ref RestClientIo::RestClientIo::getSensitiveHeaders()
         "getSensitiveHeaders()".
 
