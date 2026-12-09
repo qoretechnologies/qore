@@ -6257,7 +6257,13 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
         "H3_REQUEST_INCOMPLETE", "H3_MESSAGE_ERROR", "H3_CONNECT_ERROR", "H3_VERSION_FALLBACK",
     };
     // RFC 8446 section 6 (the alerts of TLS 1.3, which QUIC uses); the TLS library does not name all of them
-    static const std::pair<int, const char*> alert_names[] = {
+    // a plain aggregate, which is trivially destructible: no destructor of a function-local static runs at the exit
+    // of the process (see examples/test/runner/test_teardown_statics.py)
+    struct AlertName {
+        int num;
+        const char* name;
+    };
+    static const AlertName alert_names[] = {
         {0, "close notify"}, {10, "unexpected message"}, {20, "bad record mac"}, {22, "record overflow"},
         {40, "handshake failure"}, {42, "bad certificate"}, {43, "unsupported certificate"},
         {44, "certificate revoked"}, {45, "certificate expired"}, {46, "certificate unknown"},
@@ -6274,9 +6280,9 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
             if ((code & ~0xffull) == NGTCP2_CRYPTO_ERROR) {
                 int alert = static_cast<int>(code & 0xff);
                 const char* alert_name = "unknown alert";
-                for (const auto& [num, name] : alert_names) {
-                    if (num == alert) {
-                        alert_name = name;
+                for (const AlertName& an : alert_names) {
+                    if (an.num == alert) {
+                        alert_name = an.name;
                         break;
                     }
                 }
