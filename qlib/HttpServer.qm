@@ -9030,7 +9030,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (!handler.hasCallableMethod(setup_method)) {
                     string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
                         "handler does not implement %s()", MimeTypeSse, cx.handler_name, setup_method);
-                    logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
                     throw "SSE-HANDLER-ERROR", err;
@@ -9195,7 +9194,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     string err = sprintf("handler %y (class %y) gets the socket of its request but does not "
                         "implement setupAsyncSseConnectionForRequest(), which sets up an HTTP/1.x event stream "
                         "without the connection's socket", cx.handler_name, handler.className());
-                    logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
                     throw "SSE-HANDLER-ERROR", err;

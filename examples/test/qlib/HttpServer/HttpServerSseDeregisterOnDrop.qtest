@@ -60,6 +60,17 @@ class TestLogAppender inherits LoggerAppenderWithLayout {
         }
         return False;
     }
+
+    int countMessages(string substr) {
+        AutoLock al(lm);
+        int n = 0;
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                ++n;
+            }
+        }
+        return n;
+    }
 }
 
 #! Tracks stop() on an AbstractSseEventSource to prove run.end() executes even if deregisterConnection() throws
@@ -511,6 +522,8 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         hs.stop();
         assertEq(cid, dereg_cid, "deregisterConnection called with cx.id");
         assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("setupAsyncSseConnectionForRequest"),
+            "HTTP/1.x missing-setup error logged once to server logger");
     }
 
     private testHttp1HeaderSendFailureDeregisters() {
@@ -812,6 +825,8 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/2 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/2 missing-setup deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp2"),
+            "HTTP/2 missing-setup error logged once to server logger");
     }
 
     private testHttp3MissingSetupMethodReturns500AndDeregisters() {
@@ -847,6 +862,8 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/3 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/3 missing-setup deregisterConnection called exactly once after stop");
+        assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp3"),
+            "HTTP/3 missing-setup error logged once to server logger");
     }
 
     private testHttp3RejectsHttp2OnlySetupHandler() {
