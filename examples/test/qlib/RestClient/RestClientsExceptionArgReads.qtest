@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ChargebeeRestClient
+%requires CustomerIoRestClient
+%requires SendCloudRestClient
+%requires ShipStationRestClient
+%requires AzureDocumentIntelligenceRestClient
+%requires BflRestClient
+
+%exec-class RestClientsExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl RcErrArgOther {
+    string other;
+}
+
+class RcErrArgObject {
+}
+
+#! the shapes of the argument of an exception: the error that is raised must reach the caller whatever it is
+const ArgShapes = (
+    "hashdecl": <RcErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new RcErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# the REST clients that retry a 429 response read the status code of the exception of a request that raised before
+# any response; a probe client raises a REQUEST-FAILED error with the argument before the request is sent
+class ChargebeeProbe inherits ChargebeeRestClient::ChargebeeRestClient {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : ChargebeeRestClient::ChargebeeRestClient({"api_key": "k", "url": "http://127.0.0.1:1"}, True) {
+    }
+
+    private checkLogin(*reference<hash<auto>> info) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class CustomerIoProbe inherits CustomerIoRestClient::CustomerIoRestClient {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : CustomerIoRestClient::CustomerIoRestClient({"url": "http://127.0.0.1:1", "api_key": "k",
+        "site_id": "s"}, True) {
+    }
+
+    private checkLogin(*reference<hash<auto>> info) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class SendCloudProbe inherits SendCloudRestClient::SendCloudRestClient {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : SendCloudRestClient::SendCloudRestClient({"url": "http://127.0.0.1:1", "public_key": "k",
+        "secret_key": "s"}, True) {
+    }
+
+    private checkLogin(*reference<hash<auto>> info) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class ShipStationProbe inherits ShipStationRestClient::ShipStationRestClient {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : ShipStationRestClient::ShipStationRestClient({"url": "http://127.0.0.1:1", "api_key": "k",
+        "api_secret": "s"}, True) {
+    }
+
+    private checkLogin(*reference<hash<auto>> info) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+# the poll of a document analysis raises with the argument; the submit answers with the poll location
+class AzureProbe inherits AzureDocumentIntelligenceRestClient::AzureDocumentIntelligenceRestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : AzureDocumentIntelligenceRestClient::AzureDocumentIntelligenceRestClientIo({
+        "url": "http://127.0.0.1:1", "apikey": "k"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path, auto body,
+            *hash<auto> hdr, int timeout_ms, *hash<RestClient::RestRequestContext> request_context) {
+        if (method == "POST") {
+            return <RestClient::RestResponseInfo>{
+                "status_code": 202,
+                "headers": {"operation-location": "http://127.0.0.1:1/documentintelligence/results/1"},
+            };
+        }
+        throw "POLL-FAILED", "the poll failed", fail_arg;
+    }
+}
+
+class RestClientsExceptionArgReadsTest inherits QUnit::Test {
+    constructor() : Test("RestClientsExceptionArgReads", "1.0") {
+        addTestCase("the 429 retry clients keep the error of a request", \retryClients());
+        addTestCase("Azure Document Intelligence keeps the error of a poll", \azure());
+        addTestCase("the BFL download reports the cause of a transfer error", \bfl());
+        set_return_value(main());
+    }
+
+    private {
+        # the failures of every shape and client are collected: a test case stops at its first failed assertion
+        list<string> failures = ();
+    }
+
+    private checkShapes(string what, code<nothing(auto)> run, string err) {
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                run(i.value);
+                failures += sprintf("%s: %s: no error", what, i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != err) {
+                    failures += sprintf("%s: %s: %s: %s", what, i.key, ex.err, ex.desc);
+                }
+            }
+        }
+    }
+
+    retryClients() {
+        failures = ();
+        ChargebeeProbe chargebee();
+        checkShapes("Chargebee", nothing sub (auto arg) { chargebee.fail_arg = arg; chargebee.doRequest("GET", "/x"); },
+            "REQUEST-FAILED");
+        CustomerIoProbe customerio();
+        checkShapes("CustomerIo", nothing sub (auto arg) { customerio.fail_arg = arg; customerio.doRequest("GET", "/x"); },
+            "REQUEST-FAILED");
+        SendCloudProbe sendcloud();
+        checkShapes("SendCloud", nothing sub (auto arg) { sendcloud.fail_arg = arg; sendcloud.doRequest("GET", "/x"); },
+            "REQUEST-FAILED");
+        ShipStationProbe shipstation();
+        checkShapes("ShipStation", nothing sub (auto arg) { shipstation.fail_arg = arg; shipstation.doRequest("GET", "/x"); },
+            "REQUEST-FAILED");
+        assertEq((), failures);
+        failures = ();
+    }
+
+    azure() {
+        failures = ();
+        AzureProbe azure();
+        checkShapes("Azure", nothing sub (auto arg) {
+            azure.fail_arg = arg;
+            azure.analyzeDocument("prebuilt-read", {"urlSource": "https://example.com/a.pdf"});
+        }, "POLL-FAILED");
+        assertEq((), failures);
+        failures = ();
+    }
+
+    # the argument of the error of the transfer cannot be given to the download from here: this checks the cause that
+    # the read of the status code keeps
+    bfl() {
+        try {
+            BflRestClient::downloadMedia("http://127.0.0.1:1/x.png", 5s, 1000, "http://127.0.0.1:1");
+            assertTrue(False, "the download should have failed");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("BFL-DOWNLOAD-ERROR", ex.err);
+            assertEq(Qore::Type::String, ex.arg.cause.type());
+        }
+    }
+}

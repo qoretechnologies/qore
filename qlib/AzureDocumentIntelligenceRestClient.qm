@@ -25,6 +25,7 @@
 %requires qore >= 2.0
 %modern
 
+%requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
@@ -421,7 +422,8 @@ public class AzureDocumentIntelligenceRestClientIo
             final_status = poller.poll(poll_path, remaining, poll_interval);
         } catch (hash<ExceptionInfo> ex) {
             rethrow ex.err, "Azure Document Intelligence analysis did not complete",
-                {"poll_url": op_location, "job_id": poll_path, "last_status": ex.arg.last_status};
+                {"poll_url": op_location, "job_id": poll_path,
+                 "last_status": get_exception_arg_hash(ex.arg).last_status};
         }
         if (final_status.status != StatusSucceeded) {
             throw "AZURE-DOCUMENT-INTELLIGENCE-ERROR",
