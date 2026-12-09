@@ -1361,7 +1361,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with
             \c ssl_trust_store, or does not pin the certificate given with \c ssl_pinned_cert; \c ssl_verify_cert or
             \c accept_all_certs is not a boolean value (see
-            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+            @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"); \c request_max_redirects is
+            not an integer >= 0
         */
         constructor(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr) {
             initClient(opts0, shared_mgr);
@@ -1409,10 +1410,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the redirect limit of every request of this client; it is a constructor option, so that the options
             # that copies are made from keep it (qore#9035)
             if (exists opts.request_max_redirects) {
-                if (!opts.request_max_redirects.intp() || opts.request_max_redirects.toInt() < 0) {
-                    throw "RESTCLIENTIO-ERROR", "the request_max_redirects option must be an integer >= 0";
+                # only an integer, as a string, a float or another type that converts to one would hide a typo
+                if (opts.request_max_redirects.typeCode() != NT_INT || opts.request_max_redirects < 0) {
+                    throw "RESTCLIENTIO-OPTION-ERROR", sprintf("the request_max_redirects option must be an integer "
+                        ">= 0; got type %s", opts.request_max_redirects.type());
                 }
-                request_max_redirects = opts.request_max_redirects.toInt();
+                request_max_redirects = opts.request_max_redirects;
             }
 
             # Normalize http_version (RestClient legacy) → protocol (RestClientIo/HttpClientIo)
@@ -2236,8 +2239,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             self.mgr_owner = mgr_owner;
         }
 
-        #! Returns the maximum number of redirects of the asynchronous requests of this client, if it is not the
-        #! \c max_redirects option of its connection manager
+        #! Returns the maximum number of redirects of all requests of this client (synchronous, asynchronous and SSE),
+        #! if it is not the \c max_redirects option of its connection manager
         /** @return the \c request_max_redirects option of the client: 0 for the client of a non-blocking OAuth2 token
             request (see @ref startOAuth2PollRefreshToken()), which does not follow redirects (qore#9035), otherwise
             @ref nothing unless the option was given
@@ -4258,6 +4261,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # client's verification opt-outs, which rely on it, only the settings that turn verification on and
                 # the trust options (qore#8723)
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
+                # defence in depth: the client's own manager does not follow redirects either, as it is public
+                # (getConnectionManager()) and its own requests (request(), requestAsync(), poll operations) do not
+                # take the client's request limit (qore#9035)
+                token_opts.max_redirects = 0;
             }
             # the token request does not follow redirects, also on a shared manager, when the returned client is used
             # synchronously, and in the copies of the client, as a redirect would send the credentials in the body
