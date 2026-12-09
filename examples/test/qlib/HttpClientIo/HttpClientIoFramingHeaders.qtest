@@ -48,6 +48,11 @@ class FramingHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         count.inc();
+        # the values of the fields that the request names, as received
+        if (*string echo = hdr."x-echo") {
+            list<string> fields = map sprintf("%s=%s", $1, hdr{$1} ?? "-"), echo.split(",");
+            return makeResponse(200, fields.join("|"), {"Content-Type": "text/plain"});
+        }
         return makeResponse(200, sprintf("cl=%s te=%s body=%d", hdr."content-length" ?? "-", hdr.te ?? "-",
             body ? body.size() : 0), {"Content-Type": "text/plain"});
     }
@@ -310,6 +315,10 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # values that are sent as text
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X-I": 1, "X-F": 1.5, "X-N": 2n,
                 "X-B": True, "X-D": 2026-01-01, "X-L": ("a", 1), "X-E": NOTHING}).body, protocol + " scalar values");
+            # and the fields arrive, a date as its text on every protocol, as the HTTP/1.1 client writes it
+            assertEq(sprintf("x-i=1|x-b=1|x-d=%s", string(2026-01-01T10:20:30Z)),
+                mgr.request(url, "GET", "/", {"X-I": 1, "X-B": True, "X-D": 2026-01-01T10:20:30Z,
+                "X-Echo": "x-i,x-b,x-d"}).body, protocol + " scalar values arrive");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
                 "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {

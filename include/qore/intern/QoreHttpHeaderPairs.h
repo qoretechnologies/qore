@@ -52,7 +52,8 @@ typedef std::vector<std::pair<std::string, std::string>> qore_http_header_pairs_
 
 //! Appends the header fields of a %Qore header hash
 /** A list value gives one field per element; string, integer, float, number, and boolean values are formatted as
-    for HTTP/1.x messages, and values of other types are ignored, also as for HTTP/1.x messages.
+    for HTTP/1.x messages, a date value as the HTTP/1.1 client writes it (its string form), and values of other types
+    are ignored, as for HTTP/1.x messages.
 
     @param headers the header hash; may be nullptr
     @param out the fields are appended here

@@ -116,8 +116,8 @@ constexpr unsigned max_nonblock_ops = 32;
 
 static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 
-// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()); returns false if
-// the value has a type that is not sent
+// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), and a date value
+// as the HTTP/1.1 client writes it; returns false if the value has a type that is not sent
 static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
     QoreString str;
     switch (v.getType()) {
@@ -141,6 +141,12 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
         case NT_BOOLEAN:
             str.sprintf("%d", (int)v.getAsBool());
             break;
+        case NT_DATE: {
+            // as the HTTP/1.1 client writes a date value (Http1ClientPollOperationPriv::submitRequest())
+            QoreStringValueHelper date(v);
+            out.assign(date->c_str(), date->size());
+            return true;
+        }
         default:
             return false;
     }
