@@ -3674,6 +3674,10 @@ ws.connect();
         @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009) when a message was larger than the maximum
         message size configured by the receiving endpoint. Called in the closing callback, it
         returns the code of the connection being reported closed, even when a new connection was started meanwhile.
+        Note that if @ref disconnect() is called from the raw frame callback (\c raw_callback / \c eventRaw(), the
+        thread processing the connection's frames), it does not wait for the close handshake, so \c getCloseCode() in
+        the closing callback still returns the pre-handshake value (\c 0 on HTTP/2 and HTTP/3, or the pre-handshake
+        default or client-sent code on HTTP/1.1).
 
         @return the close status code; 0 if no connection was closed
 
