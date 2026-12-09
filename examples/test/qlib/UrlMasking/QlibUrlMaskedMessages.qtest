@@ -210,14 +210,33 @@ public class QlibUrlMaskedMessagesTest inherits QUnit::Test {
     }
 
     sftpLocationTest() {
-        # the error is raised when the ssh2 module cannot be loaded
+        # whether the ssh2 module can be loaded is decided as FileLocationHandlerSftp decides it: with
+        # load_module("ssh2") in this Program
+        bool have_ssh2;
         try {
             load_module("ssh2");
-            testSkip("the ssh2 module is available");
+            have_ssh2 = True;
         } catch (hash<ExceptionInfo> ex) {
         }
-        checkError("LOAD-MODULE-ERROR", "the ssh2 module cannot be loaded",
-            \FileLocationHandler::getBinaryFileFromLocation(), "sftp://user:" + Secret + "@127.0.0.1/file");
+        # a port on 127.0.0.1 that does not listen, so that no server is contacted when the module is loaded
+        Socket s = bindClosedPort();
+        int port = s.getSocketInfo().port;
+        string location = sprintf("sftp://user:%s@127.0.0.1:%d/file", Secret, port);
+        if (!have_ssh2) {
+            # the error gives the location with its password masked
+            checkError("LOAD-MODULE-ERROR", "the ssh2 module cannot be loaded",
+                \FileLocationHandler::getBinaryFileFromLocation(), location);
+            return;
+        }
+        # the connection to the port of the location is refused, and the error does not give the password
+        try {
+            FileLocationHandler::getBinaryFileFromLocation(location);
+            fail("SOCKET-CONNECT-ERROR: expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, ex.desc);
+            assertRegex(sprintf("127\\.0\\.0\\.1:%d\\b", port), ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+        }
     }
 
     #! returns a socket bound to a port on 127.0.0.1 that does not listen, so that a connection to it is refused
