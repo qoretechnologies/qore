@@ -2908,6 +2908,7 @@ public class PathComponent inherits Qore::Serializable {
 
     #! creates the object
     constructor(hash<auto> oh, string pfx, OpenApi3Schema openapi3) {
+        AbstractObjectBase::markShared(self);
         self.pfx = pfx;
         name = "/";
         foreach hash<auto> h in (oh.pairIterator()) {
@@ -2927,11 +2928,25 @@ public class PathComponent inherits Qore::Serializable {
         @param oh the Path Item Object of the path being added
     */
     private constructor(string full_path, list<auto> l, int offset, hash<auto> oh) {
+        AbstractObjectBase::markShared(self);
         # the prefix is the path to this component; the path being added can continue past it
         list<auto> l0 = l;
         splice l0, offset;
         pfx = l0.join("/");
         name = l[offset - 1];
+    }
+
+    #! A copy is shared only if code that no sandbox governs makes it, as for the objects of a schema (qore#8934)
+    copy() {
+        AbstractObjectBase::markShared(self);
+    }
+
+    #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
+    /** Its compiled patterns are not restored (see getTemplateRegex())
+    */
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        AbstractObjectBase::markShared(self);
     }
 
     #! Splits a URI path into its segments
@@ -2980,8 +2995,18 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! Returns the compiled pattern of a partial template of this component
+    /** A deserialized component has no compiled patterns (the cache is transient), so the code of a request can be
+        the first to store one: the write is made with update_shared_cache(), as the component may be shared or
+        registered (qore#8934)
+    */
     private Regex getTemplateRegex(string pattern) {
-        return template_res{pattern} ?? (template_res{pattern} = new Regex(pattern));
+        *Regex re = template_res{pattern};
+        if (re) {
+            return re;
+        }
+        re = new Regex(pattern);
+        update_shared_cache(self, sub () { template_res{pattern} = re; });
+        return re;
     }
 
     #! Builds a literal-safe pattern for a path template, optionally capturing its parameter values
@@ -3346,10 +3371,17 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
     /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use
+        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
+        as the operation may be shared or registered (qore#8934)
     */
     private Regex getPathTemplateRegex() {
-        return path_template_re ?? (path_template_re = new Regex(PathComponent::getTemplatePattern(path, True)));
+        *Regex re = path_template_re;
+        if (re) {
+            return re;
+        }
+        re = new Regex(PathComponent::getTemplatePattern(path, True));
+        update_shared_cache(self, sub () { path_template_re = re; });
+        return re;
     }
 
     #! Constructor.

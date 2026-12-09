@@ -1,0 +1,536 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - filesystem error message UTF-8 sanitization in File, ReadOnlyFile, Dir, streams, and ql_file
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class NonUtf8PathErrorsTest
+
+public class NonUtf8PathErrorsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string base_dir;
+    }
+
+    constructor() : Test("NonUtf8PathErrorsTest", "1.0") {
+        addTestCase("file and stream error messages with ISO-8859-1 paths are valid UTF-8", \fileErrorMessagesTest());
+        addTestCase("Dir error messages with ISO-8859-1 paths are valid UTF-8", \dirErrorMessagesTest());
+        addTestCase("ql_file error messages with ISO-8859-1 paths are valid UTF-8", \qlFileErrorMessagesTest());
+        addTestCase("raw invalid UTF-8 path bytes are sanitized in error messages", \invalidUtf8BytesTest());
+        addTestCase("FsUtil::remove_tree preserves raw-byte ISO-8859-1 traversal on UTF-8 filenames",
+            \rawByteFsTraversalTest());
+        addTestCase("sandbox denial with ISO-8859-1 path produces valid UTF-8 description", \sandboxDenialTest());
+        addTestCase("a huge invalid path is cut in its escaped form", \capTest());
+        addTestCase("a truncated 2-byte UTF-8 sequence is escaped", \truncated2Test());
+        addTestCase("a truncated 3-byte UTF-8 sequence is escaped", \truncated3Test());
+        addTestCase("a truncated 4-byte UTF-8 sequence is escaped", \truncated4Test());
+        addTestCase("an overlong UTF-8 sequence is escaped", \overlongTest());
+        addTestCase("an encoded UTF-16 surrogate is escaped", \surrogateTest());
+        addTestCase("Program::setTempDir() with an ISO-8859-1 path", \setTempDirTest());
+        addTestCase("SandboxManager::callWithFilesystemRoot() with an ISO-8859-1 root", \callWithFilesystemRootTest());
+        addTestCase("SandboxManager::addFilesystemAllowedPath() with an ISO-8859-1 path", \addAllowedPathTest());
+        addTestCase("SSLTrustStore with a path with an invalid byte", \sslTrustStoreTest());
+        addTestCase("the NUL-check error for restricted code", \restrictedNulTest());
+        addTestCase("a valid path with backslashes is unchanged in a description", \validBackslashDescTest());
+        addTestCase("a valid path with backslashes is unchanged in a LOAD-MODULE-ERROR arg",
+            \validBackslashModuleArgTest());
+        addTestCase("a valid path longer than 256 bytes is unchanged in a description", \validLongDescTest());
+        addTestCase("a valid path longer than 256 bytes is unchanged in a LOAD-MODULE-ERROR arg",
+            \validLongModuleArgTest());
+        addTestCase("an invalid path with backslashes is escaped unambiguously", \invalidBackslashTest());
+        addTestCase("validity is checked in the default encoding", \defaultEncodingTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-9064-");
+        base_dir = tmp.path;
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    private static string toLatin1(string utf8) {
+        return convert_encoding(utf8, "ISO-8859-1");
+    }
+
+    #! Asserts exact error code, valid UTF-8 ex.desc, and exact expected path substring (converted or escaped)
+    private assertValidUtf8Error(string expected_err, string expected_frag, code fn, string label) {
+        bool threw = False;
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq(expected_err, ex.err, label + ": error code");
+            # replace() raises INVALID-ENCODING if ex.desc contains raw non-UTF-8 bytes in a UTF-8 string
+            string replaced = replace(ex.desc, "x", "y");
+            assertEq("UTF-8", ex.desc.encoding(), label + ": ex.desc encoding");
+            assertTrue(replaced.val(), label + ": replace() succeeded on ex.desc");
+            assertTrue(ex.desc.find(expected_frag) >= 0,
+                sprintf("%s: ex.desc %y must contain exact %y", label, ex.desc, expected_frag));
+        }
+        assertTrue(threw, label + ": must throw " + expected_err);
+    }
+
+    fileErrorMessagesTest() {
+        string missing_l1 = toLatin1(base_dir + "/missing-café.txt");
+        assertEq("ISO-8859-1", missing_l1.encoding(), "premise: path is ISO-8859-1");
+
+        # const char* sites escape raw 0xe9 byte as \xe9
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readTextFile(missing_l1); }, "ReadOnlyFile::readTextFile");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readBinaryFile(missing_l1); }, "ReadOnlyFile::readBinaryFile");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
+            sub () { File f(); f.open2(missing_l1); }, "File::open2");
+        # a path is given as the bytes that the system gets: the ISO-8859-1 byte is escaped at every site
+        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile rf(missing_l1); }, "ReadOnlyFile::constructor");
+        {
+            string real_file = base_dir + "/real.txt";
+            File wf();
+            wf.open2(real_file, O_CREAT | O_TRUNC | O_WRONLY);
+            wf.write("ok");
+            wf.close();
+            ReadOnlyFile rf(real_file);
+            assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-caf\\xe9.txt",
+                sub () { rf.open(missing_l1); }, "ReadOnlyFile::open");
+        }
+        # startPollRead() converts the path to the default encoding before it opens the file, so the converted path is
+        # the one that the system got
+        assertValidUtf8Error("FILE-OPEN-ERROR", "missing-café.txt",
+            sub () { File f(); f.startPollRead(missing_l1); }, "File::startPollRead(ISO-8859-1)");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
+            sub () { FileInputStream fis(missing_l1); }, "FileInputStream::constructor");
+        {
+            string bad_out_l1 = toLatin1(base_dir + "/no-such-dir-café/out.txt");
+            assertValidUtf8Error("FILE-OPEN2-ERROR", "no-such-dir-caf\\xe9",
+                sub () { FileOutputStream fos(bad_out_l1); }, "FileOutputStream::constructor");
+        }
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-caf\\xe9.txt",
+            sub () { FileLineIterator fli(missing_l1); }, "FileLineIterator::constructor");
+
+        # Unnamed file creation on a missing ISO-8859-1 directory
+        string missing_dir_l1 = toLatin1(base_dir + "/no-unnamed-café");
+        try {
+            File uf();
+            uf.openUnnamed(missing_dir_l1);
+            fail("File::openUnnamed on missing dir must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(inlist(ex.err, ("FILE-OPEN2-ERROR", "UNNAMED-FILE-UNSUPPORTED")),
+                sprintf("File::openUnnamed error code: %y", ex.err));
+            string replaced = replace(ex.desc, "x", "y");
+            assertTrue(replaced.val(), "File::openUnnamed ex.desc is valid UTF-8");
+            if (ex.err == "FILE-OPEN2-ERROR") {
+                assertTrue(ex.desc.find("no-unnamed-caf\\xe9") >= 0,
+                    sprintf("File::openUnnamed ex.desc %y contains escaped path", ex.desc));
+            }
+        }
+
+        # linkUnnamed on an unopened File with an ISO-8859-1 path
+        string link_l1 = toLatin1(base_dir + "/link-café.txt");
+        assertValidUtf8Error("FILE-LINK-ERROR", "link-caf\\xe9.txt",
+            sub () { File uf(); uf.linkUnnamed(link_l1); }, "File::linkUnnamed(unopened)");
+    }
+
+    dirErrorMessagesTest() {
+        string missing_dir_l1 = toLatin1(base_dir + "/missing-dir-café");
+        {
+            Dir d();
+            d.chdir(missing_dir_l1);
+            assertValidUtf8Error("DIR-READ-FAILURE", "missing-dir-caf\\xe9",
+                sub () { d.list(); }, "Dir::list");
+            assertValidUtf8Error("DIR-STAT-FAILURE", "missing-dir-caf\\xe9",
+                sub () { d.stat(); }, "Dir::stat");
+            assertValidUtf8Error("DIR-HSTAT-FAILURE", "missing-dir-caf\\xe9",
+                sub () { d.hstat(); }, "Dir::hstat");
+        }
+
+        Dir d();
+        d.chdir(base_dir);
+        string sub_utf8 = "sub-café";
+        string sub_esc = "sub-caf\\xe9";
+        string sub_l1 = toLatin1(sub_utf8);
+        assertEq("ISO-8859-1", sub_l1.encoding(), "premise: subdir name is ISO-8859-1");
+
+        # rmdir on missing subdir
+        assertValidUtf8Error("DIR-RMDIR-FAILURE", sub_esc,
+            sub () { d.rmdir(sub_l1); }, "Dir::rmdir(missing)");
+
+        # create subdir, then mkdir again -> DIR-MKDIR-FAILURE
+        d.mkdir(sub_l1);
+        on_exit d.rmdir(sub_l1);
+        assertValidUtf8Error("DIR-MKDIR-FAILURE", sub_esc,
+            sub () { d.mkdir(sub_l1); }, "Dir::mkdir(existing)");
+
+        # removeFile on a directory -> DIR-REMOVEFILE-FAILURE (the bytes of the name, as at the other sites)
+        assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_esc,
+            sub () { d.removeFile(sub_l1); }, "Dir::removeFile(dir)");
+
+        # openFile on missing file -> FILE-OPEN2-ERROR
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-entry-caf\\xe9.txt",
+            sub () { d.openFile(toLatin1("missing-entry-café.txt")); }, "Dir::openFile(missing)");
+
+        # Dir::create() on an uncreatable path (under an existing regular file with non-ASCII bytes)
+        string blocker_l1 = toLatin1(base_dir + "/blocker-café.txt");
+        File bf();
+        bf.open2(blocker_l1, O_CREAT | O_TRUNC | O_WRONLY);
+        bf.close();
+        on_exit unlink(blocker_l1);
+        Dir bad_d();
+        bad_d.chdir(toLatin1(base_dir + "/blocker-café.txt/child-café"));
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "blocker-caf\\xe9.txt",
+            sub () { bad_d.create(); }, "Dir::create(under file)");
+    }
+
+    qlFileErrorMessagesTest() {
+        string existing_l1 = toLatin1(base_dir + "/existing-café");
+        mkdir_ex(existing_l1);
+        on_exit rmdir(existing_l1);
+
+        # the same at the sites that get the path as a string (with its encoding)
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-caf\\xe9",
+            sub () { mkdir_ex(existing_l1); }, "mkdir_ex(existing)");
+        assertValidUtf8Error("READLINK-ERROR", "missing-link-caf\\xe9",
+            sub () { readlink(toLatin1(base_dir + "/missing-link-café")); }, "readlink(missing)");
+        assertValidUtf8Error("SYMLINK-ERROR", "existing-caf\\xe9",
+            sub () { symlink(toLatin1(base_dir + "/target-café"), existing_l1); }, "symlink(existing)");
+        assertValidUtf8Error("RENAME-ERROR", "missing-src-caf\\xe9",
+            sub () { rename(toLatin1(base_dir + "/missing-src-café"), toLatin1(base_dir + "/dst-café")); },
+            "rename(missing)");
+        assertValidUtf8Error("PATH-EXISTS-ERROR", "existing-caf\\xe9",
+            sub () { rename_no_replace(existing_l1, existing_l1); }, "rename_no_replace(self)");
+    }
+
+    invalidUtf8BytesTest() {
+        # Raw invalid UTF-8 bytes tagged as UTF-8 must also produce valid UTF-8 error descriptions
+        string bad_utf8 = binary_to_string(binary(base_dir + "/bad-caf") + <e9> + binary(".txt"), "UTF-8");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "bad-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readTextFile(bad_utf8); }, "ReadOnlyFile::readTextFile(invalid UTF-8)");
+        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "bad-caf\\xe9.txt",
+            sub () { ReadOnlyFile rf(bad_utf8); }, "ReadOnlyFile::constructor(invalid UTF-8)");
+        assertValidUtf8Error("READLINK-ERROR", "bad-caf\\xe9.txt",
+            sub () { readlink(bad_utf8); }, "readlink(invalid UTF-8)");
+        # S1: File::startPollRead() and FilePollOperation with raw invalid UTF-8 bytes (QoreFile.cpp:520)
+        assertValidUtf8Error("FILE-OPEN-ERROR", "bad-caf\\xe9.txt",
+            sub () { File f(); f.startPollRead(bad_utf8); }, "File::startPollRead(invalid UTF-8)");
+        assertValidUtf8Error("FILE-OPEN-ERROR", "bad-caf\\xe9.txt",
+            sub () { File f(); new FilePollOperation(f, bad_utf8, True); },
+            "FilePollOperation::constructor(invalid UTF-8)");
+    }
+
+    rawByteFsTraversalTest() {
+        # FsUtil::remove_tree() uses Dir("ISO-8859-1") to traverse arbitrary filesystem bytes;
+        # OS calls must keep raw path bytes so UTF-8 filenames are not double-encoded on unlink/rmdir.
+        string subdir = base_dir + "/tree-9064";
+        mkdir_ex(subdir);
+        string utf8_file = subdir + "/file-café.txt";
+        {
+            File wf();
+            wf.open2(utf8_file, O_CREAT | O_TRUNC | O_WRONLY);
+            wf.write("ok");
+            wf.close();
+        }
+        assertTrue(is_file(utf8_file), "premise: UTF-8 file exists before remove_tree");
+        remove_tree(subdir);
+        assertFalse(is_dir(subdir), "remove_tree removed directory with UTF-8 filename via ISO-8859-1 Dir");
+    }
+
+    sandboxDenialTest() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+string sub try_hstat(string path) {
+    try {
+        hstat(path);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        string check = replace(ex.desc, \"x\", \"y\");
+        return ex.err + \":\" + ex.desc.encoding() + \":\" + (check.val() ? \"VALID\" : \"EMPTY\") + \":\" + ex.desc;
+    }
+}
+string sub try_stat(string path) {
+    try {
+        ReadOnlyFile::stat(path);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        string check = replace(ex.desc, \"x\", \"y\");
+        return ex.err + \":\" + ex.desc.encoding() + \":\" + (check.val() ? \"VALID\" : \"EMPTY\") + \":\" + ex.desc;
+    }
+}
+", "sandbox-9064");
+        string denied_l1 = toLatin1("/nonexistent-outside-café.txt");
+        string r1 = p.callFunction("try_hstat", denied_l1);
+        assertTrue(r1.startsWith("FILESYSTEM-ACCESS-DENIED:UTF-8:VALID:"),
+            sprintf("sandbox hstat(ISO-8859-1) produces valid UTF-8 denial (got: %y)", r1));
+        string r2 = p.callFunction("try_stat", denied_l1);
+        assertTrue(r2.startsWith("FILESYSTEM-ACCESS-DENIED:UTF-8:VALID:"),
+            sprintf("sandbox ReadOnlyFile::stat(ISO-8859-1) produces valid UTF-8 denial (got: %y)", r2));
+
+        # S2: Unrestricted caller hits QoreSandboxManager.cpp:457-459 (else branch naming sandbox root)
+        string root_l1 = toLatin1(base_dir + "/root-café");
+        mkdir_ex(root_l1);
+        on_exit rmdir(root_l1);
+        string outside_l1 = toLatin1("/nonexistent-unrestricted-café.txt");
+        {
+            SandboxManager sm_u();
+            sm_u.setFilesystemSandboxRoot(root_l1);
+            sm_u.setUncontrolledApiPolicy(True);
+            Program pu(PO_NEW_STYLE);
+            pu.setSandboxManager(sm_u);
+            pu.parse("%modern\nauto sub try_hstat(string p) { return hstat(p); }", "sandbox-unrestricted-9064");
+            try {
+                pu.callFunction("try_hstat", outside_l1);
+                fail("unrestricted sandbox OUTSIDE_ROOT must throw FILESYSTEM-ACCESS-DENIED");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, "S2: unrestricted OUTSIDE_ROOT error code");
+                string replaced = replace(ex.desc, "x", "y");
+                assertTrue(replaced.val(), "S2: unrestricted OUTSIDE_ROOT ex.desc is valid UTF-8");
+                assertTrue(ex.desc.find("outside sandbox root") >= 0,
+                    sprintf("S2: unrestricted OUTSIDE_ROOT names sandbox root (got: %y)", ex.desc));
+                assertTrue(ex.desc.find("nonexistent-unrestricted-caf\\xe9.txt") >= 0,
+                    sprintf("S2: unrestricted OUTSIDE_ROOT contains escaped path (got: %y)", ex.desc));
+                assertTrue(ex.desc.find("root-caf\\xe9") >= 0,
+                    sprintf("S2: unrestricted OUTSIDE_ROOT contains escaped root (got: %y)", ex.desc));
+            }
+        }
+    }
+
+    #! a huge invalid path is cut in its escaped form, with "..."
+    capTest() {
+        string huge_bad = binary_to_string(binary(base_dir + "/") + binary(strmul(chr(0xe9), 9000)), "UTF-8");
+        try {
+            readlink(huge_bad);
+            fail("readlink(huge_bad) must throw READLINK-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("READLINK-ERROR", ex.err, "huge invalid path error code");
+            assertTrue(ex.desc.isEncodingValid(), "huge invalid path ex.desc is valid UTF-8");
+            assertTrue(ex.desc.size() < 512, sprintf("huge invalid path ex.desc capped (size=%d)", ex.desc.size()));
+            assertTrue(ex.desc.find("...") >= 0, sprintf("huge invalid path ex.desc has ellipsis (got: %y)", ex.desc));
+        }
+    }
+
+    #! asserts that a path with \a bytes in it gives a valid description with \a expect
+    private assertUtf8Form(binary bytes, string expect, string name, string suffix = ".txt") {
+        string p = binary_to_string(binary(base_dir + "/bad-") + bytes + binary(suffix), "UTF-8");
+        assertFalse(p.isEncodingValid(), "premise: " + name + " is not valid UTF-8");
+        assertValidUtf8Error("READLINK-ERROR", "bad-" + expect + suffix + "'", sub () { readlink(p); },
+            "UTF-8 form " + name);
+    }
+
+    #! checks the form of the invalid UTF-8 sequence \a bytes both before ASCII text and at the end of the path
+    private assertTruncatedForm(binary bytes, string expect, string name) {
+        assertUtf8Form(bytes, expect, name);
+        # at the end of the path, the sequence is cut short by the end of the string, not by an ASCII byte
+        assertUtf8Form(bytes, expect, name + " at the end of the path", "");
+    }
+
+    #! the lead byte of a 2-byte sequence without its continuation byte
+    truncated2Test() {
+        assertTruncatedForm(<c3>, "\\xc3", "truncated 2-byte sequence");
+    }
+
+    #! a 3-byte sequence without its last continuation byte
+    truncated3Test() {
+        assertTruncatedForm(<e282>, "\\xe2\\x82", "truncated 3-byte sequence");
+    }
+
+    #! a 4-byte sequence without its last continuation byte
+    truncated4Test() {
+        assertTruncatedForm(<f09f98>, "\\xf0\\x9f\\x98", "truncated 4-byte sequence");
+    }
+
+    #! an overlong encoding of '/'
+    overlongTest() {
+        assertUtf8Form(<c0af>, "\\xc0\\xaf", "overlong");
+    }
+
+    #! an encoded UTF-16 surrogate
+    surrogateTest() {
+        assertUtf8Form(<eda080>, "\\xed\\xa0\\x80", "surrogate");
+    }
+
+    #! Program::setTempDir() with a relative and with a missing ISO-8859-1 directory
+    setTempDirTest() {
+        Program p(PO_NEW_STYLE);
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-caf\\xe9",
+            sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-caf\\xe9",
+            sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); }, "Program::setTempDir(missing)");
+    }
+
+    #! SandboxManager::callWithFilesystemRoot() with a relative ISO-8859-1 root
+    callWithFilesystemRootTest() {
+        assertValidUtf8Error("SANDBOX-PATH-ERROR", "rel-root-caf\\xe9",
+            sub () { SandboxManager::callWithFilesystemRoot(toLatin1("rel-root-café"), QSEC_READ, sub () {}); },
+            "SandboxManager::callWithFilesystemRoot(relative)");
+    }
+
+    #! SandboxManager::addFilesystemAllowedPath() with an ISO-8859-1 path outside the sandbox root
+    addAllowedPathTest() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        assertValidUtf8Error("SANDBOX-CONFIG-ERROR", "outside-allow-caf\\xe9",
+            sub () { sm.addFilesystemAllowedPath(toLatin1("/outside-allow-café"), QSEC_READ); },
+            "SandboxManager::addFilesystemAllowedPath(outside)");
+    }
+
+    #! SSLTrustStore::fromFile() and fromDirectory() with a missing path with an invalid byte
+    sslTrustStoreTest() {
+        string bad_utf8 = binary_to_string(binary(base_dir + "/bad-caf") + <e9> + binary(".txt"), "UTF-8");
+        assertValidUtf8Error("SSLTRUSTSTORE-ERROR", "bad-caf\\xe9.txt",
+            sub () { SSLTrustStore::fromFile(bad_utf8); }, "SSLTrustStore::fromFile(invalid UTF-8)");
+        assertValidUtf8Error("SSLTRUSTSTORE-ERROR", "bad-caf\\xe9.txt",
+            sub () { SSLTrustStore::fromDirectory(bad_utf8); }, "SSLTrustStore::fromDirectory(invalid UTF-8)");
+    }
+
+    #! the NUL-check error for code restricted from external information does not give the path
+    restrictedNulTest() {
+        string nul_secret = base_dir + "/secret-host-dir\x00/leaf.txt";
+        Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        rp.parse("
+%modern
+string sub try_open(string p) {
+    try {
+        ReadOnlyFile::readTextFile(p);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \":\" + ex.desc;
+    }
+}
+", "nul-restricted-9064");
+        string res = rp.callFunction("try_open", nul_secret);
+        assertTrue(res.startsWith("FILE-OPEN2-ERROR:"),
+            sprintf("restricted NUL path raises FILE-OPEN2-ERROR (got: %y)", res));
+        assertEq(-1, res.find("secret-host-dir"),
+            sprintf("restricted NUL path must not echo host directory (got: %y)", res));
+        assertEq(-1, res.find(base_dir), sprintf("restricted NUL path must not echo base_dir (got: %y)", res));
+    }
+
+    #! returns the description of the exception that \a fn raises with the error code \a err
+    private string getErrorDesc(string err, code fn, string label) {
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": error code");
+            return ex.desc;
+        }
+        fail(label + ": must throw " + err);
+    }
+
+    #! creates a file at \a path that starts like an ELF file but is cut short, a binary module that cannot be loaded
+    private static createTruncatedModule(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(<7f454c46> + binary("truncated"));
+        f.close();
+    }
+
+    #! returns the exception that load_module() raises for \a path, a truncated binary module
+    private hash<ExceptionInfo> getModuleLoadError(string path, string label) {
+        createTruncatedModule(path);
+        on_exit unlink(path);
+        try {
+            load_module(path);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LOAD-MODULE-ERROR", ex.err, label + ": error code");
+            return ex;
+        }
+        fail(label + ": load_module() must throw LOAD-MODULE-ERROR");
+    }
+
+    #! a valid path with a backslash (a separator on Windows) is given unchanged: the backslash is not doubled
+    validBackslashDescTest() {
+        string path = base_dir + "/back\\slash\\xe9.txt";
+        assertEq(-1, path.find("\\\\"), "premise: the path has no doubled backslash");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(valid backslash)");
+        assertTrue(desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y unchanged", desc, path));
+        assertEq(-1, desc.find("\\\\"), sprintf("description %y must not double a backslash", desc));
+    }
+
+    #! the argument of a LOAD-MODULE-ERROR (qore_msg_path_node()) gives a valid path with a backslash unchanged
+    validBackslashModuleArgTest() {
+%ifdef Windows
+        testSkip("a backslash separates the directories of a path on Windows");
+%endif
+        string path = base_dir + "/mod\\file.qmod";
+        hash<ExceptionInfo> ex = getModuleLoadError(path, "load_module(valid backslash)");
+        assertEq(path, ex.arg, "LOAD-MODULE-ERROR arg");
+        assertTrue(ex.desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y", ex.desc, path));
+    }
+
+    #! returns a valid path longer than 256 bytes in the test directory, whose last component has non-ASCII characters
+    private string getLongPath(string ext) {
+        string path = base_dir + "/" + strmul("long-é-", 30) + ext;
+        assertTrue(path.size() > 256, "premise: the path is longer than 256 bytes");
+        assertTrue(path.isEncodingValid(), "premise: the path is valid UTF-8");
+        return path;
+    }
+
+    #! a valid path longer than 256 bytes is given whole
+    validLongDescTest() {
+        string path = getLongPath(".txt");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(valid long path)");
+        assertTrue(desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y whole", desc, path));
+        assertEq(-1, desc.find("..."), sprintf("description %y must not be cut", desc));
+    }
+
+    #! the argument of a LOAD-MODULE-ERROR gives a valid path longer than 256 bytes whole
+    validLongModuleArgTest() {
+        string path = getLongPath(".qmod");
+        hash<ExceptionInfo> ex = getModuleLoadError(path, "load_module(valid long path)");
+        assertEq(path, ex.arg, "LOAD-MODULE-ERROR arg");
+        assertTrue(ex.desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y whole", ex.desc, path));
+    }
+
+    #! in a path with an invalid byte, a backslash is escaped, so that a literal "\xe9" differs from the byte 0xe9
+    invalidBackslashTest() {
+        string path = binary_to_string(binary(base_dir + "/lit\\xe9-raw-") + <e9> + binary(".txt"), "UTF-8");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(invalid backslash)");
+        assertTrue(desc.isEncodingValid(), "the description is valid UTF-8");
+        assertTrue(desc.find("lit\\\\xe9-raw-\\xe9.txt") >= 0,
+            sprintf("description %y must escape the backslash and the byte 0xe9", desc));
+        # the argument of a LOAD-MODULE-ERROR (qore_msg_path_node()) is escaped the same way
+        string mod_path = binary_to_string(binary(base_dir + "/lit\\xe9-") + <e9> + binary(".qmod"), "UTF-8");
+        hash<ExceptionInfo> ex = getModuleLoadError(mod_path, "load_module(invalid backslash)");
+        assertTrue(ex.arg.isEncodingValid(), "LOAD-MODULE-ERROR arg is valid UTF-8");
+        assertTrue(ex.arg.find("/lit\\\\xe9-\\xe9.qmod") >= 0,
+            sprintf("LOAD-MODULE-ERROR arg %y must escape the backslash and the byte 0xe9", ex.arg));
+        assertTrue(ex.desc.isEncodingValid(), "LOAD-MODULE-ERROR description is valid UTF-8");
+    }
+
+    #! a path is checked in the default encoding: its bytes are given unchanged when valid in it, also when not
+    #! valid in UTF-8
+    defaultEncodingTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the child's default encoding is ISO-8859-1, in which the byte 0xe9 is valid ("é"); it prints the encoding
+        # of the description of readlink()'s error and its bytes in hex
+        string script = sprintf("try { readlink(binary_to_string(binary(%y) + <e9> + binary(\".txt\"))); } "
+            "catch (hash<ExceptionInfo> ex) { printf(\"%%s %%s\", ex.desc.encoding(), binary(ex.desc).toHex()); }",
+            base_dir + "/latin1-caf");
+        assertEq(-1, script.find("'"), "premise: the script can be quoted with single quotes");
+        string cmd = sprintf("env -u QORE_CHARSET -u LC_ALL -u LC_CTYPE LANG=C LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s -b --charset=ISO-8859-1 -e %s 2>&1", libqore_dir, libqore_dir, qore_bin,
+            "'" + script + "'");
+        string out = backquote(cmd);
+        *list<*string> m = (out =~ x/^(\S+) ([0-9a-f]+)$/);
+        assertTrue(exists m, sprintf("child output: %y", out));
+        assertEq("ISO-8859-1", m[0], "the description has the default encoding");
+        # "latin1-caf" + 0xe9 + ".txt": the byte is given unchanged
+        string expected = binary("latin1-caf").toHex() + "e9" + binary(".txt").toHex();
+        assertTrue(m[1].find(expected) >= 0, sprintf("description bytes %y must contain %y", m[1], expected));
+        # not escaped as "\xe9"
+        assertEq(-1, m[1].find(binary("caf\\xe9").toHex()), "the byte is not escaped");
+    }
+}

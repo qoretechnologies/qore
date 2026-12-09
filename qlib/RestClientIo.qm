@@ -29,6 +29,7 @@
 %requires Logger
 %requires DataProvider
 %requires(reexport) RestClient >= 2.7
+%requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -770,8 +771,8 @@ hash<RestResponseInfo> resp = f.get(30s);
         followed with the rules of @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower", the same as with
         @ref Qore::HTTPClient "HTTPClient", up to the \c max_redirects option of the connection manager, unless
         its \c redirect_passthru option is set.  The request is prepared once (serialization, authentication,
-        and signing); a redirect repeats it as prepared, sending the \c Authorization, \c Cookie, and \c Host
-        headers only to the origin of the original request.  The response hash gives the final URL in
+        and signing); a redirect repeats it as prepared, sending the \c Host header, the headers that carry
+        credentials and the headers declared sensitive only to the origin of the original request.  The response hash gives the final URL in
         \c effective_url and the redirects followed in \c redirects; a redirect that cannot be followed raises
         \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
         \c HTTP-CLIENT-UNKNOWN-PROTOCOL.
@@ -822,6 +823,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
             transient *MaskingLoggerWrapper log_masker;
+
+            #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
+            transient int instance_seq = copy_seq.next();
+
+            #! True once copyWithUrl() has applied owner state to this freshly constructed copy (qore#8630)
+            transient bool copy_owner_sealed = False;
+
+            #! Global monotonic sequence for fresh-copy verification (qore#8630)
+            static Sequence copy_seq(1);
         }
 
         private {
@@ -2003,7 +2013,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     }
                 }
             }
+            *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+            int min_copy_seq = copy_seq.next();
             RestClientIo copy = cast<RestClientIo>(copySelf(opts));
+            # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
+            # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
+            copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
             # An override may intentionally construct the copy with a different manager; only
             # propagate this lifetime owner when the manager itself was actually shared.
             if (copy.getConnectionManager() == mgr) {
@@ -2020,6 +2035,18 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return copy;
         }
 
+        #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
+        private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClientIo original) {
+            # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the
+            # owner of the original (see RestClient::AbstractRestClient::copyOwnerAllowed())
+            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
+                    || !RestClient::AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id,
+                        original.owner_pgm_id, expected_owner_pgm_id)) {
+                throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClientIo instance";
+            }
+            copy_owner_sealed = True;
+        }
+
         #! Returns the cookie jar of the client, or @ref nothing if cookies are disabled
         /** @since RestClientIo 1.0
         */
@@ -2030,12 +2057,58 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return cookie_jar;
         }
 
-        #! Returns the request options for the cookie jar of the client
-        private hash<HttpClientIo::HttpClientRequestOptions> getCookieRequestOptions() {
-            return <HttpClientIo::HttpClientRequestOptions>{
+        #! Returns the request options for the cookie jar and the declared sensitive headers of the client
+        /** @param extra_sensitive_headers the names of further headers of the request that carry credentials, such as
+            a signature header
+
+            Headers that carry credentials by their names (see @ref Qore::HTTPClient::isCredentialHeader()
+            "HTTPClient::isCredentialHeader()") are bound to the origin of the request without being declared
+        */
+        private hash<HttpClientIo::HttpClientRequestOptions> getCookieRequestOptions(
+                *softlist<string> extra_sensitive_headers) {
+            hash<HttpClientIo::HttpClientRequestOptions> rv = <HttpClientIo::HttpClientRequestOptions>{
                 "cookie_jar": cookie_jar,
                 "cookies": exists cookie_jar,
             };
+            list<string> sh = keys getSensitiveHeaderSet();
+            if (extra_sensitive_headers) {
+                sh += extra_sensitive_headers;
+            }
+            if (sh) {
+                rv.sensitive_headers = sh;
+            }
+            return rv;
+        }
+
+        #! Strips user information from a URL using parsed components so authority boundaries are preserved
+        /** Parses the URL with @ref Qore::parse_url() "parse_url()" and removes the parsed user information prefix
+            before the authority host.  Fails closed with \c PARSE-URL-ERROR if the URL cannot be parsed or if the
+            parsed user information does not match the URL's authority prefix, or \c INVALID-ENCODING if the URL
+            contains invalid UTF-8 bytes.
+
+            @param raw_url the URL to strip
+
+            @return the URL without user information
+
+            @throw PARSE-URL-ERROR the URL cannot be parsed or its user information prefix does not match
+            @throw INVALID-ENCODING the URL contains invalid UTF-8 bytes
+
+            @since RestClientIo 1.0
+        */
+        static string stripUrlUserInfo(string raw_url) {
+            hash<UrlInfo> url_info = parse_url(raw_url);
+            if (!exists url_info.username && !exists url_info.password) {
+                return raw_url;
+            }
+            *list<*string> parts = (raw_url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+            string prefix = parts ? parts[0] : "";
+            string rest_part = parts ? parts[1] : raw_url;
+            string user_info = (url_info.username ?? "")
+                + (exists url_info.password ? ":" + url_info.password : "") + "@";
+            if (rest_part.startsWith(user_info)) {
+                return prefix + rest_part.substr(user_info.length());
+            }
+            throw "PARSE-URL-ERROR", "URL user information does not match the parsed authority";
         }
 
         #! Returns request headers with the cookies of the client's cookie jar
@@ -2148,6 +2221,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             <tt>(opts, shared_mgr)</tt> constructor, sharing this instance's connection manager so
             pooled connections to hosts common to both URLs are reused.  A subclass whose
             constructor does not take those arguments must override this method.
+
+            An override must return a client that it constructs in this call.  If a restricted %Program declares the
+            subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
+            has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
 
             @param opts the resolved constructor options, including the new URL and any inherited
             OAuth2 token state
@@ -2746,7 +2823,8 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
 
                     if (response && response.status_code) {
                         if (!rf) {
-                            rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body);
+                            rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body,
+                                getSensitiveHeaders());
                         }
                         if (rf.isFollowed(response.status_code)) {
                             # the body of the redirect response is discarded
@@ -3214,10 +3292,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
-            if (max_response_bytes) {
-                req_opts.max_response_body_size = max_response_bytes;
-            }
             ensureToken();
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
@@ -3242,6 +3316,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             # 2. Make HTTP request via multiplexed connection manager
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
+            if (max_response_bytes) {
+                req_opts.max_response_body_size = max_response_bytes;
+            }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
 
@@ -4109,6 +4187,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
+            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
+                token_opts.sensitive_headers = (alt_token_signer_header,);
+            }
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
                 # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
@@ -4204,7 +4285,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 3. Make HTTP request
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(shdr));
 
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (raw.status_code == 401 && negotiate_retry
@@ -4215,7 +4296,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(shdr));
             }
 
             # 5. If 401 and OAuth2 configured, try to refresh token and retry once
@@ -4235,7 +4316,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(shdr));
             }
 
             processFinalNegotiateResponse(raw.headers, negotiate_context);
@@ -4258,7 +4339,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(shdr));
                 resp = buildResponse(raw, prepared.error_passthru,
                     prepared.allow_any_response, method, path, hdr,
                     prepared.serialized_body, prepared.request_context);
@@ -4831,21 +4912,28 @@ rest.addSensitiveHeaders("Qorus-Token");
             return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
         }
 
-        #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
-        /** Fails closed to \c "/<masked>" if the callback raises an exception.
+        #! Masks secret segments and sensitive query values in a diagnostic URL path
+        /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
+            \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in
+            the result are masked as with @ref HttpServer::mask_sensitive_url_query_values()
+            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking::NameMasked
+            "NameMasked" mode), also without a callback.  The logs and the exceptions of the client give request paths
+            masked in this way.
 
             @since RestClientIo 1.0
         */
         string maskDiagnosticPath(string path) {
             *code<string(string)> mask = getUrlPathMask();
-            return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+            return mask_sensitive_url_query_values(mask ? RestDiagnostics::maskUrlPath(mask, path) : path);
         }
 
-        #! Masks password and any secret URL path segments in a diagnostic URL string
-        /** @since RestClientIo 1.0
+        #! Masks the password, any secret URL path segments and sensitive query values in a diagnostic URL string
+        /** The query values are masked after the path, as with @ref maskDiagnosticPath().
+
+            @since RestClientIo 1.0
         */
         string maskDiagnosticUrl(string url_str) {
-            return RestDiagnostics::maskUrl(getUrlPathMask(), url_str);
+            return mask_sensitive_url_query_values(RestDiagnostics::maskUrl(getUrlPathMask(), url_str));
         }
 
         #! Returns the URL path mask callback, if any; it is never given to code outside of this class
@@ -5032,7 +5120,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (!exists first_data) {
                 throw "HTTPCLIENT-TIMEOUT",
                     sprintf("timeout waiting for SSE response headers for %s %s",
-                        method, path);
+                        method, maskDiagnosticPath(path));
             }
 
             *hash<auto> response = stream.getResponse();
@@ -5107,19 +5195,13 @@ rest.addSensitiveHeaders("Qorus-Token");
             return initial_data;
         }
 
-        #! Masks sensitive URL path segments in a list of redirect hops
+        #! Masks the passwords, secret URL path segments and sensitive query values in a list of redirect hops
         private *list<hash<HttpRedirectInfo>> maskDiagnosticRedirects(*list<hash<HttpRedirectInfo>> redirects) {
             if (!redirects) {
                 return redirects;
             }
-            *code<string(string)> mask;
-            {
-                AutoReadLock al(config_lock);
-                mask = url_path_mask;
-            }
-            if (!mask) {
-                return redirects;
-            }
+            # the URLs are always masked: maskDiagnosticUrl() and maskDiagnosticPath() mask the password and the
+            # sensitive query values also without a URL path mask
             list<hash<HttpRedirectInfo>> rv = ();
             foreach hash<HttpRedirectInfo> rd in (redirects) {
                 hash<HttpRedirectInfo> mrd = rd;
@@ -5876,7 +5958,9 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Make the token request — no locks held during network I/O
             hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True,
-                getCookieRequestOptions());
+                getCookieRequestOptions(has_alt_token_url && alt_token_signer && alt_token_signer_header
+                    ? alt_token_signer_header
+                    : NOTHING));
 
             # Check for errors
             if (raw.status_code >= 300) {
@@ -6219,7 +6303,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     }
                 }
                 string err_desc = sprintf("HTTP %d returned from custom token refresh %s %s",
-                    raw.status_code, c_method, c_path);
+                    raw.status_code, c_method, maskDiagnosticPath(c_path));
                 if (body_msg.val()) {
                     err_desc += sprintf(": %s", body_msg);
                 }
@@ -6431,6 +6515,26 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (exists opts.enable_http3 && !opts.enable_http3) {
                 mgr_opts.enable_http3 = False;
+            }
+            hash<string, bool> mgr_sh = {};
+            if (exists opts.sensitive_headers) {
+                foreach auto h in (opts.sensitive_headers) {
+                    if (h.typeCode() == NT_STRING && h.val()) {
+                        string lh = h.lwr();
+                        if (lh != "proxy-authorization") {
+                            mgr_sh{lh} = True;
+                        }
+                    }
+                }
+            }
+            if (opts.token_api_key_header.val()) {
+                string lh = opts.token_api_key_header.lwr();
+                if (lh != "proxy-authorization") {
+                    mgr_sh{lh} = True;
+                }
+            }
+            if (mgr_sh) {
+                mgr_opts.sensitive_headers = keys mgr_sh;
             }
             if (credentials.cert || credentials.key) {
                 mgr_opts.origin_tls_credentials = <HttpClientIo::HttpClientOriginTlsCredentials>{
@@ -6954,9 +7058,10 @@ class RestClientIoCookieAccess {
     connection turns into a tight reconnect loop that never reports the error.
 
     Failed attempts are bounded by the connection manager's \c max_request_retries option, like synchronous
-    requests; the last failure is raised with the same \c HTTPCLIENT-CONNECT-ERROR exception.  A losing leg of
-    an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is not a failed attempt: the race continues with the other
-    protocol.
+    requests; the last failure is raised with the same \c HTTPCLIENT-CONNECT-ERROR exception.  A leg of an
+    HTTP/3 + HTTP/2 happy-eyeballs race is not a failed attempt: the connection manager drives the race to its end
+    and signals the notifier then; a leg that lost the race is not a failed attempt either, while the error of a race
+    that failed is raised as it is (qore#8913).
 */
 class RestClientIoAsyncConnector {
     private {
@@ -7022,17 +7127,33 @@ class RestClientIoAsyncConnector {
         back a new connection as soon as it sees the old one die — an attempt that no notifier ever reported
         and that the failed-attempt bound therefore never counted.
 
-        A leg of an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is never pending in this sense: the race
-        is advanced by the acquisition step itself, which starts the second protocol.
+        A leg of an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is pending as well, whether or not it has
+        settled itself: the connection manager drives the race to its end, which signals the notifier (qore#8913).
     */
     bool connectionPending() {
-        return exists tracked && !tracked.failed() && !tracked.isReady() && !tracked.isUnresolvedRaceLeg(mgr);
+        if (!exists tracked) {
+            return False;
+        }
+        if (!tracked.failed() && !tracked.isReady()) {
+            return True;
+        }
+        return tracked.isUnresolvedRaceLeg(mgr);
     }
 
     #! Counts the tracked connection as a failed attempt if it failed before it could be used
+    /** A leg of a happy-eyeballs race that another candidate won is not a failed attempt (qore#8922), and the error
+        of a race that failed is raised as it is (qore#8913)
+    */
     private checkFailure() {
         *HttpClientIo::HttpClientConnectionStatus conn = remove tracked;
         if (!conn || !conn.failed() || conn.isUnresolvedRaceLeg(mgr)) {
+            return;
+        }
+        # the outcome of a race is recorded before the race leaves the races in flight
+        if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+            throw race_err.err, race_err.desc, race_err.arg;
+        }
+        if (conn.lostRace()) {
             return;
         }
         *hash<auto> err = conn.getError();
@@ -7534,7 +7655,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     rf ? rf.getPath() : path, resp.headers);
                 if (!rf) {
                     # redirects are followed with the request as it was sent
-                    rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body);
+                    rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
+                        signer_header ? rcio.getSensitiveHeaders() + signer_header : rcio.getSensitiveHeaders());
                 }
                 if (rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
@@ -7638,8 +7760,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         timeout io_timeout = rcio.getConnectionManager().getIoTimeout();
         if (io_timeout > 0 && pending_stream && sent && pending_stream.getInactiveTimeSince(sent) >= io_timeout * 1000) {
             cancelPendingStream();
-            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for REST %s %s for %d ms (io_timeout)", method, path,
-                io_timeout);
+            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for REST %s %s for %d ms (io_timeout)", method,
+                rcio.maskDiagnosticPath(path), io_timeout);
         }
     }
 
@@ -8153,7 +8275,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             rf ? rf.getPath() : path, response_headers);
         if (!rf) {
             # redirects are followed with the request as it was sent
-            rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body);
+            rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
+                rcio.getSensitiveHeaders());
         }
         if (rf.isFollowed(status_code)) {
             rf.follow(status_code, response.status_message, response_headers);
@@ -8623,6 +8746,16 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
                     };
                 }
+                # a wake while the connection is a candidate of a race in flight is a poll timeout tick: the ping
+                # waits again on the same notifier, which the connection manager signals when it ends the race, and
+                # does not join the race again on every tick (see racePending())
+                if (racePending(oauth2_connection_ready_conn, True)) {
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": oauth2_conn_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
                 # Notifier fired — connection ready, still establishing, or closed
                 oauth2_conn_notifier.acknowledge();
                 delete oauth2_conn_notifier;
@@ -8689,6 +8822,18 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
                     };
                 }
+                # A wake while the connection is a candidate of a race in flight
+                # is a poll timeout tick (every AsyncNotifierPollTimeoutMs): the
+                # ping waits again on the same notifier, which the connection
+                # manager signals when it ends the race (qore#8913), and does
+                # not join the race again on every tick (see racePending()).
+                if (racePending(connection_ready_conn, False)) {
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": connection_ready_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
                 # Notifier fired because the connection became READY or left
                 # CONNECTING.  A ready connection can submit the ping directly.
                 # A closed/draining connection ends this ping cycle with the
@@ -8709,14 +8854,14 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 }
                 # Re-drive the connect via doStartConnecting(), which re-invokes
                 # acquireConnectionAsync().  This is REQUIRED for the happy-eyeballs
-                # path: the winning connection is only committed to the pool when
-                # advanceAsyncHE()/finishAsyncRace() runs *inside*
-                # acquireConnectionAsync().  Submitting the ping directly here on a
-                # ready-but-not-yet-pooled HE winner leaves acquireStream() unable to
-                # find it, so the QUIC request stream is never created and the ping
-                # hangs in io-waiting.  doStartConnecting() submits the ping once the
-                # connection is ready AND pooled, or re-registers a notifier while it
-                # is still establishing.
+                # path: the notifier of a race fires when the connection manager has
+                # ended the race and pooled its winner (qore#8913), which the new
+                # acquisition hands back from the pool; the tracked connection is the
+                # race's HTTP/3 candidate, which may have lost the race.  Submitting
+                # the ping directly on the tracked connection would use a connection
+                # that is not the pooled winner.  doStartConnecting() submits the ping
+                # once the connection is ready AND pooled, or waits again while it is
+                # still establishing (a wake that came from a poll timeout).
                 on_error conn.authFailure();
                 doStartConnecting();
                 continue;
@@ -8813,7 +8958,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 # the status code is given as the argument, so a caller can tell rate limiting and server
                 # errors from other failures
                 throw "REST-PING-ERROR", sprintf("HTTP %d from RestClientIo ping %s %y",
-                    status_code, ping_method, ping_path), {"status_code": status_code};
+                    status_code, ping_method, rcio.maskDiagnosticPath(ping_path)), {"status_code": status_code};
             }
 
             break;
@@ -8996,7 +9141,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # restores a real H3/H2 race for brand-new keys.  The SPS_CONNECTING
         # state polls the returned per-call notifier via the controller under
         # this op's own owner, so cancelByOwner() interrupts it immediately; the
-        # race is torn down by abandonAsyncHEForUrl() in cancelPendingWork().
+        # connection manager drives the race to its end whether or not the op
+        # still waits for it (qore#8913).
         *EventNotifier rv = rcio.getConnectionManager().acquireConnectionStatusAsync(
             rcio.getUrl(), \connection_ready_conn);
         if (!rv) {
@@ -9024,6 +9170,24 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         return rv;
     }
 
+    #! Returns @ref True while the connection of the last acquisition step is a candidate of a race in flight
+    /** A candidate of a happy-eyeballs race that its connection manager has not ended yet is pending, whether or not
+        it settled itself, as for the requests (RestClientIoAsyncConnector::connectionPending()): the notifier of
+        the acquisition is signaled only when the manager ends the race (qore#8913), so a wake while the race is in
+        flight is a poll timeout tick, which must not re-enter the acquisition and join the race again.
+
+        @param tracked_conn the connection handed back by the last acquisition step, if any
+        @param oauth2 @ref True if the connection is to the OAuth2 token endpoint, acquired with the client of the
+        token endpoint, @ref False if it is to the ping target
+    */
+    private bool racePending(*HttpClientIo::HttpClientConnectionStatus tracked_conn, bool oauth2) {
+        if (!tracked_conn) {
+            return False;
+        }
+        *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;
+        return owner ? tracked_conn.isUnresolvedRaceLeg(owner.getConnectionManager()) : False;
+    }
+
     #! Records a connect failure for a closed tracked connection and counts the attempt
     /** Only an actually closed/failed connection is recorded and counted; a connection
         that is still establishing, or a closed candidate of an unresolved happy-eyeballs
@@ -9048,14 +9212,21 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # failing against a host that does not serve HTTP/3 is the expected outcome and the race goes on with the
         # other candidates, so counting it as a failed connection attempt would fail the ping of every "auto"
         # connection to such a host.  Nothing is recorded for such a candidate: the caller acquires the
-        # connection again, which lets the race start its next candidate or hand back the winner.  The race
+        # connection again, which waits for the race that the connection manager drives, or hands back its
+        # pooled winner once it has ended (qore#8913).  The race
         # belongs to the connection manager of the client that acquired the connection: the OAuth2 token
         # endpoint is reached with a client and a connection manager of its own (see doStartOAuth2Refresh()).
         *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;
         if (owner && tracked_conn.isUnresolvedRaceLeg(owner.getConnectionManager())) {
             return False;
         }
-        *hash<auto> err = tracked_conn.getError();
+        # the connection manager drives the race to its end and records its outcome on each candidate before the race
+        # leaves the races in flight: a candidate that lost the race is not a failed attempt either (qore#8922), and a
+        # race that failed gives its own error, such as a refused certificate (qore#8913)
+        if (tracked_conn.lostRace()) {
+            return False;
+        }
+        *hash<auto> err = tracked_conn.getRaceError() ?? tracked_conn.getError();
         hash<ExceptionInfo> ex = err
             ? <ExceptionInfo>{
                 "err": err.err,
@@ -9115,21 +9286,10 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     }
 
     private cancelPendingWork() {
-        # Tear down any in-flight async happy-eyeballs race started by
-        # startMainConnectionAsync()/startOAuth2ConnectionAsync() so a
-        # cancelByOwner("pcm:<name>") from PollingConnectionMonitor::stopClear()
-        # leaves no leaked H3/H2 socket or stagger timer.  Idempotent and safe
-        # when no race exists.
-        try {
-            rcio.getConnectionManager().abandonAsyncHEForUrl(rcio.getUrl());
-        } catch (hash<ExceptionInfo> ex) {
-        }
-        if (oauth2_rcio) {
-            try {
-                oauth2_rcio.getConnectionManager().abandonAsyncHEForUrl(oauth2_rcio.getUrl());
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }
+        # An async happy-eyeballs race started by startMainConnectionAsync()/startOAuth2ConnectionAsync() is not
+        # abandoned: the connection manager drives it to its end, within its bound, and releases its candidates, its
+        # timers and its claim then, also when no operation waits for it any more, and its winner is pooled for the
+        # next ping; abandoning it would end it for the other requests that wait for it too (qore#8913)
         if (pending_stream) {
             try {
                 pending_stream.cancel();

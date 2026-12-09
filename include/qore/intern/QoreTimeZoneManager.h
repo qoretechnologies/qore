@@ -859,6 +859,10 @@ public:
     //! raises the error for a path that restricted code cannot load
     DLLLOCAL static void raiseRestrictedPath(const char* name, ExceptionSink* xsink);
 
+    //! raises the error of raiseRestrictedPath() for a path string, showing it whole: a path with a NUL character is
+    //! shown with each NUL character as \c "\x00" (as raiseUnknownRegion() shows a region), not cut at the first one
+    DLLLOCAL static void raiseRestrictedPath(const QoreString& name, ExceptionSink* xsink);
+
     //! finds or loads the zone of a region name from data (deserialized dates and TimeZone objects, names that the
     //! C++ API find_create_timezone() gets from database drivers and imported files)
     /** As findLoadRegion(): restricted code gets the zone of the canonical name of the file reached, other code the
@@ -950,7 +954,8 @@ public:
     */
     DLLLOCAL static void raiseUnknownRegion(const char* region, ExceptionSink* xsink);
 
-    //! raises the error of raiseUnknownRegion() for a region string, showing each NUL character as \c "\x00"
+    //! raises the error of raiseUnknownRegion() for a region string, showing each NUL character as \c "\x00" and
+    //! each backslash doubled
     DLLLOCAL static void raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink);
 
     //! finds or loads the zone of a region name from data, such as a deserialized date or TimeZone object

@@ -31,6 +31,12 @@
 
 %requires json
 
+# decides whether a handler's class overrides its request authentication (see
+# AbstractHttpRequestHandler::overridesRequestAuthentication()); without it every handler is taken to
+%try-module reflection
+%define NO_REFLECTION
+%endtry
+
 %modern
 
 module HttpServerUtil {
@@ -611,6 +617,9 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     - added @ref HttpServer::StreamResponseProducer "StreamResponseProducer", which streams a response body from a
       worker thread for @ref Qore::InputStream "InputStream" bodies that cannot be read in the I/O thread on HTTP/2
       and HTTP/3
+    - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" give the certificate and
+      private key locations with any password masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section httputil1_3 HttpServerUtil 1.3
     - allow authentication methods to set the call context
@@ -2615,9 +2624,10 @@ public string sub http_mask_data(string msg) {
     # a quantifier here must be possessive, because a value can be many megabytes long; a value already masked is kept,
     # with what follows it
     msg =~ s/((?:(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?|private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)\\*["']?\s*[=:>]+|pass(?:word)?\s)\s*+)(?!"?<masked>(?:\.\.\.)?(?:"|[,;&})\]\s]|$))(?:\\*"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"(?=\s*(?:[,;&})\]\n]|$))|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'(?=\s*(?:[,;&})\]\n]|$))|.*)/$1<masked>.../gi;
-    # the password of a URL, which can have "/" and ":" (as parse_url() accepts), in two passes, so that the time
-    # taken is linear in the size of the string; it was quadratic, as each URL start scanned to the end of the
-    # password run (#8498)
+    # the password of a URL, masked up to the "@" also across a "/" and a ":", as a message can give a URL that
+    # parse_url() refuses (a raw "/" or "?" in a password, which Qore 2 accepted; qore#8827), and masking more than
+    # the password is harmless here; in two passes, so that the time taken is linear in the size of the string; it was
+    # quadratic, as each URL start scanned to the end of the password run (#8498)
     # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
     # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
     # attempt starts at the end of the run ((*SKIP))
@@ -2957,17 +2967,17 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             : FileLocationHandler::getTextFileFromLocation(cert_loc);
         if (cert_data.size() > MaxSslFileLen) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is %d bytes, exceeding the maximum "
-                "length of %d bytes", cert_loc, cert_data.size(), MaxSslFileLen);
+                "length of %d bytes", get_masked_url(cert_loc), cert_data.size(), MaxSslFileLen);
         } else if (!cert_data.size()) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is empty; cannot setup X.509 "
-                "certificate from empty file", cert_loc);
+                "certificate from empty file", get_masked_url(cert_loc));
         }
         # create certificate object
         cert = new SSLCertificate(cert_data);
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception
+        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
         throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup X.509 certificate from location %y: %s: %s",
-            cert_loc, ex.err, ex.desc);
+            get_masked_url(cert_loc), ex.err, ex.desc);
     }
 
     SSLPrivateKey key;
@@ -2981,10 +2991,10 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
                 : FileLocationHandler::getTextFileFromLocation(key_loc);
             if (key_data.size() > MaxSslFileLen) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is %d bytes, exceeding the "
-                    "maximum length of %d bytes", key_loc, key_data.size(), MaxSslFileLen);
+                    "maximum length of %d bytes", get_masked_url(key_loc), key_data.size(), MaxSslFileLen);
             } else if (!key_data.size()) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is empty; cannot setup private "
-                    "key from empty file", key_loc);
+                    "key from empty file", get_masked_url(key_loc));
             }
             # create private key
             key = der ? new SSLPrivateKey(key_data) : new SSLPrivateKey(key_data, pwd);
@@ -2992,9 +3002,9 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             key = new SSLPrivateKey(cert_data, pwd);
         }
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception
-        throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup private key from from location %y: %s: %s",
-            key_loc.val() ? key_loc : cert_loc, ex.err, ex.desc);
+        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
+        throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup private key from location %y: %s: %s",
+            get_masked_url(key_loc.val() ? key_loc : cert_loc), ex.err, ex.desc);
     }
 
     return <HttpCertInfo>{
@@ -6468,6 +6478,9 @@ public class AbstractHttpRequestHandler {
         bool host_code = False;
         #! set by setHandlerSocketView(): the handler's code gets the socket of its HTTP/1.x request (qore#7305)
         bool handler_socket_view = False;
+        #! whether the class of the handler overrides authenticateRequest() or preprocessRequest(); -1 until it is
+        #! decided (see overridesRequestAuthentication())
+        int request_authentication_overridden = -1;
 
         #! the authenticator found trusted and the restriction epoch at which it was (qore#7303); see
         #! authenticateRequest()
@@ -6966,7 +6979,10 @@ public class AbstractHttpRequestHandler {
     }
 
     #! Preproecsses a request before authentication
-    /** @param listener
+    /** @note A handler whose class overrides this method is never answered inline (see canHandleInline()): the inline
+        path does not call it
+
+        @param listener
         @param hdr a reference to request headers
         @param cx a reference to the call context hash
 
@@ -6993,6 +7009,10 @@ public class AbstractHttpRequestHandler {
         @note A subclass that authenticates the request itself calls this method of the base class for the
         authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
         of restricted code the raw request with its credentials, as this method does not filter it then
+
+        @note A handler whose class overrides this method, also one whose base class does, is never answered inline
+        (see canHandleInline()): the inline path does not call it, so the request goes through the full path, which
+        authenticates it
 
         @param listener
         @param hdr a hash of request headers
@@ -7480,9 +7500,13 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         See examples/fast-routes.qr for a complete program that serves a request as a fast route, inline and with an
         ordinary handler.
 
-        @note The inline path does not authenticate the request: a handler that has an authenticator (@ref auth) when
-        the request starts (also one that is deleted later) is never asked, and its request is served by the full path,
-        which authenticates it; only a handler without an authenticator (@ref auth) is answered inline
+        @note The inline path does not authenticate the request: it calls neither authenticateRequest() nor
+        preprocessRequest().  A handler that has an authenticator (@ref auth) when the request starts (also one that
+        is deleted later), or whose class overrides authenticateRequest() or preprocessRequest() (also one that a
+        base class of it defines), is never asked, and its request is served by the full path, which authenticates
+        it; only a handler without an authenticator (@ref auth) and without such an override is answered inline.
+        The class of the handler is examined once, with the \c reflection module; without that module no handler is
+        answered inline
 
         @param cx connection context with peer info
         @param hdr parsed HTTP headers
@@ -7503,8 +7527,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         Override for maximum performance.
 
         @note A handler that has an authenticator (@ref auth) when the request starts, also one that is deleted later,
-        is never handled inline: the inline path does not authenticate, so its request goes through the normal
-        authenticated path (see canHandleInline())
+        or whose class overrides authenticateRequest() or preprocessRequest(), is never handled inline: the inline
+        path does not authenticate, so its request goes through the normal authenticated path (see
+        canHandleInline())
 
         @note The inline path is only used for requests without a body
         (no \c Content-Length or \c Transfer-Encoding header). Requests with
@@ -7650,6 +7675,46 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         } catch (hash<ExceptionInfo> ex) {
             return True;
         }
+    }
+
+    #! Returns @ref True if the class of this handler overrides authenticateRequest() or preprocessRequest()
+    /** The server does not answer a request of such a handler inline (see canHandleInline()): the inline path calls
+        neither method, so code in them that authenticates the request would be skipped.  The result is decided once
+        for the handler and kept; it fails closed: the result is @ref True if it cannot be decided (the \c reflection
+        module is not available, for example).
+
+        @return @ref True if the class of the handler, or a class that it inherits, other than the base class,
+        defines authenticateRequest() or preprocessRequest()
+
+        @since HttpServerUtil 1.6
+    */
+    final bool overridesRequestAuthentication() {
+        if (request_authentication_overridden < 0) {
+            request_authentication_overridden = decideOverridesRequestAuthentication() ? 1 : 0;
+        }
+        return request_authentication_overridden > 0;
+    }
+
+    #! Decides whether the class of this handler overrides authenticateRequest() or preprocessRequest(); fails closed
+    private:internal bool decideOverridesRequestAuthentication() {
+%ifdef NO_REFLECTION
+        return True;
+%else
+        try {
+            Reflection::Class cls = Reflection::Class::getClass(self);
+            # the class that defines the methods here, not a class of the same name: a subclass in another namespace
+            # or program can have the name of the base class
+            Reflection::Class base = Reflection::Class::forName("HttpServer::AbstractHttpRequestHandler");
+            foreach string name in ("authenticateRequest", "preprocessRequest") {
+                if (!cls.findNormalMethod(name).method.getClass().isEqual(base)) {
+                    return True;
+                }
+            }
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+%endif
     }
 
     #! Returns @ref True if the class of this handler is of a restricted %Program (qore#7303)
@@ -9336,9 +9401,10 @@ public class AbstractHttpSocketHandlerInterface {
         connection registry should override this method and remove \a cid from
         their registry.
 
-        The server also calls it for an HTTP/1.x event stream whose setup failed, which may have failed before the
-        handler registered the connection: an implementation does nothing for a \a cid that it has not registered
-        (qore#7376).
+        The server also calls it on any HTTP protocol when an SSE stream is refused (503 during stop/drain, 406
+        without \c Accept: \c text/event-stream) or when header sending or async stream setup fails, which may occur
+        before the handler registered the connection: an implementation does nothing for a \a cid that it has not
+        registered (qore#7376, qore#8908).
 
         @param cid the SSE connection ID
     */

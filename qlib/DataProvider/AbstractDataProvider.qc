@@ -3398,6 +3398,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
 
         @since DataProvider 3.3
@@ -3415,6 +3417,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3422,8 +3426,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR") {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3440,14 +3445,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
     */
     bool updateSingleRecord(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR") {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3462,6 +3470,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
 
         @since DataProvider 3.3
@@ -3479,6 +3489,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 3.3
     */
@@ -3496,6 +3508,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3503,8 +3517,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED") {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3527,14 +3542,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
     */
     int updateRecords(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED") {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3553,6 +3571,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
 
         @since DataProvider 3.3
@@ -3570,6 +3590,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 3.3
     */
@@ -3587,6 +3609,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3594,7 +3618,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED") {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3616,13 +3642,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
     */
     int deleteRecords(*hash<auto> where_cond, *hash<auto> search_options) {
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED") {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -7769,6 +7799,58 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return exists type.getFields() || base == "hash" || base == "list" || base == "object";
     }
 
+    #! Returns a value for an error message: \a what and the value, or a description of a value that cannot be written
+    /** A string that is not valid in its encoding cannot be written as text: writing it with \c "%y" raises
+        \c ENCODING-CONVERSION-ERROR (ex: UTF-16 with a lone surrogate) or gives its invalid bytes (ex: invalid UTF-8),
+        so an error that gives a refused value describes such a value, or a value that holds such a string, without it
+        (qore#9006)
+
+        @param what what the value is in the message (ex: \c "value", \c "string"), written before the value
+        @param value the value
+
+        @return \a what and the value written with \c "%y" (ex: <tt>value "x"</tt>), or, if the value is or holds a
+        string that is not valid in its encoding, <tt>"a string that is not valid in its encoding"</tt>, or for example
+        <tt>"a list that holds a string that is not valid in its encoding"</tt>
+
+        @since DataProvider 3.14
+    */
+    static string getErrorValueDesc(string what, auto value) {
+        if (*string text = AbstractDataProvider::getValueText(value)) {
+            return sprintf("%s %s", what, text);
+        }
+        return value.typeCode() == NT_STRING
+            ? "a string that is not valid in its encoding"
+            : sprintf("a %s that holds a string that is not valid in its encoding", value.type());
+    }
+
+    #! Returns @ref True if the value is a string that is not valid in its encoding
+    /** Such a string cannot be compared with a string of another encoding, which raises
+        \c ENCODING-CONVERSION-ERROR, nor written as text (see getErrorValueDesc())
+
+        @param value the value to check
+
+        @return @ref True if the value is a string that is not valid in its encoding
+
+        @since DataProvider 3.14
+    */
+    static bool isEncodingInvalid(auto value) {
+        return value.typeCode() == NT_STRING && !value.isEncodingValid();
+    }
+
+    #! Returns the value written with \c "%y", or @ref nothing if it holds a string that is not valid in its encoding
+    private static *string getValueText(auto value) {
+        try {
+            string text = sprintf("%y", value);
+            if (text.isEncodingValid()) {
+                return text;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
     #! Returns the path of the field of a hash type that refuses its value, or @ref nothing
     /** Called only after the type has refused the value, to name the field in an error without giving the value,
         which can hold credentials
@@ -7856,7 +7938,14 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                                     detail = sprintf(": field %y refused its value", path.join("."));
                                 }
                             } else {
-                                detail = sprintf(" (value %y): %s: %s", options{i.key}, ex.err, ex.desc);
+                                # the type's error also gives the value, so it is not given with a value that cannot
+                                # be written as text (qore#9006)
+                                if (*string text = AbstractDataProvider::getValueText(options{i.key})) {
+                                    detail = sprintf(" (value %s): %s: %s", text, ex.err, ex.desc);
+                                } else {
+                                    detail = sprintf(" (%s): %s", AbstractDataProvider::getErrorValueDesc("value",
+                                        options{i.key}), ex.err);
+                                }
                             }
                         }
                         type_error = sprintf("option %y of type %y cannot be assigned a value of type %y%s",
@@ -7886,7 +7975,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     error("OPTION-VALUE-ERROR", "option %y does not accept %s; possible values: %y",
                         i.key, (i.value.sensitive || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key}))
                             ? "the value given"
-                            : sprintf("value %y", options{i.key}),
+                            : AbstractDataProvider::getErrorValueDesc("value", options{i.key}),
                         (map $1.value, i.value.allowed_values));
                 }
             }
@@ -7902,7 +7991,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     if (!allowed) {
                         # the value of a sensitive option is never given
                         error("OPTION-VALUE-ERROR", "Option %y does not accept %s; possible element values: %y",
-                            i.key, i.value.sensitive ? "an element value given" : sprintf("element value %y", opt),
+                            i.key, i.value.sensitive
+                                ? "an element value given"
+                                : AbstractDataProvider::getErrorValueDesc("element value", opt),
                             (map $1.value, i.value.element_allowed_values));
                     }
                 }

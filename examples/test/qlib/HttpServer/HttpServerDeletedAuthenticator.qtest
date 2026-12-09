@@ -148,6 +148,87 @@ class InlineHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! the response of a handler that authenticates in its own method: a request without the test credentials is refused
+*hash<HttpResponseInfo> sub refuse_without_credentials(hash<auto> hdr) {
+    if (hdr.authorization != GoodCredentials) {
+        return <HttpResponseInfo>{"code": 401, "body": "refused"};
+    }
+}
+
+#! counts what the server does with it; answers with the way it was reached
+class CountingInline inherits AbstractHttpRequestHandler {
+    public {
+        int inlined = 0;
+        int served = 0;
+        int authenticated = 0;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++inlined;
+        return <HttpResponseInfo>{"code": 200, "body": "inline"};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++served;
+        return <HttpResponseInfo>{"code": 200, "body": "full"};
+    }
+}
+
+#! opts in to inline handling and authenticates nowhere
+class InlineBase inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+}
+
+#! opts in to inline handling and authenticates in its own authenticateRequest()
+class DirectOverride inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! opts in to inline handling and authenticates in its own preprocessRequest()
+class DirectPreprocess inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass of a class that opts in: it adds only an authenticateRequest()
+class BaseOverride inherits InlineBase {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass of a class that opts in: it adds only the authentication of preprocessRequest()
+class BasePreprocess inherits InlineBase {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass that adds nothing of its own to a class whose base class overrides authenticateRequest()
+class DeepOverride inherits BaseOverride {
+}
+
 #! removes its authenticator while it serves a request
 class ClearingHandler inherits AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
@@ -241,9 +322,31 @@ class InlineTenantHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
     }
 }
+# opts in to inline handling and authenticates in its own authenticateRequest(), which refuses every request
+class InlineOverrideTenantHandler inherits AbstractHttpRequestHandler {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++calls.authenticate;
+        return <HttpResponseInfo>{\"code\": 401, \"body\": \"refused\"};
+    }
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.inline;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"inline\"};
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.request;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
 AbstractHttpRequestHandler sub make_handler(string name) {
     if (name == \"inline\") {
         return new InlineTenantHandler();
+    }
+    if (name == \"inline-override\") {
+        return new InlineOverrideTenantHandler();
     }
     return name == \"thread\" ? new ThreadClearingTenantHandler() : new ClearingTenantHandler();
 }
@@ -272,8 +375,12 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
         addTestCase("an authenticator set after registration stops inline handling", \inlineLateAuthTest());
         addTestCase("a handler registered on a path is decided the same way", \inlinePathTest());
+        addTestCase("a handler whose class overrides its request authentication is not answered inline",
+            \inlineOverrideTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
+        addTestCase("a handler of restricted code that overrides authenticateRequest() is not answered inline",
+            \restrictedInlineOverrideTest());
         addTestCase("a request's authenticator is used on its thread, whatever the member holds", \scopeDirectTest());
         addTestCase("a scope destroyed on another thread is not used", \scopeOtherThreadTest());
         addTestCase("the request filter uses the authenticator that the request started with",
@@ -530,6 +637,57 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         InlineHandler n();
         assertEq(200, send(n, NOTHING, NOTHING, True)[0], "without an authenticator on a path");
         assertEq(1, n.inlined, "without an authenticator on a path: answered inline");
+    }
+
+    inlineOverrideTest() {
+        # the control: a class that opts in and authenticates nowhere is answered inline
+        InlineBase base();
+        list<auto> r = send(base);
+        assertEq(200, r[0], "the control: no override");
+        assertEq("inline", r[1], "the control: answered inline");
+        assertEq(1, base.inlined, "the control: handled inline");
+        # a class that authenticates in an overridden method, its own or a base class's, that opts in to inline
+        # handling is not answered inline: the override runs and refuses a request without credentials
+        # (qore#9066, qore#9041)
+        hash<string, CountingInline> handlers = {
+            "authenticateRequest() of the class": new DirectOverride(),
+            "preprocessRequest() of the class": new DirectPreprocess(),
+            "authenticateRequest() added by a subclass of a class that opts in": new BaseOverride(),
+            "preprocessRequest() added by a subclass of a class that opts in": new BasePreprocess(),
+            "authenticateRequest() of a base class of a base class": new DeepOverride(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            CountingInline h = i.value;
+            string what = i.key;
+            r = send(h);
+            assertEq(401, r[0], what + ": no credentials");
+            assertEq("refused", r[1], what + ": refused by the override");
+            assertEq(1, h.authenticated, what + ": the override ran once");
+            assertEq(0, h.inlined, what + ": not answered inline");
+            assertEq(0, h.served, what + ": not served");
+            r = send(h, GoodCredentials);
+            assertEq(200, r[0], what + ": credentials");
+            assertEq("full", r[1], what + ": served by the full path");
+            assertEq(2, h.authenticated, what + ": the override ran for the second request");
+            assertEq(0, h.inlined, what + ": still not answered inline");
+            assertEq(1, h.served, what + ": served once");
+        }
+    }
+
+    restrictedInlineOverrideTest() {
+        # a handler of restricted code that opts in to inline handling and authenticates in its own
+        # authenticateRequest() gets the request on the full path (qore#9066)
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline-override");
+        list<auto> r = send(h);
+        assertEq(401, r[0], "no credentials");
+        assertEq("refused", r[1], "refused by the override");
+        hash<auto> calls = p.callFunction("get_calls");
+        assertEq(1, calls.authenticate, "the override ran");
+        assertEq(0, calls.inline ?? 0, "not answered inline");
+        assertEq(0, calls.request ?? 0, "not served");
     }
 
     restrictedInlineTest() {

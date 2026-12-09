@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires SharePointDataProvider
+
+%exec-class SharePointErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without a "status_code" member
+hashdecl SharePointErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with a "status_code" member
+hashdecl SharePointErrArgStatus {
+    int status_code;
+}
+
+class SharePointErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! Whether an exception reports a missing object is decided from an argument of any type without an exception of
+#! its own (qore#9047)
+class SharePointErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("SharePointErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("isNotFound()", \notFound());
+        set_return_value(main());
+    }
+
+    private static hash<ExceptionInfo> mkex(string err, auto arg) {
+        try {
+            throw err, "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    notFound() {
+        hash<string, auto> shapes = {
+            "hashdecl without a status_code member": <SharePointErrArgOther>{"other": "x"},
+            "hash without a status_code": {"other": "x"},
+            "plain object": new SharePointErrArgObject(),
+            "string": "404",
+            "nothing": NOTHING,
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            assertFalse(SharePointRecordTableDataProvider::isNotFound(mkex("REST-RESPONSE-ERROR", i.value)), i.key);
+            # the error code decides alone
+            assertTrue(SharePointRecordTableDataProvider::isNotFound(mkex("itemNotFound", i.value)),
+                "itemNotFound: " + i.key);
+        }
+
+        assertTrue(SharePointRecordTableDataProvider::isNotFound(mkex("REST-RESPONSE-ERROR", {"status_code": 404})));
+        assertTrue(SharePointRecordTableDataProvider::isNotFound(mkex("REST-RESPONSE-ERROR",
+            <SharePointErrArgStatus>{"status_code": 404})));
+        assertFalse(SharePointRecordTableDataProvider::isNotFound(mkex("REST-RESPONSE-ERROR",
+            {"status_code": 500})));
+        assertFalse(SharePointRecordTableDataProvider::isNotFound(mkex("REST-RESPONSE-ERROR",
+            <SharePointErrArgStatus>{"status_code": 403})));
+    }
+}

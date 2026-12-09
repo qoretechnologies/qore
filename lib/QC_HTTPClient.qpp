@@ -52,8 +52,10 @@ static int hc_check_request(const QoreStringNode* method, const QoreStringNode* 
 
 // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF would start
 // another header; it is not shown in the exception, as it can contain a password
-static int hc_check_url(const QoreStringNode* url, const char* what, ExceptionSink* xsink) {
-    return q_check_http_text(url->c_str(), url->size(), what, "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink);
+static int hc_check_url(const QoreString* url, const char* what, ExceptionSink* xsink) {
+    // the URL is checked as text: in an encoding whose bytes are not those of its characters (EBCDIC, UTF-16) a NUL,
+    // CR or LF character is another byte (qore#9022)
+    return q_check_http_string(*url, what, "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false);
 }
 
 /** @defgroup http_url_codes HTTP URL Codes
@@ -78,6 +80,25 @@ const UC_PATH = UC_PATH;
 
 //! Return all info
 const URL_NORMAL = URL_NORMAL;
+///@}
+
+/** @defgroup http_credential_headers HTTP Credential Headers
+    The definition of the HTTP headers that carry credentials; see @ref Qore::HTTPClient::isCredentialHeader()
+    "HTTPClient::isCredentialHeader()"
+
+    @since %Qore 3.0
+ */
+///@{
+//! A hash of the lower-case names of the HTTP headers that always carry credentials; each value is @ref True "True"
+/** Further headers carry credentials if their names match @ref HttpCredentialHeaderPattern
+*/
+const HttpCredentialHeaders = qore(qore_http_get_credential_headers());
+
+//! The case-insensitive regular expression matching the names of further HTTP headers that carry credentials
+/** A header whose name contains \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth carries
+    credentials
+*/
+const HttpCredentialHeaderPattern = str(QORE_HTTP_CREDENTIAL_HEADER_PATTERN);
 ///@}
 
 //! Information about one HTTP redirect response that was followed
@@ -426,7 +447,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     |Target|the \c Location value is resolved against the URL of the request that received the response according to RFC 3986 section 5.2 (see @ref Qore::resolve_url() "resolve_url()"); any fragment is removed, and percent-encoded octets and empty queries are sent as received
     |Method|a 303 response is followed with \c GET (a \c HEAD request stays \c HEAD); a \c POST request redirected with 301 or 302 is changed to \c GET; 307 and 308 repeat the request with its method and body
     |Body|a request changed to \c GET is sent without its body and without its \c Content-* and \c Transfer-Encoding headers; a request body that was streamed cannot be sent again, so a redirect that would repeat it raises \c HTTP-CLIENT-REDIRECT-ERROR
-    |Credentials|the \c Authorization, \c Cookie, and \c Host request headers, including an \c Authorization header built from the client URL, are sent only to the origin (scheme, host, and port) of the original request, and authentication challenges from other origins are not answered; user information in a redirect location is never used
+    |Credentials|the \c Host request header and every request header that carries credentials (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()"): \c Authorization, including an \c Authorization header built from the client URL, \c Cookie, the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", the headers whose names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared with the \c sensitive_headers option or @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()", are sent only to the origin (scheme, host, and port) of the original request, and again if the redirect chain returns there; \c Proxy-Authorization belongs to the proxy and is kept; authentication challenges from other origins are not answered; user information in a redirect location is never used
     |Target host|a redirect to a host that contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-REDIRECT-ERROR
     |UNIX domain sockets|a request can only be redirected to a UNIX domain socket (\c http://socket=...) if it is itself on a UNIX domain socket; a redirect from a network server to a socket raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Sandbox|the connection for a redirected request is subject to the @ref Qore::SandboxManager "sandbox" that governed the start of the request, also when a poll operation is driven by the async I/O controller
@@ -437,6 +458,15 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     \c redirects gives a list of @ref Qore::HttpRedirectInfo "HttpRedirectInfo" hashes, one for each redirect
     followed.  These URLs never contain user information or a fragment.  Resolve relative references in a
     response body against \c effective-url (RFC 3986 section 5.1.3).
+
+    The request headers that carry credentials are defined by @ref Qore::HttpCredentialHeaders
+    "HttpCredentialHeaders", @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern" and
+    @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()", and
+    @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()" tells which headers are sent
+    only to the origin of the original request; they are redacted in diagnostics.  Further headers are declared
+    with the \c sensitive_headers option and @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()",
+    and with the \c sensitive_headers options of @ref httpclientiointro "HttpClientIo", the HTTP connection and
+    @ref mcpclientintro "McpClient".
 
     @par Example
     @code{.py}
@@ -472,7 +502,7 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     |Target|the URL is any RFC 3986 URI reference and is resolved against the client's URL according to section 5.2 (see @ref Qore::resolve_url() "resolve_url()"): an absolute URL selects its own origin, a network-path reference (\c "//host/path") changes the authority, and a relative reference, an empty reference, or a query-only reference addresses the client's own origin
     |Encoding|a URI reference is already percent-encoded, so only octets that cannot appear in a URI are encoded and everything else is sent as received, including percent-encoded octets and an empty query; the \c pre_encoded_urls option therefore does not apply, while @ref send() percent-encodes its request target unless that option is set
     |Fragment|any fragment is dropped, as a request target has none
-    |Credentials|the credentials configured on the client belong to the origin of the client's URL: when the URL selects another origin, no \c Authorization built from the client's URL and no default \c Authorization, \c Cookie, or \c Host header is sent there, and an authentication challenge from it is not answered; headers passed to the call are for the target named there and are always sent
+    |Credentials|the credentials configured on the client belong to the origin of the client's URL: when the URL selects another origin, no \c Authorization built from the client's URL and no default \c Host header and no default header that carries credentials (see @ref httpclient_redirects) is sent there, and an authentication challenge from it is not answered; headers passed to the call are for the target named there and are always sent
     |User information|user information in the URL is never used as credentials
     |Proxies|explicit proxy credentials keep their proxy scope, and a proxy authentication challenge is answered as for any other request
     |Target host|a URL whose host contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-URL-ERROR
@@ -691,6 +721,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the default, deprecated); see @ref httpclient_response_fields
     - \c redirect_passthru: if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
+    - \c sensitive_headers: a header name or list of header names carrying credentials, matched without regard to case;
+      bound to the request's original origin and stripped on cross-origin redirects like the headers that carry
+      credentials by their names (see @ref isOriginBoundHeader() and @ref httpclient_redirects; since %Qore 3.0)
     - \c ssl_cert_data: a binary (DER) or string (PEM) value representing the certificate; if this option is used,
       then \c ssl_cert_path is ignored
     - \c ssl_cert_path: a path to an X.509 client certificate file in PEM format; if this option is used, then the
@@ -740,15 +773,16 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
-    - \c url: A string giving the URL to connect to
+    - \c url: A string giving the URL to connect to; for a URL in another encoding than UTF-8, see the note of
+      setURL()
     - \c username: The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
 
     @throw HTTP-CLIENT-OPTION-ERROR invalid or unknown option passed in option hash (also a value of
-    \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
+    \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); passwords, paths and header values are not shown in the exception
     @throw HTTP-CLIENT-OPTION-ERROR the \c ssl_verify_cert option is not a boolean value (see
     @ref httpclient_bool_strings; since %Qore 3.0)
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since
     %Qore 3.0); see @ref httpclient_url_port
@@ -1166,10 +1200,10 @@ nothing HTTPClient::setHttp2StreamPriority(int stream_id, int weight = 16, int d
     - \c headers: response headers
 
     @throw HTTP2-ERROR if HTTP/2 is not available
-    @throw HTTP2-CONNECT-ERROR if the CONNECT request fails, or the protocol contains a NUL or another control character than horizontal tab
+    @throw HTTP2-CONNECT-ERROR if the CONNECT request fails, or the protocol contains a NUL, a NEL or another control character than horizontal tab in any encoding
     @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED the server did not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441), so it does not support extended CONNECT
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @par Example:
     @code{.py}
@@ -1194,7 +1228,7 @@ if (resp.status_code == 200) {
     // requests do not go through the request header processing of the other requests
     if (q_check_http_request(nullptr, path, headers, nullptr, "HTTP-CLIENT-URL-ERROR", "HTTP-CLIENT-HEADER-ERROR",
             xsink, false)
-        || q_check_http_text(protocol->c_str(), protocol->size(), "protocol", "protocols", "HTTP2-CONNECT-ERROR",
+        || q_check_http_string(*protocol, "protocol", "protocols", "HTTP2-CONNECT-ERROR",
             false, xsink)) {
         return QoreValue();
     }
@@ -1221,11 +1255,11 @@ if (resp.status_code == 200) {
     - \c headers: response headers
 
     @throw HTTP3-ERROR if HTTP/3 is not available
-    @throw HTTP3-CONNECT-ERROR if the CONNECT request fails, or the protocol contains a NUL or another control character than horizontal tab
+    @throw HTTP3-CONNECT-ERROR if the CONNECT request fails, or the protocol contains a NUL, a NEL or another control character than horizontal tab in any encoding
     @throw HTTP3-EXTENDED-CONNECT-UNSUPPORTED the server's SETTINGS did not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 9220), so it does not support extended CONNECT; the request is not sent
     @throw HTTP3-EXTENDED-CONNECT-ERROR the server's HTTP/3 SETTINGS, which can arrive after the QUIC handshake and say whether it supports extended CONNECT, did not arrive within the connect timeout; the request is not sent
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @par Example:
     @code{.py}
@@ -1250,7 +1284,7 @@ if (resp.status_code == 200) {
     // requests do not go through the request header processing of the other requests
     if (q_check_http_request(nullptr, path, headers, nullptr, "HTTP-CLIENT-URL-ERROR", "HTTP-CLIENT-HEADER-ERROR",
             xsink, false)
-        || q_check_http_text(protocol->c_str(), protocol->size(), "protocol", "protocols", "HTTP3-CONNECT-ERROR",
+        || q_check_http_string(*protocol, "protocol", "protocols", "HTTP3-CONNECT-ERROR",
             false, xsink)) {
         return QoreValue();
     }
@@ -1695,9 +1729,9 @@ nothing HTTPClient::disconnect() {
 
     @since %Qore 1.12
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
 AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string path, string body,
         *hash<auto> headers) [flags=NAMED_ARGS] {
@@ -1751,9 +1785,9 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 
     @since %Qore 1.12
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
 AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string path, *binary body,
         *hash<auto> headers) [flags=NAMED_ARGS] {
@@ -1780,9 +1814,9 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 
     @since %Qore 3.0
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
 AbstractPollOperation<auto> HTTPClient::startPollSendAndStream(string method, *string path, string body,
         *hash<auto> headers) [flags=NAMED_ARGS] {
@@ -1798,9 +1832,9 @@ AbstractPollOperation<auto> HTTPClient::startPollSendAndStream(string method, *s
 
     @since %Qore 3.0
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
 AbstractPollOperation<auto> HTTPClient::startPollSendAndStream(string method, *string path, *binary body,
         *hash<auto> headers) [flags=NAMED_ARGS] {
@@ -1864,7 +1898,7 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     any) will be assigned to the value of the \c "body" key and the HTTP status will be assigned to the
     \c "status_code" key; see @ref httpclient_response_body for how the type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -1884,7 +1918,7 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or
     Socket::connectSSL() for secure connections)
@@ -1954,7 +1988,7 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     and the HTTP status will be assigned to the \c "status_code" key; see @ref httpclient_response_body for how the
     type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -1972,7 +2006,7 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
@@ -2037,10 +2071,10 @@ printf("sent to %s\n", info."effective-url");
     \c "status_code" key; see @ref httpclient_response_body for how the type of the body is decided.
 
     @throw HTTP-CLIENT-URL-ERROR the URL has no host, has an invalid host, or names a UNIX domain socket when the
-    client is not itself on one, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the
+    client is not itself on one, or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the
     exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme that is not supported
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2057,7 +2091,7 @@ printf("sent to %s\n", info."effective-url");
     period
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or
     Socket::connectSSL() for secure connections)
@@ -2110,10 +2144,10 @@ hash<auto> msg = httpclient.sendUrl(body, "POST", "http://other.example.com/path
     \c "status_code" key; see @ref httpclient_response_body for how the type of the body is decided.
 
     @throw HTTP-CLIENT-URL-ERROR the URL has no host, has an invalid host, or names a UNIX domain socket when the
-    client is not itself on one, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the
+    client is not itself on one, or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the
     exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme that is not supported
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2126,7 +2160,7 @@ hash<auto> msg = httpclient.sendUrl(body, "POST", "http://other.example.com/path
     period
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or
     Socket::connectSSL() for secure connections)
@@ -2178,7 +2212,7 @@ if (resp.status_code == 200) {
     key will NOT be present as the body is left on the socket for streaming. The HTTP status will be assigned
     to the \c "status_code" key.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR status error communicating with HTTP server; note that this error is not
@@ -2190,7 +2224,7 @@ if (resp.status_code == 200) {
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note
     - The response body is NOT read by this method; use @ref readHTTPChunk() or @ref readServerSentEvent()
@@ -2458,7 +2492,7 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
     and the HTTP status will be assigned to the \c "status_code" key; see @ref httpclient_response_body for how the
     type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2477,7 +2511,7 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
@@ -2561,7 +2595,7 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received
@@ -2575,7 +2609,7 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -2658,7 +2692,7 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received
@@ -2672,7 +2706,7 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -2732,7 +2766,7 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2751,7 +2785,7 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -2823,7 +2857,7 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
     @param trailers_callback An optional trailer callback for message trailers to write in the outgoing chunked message; the callback takes no arguments and must return either @ref nothing or @ref hash_type "hash" giving a hash of trailers for the final chunk
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2844,7 +2878,7 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
@@ -2928,7 +2962,7 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL or another control character than horizontal tab (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received
@@ -2942,7 +2976,7 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
     character that requires URL percent encoding
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
@@ -3031,7 +3065,7 @@ nothing HTTPClient::sendWithCallbacks(code send_callback, code receive_callback,
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
@@ -3106,7 +3140,7 @@ hash<auto> msg = httpclient.head("/path");
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
@@ -3183,7 +3217,7 @@ httpclient.post("/path", body);
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
@@ -3263,7 +3297,7 @@ httpclient.post("/path", body);
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
-    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
@@ -3340,7 +3374,7 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @param url the new URL for the object
 
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol (scheme) passed in URL
     @throw HTTP-CLIENT-URL-ERROR the URL host (for example a decoded UNIX socket path) contains a NUL character;
     see @ref path_nul_characters
@@ -3351,14 +3385,20 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @see HTTPClient::getURL()
 
+    @note The URL is read as text in any encoding: it is converted to the default encoding, as by setProxyURL().  A
+    URL in the \c url or \c proxy option of the constructor in an encoding whose ASCII characters are other bytes
+    (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 (before %Qore 3.0 its bytes were read
+    as a host name, which connection errors gave with its password), and one in an encoding whose ASCII characters
+    are ASCII bytes (such as ISO-8859-1) is parsed as bytes, as before; a URL that is not valid in its encoding is
+    refused
+
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */
 HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
-    if (hc_check_url(url, "URL", xsink)) {
-        return QoreValue();
-    }
+    // the URL is checked as text in the default encoding: in an encoding whose bytes are not those of its characters
+    // (EBCDIC, UTF-16) a NUL, CR or LF character is another byte (qore#9022); a conversion error gives no text of it
     TempEncodingHelper nurl(url, QCS_DEFAULT, xsink);
-    if (*xsink) {
+    if (*xsink || hc_check_url(*nurl, "URL", xsink)) {
         return QoreValue();
     }
     client->setURL(nurl->c_str(), xsink);
@@ -3421,7 +3461,7 @@ nothing HTTPClient::setProxyURL() {
 httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @endcode
 
-    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
+    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-PROXY-PROTOCOL-ERROR unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the proxy URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
     @ref httpclient_url_port
@@ -3431,11 +3471,10 @@ httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */
 nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
-    if (hc_check_url(url, "proxy URL", xsink)) {
-        return QoreValue();
-    }
+    // the URL is checked as text in the default encoding: in an encoding whose bytes are not those of its characters
+    // (EBCDIC, UTF-16) a NUL, CR or LF character is another byte (qore#9022); a conversion error gives no text of it
     TempEncodingHelper nurl(url, QCS_DEFAULT, xsink);
-    if (*xsink) {
+    if (*xsink || hc_check_url(*nurl, "proxy URL", xsink)) {
         return QoreValue();
     }
     client->setProxyURL(nurl->c_str(), xsink);
@@ -3934,7 +3973,7 @@ nothing HTTPClient::clearProxyUserPassword() {
 
     @since %Qore 0.9.5
 
-    @throw HTTP-CLIENT-OPTION-ERROR a header name or value contains a NUL or another control character than horizontal tab (since %Qore 3.0); the value is not shown in the exception
+    @throw HTTP-CLIENT-OPTION-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
 nothing HTTPClient::addDefaultHeaders(hash<auto> headers) [flags=NAMED_ARGS] {
     // the values are sent as C strings, which would be cut at a NUL character
@@ -3956,6 +3995,81 @@ nothing HTTPClient::addDefaultHeaders(hash<auto> headers) [flags=NAMED_ARGS] {
 */
 hash<auto> HTTPClient::getDefaultHeaders() [flags=CONSTANT] {
     return client->getDefaultHeaders();
+}
+
+//! Declares additional header names as sensitive so they are not forwarded on cross-origin redirects
+/** Headers declared here are bound to the original origin of a request like the headers for which
+    @ref isOriginBoundHeader() returns @ref True "True": they are removed when a redirect leads to another origin and
+    kept on same-origin redirects.  Headers that carry credentials by their names (see @ref isCredentialHeader()) need
+    not be declared; declare the names of other headers that carry credentials or session identifiers.
+
+    @param names one or more header names, compared case-insensitively
+
+    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string or contains a control character
+
+    @see getSensitiveHeaders()
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::addSensitiveHeaders(softlist<auto> names) [flags=NAMED_ARGS] {
+    qore_http_client_object_ops(client).addSensitiveHeaders(names, xsink);
+}
+
+//! Returns the lower-case names of the headers declared sensitive for this client
+/** @return the lower-case names of the headers declared with the \c sensitive_headers option and
+    @ref addSensitiveHeaders()
+
+    @see addSensitiveHeaders()
+
+    @since %Qore 3.0
+*/
+list<string> HTTPClient::getSensitiveHeaders() [flags=CONSTANT] {
+    return qore_http_client_object_ops(client).getSensitiveHeaders();
+}
+
+//! Returns @ref True "True" if the given HTTP header carries credentials
+/** A header carries credentials if its name, compared case-insensitively, is a key of
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders" or matches
+    @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern".  This is the definition used to redact
+    diagnostics and connection information and, with @ref isOriginBoundHeader(), to bind credentials to the origin
+    of a request on redirects.
+
+    @param name the header name
+
+    @return @ref True "True" if the header carries credentials
+
+    @par Example:
+    @code{.py}
+bool b = HTTPClient::isCredentialHeader("X-Vendor-Api-Key"); # True
+    @endcode
+
+    @see @ref httpclient_redirects
+
+    @since %Qore 3.0
+*/
+static bool HTTPClient::isCredentialHeader(string name) [flags=CONSTANT] {
+    return qore_http_is_credential_header(name->c_str(), name->size());
+}
+
+//! Returns @ref True "True" if the given HTTP request header is bound to the origin of a request
+/** Origin-bound headers are sent only to the origin of the original request: when a redirect leads to another
+    origin, they are removed from the request, and they are restored if the redirect chain returns to the original
+    origin.  They are \c Host and every header that carries credentials (see @ref isCredentialHeader()) except
+    \c Proxy-Authorization, which authenticates the proxy rather than the origin.
+
+    Headers declared with the \c sensitive_headers option or @ref addSensitiveHeaders() are origin-bound as well;
+    this method does not consider them, as it is not called on a client object.
+
+    @param name the header name
+
+    @return @ref True "True" if the header is bound to the origin of a request
+
+    @see @ref httpclient_redirects
+
+    @since %Qore 3.0
+*/
+static bool HTTPClient::isOriginBoundHeader(string name) [flags=CONSTANT] {
+    return qore_http_is_origin_bound_header(name->c_str(), name->size());
 }
 
 //! Sets the default path used by the object if no path is set in the URL

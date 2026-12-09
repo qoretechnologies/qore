@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - open(2) flags of the access mode: the sandbox file-system policy for an open with O_PATH (Linux), which musl counts in O_ACCMODE
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The access that the sandbox file-system policy checks for an open is derived from the access mode of the open(2) flags.
+# musl defines O_ACCMODE as (03 | O_SEARCH) and its O_SEARCH is O_PATH, so code that derived the access mode with
+# O_ACCMODE found no access mode in flags with O_PATH set and checked no access (glibc: O_ACCMODE is 03).  The
+# expectations hold on glibc and musl: an open with O_PATH needs the access of its access mode bits, and
+# File::openUnnamed() refuses flags other than O_WRONLY and O_RDWR (qore#8865).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class FileOpenPathFlagTest
+
+class FileOpenPathFlagTest inherits QUnit::Test {
+    public {
+        #! O_PATH of Linux (the same on glibc and musl for the architectures that the library supports); the flag
+        #! is not exported as a constant
+        const O_PATH_LINUX = 0x200000;
+
+        #! the code of the sandbox: each operation returns "ok" or the error
+        const SandboxCode = '
+string sub run(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub open_flags(string path, int flags) {
+    return run(sub () { File f(); f.open2(path, flags); });
+}
+string sub open_unnamed(string dir, int flags) {
+    return run(sub () { File f(); f.openUnnamed(dir, 0600, flags); });
+}
+';
+    }
+
+    private {
+        #! the test directory
+        string dir;
+    }
+
+    constructor() : QUnit::Test("File open flags with O_PATH", "1.0", \ARGV) {
+        addTestCase("the policy checks the access mode of flags with O_PATH", \pathPolicyTest());
+        addTestCase("the flags of an unnamed file are the access mode only", \unnamedFlagsTest());
+        addTestCase("O_ACCMODE", \accmodeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-file-open-path-");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    pathPolicyTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("O_PATH is a Linux flag");
+        }
+        string allowed = dir + DirSep + "allowed";
+        string read_only = dir + DirSep + "read-only";
+        string denied = dir + DirSep + "denied";
+        map mkdir($1), (allowed, read_only, denied);
+        string fa = allowed + DirSep + "f";
+        string fr = read_only + DirSep + "f";
+        string fd = denied + DirSep + "f";
+        map (new File()).open2($1, O_CREAT | O_WRONLY), (fa, fr, fd);
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_ALL);
+        manager.addFilesystemAllowedPath(read_only, QSEC_READ);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        # the access of the access mode bits is checked, as without O_PATH
+        foreach int mode in (O_RDONLY, O_WRONLY, O_RDWR) {
+            string m = sprintf("access mode %d", mode);
+            assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fd, mode | O_PATH_LINUX),
+                m + ": denied path with O_PATH");
+            assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fd, mode), m + ": denied path");
+        }
+        # a read-only path: the write modes with O_PATH are refused as without O_PATH
+        foreach int mode in (O_WRONLY, O_RDWR) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fr, mode | O_PATH_LINUX),
+                sprintf("access mode %d: read-only path with O_PATH", mode));
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fr, O_RDONLY | O_TRUNC | O_PATH_LINUX),
+            "O_TRUNC needs write access with O_PATH too");
+        # an allowed path is not refused by the policy: whatever the system does with the flags (some refuse O_PATH
+        # for a file opened by this library) is not a policy error
+        assertNeq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fa, O_RDONLY | O_PATH_LINUX),
+            "allowed path with O_PATH");
+        assertNeq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_flags", fr, O_RDONLY | O_PATH_LINUX),
+            "read-only path with O_PATH for reading");
+    }
+
+    unnamedFlagsTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("unnamed files and O_PATH are Linux features");
+        }
+        # flags other than the access mode are refused, O_PATH too, before anything is created
+        string udir = dir + DirSep + "unnamed";
+        mkdir(udir);
+        foreach int flags in (O_PATH_LINUX | O_WRONLY, O_PATH_LINUX | O_RDWR, O_PATH_LINUX, O_RDONLY, O_WRONLY | O_RDWR) {
+            File f();
+            assertThrows("FILE-OPEN2-ERROR", \f.openUnnamed(), (udir, 0600, flags), sprintf("flags %d", flags));
+        }
+        Dir d();
+        d.chdir(udir);
+        assertEq(0, d.list().size(), "nothing is created");
+    }
+
+    accmodeTest() {
+        # the constant is the platform's O_ACCMODE: it contains the access modes on every platform (on musl it also
+        # has the bit of O_PATH, which the library does not count in the access mode)
+        assertEq(O_RDONLY | O_WRONLY | O_RDWR, O_ACCMODE & (O_RDONLY | O_WRONLY | O_RDWR));
+        assertEq(O_RDWR, O_RDWR & O_ACCMODE);
+        assertEq(O_WRONLY, O_WRONLY & O_ACCMODE);
+    }
+}

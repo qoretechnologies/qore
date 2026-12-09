@@ -608,9 +608,11 @@ public string sub compute_default_path(string request_path) {
     - a 303 redirect is retrieved with \c GET (a \c HEAD request stays \c HEAD), a \c POST redirected with 301 or
       302 is changed to \c GET, and 307 and 308 repeat the request; a request that changes to \c GET is sent without
       its body and content headers
-    - the \c Authorization, \c Cookie, and \c Host request headers are sent only to the origin (scheme, host, and
-      port) of the original request; origins are compared case-insensitively and with default ports applied, so
-      \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
+    - the \c Host request header and every request header that carries credentials (see
+      @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()"), as well as the headers
+      declared sensitive, are sent only to the origin (scheme, host, and port) of the original request;
+      \c Proxy-Authorization belongs to the proxy and is kept; origins are compared case-insensitively and with
+      default ports applied, so \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
     - user information in a redirect location is never used as credentials
     - only \c http and \c https locations are followed, and only a request on a UNIX domain socket can be
       redirected to a UNIX domain socket
@@ -658,12 +660,16 @@ public class HttpRedirectFollower {
         string original_key;
         #! Origin-bound headers of the original request
         hash<auto> origin_headers = {};
+        #! Additional lower-case names of sensitive headers bound to the original origin
+        hash<string, bool> extra_origin_headers = {};
         #! The maximum number of redirects to follow
         int max_redirects;
         #! If redirects are returned to the caller instead of being followed
         bool redirect_passthru;
         #! The redirects followed
         list<hash<HttpRedirectInfo>> redirects = ();
+        #! The mask applied to the URLs in error messages after their password is masked; see setDiagnosticMask()
+        *code<string(string)> diagnostic_mask;
     }
 
     #! Creates the object for a request
@@ -677,12 +683,15 @@ public class HttpRedirectFollower {
         @param max_redirects the maximum number of redirects to follow; with 0, any redirect that would be followed
         raises an exception
         @param redirect_passthru if @ref True, redirects are not followed; see @ref isFollowed()
+        @param sensitive_headers optional list of additional header names carrying credentials, compared
+        case-insensitively, that are bound to the original origin alongside the headers for which
+        @ref isOriginBoundHeader() returns @ref True; \c Proxy-Authorization is never origin-bound
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
         @throw HTTP-CLIENT-REDIRECT-ERROR \a max_redirects is negative
     */
     constructor(string url, string path, string method, *hash<auto> headers, *data body, int max_redirects = 5,
-            bool redirect_passthru = False) {
+            bool redirect_passthru = False, *softlist<string> sensitive_headers) {
         if (max_redirects < 0) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("invalid maximum number of redirects %d", max_redirects);
         }
@@ -696,8 +705,19 @@ public class HttpRedirectFollower {
         self.method = method;
         self.headers = headers;
         self.body = body;
+        if (sensitive_headers) {
+            foreach string h in (sensitive_headers) {
+                if (h.val()) {
+                    string lh = h.lwr();
+                    # Proxy-Authorization authenticates the proxy, not the origin server (RFC 9110 section 11.7.2)
+                    if (lh != "proxy-authorization") {
+                        extra_origin_headers{lh} = True;
+                    }
+                }
+            }
+        }
         origin_headers = (map {$1.key: $1.value}, headers.pairIterator(),
-            HttpRedirectFollower::isOriginBoundHeader($1.key)) ?? {};
+            HttpRedirectFollower::isOriginBoundHeader($1.key, extra_origin_headers)) ?? {};
         self.max_redirects = max_redirects;
         self.redirect_passthru = redirect_passthru;
     }
@@ -710,6 +730,33 @@ public class HttpRedirectFollower {
     #! Returns the request target of the next request
     string getPath() {
         return path;
+    }
+
+    #! Returns a URL for an error message: its password is masked, then the mask of setDiagnosticMask() is applied
+    private string diagnosticUrl(string url) {
+        string rv = get_masked_url(url);
+        if (diagnostic_mask) {
+            try {
+                rv = diagnostic_mask(rv);
+            } catch () {
+                return "<masked>";
+            }
+        }
+        return rv;
+    }
+
+    #! Sets a mask for the URLs in the error messages of the object
+    /** The request URLs and redirect locations in the messages of the exceptions of @ref follow() are given with
+        their password masked (see get_masked_url()) and then with this mask applied, for example to mask the values
+        of sensitive query parameters (see HttpServer::mask_sensitive_url_query_values()); a mask that raises an
+        exception fails closed: the URL is given as \c "<masked>"
+
+        @param mask the mask; with no value, only the password is masked
+
+        @since %HttpUtil 1.0
+    */
+    setDiagnosticMask(*code<string(string)> mask) {
+        diagnostic_mask = mask;
     }
 
     #! Returns the absolute URL of the next request, without user information
@@ -755,6 +802,13 @@ public class HttpRedirectFollower {
         return max_redirects;
     }
 
+    #! Returns the lower-case names of the additional sensitive headers bound to the original origin
+    /** @since HttpUtil 1.0
+    */
+    list<string> getSensitiveHeaders() {
+        return keys extra_origin_headers;
+    }
+
     #! Returns @ref True if a response with the given status code is a redirect to follow
     /** @return @ref False if redirects are returned to the caller, otherwise the result of
         @ref isFollowedStatus()
@@ -764,7 +818,19 @@ public class HttpRedirectFollower {
     }
 
     #! Updates the object for the next request to follow a redirect response
-    /** @param status_code the status code of the redirect response
+    /** The location is resolved against the URL of the request that received it, and its authority is found, as
+        RFC 3986 defines them (as with @ref Qore::resolve_url() "resolve_url()" and as the
+        @ref Qore::HTTPClient "HTTPClient" class follows a redirect): the authority ends at the first \c "/", \c "?" or
+        \c "#", any user information in it is removed and never used, and only the scheme and the authority are
+        parsed with @ref parseOrigin(), so a location with a \c ":" before an \c "\@" in its path or its query (ex:
+        <tt>https://idp.example/login?t=12:00&e=a\@b.example</tt>) is followed to the host before the path, although
+        @ref Qore::parse_url() "parse_url()" refuses such a URL, as %Qore 2 read user information in it up to the
+        \c "\@" and took the text after it for the host.  A location is chosen by the server and has none of the user
+        information of a URL configured for %Qore 2, and the origin-bound headers of the request are not sent to
+        another origin (see @ref isOriginBoundHeader()), so no credentials can be sent to a host that the location
+        does not name as RFC 3986 reads it.
+
+        @param status_code the status code of the redirect response
         @param status_message the status message of the redirect response
         @param resp_headers the headers of the redirect response with lower-case names
 
@@ -779,18 +845,18 @@ public class HttpRedirectFollower {
         auto location = resp_headers.location;
         if (location.typeCode() == NT_LIST) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect response %d from %y has %d Location headers; "
-                "expecting one", status_code, request_url, location.size());
+                "expecting one", status_code, diagnosticUrl(request_url), location.size());
         }
         if (!location.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("no redirect location given for status code %d from %y",
-                status_code, request_url);
+                status_code, diagnosticUrl(request_url));
         }
         # the location is given in errors with any password masked, which is done only when an error is raised
         # (qore#8912)
         if (redirects.size() >= max_redirects) {
             throw "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sprintf("maximum redirects (%d) exceeded; redirect %d "
-                "from %y to %y ignored", max_redirects, status_code, request_url,
-                get_masked_url(location));
+                "from %y to %y ignored", max_redirects, status_code, diagnosticUrl(request_url),
+                diagnosticUrl(location.toString()));
         }
 
         # resolve the location against the URL of the request that received it (RFC 3986 section 5.2) and remove
@@ -800,24 +866,24 @@ public class HttpRedirectFollower {
         *list<*string> parts = (target =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)(.*)$/s);
         if (!parts) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("redirect location %y from %y (code %d) has unsupported "
-                "scheme %y", get_masked_url(location), request_url, status_code, scheme);
+                "scheme %y", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code, scheme);
         }
         # user information in a redirect location is never used as credentials
         string authority = parts[1];
         authority =~ s/^.*@//s;
         if (!authority.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         # the host is sent in the Host header and, through a proxy, in the request line
         if (authority =~ /[\x00-\x20\x7f"<>\\^`{|}]|%(?![0-9a-fA-F]{2})/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         hash<UrlInfo> next_info;
         try {
@@ -827,11 +893,11 @@ public class HttpRedirectFollower {
             # information, so the text of a password that is not read as one (ex: after a raw '#') can be in its
             # host, where get_masked_url() cannot find it (qore#8912)
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         if (next_info.host =~ /[\x00-\x20\x7f]/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         # the server chooses the location, so a network server must never be able to send the request (and a
         # repeated body) to a local UNIX domain socket; a request on a socket comes from a local server and can be
@@ -839,7 +905,7 @@ public class HttpRedirectFollower {
         if (HttpRedirectFollower::isUnixSocket(next_info) && !HttpRedirectFollower::isUnixSocket(origin_info)) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) names a UNIX "
                 "domain socket; only a request on a UNIX domain socket can be redirected to one",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         string next_origin = HttpRedirectFollower::getOriginUrl(next_info);
         string next_path = HttpRedirectFollower::encodeTarget(parts[2] ?? "");
@@ -865,7 +931,7 @@ public class HttpRedirectFollower {
         }
 
         # origin-bound headers are sent only to the origin of the original request
-        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1));
+        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1, extra_origin_headers));
         if (HttpRedirectFollower::getOriginKey(next_info) == original_key && origin_headers) {
             headers += origin_headers;
         }
@@ -893,17 +959,25 @@ public class HttpRedirectFollower {
     }
 
     #! Returns @ref True if the given request header is bound to the origin of the request
-    /** \c Authorization, \c Cookie, and \c Host name or authenticate the origin of a request; when a redirect leads
-        to another origin, they are not sent there
+    /** Origin-bound headers name or authenticate the origin of a request: \c Host and every header that carries
+        credentials except \c Proxy-Authorization (see @ref Qore::HTTPClient::isOriginBoundHeader()
+        "HTTPClient::isOriginBoundHeader()"); when a redirect leads to another origin, they are not sent there.  When
+        \a extra is given, header names in that lower-case set are treated as origin-bound as well.
 
         @param name the header name, compared case-insensitively
+        @param extra optional set of lower-case names of additional sensitive headers bound to the origin
     */
-    static bool isOriginBoundHeader(string name) {
-        return name =~ /^(authorization|cookie|host)$/i;
+    static bool isOriginBoundHeader(string name, *hash<string, bool> extra) {
+        if (HTTPClient::isOriginBoundHeader(name)) {
+            return True;
+        }
+        return extra ? (extra{name.lwr()} ?? False) : False;
     }
 
     #! Returns the parsed origin of a URL with the default scheme and port applied
-    /** A URL without a scheme is an \c https URL, except for a UNIX domain socket (a <tt>socket=</tt> host with a
+    /** The URL is parsed with @ref Qore::parse_url() "parse_url()", so a URL that it refuses (ex: one with a \c ":"
+        before an \c "\@" after the end of the authority) raises \c HTTP-CLIENT-URL-ERROR; a redirect location is not
+        parsed here as a whole (see @ref follow()).  A URL without a scheme is an \c https URL, except for a UNIX domain socket (a <tt>socket=</tt> host with a
         URL-encoded absolute path), which is an \c http URL and has port 0; the default port of \c https is 443,
         and 80 for any other scheme
 
@@ -930,8 +1004,10 @@ public class HttpRedirectFollower {
             throw "HTTP-CLIENT-URL-ERROR", "invalid URL: the URL scheme is not valid";
         }
         if (!info.host) {
+            # the query and fragment values are masked: the URL can be a request URL whose query carries a credential
+            # (qore#9001)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("invalid URL %y: missing host",
-                HttpRedirectFollower::removeUserInfo(url));
+                HttpRedirectFollower::maskQueryValues(HttpRedirectFollower::removeUserInfo(url)));
         }
         info -= ("username", "password", "path");
         if (HttpRedirectFollower::isUnixSocket(info)) {
@@ -1017,6 +1093,26 @@ public class HttpRedirectFollower {
     private static string removeUserInfo(string url) {
         url = get_masked_url(url);
         return url =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1") : url;
+    }
+
+    #! Returns the URL with every value of its query and fragment parameters masked, for error messages
+    /** A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; an empty
+        value is kept, and a parameter without a \c "=" is replaced as a whole.  This module cannot use the sensitive
+        parameter names of HttpServer::mask_sensitive_url_query_values(), as its module requires this one, so every
+        value is masked (qore#9001); a URL that cannot be masked, as it is not valid in its encoding, is given as
+        \c "<masked>".
+    */
+    private static string maskQueryValues(string url) {
+        try {
+            *list<*string> parts = (url =~ x/^([^?#]*)([?#].*)$/s);
+            if (!parts) {
+                return url;
+            }
+            string tail = regex_subst(parts[1], "([?#&;][^=&;#]*=)[^&;#]+", "$1<masked>", RE_Global);
+            return parts[0] + regex_subst(tail, "([?#&;])[^=&;#]+(?=[&;#]|$)", "$1<masked>", RE_Global);
+        } catch () {
+            return "<masked>";
+        }
     }
 }
 

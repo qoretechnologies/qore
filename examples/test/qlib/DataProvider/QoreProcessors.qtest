@@ -27,6 +27,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../ProviderIndexTestHelper.qm
 %requires Mime
 %requires DataProvider
 %requires ProviderIndex
@@ -1098,30 +1099,43 @@ class QoreProcessorsTest inherits QUnit::Test {
             rmdir(dir);
         }
 
-        # Use ProviderIndex to create a scoped data provider index (serializes to YAML).  This test validates Qore
-        # expression serialization only; external provider discovery is intentionally disabled for deterministic runs.
-        hash<auto> write_info
-            = ProviderIndex::createDataProviderIndex(
-                <DataProviderIndexInfo>{}, dir, <ProviderIndexCreateOptions>{
-            "load_known_factories": False,
-            "load_environment": False,
-            "load_typescript_actions": False,
-            "apps": ("Qore",),
-        });
-        hash<DataProviderDiscoveryReportInfo> qualification
-            = write_info.summary.qualification;
-        assertTrue(qualification.complete,
-            "the index result publishes its structured qualification report");
-        assertEq(("Qore",), map $1.app, qualification.expected,
-            "the returned report preserves the requested scope");
+        *string saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        *string saved_util_index_dir = ProviderIndexUtil::tryGetIndexDir();
+        *hash<auto> filter;
+        {
+            code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+            on_exit restore_index_dir();
 
-        # Read back using ProviderIndexUtil (deserializes from YAML)
-        *hash<DataProviderIndexInfo> result = ProviderIndexUtil::readDataProviderIndex();
-        assertEq(True, exists result, "index read back successfully");
-        assertEq(True, exists result.actioninfomap."Qore", "Qore app actions exist");
+            # Use ProviderIndex to create a scoped data provider index (serializes to YAML).  This test validates Qore
+            # expression serialization only; external provider discovery is intentionally disabled for deterministic
+            # runs.
+            hash<auto> write_info
+                = ProviderIndex::createDataProviderIndex(
+                    <DataProviderIndexInfo>{}, dir, <ProviderIndexCreateOptions>{
+                "load_known_factories": False,
+                "load_environment": False,
+                "load_typescript_actions": False,
+                "apps": ("Qore",),
+            });
+            hash<DataProviderDiscoveryReportInfo> qualification
+                = write_info.summary.qualification;
+            assertTrue(qualification.complete,
+                "the index result publishes its structured qualification report");
+            assertEq(("Qore",), map $1.app, qualification.expected,
+                "the returned report preserves the requested scope");
 
-        # Verify filter-records expressions describe their return types, and that the types are restored from them
-        *hash<auto> filter = result.actioninfomap."Qore"."filter-records";
+            # Read back using ProviderIndexUtil (deserializes from YAML)
+            *hash<DataProviderIndexInfo> result = ProviderIndexUtil::readDataProviderIndex();
+            assertEq(True, exists result, "index read back successfully");
+            assertEq(True, exists result.actioninfomap."Qore", "Qore app actions exist");
+
+            # Verify filter-records expressions describe their return types, and that the types are restored from them
+            filter = result.actioninfomap."Qore"."filter-records";
+        }
+        assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "ProviderIndexUtil index dir restored after indexRoundTripExpressionReturnType");
+        assertEq(saved_util_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after indexRoundTripExpressionReturnType");
         assertEq(True, exists filter, "filter-records action exists");
         assertEq(True, exists filter.data_provider_info.expressions, "filter-records has expressions");
 

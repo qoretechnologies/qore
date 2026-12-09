@@ -223,6 +223,9 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
         addTestCase("a sandbox that trusts its code", \trustedPolicyTest());
         addTestCase("calls that sandboxed code sets up", \sandboxSetupTest());
         addTestCase("the owner rule with the method form", \ownerRuleMethodTest());
+        addTestCase("the owner rule for a tenant that trusts its code", \ownerRuleTrustingTest());
+        addTestCase("a tenant that the trusted code calls back for a restricted caller", \trustedCallbackDriverTest());
+        addTestCase("the trusted code's threads and governed calls", \trustedThreadAndGovernedTest());
         set_return_value(main());
     }
 
@@ -497,6 +500,194 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
         assertEq("SERIALIZATION-ERROR", r);
     }
 
+    #! the owner rule of tenant isolation (qore#7033) for a tenant whose sandbox trusts its code: it acts for a
+    #! restricted tenant that calls it (qore#8947) and gets the non-public state of that tenant's objects, but not of
+    #! the objects of a tenant that it calls itself: the method that it calls on another tenant's object, and its own
+    #! code that such a method calls back, do not make it code that the other tenant called
+    ownerRuleTrustingTest() {
+        Program a = newOwnerTenant(False);
+        Program b = newOwnerTenant(False);
+        Program bt = newOwnerTenant(True);
+
+        object oa = a.callFunction("make", "A-STATE");
+        object ob = b.callFunction("make", "B-STATE");
+        object ta = a.callFunction("make_class", "TA-STATE");
+        # another tenant's object: the method form (also binary), the static form and nested in its own object
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", oa), "method form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_bin", oa), "method form, binary");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", oa), "static form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", ta), "method form, the tenant's class");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", ta), "static form, the tenant's class");
+        object own = bt.callFunction("make", "BT-STATE");
+        own.nested = oa;
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", own), "nested, method form");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", own), "nested, static form");
+        # its own code that a method of the other tenant's object calls back
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via", ta, oa), "callback, another object");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via", ta, ta), "callback, the receiver");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_via_bin", ta, oa), "callback, binary");
+        # an object of the host, which no tenant owns
+        object host = new SspOpen("H-STATE");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser", host), "the host's object");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_static", host), "the host's object, static form");
+        # its own objects
+        assertEq("BT-STATE", bt.callFunction("ser", bt.callFunction("make", "BT-STATE")), "own");
+        assertEq("BT-STATE", bt.callFunction("ser_static", bt.callFunction("make", "BT-STATE")), "own, static form");
+
+        # called by restricted tenant A, it acts for A (qore#8947): A's objects, not those of tenant B or of the host
+        code ser = bt.getCallReference("ser");
+        code ser_static = bt.getCallReference("ser_static");
+        assertEq("A-STATE", a.callFunction("call_arg", ser, oa), "acts for A, A's object");
+        assertEq("A-STATE", a.callFunction("call_arg", ser_static, oa), "acts for A, A's object, static form");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, ob), "acts for A, B's object");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser_static, ob),
+            "acts for A, B's object, static form");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, host), "acts for A, the host's object");
+        object nested = a.callFunction("make", "A-STATE");
+        nested.nested = ob;
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", ser, nested), "acts for A, B's object nested");
+        # and its code that a method of B's object calls back while it runs for A: not for B
+        code ser_via = bt.getCallReference("ser_via");
+        object tb = b.callFunction("make_class", "TB-STATE");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call", auto sub () { return ser_via(tb, ob); }),
+            "acts for A, callback, B");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call", auto sub () { return ser_via(tb, tb); }),
+            "acts for A, callback, B's receiver");
+        # and in a callback of A's own method, for A
+        assertEq("A-STATE", a.callFunction("call", auto sub () { return ser_via(ta, oa); }), "acts for A, callback, A");
+    }
+
+    #! a tenant whose sandbox trusts its code acts for a restricted tenant A that calls it (qore#8947), but not where a
+    #! method of an object of another tenant B, which it calls, calls its code back: B's code chooses the argument
+    #! (here an object of A that B holds) and when the trusted code runs, so the trusted code acts for no restricted
+    #! code there; in a callback of A's own method it still acts for A
+    trustedCallbackDriverTest() {
+        Program a = newOwnerTenant(False);
+        Program b = newOwnerTenant(False);
+        Program bt = newOwnerTenant(True);
+
+        object oa = a.callFunction("make", "A-STATE");
+        object ta = a.callFunction("make_class", "TA-STATE");
+        object tb = b.callFunction("make_class", "TB-STATE");
+        # B's object, which holds an object of A that B's method passes to the trusted code's callable
+        object tb2 = b.callFunction("make_class", "TB2-STATE");
+        # A's object, which does the same
+        object ta2 = a.callFunction("make_class", "TA2-STATE");
+
+        # runs a function of the trusted code with the arguments given, called by tenant A
+        code via_a = auto sub (string func, *softlist<auto> args) {
+            code f = bt.getCallReference(func);
+            return a.callFunction("call", auto sub () { return call_function_args(f, args); });
+        };
+
+        # serialization: a closure and a call reference of the trusted code that B's method runs with A's object
+        tb2.nested = oa;
+        ta2.nested = oa;
+        assertEq("SERIALIZATION-ERROR", via_a("ser_cb_with", tb2), "B drives a closure");
+        assertEq("SERIALIZATION-ERROR", via_a("ser_ref_with", tb2), "B drives a call reference");
+        # the owner check
+        assertEq("NOT-OWNED", via_a("owns_cb_with", tb2), "B drives a closure, owner check");
+        assertEq("NOT-OWNED", via_a("owns_ref_with", tb2), "B drives a call reference, owner check");
+        # A's method: the trusted code acts for A
+        assertEq("A-STATE", via_a("ser_cb_with", ta2), "A drives a closure");
+        assertEq("A-STATE", via_a("ser_ref_with", ta2), "A drives a call reference");
+        assertEq("OWNED", via_a("owns_cb_with", ta2), "A drives a closure, owner check");
+        assertEq("OWNED", via_a("owns_ref_with", ta2), "A drives a call reference, owner check");
+        # without A as the caller, the trusted code owns none of A's objects
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_cb_with", tb2), "B drives a closure, no caller");
+        assertEq("SERIALIZATION-ERROR", bt.callFunction("ser_cb_with", ta2), "A drives a closure, no caller");
+        assertEq("NOT-OWNED", bt.callFunction("owns_ref_with", ta2), "A drives a call reference, no caller");
+
+        # the trusted code's callback of B's method, with A's object that the trusted code passes itself
+        assertEq("SERIALIZATION-ERROR", via_a("ser_via", (tb, oa)), "callback of B's method, A's object");
+        assertEq("NOT-OWNED", via_a("owns_via", (tb, oa)), "callback of B's method, owner check");
+        # and of A's method
+        assertEq("A-STATE", via_a("ser_via", (ta, oa)), "callback of A's method, A's object");
+        assertEq("OWNED", via_a("owns_via", (ta, oa)), "callback of A's method, owner check");
+
+        # the delete operator on A's object, which B's method passes, and which B's method or A's method calls back
+        foreach string func in ("del_cb_with", "del_ref_with") {
+            object victim = a.callFunction("make", "V-STATE");
+            tb2.nested = victim;
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", via_a(func, tb2), "B drives " + func);
+            assertEq("V-STATE", a.callFunction("ser", victim), "B drives " + func + ": the object is kept");
+            victim = a.callFunction("make", "V-STATE");
+            ta2.nested = victim;
+            assertEq("DELETED", via_a(func, ta2), "A drives " + func);
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { victim.isValid(); }, NOTHING,
+                "A drives " + func + ": the object is deleted");
+        }
+        {
+            object victim = a.callFunction("make", "V-STATE");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", via_a("del_via", (tb, victim)), "callback of B's method, delete");
+            assertEq("V-STATE", a.callFunction("ser", victim), "callback of B's method, delete: the object is kept");
+            assertEq("DELETED", via_a("del_via", (ta, victim)), "callback of A's method, delete");
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { victim.isValid(); }, NOTHING,
+                "callback of A's method, delete: the object is deleted");
+        }
+
+        # B's method runs a closure of the trusted code with A's object, which calls A's method back with a closure
+        # that makes the owner check or deletes an object of A: A's method is A's code, but B's code chose the call
+        object ta3 = a.callFunction("make_class", "TA3-STATE");
+        tb2.nested = ta3;
+        ta2.nested = ta3;
+        assertEq("NOT-OWNED", via_a("owns_nested_with", (tb2, oa)), "B drives a closure that calls A's method");
+        assertEq("OWNED", via_a("owns_nested_with", (ta2, oa)), "A drives a closure that calls A's method");
+        {
+            object victim = a.callFunction("make", "V-STATE");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", via_a("del_nested_with", (tb2, victim)),
+                "B drives a closure that calls A's method, delete");
+            assertEq("V-STATE", a.callFunction("ser", victim),
+                "B drives a closure that calls A's method, delete: the object is kept");
+            assertEq("DELETED", via_a("del_nested_with", (ta2, victim)),
+                "A drives a closure that calls A's method, delete");
+        }
+
+        # nested callbacks: B's method between A's and the callback, in either order, also with A re-entered
+        assertEq("SERIALIZATION-ERROR", via_a("ser_via2", (ta, tb, oa)), "A's method, then B's");
+        assertEq("SERIALIZATION-ERROR", via_a("ser_via2", (tb, ta, oa)), "B's method, then A's");
+        assertEq("A-STATE", via_a("ser_via2", (ta, ta2, oa)), "A's methods only");
+        # B calls the trusted code for itself: it acts for B, and B's method between gets it nothing of A's
+        code ser_cb_with = bt.getCallReference("ser_cb_with");
+        assertEq("SERIALIZATION-ERROR", b.callFunction("call", auto sub () { return ser_cb_with(tb2); }),
+            "B calls it, B drives a closure with A's object");
+        tb2.nested = b.callFunction("make", "B-STATE");
+        assertEq("B-STATE", b.callFunction("call", auto sub () { return ser_cb_with(tb2); }),
+            "B calls it, B drives a closure with its own object");
+        # A and B both call it: it acts for both, which own no object together
+        ta2.nested = oa;
+        assertEq("SERIALIZATION-ERROR", b.callFunction("call", auto sub () {
+            return a.callFunction("call", auto sub () { return ser_cb_with(ta2); });
+        }), "B and A call it");
+    }
+
+    #! a tenant whose sandbox trusts its code and that a restricted tenant A calls does not act for A in a thread that
+    #! it starts itself (the thread's work scope hides the frames of the code that started it); with a sandbox that it
+    #! composes with A's in a governed call, it does not act for A (the composition is its own frame), with A's sandbox
+    #! that it applies for a governed call it owns A's objects (callGoverned() gives the code A's sandbox)
+    trustedThreadAndGovernedTest() {
+        Program a = newOwnerTenant(False);
+        Program bt = newOwnerTenant(True);
+
+        object oa = a.callFunction("make", "A-STATE");
+        # A calls the trusted code, which serializes in a thread that it starts
+        assertEq("A-STATE", a.callFunction("call_arg", bt.getCallReference("ser"), oa), "acts for A");
+        assertEq("SERIALIZATION-ERROR", a.callFunction("call_arg", bt.getCallReference("ser_bg"), oa),
+            "a thread that it starts for A");
+        assertEq("NOT-OWNED", a.callFunction("call_arg", bt.getCallReference("owns_bg"), oa),
+            "a thread that it starts for A, owner check");
+        # a governed call of its own with A's Program
+        assertEq("NOT-OWNED", bt.callFunction("owns_composed", oa, a), "callGovernedComposed() with A");
+        assertEq("OWNED", bt.callFunction("owns_governed", oa, a), "callGoverned() with A");
+        # A calls the host, which runs its own code composed with the trusted code's sandbox: the host's code is not
+        # code that a trusted manager governs alone, and it owns none of A's objects
+        assertEq("NOT-OWNED", a.callFunction("call", auto sub () {
+            return SandboxManager::callGovernedComposed(auto sub () {
+                return SandboxManager::isObjectOwnedByCaller(oa) ? "OWNED" : "NOT-OWNED";
+            }, bt);
+        }), "the host's code composed with the trusted code's sandbox for A");
+    }
+
     #! returns a tenant at tenant isolation; \a trusting: its sandbox trusts its code
     private Program newOwnerTenant(bool trusting) {
         SandboxManager sm();
@@ -511,9 +702,12 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
             "    private { string secret; }\n"
             "    constructor(string secret) { self.secret = secret; }\n"
             "    hash<SerializationInfo> m() { return self.serializeToData(); }\n"
+            "    auto run(code c) { return c(); }\n"
+            "    auto run_with(code c) { return c(nested); }\n"
             "}\n"
             "object sub make(string secret) { return new SspOpen(secret); }\n"
             "auto sub call(code c) { return c(); }\n"
+            "auto sub call_arg(code c, auto a) { return c(a); }\n"
             "object sub make_class(string secret) { return new TClass(secret); }\n"
             "string sub ser(object o) {\n"
             "    try {\n"
@@ -522,7 +716,69 @@ public class SandboxSerializationProvenanceTest inherits QUnit::Test {
             "    } catch (hash<ExceptionInfo> ex) {\n"
             "        return ex.err;\n"
             "    }\n"
-            "}\n", "tenant");
+            "}\n"
+            "string sub ser_static(object o) {\n"
+            "    try {\n"
+            "        string str = sprintf(\"%N\", Serializable::serializeToData(o));\n"
+            "        return (str =~ x/([A-Z]+-STATE)/)[0] ?? \"NO-STATE\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n"
+            "string sub ser_bin(object o) {\n"
+            "    try {\n"
+            "        return o.serialize() ? \"SERIALIZED\" : \"EMPTY\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n"
+            "string sub owns(object o) {\n"
+            "    return SandboxManager::isObjectOwnedByCaller(o) ? \"OWNED\" : \"NOT-OWNED\";\n"
+            "}\n"
+            "string sub del(object o) {\n"
+            "    try {\n"
+            "        delete o;\n"
+            "        return \"DELETED\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n"
+            "string sub ser_via(object via, object o) { return via.run(string sub () { return ser(o); }); }\n"
+            "string sub ser_via_bin(object via, object o) { return via.run(string sub () { return ser_bin(o); }); }\n"
+            "string sub owns_via(object via, object o) { return via.run(string sub () { return owns(o); }); }\n"
+            "string sub del_via(object via, object o) { return via.run(string sub () { return del(o); }); }\n"
+            "string sub ser_via2(object via1, object via2, object o) {\n"
+            "    return via1.run(string sub () { return via2.run(string sub () { return ser(o); }); });\n"
+            "}\n"
+            "string sub ser_cb_with(object via) { return via.run_with(string sub (object o) { return ser(o); }); }\n"
+            "string sub ser_ref_with(object via) { return via.run_with(\\ser()); }\n"
+            "string sub owns_cb_with(object via) { return via.run_with(string sub (object o) { return owns(o); }); }\n"
+            "string sub owns_ref_with(object via) { return via.run_with(\\owns()); }\n"
+            "string sub del_cb_with(object via) { return via.run_with(string sub (object o) { return del(o); }); }\n"
+            "string sub del_ref_with(object via) { return via.run_with(\\del()); }\n"
+            "string sub owns_nested_with(object via, object o) {\n"
+            "    return via.run_with(string sub (object t) { return t.run(string sub () { return owns(o); }); });\n"
+            "}\n"
+            "string sub del_nested_with(object via, object o) {\n"
+            "    return via.run_with(string sub (object t) { return t.run(string sub () { return del(o); }); });\n"
+            "}\n"
+            "string sub ser_bg(object o) {\n"
+            "    Queue q();\n"
+            "    background q.push(ser(o));\n"
+            "    return q.get();\n"
+            "}\n"
+            "string sub owns_bg(object o) {\n"
+            "    Queue q();\n"
+            "    background q.push(owns(o));\n"
+            "    return q.get();\n"
+            "}\n"
+            "string sub owns_composed(object o, Program g) {\n"
+            "    return SandboxManager::callGovernedComposed(string sub () { return owns(o); }, g);\n"
+            "}\n"
+            "string sub owns_governed(object o, Program g) {\n"
+            "    return SandboxManager::callGoverned(string sub () { return owns(o); }, g);\n"
+            "}\n",
+            "tenant");
         return t;
     }
 }

@@ -42,6 +42,7 @@
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreStringFastPathCalls.h"
 #include "qore/intern/RuntimeConfig.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_thread_intern.h"
 
 #include <atomic>
@@ -217,17 +218,36 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
     CodeContextHelper cch(xsink, CT_BUILTIN, "split", nullptr, runtime_get_class());
     return toBits(qore_eval_builtin_call(xsink, [&]() -> QoreValue {
         // the canonical variant's body (PseudoString_split_VsVbVb) with with_separator and keep_trailing_empty False
-        const QoreEncoding* enc = str.getEncoding();
-        if (separator.getEncoding() == enc) {
-            return split_intern(separator.c_str(), separator.size(), str.c_str(), str.size(), enc, false, false,
-                xsink);
+        size_t bom_len = 0;
+        const QoreEncoding* out_enc = str.getEncoding();
+        const QoreEncoding* eff_enc = out_enc;
+        if (out_enc != QCS_UTF8) {
+            const qore_encoding_private* ep = qore_encoding_private::get(*out_enc);
+            if (ep->isGenericUnicode()) {
+                if (const QoreEncoding* bom_enc = ep->getBomEncoding(out_enc, str.c_str(), str.size(), bom_len)) {
+                    eff_enc = bom_enc;
+                    out_enc = bom_enc;
+                } else {
+                    eff_enc = ep->getFragmentEncoding(out_enc);
+                }
+            }
+        }
+        if (bom_len && (str.size() - bom_len) % out_enc->getMinCharWidth()) {
+            xsink->raiseException("ENCODING-CONVERSION-ERROR",
+                "invalid truncated %s byte sequence of length %zu after BOM", out_enc->getCode(), str.size() - bom_len);
+            return QoreValue();
+        }
+        if (separator.getEncoding() == eff_enc) {
+            return split_intern(separator.c_str(), separator.size(), str.c_str() + bom_len, str.size() - bom_len,
+                out_enc, false, false, xsink);
         }
         QoreStringValueHelper separator_string(fromBits(separator_bits));
-        TempEncodingHelper temp(**separator_string, enc, xsink);
+        TempEncodingHelper temp(**separator_string, eff_enc, xsink);
         if (*xsink) {
             return QoreValue();
         }
-        return split_intern(temp->c_str(), temp->strlen(), str.c_str(), str.size(), enc, false, false, xsink);
+        return split_intern(temp->c_str(), temp->strlen(), str.c_str() + bom_len, str.size() - bom_len, out_enc,
+            false, false, xsink);
     }));
 }
 

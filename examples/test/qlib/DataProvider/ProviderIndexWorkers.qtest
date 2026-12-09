@@ -183,19 +183,23 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
 
-        code<nothing()> restore_worker_dir = ProviderIndexTestHelper::use_provider_index_dir(worker_dir, True);
-        on_exit restore_worker_dir();
+        *string outer_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
         hash<auto> worker_info = buildIndex(worker_dir, getOptions(2));
+        assertEq(outer_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "buildIndex() restores ProviderIndexUtil index dir");
         assertTrue(worker_info.summary.qualification.complete);
         assertEq(1, worker_info.summary.workers.size(), "one worker for the environment module");
         assertEq(0, worker_info.summary.workers[0].exit_code);
         assertTrue(inlist("IndexIdentityFixture", worker_info.summary.qualification.apps));
-        assertEq(("IndexIdentityFixture",), keys ProviderIndexUtil::readDataProviderIndex().appmap."IndexIdentityFixture");
+        assertEq(("IndexIdentityFixture",),
+            keys ProviderIndexUtil::readSerializedDataProviderIndex(worker_dir).index.appmap."IndexIdentityFixture");
 
         # no staging files are left in the index directory
         assertEq((), (map $1, readIndexFiles(worker_dir).keyIterator(), $1 =~ /^\./) ?? ());
 
         buildIndex(single_dir, getOptions(0));
+        assertEq(outer_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "buildIndex(single_dir) restores ProviderIndexUtil index dir");
         assertEq(readIndexFiles(single_dir), readIndexFiles(worker_dir), "the index files are identical");
     }
 
@@ -446,7 +450,7 @@ public hash<string, string> sub get_data_provider_map() {
         f.write(sprintf("%%modern
 File f();
 f.open2(%y, O_WRONLY);
-f.write(sprintf(\"%%d\\n\", getpid()));
+f.write(sprintf(\"%%d %%d\\n\", getpid(), int((new Program(get_parse_options())).getExecMode())));
 f.close();
 Queue q();
 q.get();
@@ -458,10 +462,11 @@ q.get();
         if (qore.find(DirSep) >= 0) {
             qore = normalize_dir(qore);
         }
-        opts.worker_command = (qore, script);
+        opts.worker_command = (qore,) + TestInterpreter::child_interpreter_options(get_script_path()) + (script,);
 
         TestFifoGuard::FifoGuard fifo_guard(fifo, False);
         Queue result();
+        on_exit ProviderIndex::cancelWorkers();
         background sub () {
             *string build_err;
             # a build that ends without its worker starting would otherwise leave the reader below waiting (qore#8760)
@@ -478,14 +483,21 @@ q.get();
         }();
 
         ReadOnlyFile r = fifo_guard.openForRead();
-        int pid = int(trim(r.readLine()));
+        list<string> parts = trim(r.readLine()).split(" ");
         r.close();
+        assertEq(2, parts.size(), sprintf("cancel worker FIFO line must report pid and exec mode: %y", parts));
+        int pid = int(parts[0]);
+        string actual_mode = parts[1];
         assertGt(0, pid, "the worker started");
         assertTrue(Process::checkPid(pid), "the worker is running");
 
         assertEq(1, ProviderIndex::cancelWorkers(), "the running worker is terminated");
         assertEq("PROVIDER-INDEX-CANCELLED", result.get(), "the cancelled build fails");
         assertFalse(Process::checkPid(pid), "the worker has exited");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        assertEq(expected_mode, actual_mode,
+            sprintf("cancel worker exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         assertEq(published, readIndexFiles(dir + "/index"), "the published index is untouched");
         assertEq((), (map $1, readIndexFiles(dir + "/index").keyIterator(), $1 =~ /^\./) ?? (),
             "no staging files are left");
@@ -505,15 +517,22 @@ q.get();
         on_exit restoreEnv();
 
         # a worker command whose setup fails, as when an application's required module cannot be loaded
+        string mode_path = dir + "/exec-mode.txt";
         string script = dir + "/worker.q";
         File f();
         f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
-        f.write("%modern
-%requires ProviderIndex
+        f.write(sprintf("%%modern
+%%requires ProviderIndex
+{
+    File mf();
+    mf.open2(%y, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    mf.write(string(int((new Program(get_parse_options())).getExecMode())));
+    mf.close();
+}
 exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
     throw \"QORE-TEST-SETUP-ERROR\", \"the test setup failed\";
 }));
-");
+", mode_path));
         f.close();
 
         # two environment modules, so two batches; with one worker, the second batch is never started
@@ -526,7 +545,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
         if (qore.find(DirSep) >= 0) {
             qore = normalize_dir(qore);
         }
-        opts.worker_command = (qore, script);
+        opts.worker_command = (qore,) + TestInterpreter::child_interpreter_options(get_script_path()) + (script,);
         try {
             buildIndex(dir + "/index", opts);
             fail("a build whose worker setup fails must not be published");
@@ -537,5 +556,11 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
             assertRegex("QORE-TEST-SETUP-ERROR: the test setup failed", failures[0].description);
             assertEq(("w2",), failures[1].argument.batches);
         }
+        assertTrue(is_file(mode_path), "setup-error worker must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("setup-error worker exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
     }
 }

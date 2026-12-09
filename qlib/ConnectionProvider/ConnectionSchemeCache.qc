@@ -700,7 +700,19 @@ public class ConnectionSchemeCache {
 
     # process-wide registry getter (qore#8245)
     #! Loads all possible schemes and returns the entire cache
+    /** @return all registered schemes; for trusted code, after the modules of all schemes in @ref SchemeMap have
+        been loaded
+
+        @note For code that a sandbox governs, no module is loaded (qore#9062): the pending schemes that trusted code
+        registered are initialized as for any caller, but the modules of @ref SchemeMap are not loaded, and the
+        schemes registered in the process are returned; the next call of trusted code loads them.  The host loads the
+        modules of the schemes that its sandboxes use; @ref listAllSchemeNames() returns the names of all known
+        schemes without loading any module
+    */
     static hash<string, hash<ConnectionSchemeInfo>> getLoadAll() {
+        # sandboxed code loads no module (qore#9062): the pass over SchemeMap is skipped, and the cache is not
+        # certified as fully loaded for later callers
+        bool sandboxed = SandboxManager::isSandboxed();
         # Drain pending initializers outside the lock. A pending registration resets load_all, and the final locked
         # check refuses to certify the cache while another initializer is pending. This closes the race where a
         # registration arriving during an earlier drain could otherwise be skipped forever.
@@ -726,7 +738,9 @@ public class ConnectionSchemeCache {
                     initmap = {};
                     ++registry_revision;
                 } else if (checked_known_schemes) {
-                    load_all = True;
+                    if (!sandboxed) {
+                        load_all = True;
+                    }
                     return cache;
                 }
             }
@@ -738,8 +752,10 @@ public class ConnectionSchemeCache {
             } else {
                 # Check the immutable built-in scheme map once. Module initialization can add pending callbacks, so
                 # loop once more before marking the registry fully loaded.
-                map ConnectionSchemeCache::getSchemeImpl($1, False),
-                    keys SchemeMap;
+                if (!sandboxed) {
+                    map ConnectionSchemeCache::getSchemeImpl($1, False),
+                        keys SchemeMap;
+                }
                 checked_known_schemes = True;
             }
         }
@@ -820,6 +836,9 @@ public class ConnectionSchemeCache {
 
         @return info for the given connection scheme; @ref NOTHING is returned if the scheme is not
         registered
+
+        @note For code that a sandbox governs, no module is loaded (qore#9062): a scheme whose module is not loaded
+        is not resolved, and @ref NOTHING is returned
     */
     static *hash<ConnectionSchemeInfo> getScheme(string scheme) {
         return getSchemeImpl(scheme, False);
@@ -831,7 +850,9 @@ public class ConnectionSchemeCache {
 
         @return info for the given connection scheme; an exception is thrown if the scheme is unknown
 
-        @throw SCHEME-ERROR the scheme is unknown
+        @throw SCHEME-ERROR the scheme is unknown, or the caller is governed by a sandbox and the module of the
+        scheme in @ref SchemeMap is not loaded: sandboxed code loads no connection scheme module on demand
+        (qore#9062)
     */
     static hash<ConnectionSchemeInfo> getSchemeEx(string scheme) {
         return getSchemeImpl(scheme, True);
@@ -847,7 +868,12 @@ public class ConnectionSchemeCache {
         @return info for the given connection scheme or @ref NOTHING is returned if the scheme cannot be
         resolved and the \a throw_exception argument is @ref False
 
-        @throw SCHEME-ERROR the scheme is unknown; only thrown if the \a throw_exception argument is @ref True
+        @throw SCHEME-ERROR the scheme is unknown, or the caller is governed by a sandbox and the module of the
+        scheme in @ref SchemeMap is not loaded; only thrown if the \a throw_exception argument is @ref True
+
+        @note code that a sandbox governs loads no module (qore#9062): neither the module of the scheme in
+        @ref SchemeMap nor the modules that the data provider index names for it are loaded, so only schemes that are
+        registered (or pending) in the process are resolved, apart from what \a scheme_loader returns
 
         @note for code that is sandboxed or acts for sandboxed code, which cannot register schemes in the
         process-wide registry, \a scheme_loader is called without the lock of the registry held, so that it cannot
@@ -881,24 +907,30 @@ public class ConnectionSchemeCache {
         # while waiting for the module lock, breaking the cycle.
         # SchemeMap is a const — safe to read without the lock.
         *string mod = SchemeMap{scheme};
-        if (needs_lock) {
-            lck.unlock();
-        }
-        bool loaded = ProviderIndexUtil::checkSchemeModule(scheme);
-        if (needs_lock) {
-            lck.lock();
-        }
-        if ((rv = cache{scheme})) {
-            return rv;
-        }
-        if (needs_lock) {
-            lck.unlock();
-        }
-        if (mod) {
-            loaded = ConnectionSchemeCache::tryLoadModule(mod, throw_exception) || loaded;
-        }
-        if (needs_lock) {
-            lck.lock();
+        # code that a sandbox governs loads no module, neither the one of SchemeMap nor the ones that the index names
+        # (qore#9062): the host loads the modules of the schemes that its sandboxes use
+        bool sandboxed = SandboxManager::isSandboxed();
+        bool loaded;
+        if (!sandboxed) {
+            if (needs_lock) {
+                lck.unlock();
+            }
+            loaded = ProviderIndexUtil::checkSchemeModule(scheme);
+            if (needs_lock) {
+                lck.lock();
+            }
+            if ((rv = cache{scheme})) {
+                return rv;
+            }
+            if (needs_lock) {
+                lck.unlock();
+            }
+            if (mod) {
+                loaded = ConnectionSchemeCache::tryLoadModule(mod, throw_exception) || loaded;
+            }
+            if (needs_lock) {
+                lck.lock();
+            }
         }
         if (loaded) {
             # A module loaded above may register the scheme for *deferred* initialization (a pending
@@ -946,6 +978,10 @@ public class ConnectionSchemeCache {
             }
         }
         if (throw_exception) {
+            if (sandboxed && mod && !get_module_hash().hasKey(mod)) {
+                throw "SCHEME-ERROR", sprintf("module %y of connection provider scheme %y is not loaded and cannot be "
+                    "loaded from a sandbox", mod, scheme);
+            }
             throw "SCHEME-ERROR", sprintf("Connection provider scheme %y is not registered", scheme);
         }
     }
@@ -1075,11 +1111,14 @@ public class ConnectionSchemeCache {
                         try {
                             options{i.key} = date(i.value);
                         } catch (hash<ExceptionInfo> ex) {
-                            # the value of a sensitive option is never given
+                            # the value of a sensitive option is never given, nor that of a string that is not valid
+                            # in its encoding, which cannot be written as text (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
                                 sprintf("Connection %y (type %y) option %y was passed with %s, which is not a date",
                                     conn_name, scheme_info.display_name, i.key,
-                                    info.sensitive ? "a string" : sprintf("string %y", i.value));
+                                    info.sensitive
+                                        ? "a string"
+                                        : DataProvider::AbstractDataProvider::getErrorValueDesc("string", i.value));
                         }
                         continue;
                     }
@@ -1109,18 +1148,24 @@ public class ConnectionSchemeCache {
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
                     bool ok;
-                    foreach hash<AllowedValueInfo> v in (info.allowed_values) {
+                    # a string that is not valid in its encoding is no allowed value; comparing it would raise
+                    # ENCODING-CONVERSION-ERROR (qore#9006)
+                    foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                            ? () : info.allowed_values) {
                         if (v.value == i.value) {
                             ok = True;
                             break;
                         }
                     }
                     if (!ok) {
-                        # the value of a sensitive option is never given
+                        # the value of a sensitive option is never given, nor a string that is not valid in its
+                        # encoding (qore#9006)
                         throw "CONNECTION-OPTION-ERROR",
                             sprintf("Connection %y (type %y) option %y was passed with %s, but allowed values are: "
                                 "%y", conn_name, scheme_info.display_name, i.key,
-                                info.sensitive ? "a value that is not allowed" : sprintf("value %y", i.value),
+                                info.sensitive
+                                    ? "a value that is not allowed"
+                                    : DataProvider::AbstractDataProvider::getErrorValueDesc("value", i.value),
                                 (map $1.value, info.allowed_values));
                     }
                 }
@@ -1128,19 +1173,21 @@ public class ConnectionSchemeCache {
                 if (info.element_allowed_values && !info.element_allowed_values_creatable) {
                     foreach auto val in (i.value) {
                         bool ok;
-                        foreach hash<AllowedValueInfo> v in (info.element_allowed_values) {
+                        foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(val)
+                                ? () : info.element_allowed_values) {
                             if (v.value == val) {
                                 ok = True;
                                 break;
                             }
                         }
                         if (!ok) {
-                            # the value of a sensitive option is never given
+                            # the value of a sensitive option is never given, nor a string that is not valid in its
+                            # encoding (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
                                 sprintf("Connection %y (type %y) option %y was passed with %s, but allowed element "
                                     "values are: %y", conn_name, scheme_info.display_name, i.key,
                                     info.sensitive ? "an element value that is not allowed"
-                                        : sprintf("element value %y", val),
+                                        : DataProvider::AbstractDataProvider::getErrorValueDesc("element value", val),
                                     (map $1.value, info.element_allowed_values));
                         }
                     }

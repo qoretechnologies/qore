@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# EmbedderErrorArgShapes.qtest Copyright 2026 Qore Technologies, s.r.o. - MIT License
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+%requires VoyageRestClient
+%requires OpenAiRestClient
+%requires BgeM3RestClient
+%requires SGLangRestClient
+%requires GeminiRestClient
+
+%exec-class EmbedderErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl EmbedderErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the members of a REST error
+hashdecl EmbedderErrArgRest {
+    int status_code;
+    auto body;
+}
+
+#! a response body that is a hashdecl instance without the keys that a REST error body has
+hashdecl EmbedderErrBodyOther {
+    string other;
+}
+
+class EmbedderErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+# the probes call the private classification of each backend
+
+class VoyageProbe inherits VoyageEmbedder {
+    constructor(hash<EmbedderConfig> cfg) : VoyageEmbedder(cfg) {
+    }
+    bool probe(hash<ExceptionInfo> ex) {
+        return isPermanentEmbedderConfigError(ex);
+    }
+}
+
+class OpenAiProbe inherits OpenAiEmbedder {
+    constructor(hash<EmbedderConfig> cfg) : OpenAiEmbedder(cfg) {
+    }
+    bool probe(hash<ExceptionInfo> ex) {
+        return isPermanentEmbedderConfigError(ex);
+    }
+}
+
+class BgeM3Probe inherits BgeM3FastApiEmbedder {
+    constructor(hash<EmbedderConfig> cfg) : BgeM3FastApiEmbedder(cfg) {
+    }
+    bool probe(hash<ExceptionInfo> ex) {
+        return isPermanentEmbedderConfigError(ex);
+    }
+}
+
+class SGLangProbe inherits SGLangEmbedder {
+    constructor(hash<EmbedderConfig> cfg) : SGLangEmbedder(cfg) {
+    }
+    bool probe(hash<ExceptionInfo> ex) {
+        return isPermanentEmbedderConfigError(ex);
+    }
+}
+
+class GeminiProbe inherits GeminiEmbedder {
+    constructor(hash<EmbedderConfig> cfg) : GeminiEmbedder(cfg) {
+    }
+    bool probe(hash<ExceptionInfo> ex) {
+        return isPermanentEmbedderConfigError(ex);
+    }
+}
+
+class ConfigErrorProbeEmbedder inherits AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0,);
+    }
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return ((1.0,),);
+    }
+    int getDimension() {
+        return 1;
+    }
+    triggerConfigError(hash<ExceptionInfo> orig, string backend, *string model) {
+        throwEmbedderModelConfigError(orig, backend, model);
+    }
+}
+
+#! The classification of an embedder backend's error as a permanent model configuration error never raises an
+#! exception of its own, whatever the type of the exception's argument (qore#9047)
+/** A read of a member of a hashdecl instance that lacks it raised INVALID-MEMBER, and a status code of another type
+    than int RUNTIME-TYPE-ERROR, which replaced the original exception.
+*/
+class VoyageRetryProbe inherits VoyageTransientRetryPolicy {
+    bool probe(hash<ExceptionInfo> ex) {
+        return isRetryableError(ex);
+    }
+}
+
+class EmbedderErrorArgShapesTest inherits QUnit::Test {
+    public {
+        #! a response body, by backend, that classifies the error as a permanent model configuration error
+        const PermanentBodies = {
+            "voyage": {"type": "InvalidModelError"},
+            "openai": {"error": {"code": "model_not_found"}},
+            "bge-m3": {"detail": "model xyz not found"},
+            "sglang": {"message": "model not found"},
+            "gemini": {"error": {"status": "NOT_FOUND"}},
+        };
+    }
+
+    constructor() : Test("EmbedderErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("isPermanentEmbedderConfigError() of every backend", \permanentClassification());
+        addTestCase("the retry policy of Voyage", \voyageRetryPolicy());
+        addTestCase("throwEmbedderModelConfigError() with a status code that is not an int", \nonIntStatusCode());
+        set_return_value(main());
+    }
+
+    private static hash<ExceptionInfo> mkex(auto arg) {
+        try {
+            throw "REST-RESPONSE-ERROR", "HTTP error", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static hash<EmbedderConfig> config(string backend) {
+        return cast<hash<EmbedderConfig>>(<EmbedderConfig>{
+            "backend": backend, "url": "http://127.0.0.1:1",
+            "model": "test-embedding", "api_key": "fixture-key",
+        });
+    }
+
+    #! returns the probes of the backends
+    private static hash<string, auto> makeProbes() {
+        return {
+            "voyage": new VoyageProbe(config("voyage")),
+            "openai": new OpenAiProbe(config("openai")),
+            "bge-m3": new BgeM3Probe(config("bge-m3")),
+            "sglang": new SGLangProbe(config("sglang")),
+            "gemini": new GeminiProbe(config("gemini")),
+        };
+    }
+
+    private static bool classify(auto probe, hash<ExceptionInfo> ex) {
+        return probe.probe(ex);
+    }
+
+    permanentClassification() {
+        hash<string, auto> probes = makeProbes();
+        foreach hash<auto> p in (probes.pairIterator()) {
+            string backend = p.key;
+            auto probe = p.value;
+
+            # arguments that carry nothing that is read: never a permanent error, and never an exception
+            hash<string, auto> shapes = {
+                "hashdecl without the members": <EmbedderErrArgOther>{"other": "x"},
+                "empty hash": {},
+                "hash without the members": {"other": "x"},
+                "plain object": new EmbedderErrArgObject(),
+                "string": "model not found",
+                "list": (404, "model not found"),
+                "nothing": NOTHING,
+                "status code that is a string": {"status_code": "404", "body": PermanentBodies{backend}},
+                "status code that is a list": {"status_code": (404,), "body": PermanentBodies{backend}},
+                "status code that is a hash": {"status_code": {"a": 404}, "body": PermanentBodies{backend}},
+                "status code that is not 400, 404 or 422": {"status_code": 500, "body": PermanentBodies{backend}},
+            };
+            foreach hash<auto> i in (shapes.pairIterator()) {
+                assertFalse(classify(probe, mkex(i.value)), backend + ": " + i.key);
+            }
+
+            # a body without the keys that a REST error body has: a hash, a hashdecl instance, and a string
+            foreach auto body in (({}, <EmbedderErrBodyOther>{"other": "x"}, "unrelated text", NOTHING, (1, 2),
+                new EmbedderErrArgObject())) {
+                assertFalse(classify(probe, mkex({"status_code": 404, "body": body})),
+                    sprintf("%s: body %y", backend, body));
+                assertFalse(classify(probe, mkex(<EmbedderErrArgRest>{"status_code": 404, "body": body})),
+                    sprintf("%s: hashdecl argument with body %y", backend, body));
+            }
+
+            # positive controls: a plain hash, and a hashdecl instance with the members of a REST error
+            assertTrue(classify(probe, mkex({"status_code": 404, "body": PermanentBodies{backend}})),
+                backend + ": plain hash");
+            assertTrue(classify(probe, mkex(<EmbedderErrArgRest>{"status_code": 404,
+                "body": PermanentBodies{backend}})), backend + ": hashdecl with the members");
+        }
+    }
+
+    #! the policy leaves HTTP 429 to the rate limiter and reads no member of an argument of any other type (qore#9047)
+    voyageRetryPolicy() {
+        VoyageRetryProbe policy();
+        assertFalse(policy.probe(mkex({"status_code": 429})));
+        assertFalse(policy.probe(mkex(<EmbedderErrArgRest>{"status_code": 429, "body": NOTHING})));
+        hash<string, auto> shapes = {
+            "hashdecl without the members": <EmbedderErrArgOther>{"other": "x"},
+            "plain object": new EmbedderErrArgObject(),
+            "string": "429",
+            "nothing": NOTHING,
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            # the status 429 is not read from it: the base policy decides, and it retries only I/O errors and the
+            # statuses it lists, so a REST-RESPONSE-ERROR with this argument is not retried
+            assertFalse(policy.probe(mkex(i.value)), i.key);
+        }
+        # another status is the base policy's decision
+        assertTrue(policy.probe(mkex({"status_code": 503})), "503 is retried");
+        assertTrue(policy.probe(mkex(<EmbedderErrArgRest>{"status_code": 503, "body": NOTHING})),
+            "503 of a hashdecl instance is retried");
+    }
+
+    #! returns the exception that throwEmbedderModelConfigError() throws for the argument
+    private hash<ExceptionInfo> configError(ConfigErrorProbeEmbedder probe, auto arg) {
+        hash<ExceptionInfo> rv;
+        bool thrown = False;
+        try {
+            probe.triggerConfigError(mkex(arg), "openai", "m");
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex;
+            thrown = True;
+        }
+        assertTrue(thrown, "an exception is thrown");
+        return rv;
+    }
+
+    nonIntStatusCode() {
+        ConfigErrorProbeEmbedder probe();
+        foreach auto status in (("400", 400.5, (400,), {"a": 400})) {
+            hash<ExceptionInfo> ex = configError(probe, {"status_code": status, "body": "bad model"});
+            assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex.err, sprintf("status code %y", status));
+            assertEq(status, ex.arg.status_code, sprintf("status code %y", status));
+            assertEq("bad model", ex.arg.body);
+        }
+        # an int status code is kept as it was
+        hash<ExceptionInfo> ex = configError(probe, {"status_code": 404, "body": "bad model"});
+        assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex.err);
+        assertEq(404, ex.arg.status_code);
+        assertRegex("HTTP 404", ex.desc);
+    }
+}

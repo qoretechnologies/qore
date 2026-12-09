@@ -1117,7 +1117,9 @@ DLLEXPORT int q_realpath(const QoreString& path, QoreString& rv, ExceptionSink* 
 
     The exception raised has the given error code, \c EINVAL as its argument, and a description like:
     <tt>hostname "evil.example\x00.trusted.example" contains a NUL character at byte offset 12; hostnames cannot
-    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.
+    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.  This is the
+    description for every caller of this function, also for sandboxed code; only a path checked with q_check_path()
+    gets a description without the string for restricted code (see there).
 
     @param str the string, which need not be NUL-terminated
     @param len the byte length of the string
@@ -1155,8 +1157,12 @@ DLLEXPORT int q_check_no_nul(const char* str, size_t len);
     @ref QoreSandboxManager "sandbox" check, so that the sandbox and the operating system never see a path cut at a
     NUL character.
 
-    The exception raised has the given error code, a description showing the path (escaped, at most 64 characters)
-    and the byte offset of the NUL character, and \c EINVAL as its argument.
+    The exception raised has the given error code and \c EINVAL as its argument.  Its description shows the path
+    (escaped, at most 64 characters) and the byte offset of the NUL character, as q_check_no_nul() does, unless the
+    calling code is sandboxed, acts for sandboxed code or is restricted from external information
+    (\c PO_NO_EXTERNAL_INFO), or the messages are restricted: then the description is
+    <tt>path contains a NUL character; paths cannot contain NUL characters</tt>, without the path and the offset, as
+    the messages about paths for such code name no host directories that the code did not give.
 
     @param path the path, which need not be NUL-terminated
     @param len the byte length of the path

@@ -67,6 +67,11 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
     public {
         #! the scheme separator, given apart so that no string below is a URL as written
         const Sep = ":" + "//";
+
+        #! the message for a URL with an ambiguous authority
+        const AmbiguousMsg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
     }
 
     private {
@@ -124,6 +129,13 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
             "http" + Sep + ui + host + "[x]/p": "URL has a '[' or ']' in a host that is not an IPv6 address in "
                 "brackets; a '[' or ']' can only enclose an IPv6 address (ex: \"http://[::1]:8080\"), and one in a "
                 "user name or a password must be given as \"%5B\" or \"%5D\"",
+            # a password with a raw '/' or '?' (qore#8827); a letter comes before each '/', as a random part can end
+            # with a digit, and the text after the ':' is then read as a port when a digit comes before a '/' or the
+            # end in it (as release 2.2.1 read it), which is refused for that port
+            "http" + Sep + user + ":" + secret + "z/x@" + host + "z/p": AmbiguousMsg,
+            "http" + Sep + user + ":" + secret + "?x@" + host + "/p": AmbiguousMsg,
+            # an '@' in a query after a ':', without credentials (qore#8827)
+            "http" + Sep + host + "/p?t=12:00&e=" + user + "@" + secret: AmbiguousMsg,
         };
     }
 
@@ -190,14 +202,13 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
         assertEq("base URI has no scheme; a base URI must be absolute", ex.desc);
     }
 
-    #! the URL and the proxy URL of an HTTPClient
+    #! the URL and the proxy URL of an HTTPClient: the message is the one of the parser, which gives no text of the
+    #! URL (qore#8827)
     httpClientUrlTest() {
-        foreach string u in (keys getRefusedUrls()) {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string u = i.key;
             string label = sprintf("HTTPClient case %d", $#);
-            string desc = u =~ /^my/
-                ? "URL cannot be parsed: the text before \"://\" is not a valid URL scheme; a scheme is a letter "
-                    "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)"
-                : "URL cannot be parsed";
+            string desc = i.value;
             hash<ExceptionInfo> ex = checkRefused(label + " constructor", "HTTP-CLIENT-URL-ERROR",
                 sub () { new HTTPClient({"url": u}); });
             assertEq(desc, ex.desc, label + " constructor");
@@ -229,14 +240,12 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
         }
     }
 
-    #! the URL of an FtpClient
+    #! the URL of an FtpClient: the message is the one of the parser, which gives no text of the URL (qore#8827)
     ftpClientUrlTest() {
-        foreach string u in (keys getRefusedUrls()) {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string u = i.key;
             string label = sprintf("FtpClient case %d", $#);
-            string desc = u =~ /^my/
-                ? "URL cannot be parsed: the text before \"://\" is not a valid URL scheme; a scheme is a letter "
-                    "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)"
-                : "URL cannot be parsed";
+            string desc = i.value;
             hash<ExceptionInfo> ex = checkRefused(label + " constructor", "FTP-URL-ERROR",
                 sub () { new FtpClient(u); });
             assertEq(desc, ex.desc, label + " constructor");

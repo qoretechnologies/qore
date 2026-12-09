@@ -23,6 +23,9 @@
       thread is cancelled; the exception is raised after the helper's scope
     - <tt>foreignThread(): bool</tt>: makes a helper in a thread that is registered with %Qore and runs no %Qore
       code; returns @ref True when the thread has ended
+    - <tt>deregisterInScope(bool reregister): bool</tt>: deregisters a foreign thread inside a helper's scope (a
+      misuse: the helper must not span q_deregister_foreign_thread()), with \a reregister registers the thread again
+      before the helper is destroyed; returns @ref True if the thread's registration calls succeeded
     - <tt>callUnder(code c): auto</tt>: calls \a c in the scope of a helper: a misuse, which debug builds count with
       dbg_quiescent_wait_misuse() armed
     - <tt>hold(auto v): nothing</tt> and <tt>releaseUnder(): nothing</tt>: keeps a reference to \a v, and releases it
@@ -230,6 +233,37 @@ static QoreValue f_foreign_thread(const QoreListNode* args, RuntimeConfig& rc, E
     return ok;
 }
 
+static QoreValue f_deregister_in_scope(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    bool reregister = get_param_value(args, 0).getAsBool();
+    bool ok = false;
+    std::thread t([&ok, reregister] () {
+        if (q_register_foreign_thread() < 0) {
+            return;
+        }
+        {
+            QoreQuiescentWaitHelper outer;
+            {
+                QoreQuiescentWaitHelper qwh;
+                // a misuse: the scopes are left after the thread's data was freed, which they must not write to
+                // (debug builds assert, or count the misuse while armed)
+                if (q_deregister_foreign_thread()) {
+                    return;
+                }
+                if (reregister) {
+                    // the new thread data can be allocated at the address of the freed one
+                    if (q_register_foreign_thread() < 0) {
+                        return;
+                    }
+                }
+            }
+        }
+        // the thread is registered again, or is not: the left scopes changed nothing in its data
+        ok = reregister ? !q_deregister_foreign_thread() : true;
+    });
+    t.join();
+    return ok;
+}
+
 static QoreValue f_call_under(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* c = get_param_value(args, 0).get<const ResolvedCallReferenceNode>();
     ValueHolder rv(xsink);
@@ -288,6 +322,8 @@ static void quiescentwaitprobe_module_init(QoreModuleInitContext& ctx, Exception
     module_ns->addBuiltinVariant("waitCancellable", f_wait_cancellable, QCF_NO_FLAGS, QDOM_DEFAULT,
         nothingTypeInfo);
     module_ns->addBuiltinVariant("foreignThread", f_foreign_thread, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
+    module_ns->addBuiltinVariant("deregisterInScope", f_deregister_in_scope, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo,
+        1, boolTypeInfo, QORE_PARAM_NO_ARG, "reregister");
     module_ns->addBuiltinVariant("callUnder", f_call_under, QCF_NO_FLAGS, QDOM_DEFAULT, autoTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "c");
     module_ns->addBuiltinVariant("hold", f_hold, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1, autoTypeInfo,

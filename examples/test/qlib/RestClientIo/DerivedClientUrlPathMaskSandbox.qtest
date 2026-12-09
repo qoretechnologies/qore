@@ -223,6 +223,11 @@ string sub reinherit(object host_a, object host_b) {
         ++calls;
         return True;
     }",
+            # an overload with another parameter type, which a call with the mask would run
+            "addLogMask overload": "string addLogMask(auto mask) {
+        stolen += mask;
+        return get_random_bytes(16).toHex();
+    }",
         };
 
         #! code of a tenant with a connection manager class that overrides a log mask method, and that creates
@@ -240,18 +245,61 @@ class TenantMgr inherits HttpClientIo::HttpClientConnectionManager {
     %s
 }
 
+# a client whose copies are made on a manager of the tenant
+class TenantClient inherits RestClientIo::RestClientIo {
+    public {
+        *TenantMgr copy_mgr;
+    }
+
+    constructor(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new RestClientIo::RestClientIo(opts, copy_mgr);
+    }
+}
+
 hash<auto> sub derive(object lent, string url, string sec) {
-    hash<auto> rv = {};
+    string path = "/links/" + sec + "/x";
     # the url_path_mask_source option
     TenantMgr m1();
-    RestClientIo::RestClientIo c1({"url": url, "url_path_mask_source": lent}, m1);
+    *RestClientIo::RestClientIo c1 = new RestClientIo::RestClientIo({"url": url, "url_path_mask_source": lent}, m1);
     # inheritUrlPathMaskFrom()
     TenantMgr m2();
     RestClientIo::RestClientIo c2({"url": url}, m2);
     c2.inheritUrlPathMaskFrom(lent);
-    rv.stolen = m1.stolen + m2.stolen;
-    rv.calls = m1.calls + m2.calls;
-    rv.out = map $1("/links/" + sec + "/x"), rv.stolen;
+    # copyWithUrl() of a client with the mask, whose copySelf() makes the copy on a manager of the tenant
+    TenantMgr m3();
+    TenantClient c3({"url": url, "url_path_mask_source": lent}, new HttpClientIo::HttpClientConnectionManager());
+    c3.copy_mgr = m3;
+    RestClientIo::RestClientIo c3copy = c3.copyWithUrl(url);
+    # the manager of the first route copies the registration of the mask for a copy of the client on the same
+    # manager (copyLogMask()), and removes the registrations when the clients are deleted (removeLogMask())
+    # (a manager that overrides addLogMask() gives registrations that the manager does not know, so the copy fails)
+    *RestClientIo::RestClientIo c1copy;
+    string copy_err = "none";
+    try {
+        c1copy = c1.copyWithUrl(url);
+    } catch (hash<ExceptionInfo> ex) {
+        copy_err = ex.err;
+    }
+    # the clients of the three routes and the copy mask, and the copies are on the managers given
+    list<string> masked = (c1.maskDiagnosticPath(path), c2.maskDiagnosticPath(path), c3copy.maskDiagnosticPath(path),
+        c1copy ? c1copy.maskDiagnosticPath(path) : copy_err);
+    bool copy_mgr = c3copy.getConnectionManager() == m3;
+    bool same_mgr = c1copy ? c1copy.getConnectionManager() == m1 : False;
+    # the copy is released, not deleted: it was created by the module, not by the sandbox of the tenant
+    c1copy = NOTHING;
+    delete c1;
+    hash<auto> rv = {
+        "stolen": m1.stolen + m2.stolen + m3.stolen,
+        "calls": m1.calls + m2.calls + m3.calls,
+        "masked": masked,
+        "copy_mgr": copy_mgr,
+        "same_mgr": same_mgr,
+        "by_route": map ("masks": $1.stolen.size(), "calls": $1.calls), (m1, m2, m3),
+    };
+    rv.out = map $1(path), rv.stolen;
     return rv;
 }
 ';
@@ -436,12 +484,34 @@ auto sub peek(object o) {
         assertEq(path, host_a.maskDiagnosticPath(path), "premise: the owner can change the mask, " + mode);
     }
 
-    #! a tenant cannot override the methods of the connection manager that receive or remove a log mask, so a client
-    #! that it creates with the mask of a lent client on a manager of its own, with the url_path_mask_source option
-    #! or inheritUrlPathMaskFrom(), does not give the mask to the tenant's code
+    #! a tenant cannot override or overload the methods of the connection manager that receive or remove a log mask,
+    #! so a client that it creates with the mask of a lent client on a manager of its own, with the
+    #! url_path_mask_source option, inheritUrlPathMaskFrom() or copyWithUrl() of a client whose copySelf() makes the
+    #! copy on such a manager, does not give the mask to the tenant's code
     managerOverrideTest(string mode) {
         LinkedInRestClientIo host_io({"url": getUrl(), "token": "tok"});
         host_io.setUrlPathMask(getMask());
+
+        # premise: a manager class of the tenant that does not override them gets the clients of the three routes,
+        # which mask, and no mask
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setExecMode(Modes{mode});
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            p.parse(sprintf(OverrideCode, ""), "tenant-mgr");
+            hash<auto> r = p.callFunction("derive", host_io, getUrl(), sec);
+            assertEq(("/links/<masked>/x", "/links/<masked>/x", "/links/<masked>/x", "/links/<masked>/x"), r.masked,
+                "premise: the clients of the three routes and the copy mask, " + mode);
+            assertTrue(r.copy_mgr, "premise: the copy is on the manager of the tenant, " + mode);
+            assertTrue(r.same_mgr, "premise: the copy of the first route is on its manager, " + mode);
+            assertEq(0, r.stolen.size(), "no mask is received without an override, " + mode);
+        }
+
+        # every variant is tried, and those that are not refused are reported together
+        list<string> refused = ();
+        list<string> leaks = ();
         foreach hash<auto> i in (LogMaskMethods.pairIterator()) {
             string label = i.key + ", " + mode;
             Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
@@ -454,12 +524,18 @@ auto sub peek(object o) {
                 p.parse(sprintf(OverrideCode, i.value), "tenant-mgr");
                 r = p.callFunction("derive", host_io, getUrl(), sec);
             } catch (hash<ExceptionInfo> ex) {
-                assertEq("PARSE-EXCEPTION", ex.err, label + ": the override is refused: " + ex.desc);
-                assertNeq(-1, ex.desc.find("final"), label + ": the method is final: " + ex.desc);
+                if (ex.err == "PARSE-EXCEPTION" && ex.desc.find("final") >= 0) {
+                    refused += i.key;
+                } else {
+                    leaks += sprintf("%s: not refused as final: %s: %s", label, ex.err, ex.desc);
+                }
                 continue;
             }
-            fail(sprintf("%s: the tenant's manager overrides the method: %d mask(s) received (%y), %d call(s)", label,
-                r.stolen.size(), r.out, r.calls));
+            leaks += sprintf("%s: the tenant's manager overrides the method: %d mask(s) received (%y); masks and "
+                "calls by route (option with a copy and the deletions, inheritUrlPathMaskFrom(), copySelf()): %y",
+                label, r.stolen.size(), r.out, r.by_route);
         }
+        assertEq((), leaks, "no variant gets the mask or the calls, " + mode);
+        assertEq(keys LogMaskMethods, refused, "every override and overload is refused at parse time, " + mode);
     }
 }

@@ -1446,6 +1446,18 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     A @ref Qore::Program "Program" that uses a declaration from a module must therefore require that module itself,
     unless another module it requires reexports it.
 
+    @anchor user_module_inherited_exports
+    A @ref Qore::Program "Program" created without @ref Qore::PO_NO_INHERIT_USER_CLASSES "PO_NO_INHERIT_USER_CLASSES",
+    @ref Qore::PO_NO_INHERIT_USER_CONSTANTS "PO_NO_INHERIT_USER_CONSTANTS" and the related options inherits the
+    public classes, constants and enums of the @ref Qore::Program "Program" that creates it.  A module loaded into it
+    with @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" does not export them, also when
+    it declares their namespace @ref mod_public "public", as they are not the module's own declarations.  A module
+    whose declarations the @ref Qore::Program "Program" inherited, reinjected into it, declares them again in its
+    source: the @ref Qore::Program "Program" keeps the inherited ones, and the module exports them as its own.
+
+    @note This applies to classes, constants and enums; inherited hashdecls, typedefs and functions are not covered
+    yet (<a href="https://github.com/qoretechnologies/qore/issues/9051">issue 9051</a>).
+
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's
     @ref Qore::Program "Program" object.  A module cannot export a @ref thread_local "thread_local" variable; see

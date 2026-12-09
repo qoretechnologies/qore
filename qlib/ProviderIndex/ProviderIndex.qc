@@ -106,6 +106,16 @@ public hashdecl ProviderIndexCreateOptions {
         @since %ProviderIndex 1.2
     */
     bool write_canonical_yaml = False;
+
+    #! The maximum number of diagnostic records in the \c diagnostics member of the build's result
+    /** The result of the build has the warnings and errors that the build reported as structured records (see
+        @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo "ProviderIndexDiagnosticsInfo"); the records that do not
+        fit are counted in its \c total.  The value is from 1 to
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit".
+
+        @since %ProviderIndex 1.5
+    */
+    int diagnostics_limit = ProviderIndexUtil::DefaultMaxDiagnostics;
 }
 
 #! Replaces the unique keys in one type description with keys that do not depend on the process
@@ -347,6 +357,21 @@ class ProviderIndexAppTypes {
 public class ProviderIndex inherits ProviderIndexUtil {
     public {}
 
+    #! Reports a diagnostic to the inspection of the current thread, if there is one; never raises an exception
+    private:internal static addIndexDiagnostic(ProviderIndexDiagnosticReason reason, *string module, *string app,
+            *string action) {
+        if (*hash<string, code> reporters = index_diagnostics) {
+            reporters.add(reason, module, app, action);
+        }
+    }
+
+    #! Adds the diagnostics that an index worker returned to the current inspection; never raises an exception
+    private:internal static mergeIndexDiagnostics(auto diagnostics) {
+        if (*hash<string, code> reporters = index_diagnostics) {
+            reporters.merge(diagnostics);
+        }
+    }
+
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
         if (*code sink = module_diagnostic_sink) {
             sink(level, fmt, argv);
@@ -356,6 +381,12 @@ public class ProviderIndex inherits ProviderIndexUtil {
     private:internal {
         #! Kept by the library; a subclass cannot obtain the host diagnostic sink.
         static *code module_diagnostic_sink = ProviderIndexUtil::getModuleDiagnosticSink();
+
+        #! The diagnostic reporters, kept by the library: a subclass cannot report diagnostics (qore#8838)
+        /** The initialization of the module is not a call by the code that loads it, so it gets them also when
+            restricted or sandboxed code loads it first
+        */
+        static *hash<string, code> index_diagnostics = ProviderIndexUtil::getIndexDiagnosticReporters();
 
         #! The batch of this process, if it is an index worker
         static *hash<auto> worker_batch;
@@ -480,7 +511,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @return the published index path, size, elapsed generation time, and summary whose \c qualification member is
             the complete @ref DataProvider::DataProviderDiscoveryReportInfo used to authorize publication, and whose
             \c failed_apps and \c failed_actions members give the number of apps and actions that could not be
-            initialized and are recorded as unavailable in the index
+            initialized and are recorded as unavailable in the index, and whose \c diagnostics member has the
+            structured warnings and errors of the build as @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo
+            "ProviderIndexDiagnosticsInfo" (at most
+            @ref ProviderIndexCreateOptions::diagnostics_limit "diagnostics_limit" records); a build that fails raises
+            its exception, so to get the diagnostics of a failed build call it from
+            @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "inspect()"
         @throw PROVIDER-INDEX-MODULE-ERROR an explicit dependency has no authoritative loaded module identity
         @throw DATA-PROVIDER-DISCOVERY-ERROR if discovery fails other than by the failure of individual apps or actions:
             a discovery source, a factory, or a worker fails, or the catalog changes while it is indexed; the failure
@@ -493,6 +529,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @throw PROVIDER-INDEX-CANCELLED a worker build was stopped by cancelWorkers()
         @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
+        @throw INVALID-ARGUMENT the \c diagnostics_limit option is out of range
             (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): the index that the host published can be replaced
             only by code that may read external information (see
             @ref providerindexutil_published_index)
@@ -532,6 +569,26 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             check_caller_domain_access(DOM_EXTERNAL_PROCESS, "running the index worker processes");
         }
 
+        # the diagnostics of this build, also for the inspection that encloses it, collected while the build runs
+        if (opts.diagnostics_limit < 1 || opts.diagnostics_limit > ProviderIndexUtil::MaxDiagnosticsLimit) {
+            throw "INVALID-ARGUMENT", sprintf("the maximum number of diagnostic records must be from 1 to %d; got "
+                "%d", ProviderIndexUtil::MaxDiagnosticsLimit, opts.diagnostics_limit);
+        }
+        *hash<string, code> reporters = index_diagnostics;
+        if (!reporters) {
+            # not expected: the initialization of the module is not a call by the code that loads it, so the module
+            # has the reporters whatever code loaded it
+            return ProviderIndex::createDataProviderIndexIntern(index, dir, opts)
+                + {"diagnostics": <ProviderIndexDiagnosticsInfo>{"limit": opts.diagnostics_limit}};
+        }
+        return reporters.run(hash<auto> sub () {
+            return ProviderIndex::createDataProviderIndexIntern(index, dir, opts);
+        }, opts.diagnostics_limit);
+    }
+
+    #! Builds the index for createDataProviderIndex(), which adds the diagnostics of the build to the result
+    private:internal static hash<auto> createDataProviderIndexIntern(hash<DataProviderIndexInfo> index, *string dir,
+            hash<ProviderIndexCreateOptions> opts) {
         # Includes module loading and deferred output-type warm-up, not only serialization.
         DataProviderStaticMetadataHelper static_metadata();
         date start = now_us();
@@ -550,6 +607,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                 return createDataProviderIndexWithWorkers(index, opts, start);
             }
             # workers return their results with MessagePack
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::WorkerFallbackSingleProcess);
             ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "MessagePack support is not available; the data "
                 "provider index is built in the calling process instead of with %d worker process(es)", opts.workers);
         }
@@ -629,11 +687,27 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         int scheme_registry_revision = snapshotIndex(\index, discovery, opts.apps, \type_info_mismatches);
 
         # the failures of individual apps and actions are recorded in the index instead of failing the build
-        qualification = DataProviderActionCatalog::sealDiscovery(discovery, True);
+        hash<string, string> module_names = getModuleNames();
+        try {
+            qualification = DataProviderActionCatalog::sealDiscovery(discovery, True);
+        } catch (hash<ExceptionInfo> ex) {
+            # the failures that block the build are diagnostics of the inspection too
+            if (ex.err == "DATA-PROVIDER-DISCOVERY-ERROR" && ex.arg.typeCode() == NT_HASH) {
+                # the exception of the build is the one raised, whatever the report holds
+                try {
+                    reportBlockingDiagnostics(ex.arg.failures, module_names);
+                    reportFailureMapDiagnostics(getFailureMap(
+                        (map cast<hash<DataProviderDiscoveryFailureInfo>>($1), ex.arg.unavailable), module_names));
+                } catch (hash<ExceptionInfo> rex) {
+                }
+            }
+            rethrow;
+        }
         discovery = NOTHING;
         hash<DataProviderDiscoveryReportInfo> qualification_report
-            = qualification.getReport();
-        index.failuremap = getFailureMap(qualification_report.unavailable, getModuleNames());
+            = normalizeDiscoveryReport(qualification.getReport());
+        index.failuremap = getFailureMap(qualification_report.unavailable, module_names);
+        reportFailureMapDiagnostics(index.failuremap);
         # The scheme registry and data-provider catalog hold their registration locks across the O(1) revision
         # checks and atomic file replacement, so neither can invalidate qualification between check and write.
         hash<auto> rv = ConnectionSchemeCache::publishStableRegistrySnapshot(
@@ -654,11 +728,52 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         return rv;
     }
 
+    #! Reports the failures that block a build to the inspection of the current thread
+    /** The records have the canonical identifiers of the failure; the error and the description of the failure, which
+        a provider chooses, are never in a record
+
+        @param failures the failures that block the build
+        @param module_names maps the module paths of the process to module names
+    */
+    private:internal static reportBlockingDiagnostics(*list<hash<auto>> failures, hash<string, string> module_names) {
+        foreach hash<auto> failure in (failures) {
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::DiscoveryFailed,
+                getFailureModule(failure.module_context, module_names), failure.app, failure.action);
+        }
+    }
+
+    #! Reports the apps and actions that are recorded as unavailable to the inspection of the current thread
+    /** The records have the canonical identifiers of the app or action, and a reason that tells whether the app or
+        the action could not be initialized, or was expected and not registered; the error and the description of the
+        failure, which a provider chooses, are never in a record
+
+        @param failuremap the failures recorded in the index
+    */
+    private:internal static reportFailureMapDiagnostics(*hash<string, list<hash<auto>>> failuremap) {
+        foreach list<hash<auto>> failures in ((failuremap ?? {}).iterator()) {
+            foreach hash<auto> failure in (failures) {
+                ProviderIndexDiagnosticReason reason;
+                if (failure.phase == "expected-inventory") {
+                    reason = ProviderIndexDiagnosticReason::ExpectedIdentityMissing;
+                } else if (exists failure.action) {
+                    reason = ProviderIndexDiagnosticReason::ActionUnavailable;
+                } else {
+                    reason = ProviderIndexDiagnosticReason::AppUnavailable;
+                }
+                ProviderIndex::addIndexDiagnostic(reason, failure.module, failure.app, failure.action);
+            }
+        }
+    }
+
     #! The maximum number of failed apps and actions named in the log message of an index build
     const MaxLoggedFailures = 20;
 
     #! The maximum number of characters of the description of a failure named in the log message of an index build
     const MaxLoggedDescriptionLength = 200;
+
+    #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
+    /** @since %ProviderIndex 1.5 */
+    const MaxLoggedNameLength = 100;
 
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
     const FailurePhaseOrder = {
@@ -683,18 +798,20 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         # app -> action ("" for the app itself) -> failures
         hash<string, hash<string, list<hash<auto>>>> identities = {};
         foreach hash<DataProviderDiscoveryFailureInfo> failure in (unavailable) {
+            string app = normalizeToUtf8(failure.app);
+            *string action = exists failure.action ? normalizeToUtf8(failure.action) : NOTHING;
             hash<auto> record = {} + <ProviderIndexFailureInfo>{
                 "kind": failure.kind,
-                "app": failure.app,
-                "action": failure.action,
+                "app": app,
+                "action": action,
                 "phase": failure.phase,
-                "error": failure.error,
-                "description": failure.description,
+                "error": normalizeToUtf8(failure.error),
+                "description": normalizeToUtf8(failure.description),
                 "module": getFailureModule(failure.module_context, module_names),
             };
-            string key = failure.action ?? "";
-            if (!inlist(record, identities{failure.app}{key})) {
-                identities{failure.app}{key} += record;
+            string key = action ?? "";
+            if (!inlist(record, identities{app}{key})) {
+                identities{app}{key} += record;
             }
         }
         hash<string, list<hash<auto>>> rv = {};
@@ -727,14 +844,20 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         if (!module_context.val()) {
             return NOTHING;
         }
-        if (*string name = module_names{module_context}) {
-            return name;
+        if (module_context.encoding() == "UTF-8") {
+            if (*string name = module_names{module_context}) {
+                return normalizeToUtf8(name);
+            }
+        }
+        string ctx = normalizeToUtf8(module_context);
+        if (*string name = module_names{ctx}) {
+            return normalizeToUtf8(name);
         }
         # a path that is not a loaded module does not identify one
-        if (module_context =~ /[\/\\]/ || module_context =~ /\.(qm|qmod)$/i) {
+        if (ctx =~ /[\/\\]/ || ctx =~ /\.(qm|qmod)$/i) {
             return NOTHING;
         }
-        return module_context;
+        return ctx;
     }
 
     #! Returns the number of apps and actions recorded as unavailable, for the summary of an index build
@@ -758,25 +881,245 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         };
     }
 
-    #! Returns the description of a failure as named in the warning of an index build
-    /** @param desc the description of the failure
+    #! Replaces invalid UTF-8 sequences with U+FFFD while preserving valid ASCII and valid UTF-8 sequences
+    /** @param raw the raw bytes to scan according to RFC 3629 / Unicode Table 3-7 UTF-8 rules
 
-        @return the description on one line, its line breaks replaced by spaces, and shortened to its first
-        @ref MaxLoggedDescriptionLength characters followed by \c "..." if it is longer
+        @return a valid UTF-8 string keeping every valid ASCII and multi-byte UTF-8 sequence and replacing each
+        maximal subpart of an ill-formed subsequence (including lone continuations, truncated sequences, overlong
+        encodings, UTF-16 surrogates, and values above U+10FFFF) with a single \c U+FFFD
     */
-    private:internal static string getLoggedDescription(*string desc) {
-        string rv = replace(replace(desc ?? "", "\r\n", " "), "\n", " ");
-        rv = replace(rv, "\r", " ");
-        if (rv.length() > MaxLoggedDescriptionLength) {
-            rv = rv.substr(0, MaxLoggedDescriptionLength) + "...";
+    private:internal static string sanitizeInvalidUtf8Bytes(binary raw) {
+        binary out = binary();
+        int n = raw.size();
+        int i = 0;
+        while (i < n) {
+            int b0 = raw[i];
+            if (b0 < 0x80) {
+                out += raw.substr(i, 1);
+                ++i;
+            } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+                if (i + 1 < n && (raw[i + 1] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 2);
+                    i += 2;
+                } else {
+                    out += <efbfbd>;
+                    ++i;
+                }
+            } else if (b0 >= 0xe0 && b0 <= 0xef) {
+                bool b1_ok = i + 1 < n && (b0 == 0xe0
+                    ? (raw[i + 1] >= 0xa0 && raw[i + 1] <= 0xbf)
+                    : (b0 == 0xed
+                        ? (raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f)
+                        : ((raw[i + 1] & 0xc0) == 0x80)));
+                if (b1_ok && i + 2 < n && (raw[i + 2] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 3);
+                    i += 3;
+                } else {
+                    out += <efbfbd>;
+                    # Unicode maximal subpart: a valid 2-byte prefix of a truncated 3-byte sequence is one subpart
+                    i += b1_ok ? 2 : 1;
+                }
+            } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+                bool b1_ok = i + 1 < n && (b0 == 0xf0
+                    ? (raw[i + 1] >= 0x90 && raw[i + 1] <= 0xbf)
+                    : (b0 == 0xf4
+                        ? (raw[i + 1] >= 0x80 && raw[i + 1] <= 0x8f)
+                        : ((raw[i + 1] & 0xc0) == 0x80)));
+                bool b2_ok = b1_ok && i + 2 < n && (raw[i + 2] & 0xc0) == 0x80;
+                if (b2_ok && i + 3 < n && (raw[i + 3] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 4);
+                    i += 4;
+                } else {
+                    out += <efbfbd>;
+                    # Unicode maximal subpart: a valid 2- or 3-byte prefix of a truncated 4-byte sequence is one subpart
+                    i += b2_ok ? 3 : (b1_ok ? 2 : 1);
+                }
+            } else {
+                out += <efbfbd>;
+                ++i;
+            }
+        }
+        return binary_to_string(out, "UTF-8");
+    }
+
+    #! Normalizes a string to valid UTF-8 so failure records can always be serialized and logged
+    /** @param text the text to normalize
+
+        @return a valid UTF-8 string: valid UTF-8 inputs are returned unchanged, valid strings in other encodings are
+        converted to UTF-8, and strings with invalid byte sequences keep valid ASCII and valid UTF-8 sequences while
+        replacing each maximal subpart of an ill-formed subsequence with \c U+FFFD
+    */
+    private:internal static string normalizeToUtf8(*string text) {
+        if (!exists text || !text.size()) {
+            return "";
+        }
+        if (text.encoding() == "UTF-8") {
+            return text.isEncodingValid() ? text : sanitizeInvalidUtf8Bytes(binary(text));
+        }
+        try {
+            return convert_encoding(text, "UTF-8");
+        } catch (hash<ExceptionInfo> ex) {
+            return sanitizeInvalidUtf8Bytes(binary(text));
+        }
+    }
+
+    #! Normalizes hash keys to valid UTF-8 and transforms values without renaming keys that are already valid UTF-8
+    /** Keys that are already valid UTF-8 keep their exact names; keys that require UTF-8 conversion or sanitization
+        are added afterwards, and any collision with an existing key is disambiguated with a \c "#N" suffix using a
+        per-base next-suffix counter so repeated collisions stay amortized O(1) per key.
+
+        @param value the input hash
+        @param plain_data if @ref True, recursively transform values with toPlainData(); otherwise use
+        normalizeValueStrings()
+
+        @return a new hash with valid UTF-8 keys and transformed values
+    */
+    private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data) {
+        hash<auto> rv = {};
+        list<hash<auto>> deferred = ();
+        # First pass: keep keys that are already valid UTF-8 unchanged so they are never renamed by an invalid key
+        # appearing earlier in iteration order.
+        foreach hash<auto> pair in (value.pairIterator()) {
+            if (pair.key.encoding() == "UTF-8" && pair.key.isEncodingValid()) {
+                rv{pair.key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
+            } else {
+                push deferred, pair;
+            }
+        }
+        if (!deferred) {
+            return rv;
+        }
+        # Second pass: normalize non-UTF-8 / invalid-UTF-8 keys with a per-base counter to avoid quadratic probing.
+        hash<string, int> next_suffix = {};
+        foreach hash<auto> pair in (deferred) {
+            string base = normalizeToUtf8(pair.key);
+            string key = base;
+            if (rv.hasKey(key)) {
+                int suffix = next_suffix{base} ?? 1;
+                while (rv.hasKey(sprintf("%s#%d", base, suffix))) {
+                    ++suffix;
+                }
+                key = sprintf("%s#%d", base, suffix);
+                next_suffix{base} = suffix + 1;
+            }
+            rv{key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
         }
         return rv;
     }
 
+    #! Normalizes strings and hash keys inside an arbitrary value to valid UTF-8 without replacing objects or call references
+    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N" suffix;
+        keys that are already valid UTF-8 keep their original names.
+    */
+    private:internal static auto normalizeValueStrings(auto value) {
+        switch (value.typeCode()) {
+            case NT_HASH:
+                return normalizeHashKeys(value, False);
+            case NT_LIST:
+                return map normalizeValueStrings($1), value;
+            case NT_STRING:
+                return normalizeToUtf8(value);
+        }
+        return value;
+    }
+
+    #! Normalizes all strings in a discovery failure record to valid UTF-8 while preserving its hashdecl type
+    private:internal static hash<DataProviderDiscoveryFailureInfo> normalizeDiscoveryFailure(
+            hash<DataProviderDiscoveryFailureInfo> failure) {
+        return <DataProviderDiscoveryFailureInfo>{
+            "generation": failure.generation,
+            "kind": failure.kind,
+            "phase": failure.phase,
+            "identity": normalizeToUtf8(failure.identity),
+            "app": exists failure.app ? normalizeToUtf8(failure.app) : NOTHING,
+            "action": exists failure.action ? normalizeToUtf8(failure.action) : NOTHING,
+            "error": normalizeToUtf8(failure.error),
+            "description": normalizeToUtf8(failure.description),
+            "argument": normalizeValueStrings(failure.argument),
+            "module_context": exists failure.module_context ? normalizeToUtf8(failure.module_context) : NOTHING,
+        };
+    }
+
+    #! Normalizes all strings in a discovery report to valid UTF-8 so single-process and worker summaries match
+    private:internal static hash<DataProviderDiscoveryReportInfo> normalizeDiscoveryReport(
+            hash<DataProviderDiscoveryReportInfo> report) {
+        return <DataProviderDiscoveryReportInfo>{
+            "generation": report.generation,
+            "start_revision": report.start_revision,
+            "sealed_revision": report.sealed_revision,
+            "complete": report.complete,
+            "expected": (map <DataProviderDiscoveryExpectedIdentityInfo>{
+                "app": normalizeToUtf8($1.app),
+                "action": exists $1.action ? normalizeToUtf8($1.action) : NOTHING,
+            }, report.expected) ?? (),
+            "apps": (map normalizeToUtf8($1), report.apps) ?? (),
+            "actions": (map normalizeToUtf8($1), report.actions) ?? (),
+            "failures": (map normalizeDiscoveryFailure($1), report.failures) ?? (),
+            "unavailable": (map normalizeDiscoveryFailure($1), report.unavailable) ?? (),
+        };
+    }
+
+    #! Sanitizes a value for single-line logging or CLI output of an index build and optionally caps its character length
+    /** @param text the text to sanitize
+        @param max_length optional maximum number of characters to keep before appending \c "..."
+
+        @return the text on one line in valid UTF-8, with runs of Unicode control (\c Cc), format/bidi/zero-width
+        (\c Cf), line-separator (\c Zl), and paragraph-separator (\c Zp) characters replaced by a single space,
+        trimmed, and shortened to its first @a max_length characters followed by \c "..." if @a max_length is given
+        and the result is longer
+
+        @since %ProviderIndex 1.5
+    */
+    public static string formatLoggedText(*string text, *int max_length) {
+        string rv = normalizeToUtf8(text);
+        if (!rv.size()) {
+            return "";
+        }
+        rv = trim(regex_subst(rv, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+', " ", RE_Global));
+        if (exists max_length && rv.length() > max_length) {
+            rv = rv.substr(0, max_length) + "...";
+        }
+        return rv;
+    }
+
+    #! Formats a single unavailable app/action failure for single-line warning or CLI summary output
+    /** @param failure a failure hash containing \c app, optional \c action, \c error, and optional \c description
+
+        @return a valid UTF-8 single-line entry with sanitized, capped, and \c %y-quoted app, optional action, error
+        code, and non-empty description
+
+        @since %ProviderIndex 1.5
+    */
+    public static string formatFailureSummaryEntry(hash<auto> failure) {
+        string app = formatLoggedText(failure.app, MaxLoggedNameLength);
+        string target = exists failure.action
+            ? sprintf("%y/%y", app, formatLoggedText(failure.action, MaxLoggedNameLength))
+            : sprintf("%y", app);
+        string err = formatLoggedText(failure.error, MaxLoggedNameLength);
+        string desc = getLoggedDescription(failure.description);
+        return desc.val()
+            ? sprintf("%s (%y: %y)", target, err, desc)
+            : sprintf("%s (%y)", target, err);
+    }
+
+    #! Returns the description of a failure as named in the warning of an index build
+    /** @param desc the description of the failure
+
+        @return the description on one line in valid UTF-8, with runs of Unicode control, format/bidi, and
+        line/paragraph separator characters replaced by a space, trimmed, and shortened to its first
+        @ref MaxLoggedDescriptionLength characters followed by \c "..." if it is longer, or \c "" if the description
+        is empty or contains only whitespace/control/format characters
+    */
+    private:internal static string getLoggedDescription(*string desc) {
+        return formatLoggedText(desc, MaxLoggedDescriptionLength);
+    }
+
     #! Logs the apps and actions recorded as unavailable in a published index
-    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and descriptions,
-        each description shortened to @ref MaxLoggedDescriptionLength characters on one line, and each failure is
-        logged in full at debug level
+    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their quoted app/action names,
+        error codes, and descriptions, with Unicode control, format/bidi, and line-separator characters replaced by
+        spaces, names capped to @ref MaxLoggedNameLength characters and descriptions capped to
+        @ref MaxLoggedDescriptionLength characters on one line, and each failure is logged in full (sanitized and
+        quoted, without truncation) at debug level
 
         @param failuremap the failures recorded in the index
     */
@@ -791,15 +1134,18 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             foreach hash<auto> failure in (failures) {
                 ++count;
                 if (names.size() < MaxLoggedFailures) {
-                    names += sprintf("%s%s (%s: %s)", failure.app, exists failure.action ? "/" + failure.action : "",
-                        failure.error, getLoggedDescription(failure.description));
+                    names += formatFailureSummaryEntry(failure);
                 }
                 ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
-                    "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",
-                    failure.app, exists failure.action ? "/" + failure.action : "", failure.kind, failure.phase,
-                    failure.error, failure.description);
+                    "unavailable in the data provider index: [app %y]%s: %s phase %s: %y: %y",
+                    formatLoggedText(failure.app),
+                    exists failure.action ? "/" + sprintf("%y", formatLoggedText(failure.action)) : "",
+                    failure.kind, failure.phase,
+                    formatLoggedText(failure.error),
+                    formatLoggedText(failure.description));
             }
         }
+        ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
         ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "the data provider index was published with %d app(s) and %d action(s) that could "
             "not be initialized and are unavailable in it; %d failure(s): %s%s", summary.failed_apps,
             summary.failed_actions, count, names.join(", "), count > names.size()
@@ -1072,6 +1418,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             }
             foreach hash<auto> i in (types.option_types{action.key}.pairIterator()) {
                 if (*hash<auto> mismatch = mismatches{i.value}) {
+                    ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::OptionTypeMismatch, NOTHING, app,
+                        action.key);
                     push type_info_mismatches, {"app": app, "action": action.key, "option": i.key} + mismatch;
                 }
                 if (refersToTypeGraph(options{i.key}.type_info)) {
@@ -1512,19 +1860,35 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
         hash<auto!> result = {"id": batch.id};
         int rc;
-        try {
+        # the diagnostics of the worker travel back to the build with the worker's result; the build applies its limit
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(hash<auto> sub () {
             if (setup) {
                 setup();
             }
-            result += indexWorkerBatch(batch);
+            return indexWorkerBatch(batch);
+        }, ProviderIndexUtil::MaxDiagnosticsLimit);
+        if (*hash<ExceptionInfo> ex = inspection.exception) {
+            # the error is reported by the build; normalize exception strings before formatting so invalid non-UTF-8
+            # bytes never throw ENCODING-CONVERSION-ERROR before the worker writes its result
+            string err_str = ex.err.typeCode() == NT_STRING
+                ? normalizeToUtf8(ex.err)
+                : normalizeToUtf8(sprintf("%s", ex.err));
+            string desc_str = ex.desc.typeCode() == NT_STRING
+                ? normalizeToUtf8(ex.desc)
+                : normalizeToUtf8(sprintf("%s", ex.desc));
+            result.error = sprintf("%s: %s", err_str, desc_str);
+            try {
+                result.error_detail = normalizeToUtf8(get_exception_string(ex));
+            } catch (hash<ExceptionInfo> fex) {
+                result.error_detail = result.error;
+            }
+            rc = 2;
+        } else {
+            result += inspection.result;
             # the failures of individual apps and actions are recorded by the build
             rc = result.report.failures ? 1 : 0;
-        } catch (hash<ExceptionInfo> ex) {
-            # the error is reported by the build; the details are written to the worker's standard error
-            result.error = sprintf("%s: %s", ex.err, ex.desc);
-            result.error_detail = get_exception_string(ex);
-            rc = 2;
         }
+        result.diagnostics = toPlainData(inspection.diagnostics);
         try {
             writeFileAtomic(batch.result_path, packIndexData(result));
         } catch (hash<ExceptionInfo> ex) {
@@ -1672,7 +2036,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         rv.report = toPlainData(report);
         # the build does not load the worker's modules, so the owners of the failures are resolved here
         hash<string, string> module_names = getModuleNames();
-        rv.failure_modules = map {$1.module_context: getFailureModule($1.module_context, module_names)},
+        rv.failure_modules = map {normalizeToUtf8($1.module_context): getFailureModule($1.module_context, module_names)},
             report.unavailable, exists getFailureModule($1.module_context, module_names);
         return rv + ConnectionSchemeCache::publishStableRegistrySnapshot(
             scheme_registry_revision, hash<auto> sub () {
@@ -1724,15 +2088,20 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         };
     }
 
-    #! Returns the given value with all objects and call references replaced by descriptions
+    #! Returns the given value with all objects and call references replaced by descriptions and strings normalized to valid UTF-8
+    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N"
+        suffix so no entry is silently dropped; keys that are already valid UTF-8 keep their original names.
+    */
     private:internal static auto toPlainData(auto value) {
         switch (value.typeCode()) {
             case NT_HASH:
-                return map {$1.key: toPlainData($1.value)}, value.pairIterator();
+                return normalizeHashKeys(value, True);
             case NT_LIST:
                 return map toPlainData($1), value;
             case NT_OBJECT:
                 return sprintf("<object of class %s>", value.className());
+            case NT_STRING:
+                return normalizeToUtf8(value);
         }
         if (value.callp()) {
             return "<call reference>";
@@ -1874,6 +2243,10 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
                 continue;
             }
             *hash<auto> result = run.result;
+            # the diagnostics that the worker reported travel back with its result
+            if (result.diagnostics) {
+                ProviderIndex::mergeIndexDiagnostics(result.diagnostics);
+            }
             list<string> items = map $1.name, batch.items;
             worker_summary += {
                 "id": batch.id,
@@ -2082,11 +2455,15 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             "failures": failures,
             "unavailable": unavailable,
         };
+        # the failures of the workers are diagnostics of the build
+        reportBlockingDiagnostics(failures, module_names + failure_modules);
+        reportFailureMapDiagnostics(getFailureMap(unavailable, module_names + failure_modules));
         if (failures) {
             throw "DATA-PROVIDER-DISCOVERY-ERROR", sprintf("data provider index workers reported %d failure(s)",
                 failures.size()), report;
         }
 
+        report = normalizeDiscoveryReport(report);
         # write the index one app at a time from the worker fragments; every factory registered by a worker has its
         # info in the index, and seeded info takes precedence, like the seeded module of a factory
         hash<auto> maps = {
@@ -2120,6 +2497,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             "type_info_mismatches": type_info_mismatches,
             "workers": worker_summary,
         } + getFailureSummary(maps.failuremap), opts.write_canonical_yaml);
+        # removed before the result is returned, so that a failure to remove it is in the diagnostics of the build
+        removeStagingDir(staging_dir);
         logFailures(maps.failuremap);
         return rv;
 %endif
@@ -2408,12 +2787,17 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
     #! Removes the staging directory of a worker build
     private:internal static removeStagingDir(string dir) {
+        # removed already
+        if (!is_dir(dir)) {
+            return;
+        }
         try {
             Dir d();
             d.chdir(dir);
             map unlink(dir + DirSep + $1), d.listFiles();
             rmdir(dir);
         } catch (hash<ExceptionInfo> ex) {
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::StagingDirRemoveFailed);
             ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "Unable to remove the index build staging directory %y: %s: %s", dir,
                 ex.err, ex.desc);
         }

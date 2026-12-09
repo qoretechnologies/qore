@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CatchScopeCallerTest
+
+#! An exception that a callee raises does not close the catch scopes of its callers (qore#9067)
+/** In native code, the exception path of a block that leaves a catch block of simple statements (an exception anchor,
+    such as a block with an on_exit handler and a block with a local in it) closed the catch scopes down to the depth
+    of the catch stack at the frame's first catch scope; an exception raised before the frame opened a catch scope
+    found no depth set there and closed the catch scopes of the callers, deleting their exceptions: a rethrow in the
+    caller's catch block then failed (an assertion in a debug build).  The module CatchScopeCaller.qm is loaded as
+    source and compiled with qcc -m at -O0 and -O3, and the worker is run in each execution mode; every run must give
+    the output of the AST interpreter.
+*/
+class CatchScopeCallerTest inherits QUnit::Test {
+    public {
+        #! the output of the worker with the AST interpreter
+        const Expected = "early: [\"i:1\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
+early: [\"i:1\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
+late: [\"i:1\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
+late: [\"i:1\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
+own: [\"i:1\", \"oe\", \"inner:B\", \"caught:OUTER\"]
+own: [\"i:1\", \"oe\", \"inner:B\", \"caught:OUTER\"]
+";
+
+        #! the optimization levels of the module compiles
+        const OptLevels = (0, 3);
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("CatchScopeCallerTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("module as source", \sourceTest());
+        foreach int opt in (OptLevels) {
+            addTestCase(sprintf("module compiled with qcc -m -O%d", opt), \qmodTest(), (opt,));
+        }
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        checkModes("source", get_script_dir());
+    }
+
+    qmodTest(int opt) {
+        TmpDir tmp("qore-catch-scope-caller-");
+        string qmod = tmp.path + DirSep + "CatchScopeCaller.qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -m -O%d -o %s %s 2>&1",
+            libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, qmod,
+            get_script_dir() + DirSep + "CatchScopeCaller.qm"));
+        assertTrue(is_file(qmod), sprintf("qcc -m -O%d: %s", opt, out));
+        # the functions run as the native code of the module, not compiled by the execution mode
+        checkModes(sprintf("qmod -O%d", opt), tmp.path, ExecModeHarness::NativeCheck::None);
+    }
+
+    #! runs the worker in each execution mode with the module directory first in the module path
+    private checkModes(string label, string module_dir, *ExecModeHarness::NativeCheck check) {
+        string module_path = module_dir;
+        if (ENV.QORE_MODULE_DIR) {
+            module_path += ":" + ENV.QORE_MODULE_DIR;
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string output = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s "
+                "%s -b --enable-debug --exec-mode=%s %s", libqore_dir, libqore_dir, module_path, qore_bin, mode,
+                get_script_dir() + DirSep + "catch-scope-caller-worker.qr"), check);
+            assertEq(Expected, output, sprintf("%s %s: the output of the AST interpreter", label, mode));
+        }
+    }
+}

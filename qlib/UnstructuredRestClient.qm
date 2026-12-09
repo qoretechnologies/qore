@@ -33,6 +33,7 @@
 %requires QoreAsyncJobUtils
 %requires Util
 %requires json
+%requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
     version = "1.0";
@@ -180,9 +181,24 @@ printf("%y\n", result.extracted_data[0].data);
 
 
 public namespace UnstructuredRestClient {
+#! Module-private: returns a URL or request target for an exception or a log message
+/** The password of the URL and every value of its query and fragment are masked, as they can hold credentials
+*/
+string sub get_diagnostic_url(string url) {
+    return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
+}
+
+#! Module-private: maps Unstructured connection schemes to their HTTP transport schemes
+string sub normalize_transport_url(string url) {
+    string rv = url;
+    rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
+    rv =~ s/^unstructured:\/\//https:\/\//i;
+    return rv;
+}
+
 #! Module-private URL normalizer shared by Platform URL derivation and known-deployment matching
 string sub normalize_endpoint_url(string url) {
-    string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+    string norm = UnstructuredRestClient::normalize_transport_url(url);
     hash<UrlInfo> info = parse_url(norm);
     string scheme = (info.protocol ?? "").lwr();
     string host = (info.host ?? "").lwr();
@@ -244,11 +260,8 @@ public class UnstructuredRestClientBase {
 
         @since %UnstructuredRestClient 1.0
     */
-    static string normalizeTransportUrl(string url) {
-        string rv = url;
-        rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
-        rv =~ s/^unstructured:\/\//https:\/\//i;
-        return rv;
+    private:hierarchy static string normalizeTransportUrl(string url) {
+        return UnstructuredRestClient::normalize_transport_url(url);
     }
 
     #! Returns the Transform API URL paired with the given partition API URL
@@ -509,8 +522,10 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw REST-RESPONSE-ERROR any other error response of the submission
 
         Once the job is accepted, every exception's argument has its \c job_id and \c poll_url, so that the job
-        can be followed rather than submitted again; the \c poll_url is the location that the server gave for the
-        job, as given (the message of the exception gives it with any password masked).
+        can be followed rather than submitted again.  \c poll_url is the location of the job as the server gave it:
+        it can carry a credential that the server issued for the job (such as a signature in its query), so it must
+        not be logged as given; the message of the exception gives the location with its password and the values of
+        its query masked.
 
         @par Example
         @code{.py}
@@ -589,11 +604,13 @@ printf("%y\n", result.extracted_data[0].data);
                 try {
                     r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !ex.arg."transient") {
+                    # ex.arg is read as a hash: it is of any type for an exception of another origin (qore#9047)
+                    hash<auto> poll_arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !poll_arg."transient") {
                         rethrow;
                     }
                     # the job may still exist: polled again after the interval, until the bound expires
-                    last_error = ex.arg{"status_code", "code", "message"};
+                    last_error = poll_arg{"status_code", "code", "message"};
                     return {"status": "processing", "pending": True};
                 }
                 remove last_error;
@@ -640,9 +657,12 @@ printf("%y\n", result.extracted_data[0].data);
                 final_status = terminal_status;
             } else {
                 throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
-                    "%y%s", milliseconds(max_wait_ms), job_id, get_masked_url(location),
+                    "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
-                    job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
+                    job_info + {
+                        "last_status": (ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {}).last_status.status,
+                        "last_error": last_error,
+                    };
             }
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
@@ -690,7 +710,8 @@ printf("%y\n", result.extracted_data[0].data);
                 case "FUTURE-TIMEOUT":
                 case "HTTPCLIENT-TIMEOUT":
                     throw "UNSTRUCTURED-EXTRACT-TIMEOUT", sprintf("the extraction request %s %s did not complete "
-                        "within its bound of %dms (%s: %s)", method, target.path, timeout_ms, ex.err, ex.desc),
+                        "within its bound of %dms (%s: %s)", method,
+                        UnstructuredRestClient::get_diagnostic_url(target.path), timeout_ms, ex.err, ex.desc),
                         job_info;
                 case "REST-RESPONSE-ERROR":
                     UnstructuredRestClientIo::throwExtractError(ex, job_info);
@@ -705,7 +726,8 @@ printf("%y\n", result.extracted_data[0].data);
                     # once the job is accepted, every error says which job it is, so that it can be followed
                     if (job_info) {
                         throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the extraction job %y at %y "
-                            "failed: %s: %s", job_info.job_id, get_masked_url(job_info.poll_url), ex.err, ex.desc),
+                            "failed: %s: %s", job_info.job_id,
+                            UnstructuredRestClient::get_diagnostic_url(job_info.poll_url), ex.err, ex.desc),
                             job_info + {"error": ex.err, "transient": False};
                     }
             }
@@ -731,8 +753,10 @@ printf("%y\n", result.extracted_data[0].data);
         @ref True for the statuses in @ref ExtractTransientPollCodes, which are polled again
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
-        int status_code = ex.arg.status_code ?? 0;
-        auto body = ex.arg.body;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash (qore#9047)
+        hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        int status_code = exarg.status_code.typeCode() == NT_INT ? exarg.status_code : 0;
+        auto body = exarg.body;
         *string code = body.typeCode() == NT_HASH && body.code.typeCode() == NT_STRING ? body.code : NOTHING;
         *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
             ? body.message
@@ -795,13 +819,13 @@ printf("%y\n", result.extracted_data[0].data);
         link =~ s/#.*$//;
         if (link =~ /[\r\n\\]/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: %y",
-                get_masked_url(location));
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         *list<*string> parts = (link =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?]*)(.*)$/);
         if (!parts) {
             if (link =~ /^\/\//) {
                 throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: "
-                    "%y", get_masked_url(location));
+                    "%y", UnstructuredRestClient::get_diagnostic_url(location));
             }
             # a path relative to the extract endpoint, or a complete path
             if (link =~ /^\//) {
@@ -819,7 +843,7 @@ printf("%y\n", result.extracted_data[0].data);
                 != UnstructuredRestClientIo::getUrlOrigin(getUrl())) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a job location on another origin "
                 "than the Transform API (%y); it is not polled, as the API key would be sent there",
-                get_masked_url(location));
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         string path = parts[2] ?? "";
         if (!path.val() || path =~ /^\?/) {
@@ -831,27 +855,30 @@ printf("%y\n", result.extracted_data[0].data);
         };
     }
 
-    #! Returns the origin of a URL, lower case and with its default port
+    #! Returns the origin of the Transform API URL, lower case and with its default port
+    /** The user information of the URL (credentials that the client sends to its own server) is not part of its
+        origin
+    */
     private static string getUrlOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?#]*)/);
+        string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        *list<*string> parts = (norm =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin", get_masked_url(url));
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
+                UnstructuredRestClient::get_diagnostic_url(url));
         }
         return UnstructuredRestClientIo::getOrigin(parts[0], parts[1]);
     }
 
-    #! Returns an origin from a scheme and an authority, lower case and with the default port
+    #! Returns an origin from a scheme and the authority of a job location, lower case and with the default port
+    /** Only standard HTTP/HTTPS transport schemes match a normalized Transform API URL; Qore connection schemes
+        (\c unstructured://, \c unstructuredhttp://) are never mapped here so a server-sent \c Location header using
+        either scheme is rejected symmetrically as another origin.
+    */
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
         }
         string s = scheme.lwr();
-        # map this module's connection schemes to their HTTP transport schemes
-        if (s == "unstructured") {
-            s = "https";
-        } else if (s == "unstructuredhttp") {
-            s = "http";
-        }
         string a = authority.lwr();
         if (a !~ /:[0-9]+$/) {
             a += s == "http" ? ":80" : ":443";
@@ -1221,7 +1248,8 @@ public class UnstructuredPlatformRestClientIo inherits RestClientIo::RestClientI
             if (!derived.val()) {
                 throw "UNSTRUCTURED-PLATFORM-URL-ERROR",
                     sprintf("cannot derive a Platform API URL for non-hosted endpoint %y; "
-                        "set the 'platform_url' option explicitly", opts.url);
+                        "set the 'platform_url' option explicitly",
+                        UnstructuredRestClient::get_diagnostic_url(opts.url));
             }
             rv.url = derived;
         }
@@ -1461,8 +1489,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @return @ref True if the server rejected the API key
     */
     private static bool isApiKeyRejection(hash<ExceptionInfo> ex) {
-        return ex.err == "REST-RESPONSE-ERROR"
-            && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code")) {
+            return False;
+        }
+        return ex.arg.status_code == 401 || ex.arg.status_code == 403;
     }
 
     #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls
@@ -1525,11 +1555,12 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
                     cast<UnstructuredRestClientIo>(client.copyWithUrl(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
-                rejected += sprintf("%s (%s)", entry.candidate_url, ex.err);
+                rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
                 continue;
             }
             info("connection %y: the API key is not accepted by %y but is accepted by %y; moving "
-                "the connection there%s", name, get_masked_url(real_url), entry.candidate_url,
+                "the connection there%s", name, UnstructuredRestClient::get_diagnostic_url(real_url),
+                UnstructuredRestClient::get_diagnostic_url(entry.candidate_url),
                 rejected ? sprintf("; also rejected by: %y", rejected) : "");
             # correct this object as well as the stored connection, so that clients created before
             # the platform reloads the connection already target the right deployment
@@ -1539,7 +1570,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         }
         if (rejected) {
             info("connection %y: the API key is not accepted by %y or by any other known "
-                "deployment: %y", name, get_masked_url(real_url), rejected);
+                "deployment: %y", name, UnstructuredRestClient::get_diagnostic_url(real_url), rejected);
         }
         return False;
     }

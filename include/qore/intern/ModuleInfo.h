@@ -569,8 +569,9 @@ public:
             str.concat("<empty>");
             return;
         }
+        // each directory is shown valid in the default encoding (qore#9064)
         for (strdeque_t::const_iterator i = dlist.begin(), e = dlist.end(); i != e; ++i) {
-            str.concat((*i).c_str());
+            str.concat(qore_msg_text((*i).c_str()).c_str());
             str.concat(':');
         }
         str.terminate(str.size() - 1);
@@ -2003,7 +2004,8 @@ public:
             ExceptionSink* xsink) override {
         if (xsink) {
             xsink->raiseException(*loc, "PARSE-COMMAND-ERROR", QoreValue(), "module '%s' loaded from '%s' is a user "
-                "module; only builtin modules can support parse commands", name.c_str(), filename.c_str());
+                "module; only builtin modules can support parse commands", qore_msg_text(name.c_str()).c_str(),
+                qore_msg_path(filename.c_str()).c_str());
         }
     }
 

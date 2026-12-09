@@ -26,6 +26,7 @@
 
 %requires Logger
 %requires AsyncSocketIo
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires Mime
 %requires Util
@@ -74,9 +75,11 @@ module HttpClientIo {
       the pooled connection itself to code that no sandbox restricts or that owns the manager; code that only waits
       for a connection, as a sandboxed borrower of a lent manager does, uses
       @ref HttpClientIo::HttpClientConnectionManager::acquireConnectionStatusAsync() "acquireConnectionStatusAsync()",
-      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  They can
-      cancel a race with
-      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()"
+      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  The
+      manager drives such a race to its end, within its bound, whether or not a caller still waits for it, and pools
+      its winner; a caller that stops waiting leaves nothing behind, and
+      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()" only ends a
+      race early, for every caller that waits for it
     - <b>HTTP/1.1 support</b>: Serial request/response with keep-alive; connection manager creates
       multiple connections for concurrent requests
     - <b>True multiplexing</b>: Multiple concurrent streams on a single connection (HTTP/2, HTTP/3)
@@ -118,6 +121,48 @@ module HttpClientIo {
     \c HTTPCLIENT-REQUEST-BODY-ERROR. Receiving a streaming response to a bodyless GET remains supported.
     Redirects that change the request method to GET discard the original body and content headers.
     Errors give URLs without their passwords.
+
+    @subsection httpclientio_request_headers Framing and Connection Header Fields
+    The client frames every request (\c Content-Length, or chunks or frames for a streamed body) and owns its
+    connection, so a request header field that frames the message or is specific to the connection is refused with
+    \c HTTPCLIENT-REQUEST-HEADER-ERROR before anything is sent, unless it says what the client does itself; the error
+    names a field that is an HTTP token but never gives its value (for a name that is not a token, see below)
+    (qore#9020):
+    |!Field|!Allowed
+    |\c Content-Length|the length of the body that is sent (\c 0 without a body), if the body is not streamed
+    |\c Transfer-Encoding|\c chunked for a streamed body
+    |\c TE|\c trailers
+    |\c Upgrade|over HTTP/1.1, with a value, to ask for a protocol upgrade
+    |\c Connection|\c close, \c keep-alive, and over HTTP/1.1 \c upgrade or \c te with that field
+    |\c Proxy-Connection|\c close and \c keep-alive
+    |\c Keep-Alive|any value
+    |\c Expect|never
+    HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2): over
+    them, an allowed \c Connection, \c Proxy-Connection, \c Keep-Alive or \c Transfer-Encoding field, which says
+    only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
+    not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
+    the name, only its length and the offset of its first character that is not allowed (a field given as
+    <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
+    refused too, as is a name that differs from one of them only in characters other than letters and digits (ex:
+    \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
+    field.  The value of a field is sent as text: a string, a number, a boolean or date value, or a list of them for a
+    field given more than once; another value (a hash, binary value or object), which would be sent as an empty
+    field, is refused with the same error, which gives its type, not the value.
+    @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
+    that differs instead, as a silent replacement would hide a request whose declared framing does not match its
+    body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
+    as given, but \c Host is given once (RFC 9112 section 3.2): a \c Host field given more than once (in another case,
+    or as a list of more than one value) or as an empty list is refused, as servers and proxies that take the first
+    or the last one would send the request to different hosts.
+    Pseudo-header fields (<tt>:</tt>-prefixed) are protocol controls: over HTTP/2, a caller's \c :authority,
+    \c :method, \c :path or \c :scheme replaces the one that the client would send, while over HTTP/3 they are not
+    sent (only \c :protocol is, for an extended \c CONNECT request), and the authority is taken from \c Host or
+    the URL; give the target as \c Host to send it on every protocol.  Over HTTP/1.1 they are not sent.
+    The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
+    a name that is not an HTTP token, a field above that frames the message or is specific to the connection,
+    \c Host or \c Trailer (RFC 9110 section 6.5.1), or a value with a control character other than horizontal tab
+    (a CR or LF would end the trailer section and start another request on an HTTP/1.1 connection) is refused with
+    \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name that is not a token.
 
     @section httpclientio_components Components
 
@@ -583,6 +628,14 @@ public namespace HttpClientIo {
             the limit is exceeded.  The request is made with a @ref HttpClientRequestPollOperation.
         */
         *int max_response_body_size;
+
+        #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside the headers that carry credentials by their names
+        /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
+
+            @since HttpClientIo 1.0
+        */
+        *list<string> sensitive_headers;
     }
 
     #! Credentials for HTTP authentication
@@ -621,6 +674,12 @@ public namespace HttpClientIo {
     #! Unified connection manager options
     public hashdecl HttpClientConnectionManagerOptions {
         #! Maximum connections per host
+        /** Counts the open connections of the pool of a host that can take requests: neither closed nor draining (a
+            draining connection finishes its requests and takes no new one).  When a host has this many, a request
+            uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it; a connection that a request or
+            a race created while other connections filled the pool is closed before it carries a request.  0 means
+            no limit
+        */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
         #! Maximum streams per connection
@@ -931,6 +990,12 @@ public namespace HttpClientIo {
             the Location header.  Overrides \c max_redirects.
         */
         bool redirect_passthru = False;
+
+        #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside the headers that carry credentials by their names
+        /** @since HttpClientIo 1.0
+        */
+        *list<string> sensitive_headers;
     }
 
     #! Returns the boolean value of an option of a client, such as a TLS option
@@ -1134,8 +1199,10 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
             }
             if (encode) {
                 if (pre_encoded) {
+                    # the target is given with its sensitive query values masked (qore#9001)
                     throw "URL-ENCODING-ERROR", sprintf("request target %y contains character %y at offset %d, "
-                        "which must be percent-encoded", target, c < 0x80 ? chr(c) : sprintf("\\x%02x", c), i);
+                        "which must be percent-encoded", http_client_diagnostic_target(target),
+                        c < 0x80 ? chr(c) : sprintf("\\x%02x", c), i);
                 }
                 rv += sprintf("%%%02X", c);
             } else {
@@ -1282,6 +1349,205 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         }
     }
 
+    #! The lower-case names of the request header fields that the client checks (qore#9020)
+    const FramingFields = {
+        "connection": True,
+        "content-length": True,
+        "expect": True,
+        "keep-alive": True,
+        "proxy-connection": True,
+        "te": True,
+        "transfer-encoding": True,
+        "upgrade": True,
+    };
+
+    #! Returns True if a request header value is sent as its text: a scalar value, or a list of them for a field given
+    #! more than once (qore#9020)
+    bool sub http_header_value_is_text(auto v, bool in_list = False) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BOOLEAN:
+            case NT_DATE:
+            case NT_NOTHING:
+            case NT_NULL:
+                return True;
+            case NT_LIST:
+                if (in_list) {
+                    return False;
+                }
+                foreach auto e in (v) {
+                    if (!http_header_value_is_text(e, True)) {
+                        return False;
+                    }
+                }
+                return True;
+        }
+        return False;
+    }
+
+    #! Refuses request header fields that frame the message or are specific to the connection (qore#9020)
+    /** The client frames every request and owns its connection, so a caller's field is refused unless it says
+        what the client does itself; see @ref httpclientio_request_headers.
+
+        @param headers the request header fields of the caller
+        @param http1 @ref True for an HTTP/1.1 connection (or one whose protocol is not known yet)
+        @param body the request body
+        @param body_streaming @ref True if the request body is streamed
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused, or a value is not sent as text (a hash, binary value
+        or object, or a list with one); the error names a field that is an HTTP token, never its value; for a name
+        that is not a token, it gives only the name's length and the offset of its first character that is not
+        allowed
+    */
+    sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
+        # the fields named as options by Connection, and the lower-case names already seen
+        hash<string, bool> present;
+        foreach string key in (keys headers) {
+            # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
+            if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                # no character of the name is given, as a value or a secret can be in it (a field given as
+                # "name: value"): only its length and the offset of its first character that is not allowed
+                *string prefix = (key =~ x/^(:?[!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request header field name is not an HTTP token "
+                    "(length %d, first character that is not allowed at offset %d)", key.length(),
+                    (prefix ?? "").length());
+            }
+            # a hash, binary value or object would be sent as an empty field
+            if (!http_header_value_is_text(headers{key})) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y has a value that is not "
+                    "sent as text (type %y, or a list with one), and is refused", key, headers{key}.type());
+            }
+            string lkey = key.lwr();
+            # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") would read a variant of
+            # a field that frames the message as that field
+            string fkey = lkey;
+            fkey =~ s/[^a-z0-9]/-/g;
+            if (fkey != lkey && FramingFields{fkey}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is a variant of %y, which "
+                    "a server can read as that field, and is refused", key, fkey);
+            }
+            if (exists present{lkey} && (FramingFields{lkey} || lkey == "host")) {
+                # a field that frames the message, and Host, which says where it goes (RFC 9112 section 3.2), are
+                # given once
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is given more than once",
+                    key);
+            }
+            # a field without a value is not sent as an option
+            present{lkey} = exists headers{key} && headers{key} !== "";
+        }
+        foreach hash<auto> i in (headers.pairIterator()) {
+            auto v = i.value;
+            bool ok = False;
+            switch (i.key.lwr()) {
+                case "host":
+                    # a list would be sent as more than one field, and servers and proxies that take the first or the
+                    # last one would send the request to different hosts; an empty list would send none
+                    if (v.typeCode() == NT_LIST && v.size() != 1) {
+                        throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is not given "
+                            "once: it has %d values", i.key, v.size());
+                    }
+                    continue;
+                case "content-length":
+                    # only the length that the client sends itself
+                    ok = !body_streaming && (v.typeCode() == NT_INT || (v.typeCode() == NT_STRING
+                        && trim(v) =~ /^[0-9]+\z/)) && int(v) == (body ? body.size() : 0);
+                    break;
+                case "transfer-encoding":
+                    # only the chunked coding with which the client streams a body over HTTP/1.1 (HTTP/2 and HTTP/3
+                    # stream it in frames, and the field is left out)
+                    ok = body_streaming && v.typeCode() == NT_STRING && trim(v).lwr() == "chunked";
+                    break;
+                case "te":
+                    # the only value allowed by HTTP/2 and HTTP/3
+                    ok = v.typeCode() == NT_STRING && trim(v).lwr() == "trailers";
+                    break;
+                case "upgrade":
+                    ok = http1 && present.upgrade;
+                    break;
+                case "connection":
+                case "proxy-connection":
+                    # close and keep-alive, which change nothing in the framing (over HTTP/2 and HTTP/3 the field is
+                    # left out), and over HTTP/1.1 the options for the Upgrade and TE fields that the request has
+                    if (v.typeCode() == NT_STRING) {
+                        ok = True;
+                        foreach string opt in (v.split(",")) {
+                            opt = trim(opt).lwr();
+                            if (opt != "close" && opt != "keep-alive" && (!http1 || i.key.lwr() != "connection"
+                                    || (opt != "upgrade" && opt != "te") || !present{opt})) {
+                                ok = False;
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                case "keep-alive":
+                    # parameters of a persistent connection, which change nothing in the framing (over HTTP/2 and
+                    # HTTP/3 the field is left out)
+                    ok = True;
+                    break;
+                case "expect":
+                    break;
+                default:
+                    continue;
+            }
+            if (!ok) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y frames the message or is "
+                    "specific to the connection, which the client manages, and is refused with this value or on this "
+                    "protocol", i.key);
+            }
+        }
+    }
+
+    #! The lower-case names of the fields that a request trailer section cannot have (qore#9020)
+    /** They frame or route the message or are specific to the connection (RFC 9110 section 6.5.1)
+    */
+    const TrailerRefusedFields = {
+        "connection": True,
+        "content-length": True,
+        "host": True,
+        "keep-alive": True,
+        "proxy-connection": True,
+        "te": True,
+        "trailer": True,
+        "transfer-encoding": True,
+        "upgrade": True,
+    };
+
+    #! Refuses request trailer fields that cannot be sent in a trailer section (qore#9020)
+    /** A trailer section is written to an HTTP/1.1 message as given: a name that is not a token or a value with a
+        CR or LF would end the section and start another request on the connection; see
+        @ref httpclientio_request_headers.
+
+        @param trailers the trailer fields of the caller
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
+        its value; for a name that is not a token, it gives only the name's length and the offset of its first
+        character that is not allowed
+    */
+    sub check_http_request_trailers(*hash<string, string> trailers) {
+        foreach hash<auto> i in (trailers.pairIterator()) {
+            if (i.key !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                *string prefix = (i.key =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request trailer field name is not an HTTP "
+                    "token (length %d, first character that is not allowed at offset %d)", i.key.length(),
+                    (prefix ?? "").length());
+            }
+            if (TrailerRefusedFields{i.key.lwr()}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y frames or routes the "
+                    "message or is specific to the connection, and cannot be sent in a trailer section", i.key);
+            }
+            # no control character but horizontal tab (RFC 9110 section 5.5)
+            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f]/) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("the value of request trailer field %y contains a "
+                    "control character; trailer field values cannot contain control characters other than "
+                    "horizontal tab", i.key);
+            }
+        }
+    }
+
     #! Returns True if the given connection error is a refused server certificate
     /** A refused certificate is \c SOCKET-SSL-ERROR with the OpenSSL verification result in \c ssl_verify_error of
         the exception argument, over TCP and QUIC alike.  It is never retried as a failed connection: a retry could only
@@ -1309,6 +1575,17 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     */
     bool sub http_is_terminal_connection_error(*hash<auto> err) {
         return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+    }
+
+    #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
+    /** The values of the query parameters with sensitive names are masked as with
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
+        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
+        this
+    */
+    string sub http_client_diagnostic_target(string target) {
+        return mask_sensitive_url_query_values(target);
     }
 
     #! Returns True if the given octet is a hexadecimal digit

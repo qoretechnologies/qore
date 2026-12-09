@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The record update and delete methods of AbstractDataProvider raise a sandbox or security policy denial with its own
+# code, and wrap any other error in UPDATE-RECORDS-ERROR or DELETE-RECORDS-ERROR as before (qore#8947).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+
+%exec-class UpdateDeleteDenialErrorsTest
+
+#! a data provider whose update and delete operations raise the error that it is given
+class ErrorDataProvider inherits AbstractDataProvider {
+    private {
+        string err;
+    }
+
+    constructor(string err) {
+        self.err = err;
+    }
+
+    string getName() {
+        return "ErrorDataProvider";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ErrorDataProvider",
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "the ID", IntType),
+        };
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "the operation was refused";
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "the operation was refused";
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "the operation was refused";
+    }
+}
+
+class UpdateDeleteDenialErrorsTest inherits QUnit::Test {
+    constructor() : Test("UpdateDeleteDenialErrors", "1.0") {
+        addTestCase("policy denials are raised with their own code", \denialTest());
+        addTestCase("other errors are wrapped", \otherErrorTest());
+        set_return_value(main());
+    }
+
+    #! calls each update and delete method of the provider, and checks the error that each raises
+    private checkAll(string err, string update_err, string delete_err) {
+        ErrorDataProvider dp(err);
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": "==",
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+        };
+        string desc = err + ": the operation was refused";
+        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateRecords(),
+            ({"id": 2}, {"id": 1}));
+        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateRecords(),
+            ({"id": 2}, exp));
+        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateSingleRecord(),
+            ({"id": 2}, {"id": 1}));
+        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateSingleRecord(),
+            ({"id": 2}, exp));
+        assertThrows(delete_err, delete_err == err ? "the operation was refused" : desc, \dp.deleteRecords(),
+            ({"id": 1},));
+        assertThrows(delete_err, delete_err == err ? "the operation was refused" : desc, \dp.deleteRecords(),
+            (exp,));
+    }
+
+    denialTest() {
+        # a code of DpqlSandboxDenialErrorCodes and codes matching its patterns
+        foreach string err in ("DB-SANDBOX-ERROR", "TABLE-ACCESS-DENIED", "DATA-PROVIDER-REGISTRATION-DENIED",
+                "X-SANDBOX-ERROR") {
+            checkAll(err, err, err);
+        }
+    }
+
+    otherErrorTest() {
+        foreach string err in ("TABLE-ERROR", "ACCESS-DENIED-X", "SANDBOX-ERROR-X") {
+            checkAll(err, "UPDATE-RECORDS-ERROR", "DELETE-RECORDS-ERROR");
+        }
+    }
+}

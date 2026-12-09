@@ -57,9 +57,11 @@ Publication mode of `QoreDetachedValueCheck`:
 - the shared count of values is bounded (1M), and every 4096 values the cancellation and interrupts of the thread
   (host: `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
   checked; a stop refuses
-- host mode (`pub_host`): references and weak list/hash references are skipped (not followed, as in the host marking
-  walk), and the private data of a builtin class with no rule is not read; governed mode refuses both, as the
-  registration check does; the object that a call reference or closure is bound to is skipped by the rule of the
+- host mode (`pub_host`): weak list/hash references are skipped (not followed, as in the host marking walk), every
+  reference (an element, a member, or one that a closure captured) is followed to the storage that it designates
+  (`QoreDetachedValueCheck::checkReference()`, as the host marking walk follows it, qore#9043), and the
+  private data of a builtin class with no rule is not read; governed mode refuses both, as the registration check
+  does; the object that a call reference or closure is bound to is skipped by the rule of the
   host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
   `QoreRegisteredGraphMarker::skipsBoundObject()`), and the contents of a `Queue` are not read (the marking walk does
   not read them), so the check covers exactly the graph that the marking walk registers: the host's own registry

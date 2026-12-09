@@ -267,6 +267,49 @@ class TestWatchProvider inherits CdsEntityWatchDataProvider {
     }
 }
 
+#! the argument of an exception that is a hashdecl instance without a "status_code" member
+hashdecl CdsErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with a "status_code" member
+hashdecl CdsErrArgStatus {
+    int status_code;
+}
+
+class CdsErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! A client whose PATCH and GET of the entity definitions fail with the exception given (qore#9047)
+class FailingCdsRestClientIo inherits CdsRestClientIo {
+    public {
+        #! the argument of the exception to throw
+        auto fail_arg;
+        bool fail_patch = False;
+        bool fail_entity_definitions = False;
+    }
+
+    constructor(hash<auto> opts) : CdsRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        if (fail_patch) {
+            throw "PATCH-FAILED", "the request failed", fail_arg;
+        }
+        return CdsRestClientIo::restPatch(path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        if (fail_entity_definitions && path =~ /^EntityDefinitions/) {
+            throw "GET-FAILED", "the request failed", fail_arg;
+        }
+        return CdsRestClientIo::restGet(path, hdr);
+    }
+}
+
 #! Tests the CdsRestDataProvider module with CdsRestClientIo against an emulated Dataverse organisation
 class CdsRestDataProviderIoTest inherits QUnit::Test {
     private {
@@ -281,6 +324,7 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
         addTestCase("search with paging", \searchTest());
         addTestCase("create", \createTest());
         addTestCase("upsert", \upsertTest());
+        addTestCase("exception arguments of any type", \errorArgShapesTest());
         addTestCase("update and delete", \updateDeleteTest());
         addTestCase("query literals", \queryLiteralTest());
         addTestCase("CDS errors", \cdsErrorTest());
@@ -477,6 +521,62 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
             assertEq(sprintf("account With Id = %s Does Not Exist", id), ex.desc);
             assertEq(404, ex.arg.status_code);
             assertEq("0x80040217", ex.arg.decoded_body.error."code");
+        }
+    }
+
+    #! An error of a request decides on its 404 or 403 status only from a hash argument; an argument of any other type
+    #! gives the original exception, never an INVALID-MEMBER of the check (qore#9047)
+    errorArgShapesTest() {
+%ifdef NoXml
+        testSkip("no xml module");
+%endif
+        FailingCdsRestClientIo rest(getClientOptions());
+        ODataEntityDataProvider accounts = getAccountProvider(rest);
+        string id = "33333333-3333-3333-3333-333333333333";
+
+        hash<string, auto> shapes = {
+            "hashdecl without a status_code member": <CdsErrArgOther>{"other": "x"},
+            "hash without a status_code": {"other": "x"},
+            "plain object": new CdsErrArgObject(),
+            "string": "404",
+            "nothing": NOTHING,
+        };
+        rest.fail_patch = True;
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            rest.fail_arg = i.value;
+            try {
+                accounts.upsertRecord({"accountid": id, "name": "x"});
+                assertTrue(False, "upsert should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PATCH-FAILED", ex.err, i.key);
+            }
+        }
+        # a 404 of a hashdecl argument creates the record, as that of a hash does
+        rest.fail_arg = <CdsErrArgStatus>{"status_code": 404};
+        assertEq(UpsertResultInserted, accounts.upsertRecord({"accountid": id, "name": "created"}));
+        rest.fail_arg = {"status_code": 404};
+        assertEq(UpsertResultInserted, accounts.upsertRecord({"accountid": id, "name": "created again"}));
+        rest.fail_arg = <CdsErrArgStatus>{"status_code": 500};
+        try {
+            accounts.upsertRecord({"accountid": id, "name": "x"});
+            assertTrue(False, "upsert should have failed: 500");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PATCH-FAILED", ex.err);
+        }
+        rest.fail_patch = False;
+
+        # the entity set name falls back to a heuristic on a 403 only
+        rest.fail_entity_definitions = True;
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            rest.fail_arg = i.value;
+            try {
+                ODataEntityDataProvider contacts = cast<ODataEntityDataProvider>(
+                    (new CdsRestTablesDataProvider(rest)).getChildProviderEx("contact"));
+                contacts.upsertRecord({"contactid": id});
+                assertTrue(False, "the provider should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("GET-FAILED", ex.err, i.key);
+            }
         }
     }
 

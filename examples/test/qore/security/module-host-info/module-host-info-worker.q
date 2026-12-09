@@ -400,6 +400,8 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             # the sandbox refuses uncontrolled APIs (the default): its code cannot change the working directory of the
             # process (qore#7872)
             expected.repl_cd = "PROCESS-ACCESS-DENIED";
+            # sandboxed code loads no data provider module of the environment (qore#9062)
+            expected.dp_failures = "DATA-PROVIDER-REGISTRATION-DENIED";
         }
         foreach string k in (keys expected) {
             check(key + "/" + k, expected{k}, r{k});

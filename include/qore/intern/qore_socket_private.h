@@ -5001,7 +5001,8 @@ public:
 
         // try to open socket if necessary
         if (openUNIX(socktype, protocol)) {
-            xsink->raiseErrnoException("SOCKET-BIND-ERROR", errno, "error opening UNIX socket ('%s') for bind", name);
+            xsink->raiseErrnoException("SOCKET-BIND-ERROR", errno, "error opening UNIX socket ('%s') for bind",
+                qore_msg_path(name).c_str());
             return -1;
         }
 
@@ -5032,7 +5033,8 @@ public:
             if (upin && upin->thread_cwd) {
                 cwd.reset(new QoreThreadCwdHelper(upin->fchdir_np, upin->fd));
                 if (!*cwd) {
-                    xsink->raiseErrnoException("SOCKET-BIND-ERROR", errno, "cannot bind UNIX socket '%s'", name);
+                    xsink->raiseErrnoException("SOCKET-BIND-ERROR", errno, "cannot bind UNIX socket '%s'",
+                        qore_msg_path(name).c_str());
                     close();
                     return -1;
                 }

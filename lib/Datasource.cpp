@@ -44,6 +44,7 @@
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreOpenFlags.h"
 
 #include <algorithm>
 #include <cctype>
@@ -973,13 +974,13 @@ static QoreHashNode* qore_dbi_check_socket_target(const char* driver, const Qore
         const QoreDsRestrictingManagers& managers, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS
     xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which cannot be "
-        "checked against the sandbox on this platform", driver, path->c_str());
+        "checked against the sandbox on this platform", driver, qore_msg_path(*path).c_str());
     return nullptr;
 #else
     // an abstract socket (Linux) is not a file that the filesystem policy can decide on
     if (path->empty() || path->c_str()[0] != '/') {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which is not an "
-            "absolute path and cannot be checked against the sandbox", driver, path->c_str());
+            "absolute path and cannot be checked against the sandbox", driver, qore_msg_path(*path).c_str());
         return nullptr;
     }
     for (QoreSandboxManager* sm : managers.get()) {
@@ -1200,7 +1201,8 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
         const char* leaf = strrchr(path, '/');
         leaf = leaf ? leaf + 1 : path;
         if (len && (path[len - 1] == '/' || !strcmp(leaf, ".") || !strcmp(leaf, ".."))) {
-            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'", path);
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'",
+                qore_msg_path(path).c_str());
             return nullptr;
         }
     }
@@ -1223,13 +1225,14 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
             return nullptr;
         }
         if (rc) {
-            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", errno, "cannot open '%s'", path);
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", errno, "cannot open '%s'",
+                qore_msg_path(path).c_str());
             return nullptr;
         }
         if (pin.alias) {
             // a descriptor alias names the file of a descriptor, which a connection does not keep
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
-                "the file of a connection", path);
+                "the file of a connection", qore_msg_path(path).c_str());
             return nullptr;
         }
 #ifdef __linux__
@@ -1250,7 +1253,7 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
 int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, int flags, int mode) {
     assert(pin);
     // the access of the open must be one that the path was checked for
-    bool write = (flags & O_ACCMODE) != O_RDONLY || (flags & O_TRUNC) || (flags & O_CREAT);
+    bool write = (flags & QORE_OPEN_ACCESS_MODE) != O_RDONLY || (flags & O_TRUNC) || (flags & O_CREAT);
     if ((write && !(pin->mode & QSEC_WRITE)) || ((flags & O_CREAT) && !(pin->mode & QSEC_CREATE))) {
         errno = EACCES;
         return -1;

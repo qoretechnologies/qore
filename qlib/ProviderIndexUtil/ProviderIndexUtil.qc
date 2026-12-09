@@ -232,6 +232,187 @@ public hashdecl ProviderIndexFailureInfo {
     *string module;
 }
 
+#! The default maximum number of diagnostic records that one inspection returns
+/** @see ProviderIndexUtil::ProviderIndexUtil::inspect()
+
+    @since ProviderIndexUtil 1.3
+*/
+public const DefaultMaxDiagnostics = 100;
+
+#! The largest maximum number of diagnostic records that an inspection can be given
+/** @since ProviderIndexUtil 1.3 */
+public const MaxDiagnosticsLimit = 1000;
+
+#! The severity of a diagnostic record
+/** @see ProviderIndexDiagnosticInfo
+
+    @since ProviderIndexUtil 1.3
+*/
+public enum ProviderIndexDiagnosticSeverity {
+    #! A problem that does not stop the work that reported it
+    Warning = "warning",
+
+    #! A failure of part of the work that reported it
+    Error = "error",
+}
+
+#! The reason of a diagnostic record
+/** The set of reasons is closed: each reason has a fixed severity and a fixed, short text that the module owns (see
+    @ref ProviderIndexDiagnosticInfo::text "ProviderIndexDiagnosticInfo::text"), so a record never carries an error
+    description, a path or any other value of the environment or of a provider.
+
+    @see ProviderIndexDiagnosticInfo
+
+    @since ProviderIndexUtil 1.3
+*/
+public enum ProviderIndexDiagnosticReason {
+    #! \c Warning: the type of an option of an indexed action cannot be read from the index
+    OptionTypeUnreadable = "option-type-unreadable",
+
+    #! \c Warning: the description of an option type of an action does not restore an equivalent type
+    OptionTypeMismatch = "option-type-mismatch",
+
+    #! \c Warning: index worker processes were requested, but MessagePack support is not available, so the index is
+    #! built in the calling process
+    WorkerFallbackSingleProcess = "worker-fallback-single-process",
+
+    #! \c Warning: the index was published with apps or actions that could not be initialized
+    IndexPublishedWithFailures = "index-published-with-failures",
+
+    #! \c Warning: the optional metadata cache of the index could not be written
+    MetadataCacheWriteFailed = "metadata-cache-write-failed",
+
+    #! \c Warning: the optional routing index could not be written
+    RoutingIndexWriteFailed = "routing-index-write-failed",
+
+    #! \c Warning: the index directory could not be scanned for stale index files
+    StaleIndexScanFailed = "stale-index-scan-failed",
+
+    #! \c Warning: a stale index file could not be removed
+    StaleIndexFileRemoveFailed = "stale-index-file-remove-failed",
+
+    #! \c Warning: the staging directory of an index build with worker processes could not be removed
+    StagingDirRemoveFailed = "staging-dir-remove-failed",
+
+    #! \c Warning: the index directory is not configured
+    IndexDirNotConfigured = "index-dir-not-configured",
+
+    #! \c Warning: the index directory cannot be created
+    IndexDirCreateFailed = "index-dir-create-failed",
+
+    #! \c Warning: the index directory is not a directory
+    IndexDirNotDirectory = "index-dir-not-directory",
+
+    #! \c Warning: the index directory is not readable, writable, and traversable by the current user
+    IndexDirNotAccessible = "index-dir-not-accessible",
+
+    #! \c Error: a published index cannot be read
+    IndexReadFailed = "index-read-failed",
+
+    #! \c Error: a module that the index names cannot be loaded
+    ModuleLoadFailed = "module-load-failed",
+
+    #! \c Error: the info of an app cannot be read from the index
+    AppMetadataUnreadable = "app-metadata-unreadable",
+
+    #! \c Error: the actions of an app cannot be read from the index
+    ActionsUnreadable = "actions-unreadable",
+
+    #! \c Error: an action cannot be read from the index
+    ActionUnreadable = "action-unreadable",
+
+    #! \c Error: the summary of an action cannot be read from the index
+    ActionSummaryUnreadable = "action-summary-unreadable",
+
+    #! \c Error: an app could not be initialized when the index was built
+    AppUnavailable = "app-unavailable",
+
+    #! \c Error: an action could not be initialized when the index was built
+    ActionUnavailable = "action-unavailable",
+
+    #! \c Error: an app or action that discovery expected is not registered
+    ExpectedIdentityMissing = "expected-identity-missing",
+
+    #! \c Error: a discovery source, a factory, or an index worker failed
+    DiscoveryFailed = "discovery-failed",
+}
+
+#! One structured diagnostic record of an inspection
+/** A record names what is wrong with a closed \c reason, a \c severity and a short \c text that the module
+    owns.  It never holds the description of an exception, an argument of a message, a connection URL, a file path or
+    a value of a tenant: the identifiers are those of the registration that the diagnostic is about.
+
+    @see ProviderIndexDiagnosticsInfo
+
+    @since ProviderIndexUtil 1.3
+*/
+public hashdecl ProviderIndexDiagnosticInfo {
+    #! The closed reason code
+    ProviderIndexDiagnosticReason reason;
+
+    #! The severity; it is fixed by the reason
+    ProviderIndexDiagnosticSeverity severity;
+
+    #! A short explanation of the reason; it is fixed by the reason and owned by this module
+    string text;
+
+    #! The canonical name of the provider module, if the diagnostic is about one and it is known
+    *string module;
+
+    #! The canonical name of the app, if the diagnostic is about one and it is known
+    /** A global diagnostic, such as the fallback to a single-process build, has no app */
+    *string app;
+
+    #! The canonical name of the action, if the diagnostic is about one and it is known
+    *string action;
+}
+
+#! The diagnostic records of one inspection
+/** @see ProviderIndexUtil::ProviderIndexUtil::inspect()
+
+    @since ProviderIndexUtil 1.3
+*/
+public hashdecl ProviderIndexDiagnosticsInfo {
+    #! The records, in the order in which they were reported, at most \c limit of them
+    /** A record that was reported before, with the same reason, module, app and action, is not repeated */
+    list<hash<ProviderIndexDiagnosticInfo>> records = ();
+
+    #! The number of different records that were reported, including those that are not in \c records
+    /** An inspection tracks at most four times
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records that are reported to it;
+        the different records reported after that are not counted.  The records that the index workers of a build
+        counted and did not return, and the invalid records that they returned, are added to it: a worker returns at
+        most @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" records and its count of the others
+        is taken up to four times that limit, so with workers this can be greater than the number of records that
+        the inspection tracks, and records counted by different workers may be the same.  Without workers, this is
+        the least number of different records that were reported.  It is never greater than four million
+        (@ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" times four times that limit)
+    */
+    int total = 0;
+
+    #! @ref True if \c total is greater than the number of \c records, because the limit was reached
+    bool truncated = False;
+
+    #! The maximum number of records
+    int limit = DefaultMaxDiagnostics;
+}
+
+#! The result of an inspection
+/** @see ProviderIndexUtil::ProviderIndexUtil::inspect()
+
+    @since ProviderIndexUtil 1.3
+*/
+public hashdecl ProviderIndexInspectionInfo {
+    #! The value that the inspected code returned, if it did not raise an exception
+    auto result;
+
+    #! The exception that the inspected code raised, if any; the diagnostics are given in both cases
+    *hash<ExceptionInfo> exception;
+
+    #! The diagnostic records reported by the inspected code
+    hash<ProviderIndexDiagnosticsInfo> diagnostics;
+}
+
 #! Index info
 public hashdecl ProviderIndexInfo {
     #! Path to the index file
@@ -442,11 +623,451 @@ hashdecl IndexStateInfo {
     *hash<string, bool> canonical_apps;
 }
 
+#! The scope that is active in the current thread, if any (not public: only the module's own code uses it)
+/** A diagnostic that the module reports is given to the scope of the thread that runs the code that reports it, and
+    to the scopes that enclose it, so that overlapping inspections in different threads never share records.
+
+    A scope is only made by ProviderIndexUtil::inspect() and ProviderIndexUtil::runWithDiagnostics(), which end it
+    before they return, so a scope never outlives the call that made it, and no code outside the module has a scope
+    (qore#8838): code that runs inside an inspection can neither read its records nor stay attached to the thread
+    after it.  The variable is not kept per Program for this reason: a scope encloses only what runs in the call of
+    the code that made it, and that code sees the records only of its own call.
+*/
+thread_local *ProviderIndexDiagnosticScope active_diagnostic_scope;
+
+#! The number of different records that a scope tracks
+/** A scope keeps a fixed-size digest of each different record that is reported to it, up to this many, so that its
+    size does not depend on how many different records are reported; a record reported after that is not counted (see
+    @ref ProviderIndexDiagnosticsInfo::total "total").  It is also the most that a scope takes from the count of
+    records that an index worker left out, which never counts more.
+*/
+const MaxTrackedDiagnostics = MaxDiagnosticsLimit * 4;
+
+#! The largest total of an inspection
+/** The counts that index workers return are added to the total, so that a build with many workers could otherwise
+    make it grow without bound; it stops at this value (see @ref ProviderIndexDiagnosticsInfo::total "total").
+*/
+const MaxDiagnosticsTotal = MaxTrackedDiagnostics * MaxDiagnosticsLimit;
+
+#! The reasons of the diagnostic records: their severity, their text, and whether they are about the host
+/** The key of each reason is its value as a @ref ProviderIndexDiagnosticReason; its value is a hash with the
+    reason as \c reason, its @ref ProviderIndexDiagnosticSeverity as \c severity, its fixed text as \c text, and
+    \c host, which is @ref True for a reason that is about the host (its index directory, its index files or the
+    files of a build): it is only recorded for a scope whose creator may read external information (see
+    @ref providerindexutil_external_info).
+
+    @since ProviderIndexUtil 1.3
+*/
+public const DiagnosticReasons = {
+    "option-type-unreadable": {
+        "reason": ProviderIndexDiagnosticReason::OptionTypeUnreadable,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the type of an option of an indexed action cannot be read from the index; the index must be "
+            "recreated",
+        "host": False,
+    },
+    "option-type-mismatch": {
+        "reason": ProviderIndexDiagnosticReason::OptionTypeMismatch,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the description of an option type of an indexed action does not restore an equivalent type",
+        "host": False,
+    },
+    "worker-fallback-single-process": {
+        "reason": ProviderIndexDiagnosticReason::WorkerFallbackSingleProcess,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "MessagePack support is not available; the index is built in the calling process instead of with "
+            "worker processes",
+        "host": False,
+    },
+    "index-published-with-failures": {
+        "reason": ProviderIndexDiagnosticReason::IndexPublishedWithFailures,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the index was published with apps or actions that could not be initialized and are unavailable in it",
+        "host": False,
+    },
+    "metadata-cache-write-failed": {
+        "reason": ProviderIndexDiagnosticReason::MetadataCacheWriteFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the optional metadata cache of the index could not be written",
+        "host": True,
+    },
+    "routing-index-write-failed": {
+        "reason": ProviderIndexDiagnosticReason::RoutingIndexWriteFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the optional routing index could not be written",
+        "host": True,
+    },
+    "stale-index-scan-failed": {
+        "reason": ProviderIndexDiagnosticReason::StaleIndexScanFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the index directory could not be scanned for stale index files",
+        "host": True,
+    },
+    "stale-index-file-remove-failed": {
+        "reason": ProviderIndexDiagnosticReason::StaleIndexFileRemoveFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "a stale index file could not be removed",
+        "host": True,
+    },
+    "staging-dir-remove-failed": {
+        "reason": ProviderIndexDiagnosticReason::StagingDirRemoveFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the staging directory of the index build could not be removed",
+        "host": True,
+    },
+    "index-dir-not-configured": {
+        "reason": ProviderIndexDiagnosticReason::IndexDirNotConfigured,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the index directory is not configured",
+        "host": True,
+    },
+    "index-dir-create-failed": {
+        "reason": ProviderIndexDiagnosticReason::IndexDirCreateFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the index directory cannot be created",
+        "host": True,
+    },
+    "index-dir-not-directory": {
+        "reason": ProviderIndexDiagnosticReason::IndexDirNotDirectory,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the configured index directory is not a directory",
+        "host": True,
+    },
+    "index-dir-not-accessible": {
+        "reason": ProviderIndexDiagnosticReason::IndexDirNotAccessible,
+        "severity": ProviderIndexDiagnosticSeverity::Warning,
+        "text": "the index directory is not readable, writable, and traversable by the current user",
+        "host": True,
+    },
+    "index-read-failed": {
+        "reason": ProviderIndexDiagnosticReason::IndexReadFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the published index cannot be read",
+        "host": True,
+    },
+    "module-load-failed": {
+        "reason": ProviderIndexDiagnosticReason::ModuleLoadFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "a module that the index names cannot be loaded",
+        "host": False,
+    },
+    "app-metadata-unreadable": {
+        "reason": ProviderIndexDiagnosticReason::AppMetadataUnreadable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the info of an app cannot be read from the index",
+        "host": False,
+    },
+    "actions-unreadable": {
+        "reason": ProviderIndexDiagnosticReason::ActionsUnreadable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the actions of an app cannot be read from the index",
+        "host": False,
+    },
+    "action-unreadable": {
+        "reason": ProviderIndexDiagnosticReason::ActionUnreadable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "an action cannot be read from the index and is omitted",
+        "host": False,
+    },
+    "action-summary-unreadable": {
+        "reason": ProviderIndexDiagnosticReason::ActionSummaryUnreadable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the summary of an action cannot be read from the index and is omitted",
+        "host": False,
+    },
+    "app-unavailable": {
+        "reason": ProviderIndexDiagnosticReason::AppUnavailable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the app could not be initialized when the index was built and is unavailable in it",
+        "host": False,
+    },
+    "action-unavailable": {
+        "reason": ProviderIndexDiagnosticReason::ActionUnavailable,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the action could not be initialized when the index was built and is unavailable in it",
+        "host": False,
+    },
+    "expected-identity-missing": {
+        "reason": ProviderIndexDiagnosticReason::ExpectedIdentityMissing,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "an app or action that discovery expected is not registered",
+        "host": False,
+    },
+    "discovery-failed": {
+        "reason": ProviderIndexDiagnosticReason::DiscoveryFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "a discovery source, a factory, or an index worker failed",
+        "host": False,
+    },
+};
+
+#! Collects the diagnostic records that the module reports in the current thread while the scope is active
+/** Not public: only ProviderIndexUtil::inspect() and ProviderIndexUtil::runWithDiagnostics() make a scope, and they
+    end it before they return (qore#8838).
+
+    A scope is for one inspection: it starts collecting when it is created, in the thread that creates it, and stops
+    when it is ended with end().  The records that the module reports in that thread meanwhile, by
+    @ref ProviderIndexUtil::ProviderIndexUtil "ProviderIndexUtil" and by \c ProviderIndex, are given to it, and to the
+    scopes that enclose it; the records of other threads, and so of overlapping inspections, are not.  The records
+    that the module's worker processes report are given to the scope of the build that started them.
+
+    The scope holds at most the number of records that it was created with; it counts the others in
+    @ref ProviderIndexDiagnosticsInfo::total "total".  A record that was already reported with the same reason,
+    module, app and action is not counted again.
+*/
+class ProviderIndexDiagnosticScope {
+    private:internal {
+        #! protects the members
+        Mutex m();
+
+        #! the records, in the order in which they were reported
+        list<hash<ProviderIndexDiagnosticInfo>> records = ();
+
+        #! the digests of the records that were reported, at most MaxTrackedDiagnostics of them
+        hash<string, bool> seen = {};
+
+        #! the number of different records that were reported
+        int total = 0;
+
+        #! the maximum number of records
+        int limit;
+
+        #! @ref True if the creator of the scope may read external information
+        bool external;
+
+        #! the scope that was active in the thread when this one was created
+        *ProviderIndexDiagnosticScope parent;
+
+        #! @ref True until end() is called
+        bool active = True;
+
+        #! the thread that created the scope
+        int tid;
+    }
+
+    #! Creates the scope and makes it the active scope of the current thread
+    /** @param limit the maximum number of records that the scope holds, from 1 to
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit"
+
+        @throw INVALID-ARGUMENT \a limit is out of range
+    */
+    constructor(int limit = DefaultMaxDiagnostics) {
+        if (limit < 1 || limit > MaxDiagnosticsLimit) {
+            throw "INVALID-ARGUMENT", sprintf("the maximum number of diagnostic records must be from 1 to %d; got "
+                "%d", MaxDiagnosticsLimit, limit);
+        }
+        self.limit = limit;
+        # a record about the host is given only to the creator that may read the host's external information
+        external = SandboxManager::callerMayReadExternalInfo();
+        tid = gettid();
+        parent = active_diagnostic_scope;
+        active_diagnostic_scope = self;
+    }
+
+    #! Ends the collection: the scope that was active before this one becomes the active scope of the thread again
+    /** Does nothing if the scope was ended already; the records stay available.  The scopes that were made after this
+        one in its thread and are still active are ended too, so that no scope outlives the one that encloses it
+        (qore#8838).  The scopes are made and ended by the same call in the thread that makes them; called in another
+        thread, end() only stops the collection.
+    */
+    end() {
+        {
+            m.lock();
+            on_exit m.unlock();
+            if (!active) {
+                return;
+            }
+            active = False;
+        }
+        if (gettid() != tid) {
+            return;
+        }
+        # end the scopes that were made after this one in this thread, then restore the scope that encloses it
+        *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
+        list<ProviderIndexDiagnosticScope> inner = ();
+        while (scope && scope !== self) {
+            push inner, scope;
+            scope = scope.getParent();
+        }
+        if (!scope) {
+            # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
+            # scope that encloses it
+            return;
+        }
+        map $1.stop(), inner;
+        active_diagnostic_scope = parent;
+    }
+
+    #! Returns the scope that was active in the thread when this one was created
+    *ProviderIndexDiagnosticScope getParent() {
+        return parent;
+    }
+
+    #! Stops the collection without changing the active scope of the thread; for end()
+    stop() {
+        m.lock();
+        on_exit m.unlock();
+        active = False;
+    }
+
+    #! Returns the records that were reported so far
+    hash<ProviderIndexDiagnosticsInfo> getDiagnostics() {
+        m.lock();
+        on_exit m.unlock();
+        return <ProviderIndexDiagnosticsInfo>{
+            "records": records,
+            "total": total,
+            "truncated": total > records.size(),
+            "limit": limit,
+        };
+    }
+
+    #! Reports a diagnostic to the scope and to the scopes that enclose it
+    /** Called by ProviderIndexUtil::addDiagnostic().  The record has the severity and the text of the reason, and
+        the identifiers are shortened and cleaned: a module name that is a path, which an index written by an earlier
+        version can give, or that is not the syntax of a module name, is left out.  Does nothing for a reason that is
+        about the host if the creator of the scope may not read external information.
+
+        @param reason the reason
+        @param module the canonical module name, if known
+        @param app the canonical app name, if known
+        @param action the canonical action name, if known
+    */
+    report(ProviderIndexDiagnosticReason reason, *string module, *string app, *string action) {
+        *hash<auto> meta = DiagnosticReasons{reason.toString()};
+        if (!meta) {
+            return;
+        }
+        *ProviderIndexDiagnosticScope enclosing;
+        {
+            m.lock();
+            on_exit m.unlock();
+            enclosing = parent;
+            if (active && (!meta.host || external)) {
+                hash<ProviderIndexDiagnosticInfo> record = <ProviderIndexDiagnosticInfo>{
+                    "reason": meta.reason,
+                    "severity": meta.severity,
+                    "text": meta.text,
+                    "module": ProviderIndexDiagnosticScope::cleanModule(module),
+                    "app": ProviderIndexDiagnosticScope::clean(app),
+                    "action": ProviderIndexDiagnosticScope::clean(action),
+                };
+                # a fixed-size digest, so that the size of the scope does not depend on the identifiers
+                string key = SHA256(sprintf("%s\n%s\n%s\n%s", record.reason.toString(), record.module ?? "",
+                    record.app ?? "", record.action ?? ""));
+                # a record that is not tracked once the scope tracks as many as it may is not counted, so that a
+                # record reported here is never counted twice: without the counts of index workers (merge()), the
+                # total is then the least number of different records reported
+                if (!seen{key} && seen.size() < MaxTrackedDiagnostics) {
+                    seen{key} = True;
+                    total = ProviderIndexDiagnosticScope::addCount(total, 1);
+                    if (records.size() < limit) {
+                        records += record;
+                    }
+                }
+            }
+        }
+        if (enclosing) {
+            enclosing.report(reason, module, app, action);
+        }
+    }
+
+    #! Adds the records that another process or thread returned, given as plain data
+    /** Called by ProviderIndexUtil::mergeDiagnostics() for the code that runs the index workers.  The records are
+        checked as if they were reported here: a record with an unknown reason, or that is not a hash, is counted but
+        not kept, and so is each record that the sender left out, according to its \c total.  A sender holds at most
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" records and counts at most
+        MaxTrackedDiagnostics: the records after that many and the count above it are not taken (qore#8838).
+
+        @param diagnostics the diagnostics of the sender, as returned by getDiagnostics() and sent as plain data
+    */
+    merge(auto diagnostics) {
+        if (diagnostics.typeCode() != NT_HASH) {
+            return;
+        }
+        int sent = 0;
+        int invalid = 0;
+        if (diagnostics.records.typeCode() == NT_LIST) {
+            foreach auto record in (diagnostics.records) {
+                if (sent == MaxDiagnosticsLimit) {
+                    break;
+                }
+                ++sent;
+                if (record.typeCode() == NT_HASH && record.reason.typeCode() == NT_STRING
+                        && DiagnosticReasons{record.reason}) {
+                    report(DiagnosticReasons{record.reason}.reason,
+                        record.module.typeCode() == NT_STRING ? record.module : NOTHING,
+                        record.app.typeCode() == NT_STRING ? record.app : NOTHING,
+                        record.action.typeCode() == NT_STRING ? record.action : NOTHING);
+                } else {
+                    ++invalid;
+                }
+            }
+        }
+        # the records that the sender counted and did not send, from 0 to the most that a sender can count
+        int omitted = 0;
+        if (diagnostics.total.typeCode() == NT_INT && diagnostics.total > sent) {
+            omitted = diagnostics.total - sent;
+            if (omitted > MaxTrackedDiagnostics) {
+                omitted = MaxTrackedDiagnostics;
+            }
+        }
+        addOmitted(omitted + invalid);
+    }
+
+    #! Counts records that were not kept
+    private:internal addOmitted(int count) {
+        if (count <= 0) {
+            return;
+        }
+        *ProviderIndexDiagnosticScope enclosing;
+        {
+            m.lock();
+            on_exit m.unlock();
+            enclosing = parent;
+            if (active) {
+                total = ProviderIndexDiagnosticScope::addCount(total, count);
+            }
+        }
+        if (enclosing) {
+            enclosing.addOmitted(count);
+        }
+    }
+
+    #! Returns the sum of two counts that are not negative, or MaxDiagnosticsTotal if it is larger (qore#8838)
+    static private:internal int addCount(int total, int count) {
+        return count > MaxDiagnosticsTotal - total ? MaxDiagnosticsTotal : total + count;
+    }
+
+    #! Returns an identifier on one line and shortened
+    static private:internal *string clean(*string value) {
+        if (!value.val()) {
+            return;
+        }
+        value = regex_subst(value, "[\\x00-\\x1f\\x7f]", " ", RE_Global);
+        return value.length() > 256 ? value.substr(0, 256) : value;
+    }
+
+    #! Returns a module name, or @ref nothing for a path or another text that is not a module name
+    /** A module name has only ASCII letters and digits, \c _, \c :, \c . and \c -, and does not end with the
+        extension of a module file (qore#8838).
+    */
+    static private:internal *string cleanModule(*string value) {
+        if (!value.val() || value !~ /^[A-Za-z0-9_:.\-]+$/ || value =~ /\.(qm|qmod)$/i) {
+            return;
+        }
+        return ProviderIndexDiagnosticScope::clean(value);
+    }
+}
+
 #! The main utility class
 public class ProviderIndexUtil {
     public {}
 
     private:internal {
+        #! All functional domains, for SandboxManager::isCallerRestricted()
+        const AllDomains = foldl $1 | $2, (map $1.toInt(), keys DomainCodeMap);
+
         #! Global data provider index
         static *hash<DataProviderIndexInfo> index;
 
@@ -1897,9 +2518,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required module is loaded for the given factory
     /** @param factory the data provider factory name
 
-        @return @ref True if the module was loaded, @ref False if it was not
+        @return @ref True if the module was loaded, @ref False if it was not (always @ref False for sandbox-governed
+        callers, which cannot load factory modules on demand; see qore#9062)
     */
     static bool checkFactoryModule(string factory) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (exists (*string mod = index.factorymap{factory})) {
@@ -1911,9 +2536,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given data provider application
     /** @param app the data provider application
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load application modules on demand; see qore#9062)
     */
     static bool checkAppModule(string app) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.appmap{app}) {
@@ -1931,9 +2560,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given connection scheme
     /** @param scheme the scheme
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load connection scheme modules on demand; see qore#9062)
     */
     static bool checkSchemeModule(string scheme) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.schememap{scheme}) {
@@ -1952,8 +2585,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param mod the module to load
 
         @return @ref True if the module was loaded, @ref False if it was not
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is governed by a sandbox: sandboxed code cannot load
+        modules through this module, also when its sandbox or its parse options (\c PO_NO_MODULES) do not let it load
+        them itself (qore#9062)
     */
     static bool tryLoadModule(string mod) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        if (SandboxManager::isSandboxed()) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot load module %y with "
+                "ProviderIndexUtil::tryLoadModule(); module loading is restricted to trusted host code", mod);
+        }
         return ProviderIndexUtil::loadIndexModule(mod);
     }
 
@@ -1973,6 +2614,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             loaded_module_cache{mod} = True;
             return True;
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::ModuleLoadFailed, mod);
             logDiagnostic(LoggerLevel::LevelError, "Error loading module %y: %s: %s", mod, ex.err, ex.desc);
             return False;
         }
@@ -2245,6 +2887,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         try {
             app_info = deserializeAppInfo(raw_info, metadata_context);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable, NOTHING, app);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing app %y from the data provider index: %s",
                 app, get_exception_string(ex));
             app_info = raw_info;
@@ -2297,6 +2940,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             action_map = deserializeActionsWithContext({app: getUnrestoredActions(raw_actions, restored)},
                 metadata_context);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable, NOTHING, app);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions for app %y from the data provider "
                 "index: %s", app, get_exception_string(ex));
         }
@@ -2391,6 +3035,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         try {
             restored = getIndexedAction(raw_action, metadata_context, True);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::ActionUnreadable, NOTHING, app, action);
             logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index metadata; it "
                 "cannot be read: %s: %s", action, app, ex.err, ex.desc);
         }
@@ -2446,6 +3091,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 $1.key: deserializeAppInfo($1.value, metadata_context),
             }, raw_apps.pairIterator();
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing apps from the data provider index: %s",
                 get_exception_string(ex));
             app_map = raw_apps;
@@ -2501,6 +3147,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 (map {$1.key: getUnrestoredActions($1.value, restored{$1.key})}, raw_actions.pairIterator()),
                 metadata_context);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions from the data provider index: %s",
                 get_exception_string(ex));
             action_map = map {$1: {}}, apps.iterator();
@@ -2698,6 +3345,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     }
                     actions{action.key} = castActionSummary(action.value, ctx);
                 } catch (hash<ExceptionInfo> ex) {
+                    addDiagnostic(ProviderIndexDiagnosticReason::ActionSummaryUnreadable, NOTHING, app.key, action.key);
                     logDiagnostic(LoggerLevel::LevelError, "Omitting the summary of action %y of app %y from the data provider "
                         "index; it cannot be read: %s: %s", action.key, app.key, ex.err, ex.desc);
                 }
@@ -3052,6 +3700,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                         rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider metadata of app %y: "
                             "%s: %s", app, ex.err, ex.desc);
                     }
+                    addDiagnostic(ProviderIndexDiagnosticReason::MetadataCacheWriteFailed);
                     logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                         get_exception_string(ex));
                     write_cache = False;
@@ -3092,6 +3741,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider factory info: %s: %s",
                         ex.err, ex.desc);
                 }
+                addDiagnostic(ProviderIndexDiagnosticReason::MetadataCacheWriteFailed);
                 logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
@@ -3116,6 +3766,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider failures: %s: %s",
                         ex.err, ex.desc);
                 }
+                addDiagnostic(ProviderIndexDiagnosticReason::MetadataCacheWriteFailed);
                 logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
@@ -3140,6 +3791,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider action summaries: %s: "
                         "%s", ex.err, ex.desc);
                 }
+                addDiagnostic(ProviderIndexDiagnosticReason::MetadataCacheWriteFailed);
                 logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
@@ -3163,6 +3815,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                         "manifest: %s: %s", ex.err, ex.desc);
                 }
                 remove cache_sha256;
+                addDiagnostic(ProviderIndexDiagnosticReason::MetadataCacheWriteFailed);
                 logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
             }
@@ -3184,6 +3837,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                 rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider routing index: %s: %s",
                     ex.err, ex.desc);
             }
+            addDiagnostic(ProviderIndexDiagnosticReason::RoutingIndexWriteFailed);
             logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider routing index: %s",
                 get_exception_string(ex));
             return <ProviderIndexInfo>{
@@ -3555,6 +4209,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                 removeIndexFile(dir + DirSep + name);
             }
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::StaleIndexScanFailed);
             logDiagnostic(LoggerLevel::LevelWarn, "Unable to scan the data provider index directory for stale metadata "
                 "cache files: %s: %s", ex.err, ex.desc);
         }
@@ -3571,6 +4226,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         try {
             unlink(path);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::StaleIndexFileRemoveFailed);
             logDiagnostic(LoggerLevel::LevelWarn, "Unable to remove stale data provider index file %y: %s: %s", path, ex.err,
                 ex.desc);
         }
@@ -4219,6 +4875,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     */
     static private:internal setIndexReadError(string err, string desc) {
         recordIndexReadError(sprintf("%s: %s", err, desc));
+        addDiagnostic(ProviderIndexDiagnosticReason::IndexReadFailed);
         logDiagnostic(LoggerLevel::LevelError, "Error reading the data provider index: %s: %s", err, desc);
     }
 
@@ -4397,6 +5054,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return cast<*hash<DataProviderIndexInfo>>(index);
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::IndexReadFailed);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
     }
@@ -4694,6 +5352,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 }, rv.appinfomap.pairIterator();
             }
         } catch (hash<ExceptionInfo> ex) {
+            addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
         # rebuilt from the typed action metadata; serialized entries from the file are never returned
@@ -4703,6 +5362,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 rv.actioninfomap = deserializeActionsWithContext(rv.actioninfomap, ctx);
             } catch (hash<ExceptionInfo> ex) {
                 # serialized entries must not be returned in place of typed ones
+                addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable);
                 logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading actions from the data provider index: %s",
                     get_exception_string(ex));
                 rv.actioninfomap = {};
@@ -4789,6 +5449,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 try {
                     actions{j.key} = getIndexedAction(j.value, ctx, True);
                 } catch (hash<ExceptionInfo> ex) {
+                    addDiagnostic(ProviderIndexDiagnosticReason::ActionUnreadable, NOTHING, i.key, j.key);
                     logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index "
                         "metadata; it cannot be read: %s: %s", j.key, i.key, ex.err, ex.desc);
                 }
@@ -4891,6 +5552,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         if (exists option.type) {
             # types serialized by unreleased development versions of ProviderIndex 1.2 are not restored, since
             # restoring them loads the provider modules that define them
+            addDiagnostic(ProviderIndexDiagnosticReason::OptionTypeUnreadable, NOTHING, action.app, action.action);
             logDiagnostic(LoggerLevel::LevelWarn, "The type of option %y of action %y of app %y in the data provider index "
                 "cannot be read; the index must be recreated", name, action.action, action.app);
         }
@@ -5093,6 +5755,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 } else {
                     # the file is named because without it neither a permissions problem nor a corrupt file
                     # can be acted on
+                    addDiagnostic(ProviderIndexDiagnosticReason::IndexReadFailed);
                     logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading the %s provider index %y: %s: %s",
                         type, path ?? "<unknown>", ex.err, ex.desc);
                 }
@@ -5484,6 +6147,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             if (throw_exception) {
                 throw "PROVIDER-INDEX-ERROR", err;
             }
+            addDiagnostic(ProviderIndexDiagnosticReason::IndexDirNotConfigured);
             logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
@@ -5503,6 +6167,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                     throw "PROVIDER-INDEX-ERROR", getCallerText(err, sprintf("Cannot create the provider index "
                         "directory (from environment variable %y): %s", ProviderIndexEnvVar, ex.err));
                 }
+                addDiagnostic(ProviderIndexDiagnosticReason::IndexDirCreateFailed);
                 logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
                 return;
             }
@@ -5513,6 +6178,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 throw "PROVIDER-INDEX-ERROR", getCallerText(err, sprintf("Environment variable %y is pointing to a "
                     "file with type %y; must be a directory", ProviderIndexEnvVar, info.type));
             }
+            addDiagnostic(ProviderIndexDiagnosticReason::IndexDirNotDirectory);
             logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
@@ -5524,6 +6190,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                         "the details are given only to code that may read external information",
                         ProviderIndexEnvVar));
                 }
+                addDiagnostic(ProviderIndexDiagnosticReason::IndexDirNotAccessible);
                 logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
                 return;
             }
@@ -5596,6 +6263,142 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             fmt = (exists id ? sprintf("[caller Program %d] ", id) : "[caller Program unknown] ") + fmt;
         }
         ProviderIndexUtil::writeLogArgs(level, fmt, args);
+    }
+
+    #! Runs code and returns the structured diagnostic records that the module reported while it ran
+    /** The diagnostics are the warnings and errors of the index lookups and of the index builds that the code makes in
+        the calling thread, as the module logs them, but as records with a closed @ref ProviderIndexDiagnosticReason,
+        a @ref ProviderIndexDiagnosticSeverity, a short text that the module owns, and the canonical module, app and
+        action that they are about when they are known (see @ref ProviderIndexDiagnosticInfo); a record never holds
+        the description of an exception, a path or any other value of the environment or of a provider.  A run that
+        completes with warnings only has records; the number of records is limited, and the result says how many
+        different records were reported (see @ref ProviderIndexDiagnosticsInfo).
+
+        An inspection sees only what is reported in its own thread, so inspections in different threads, at the same
+        time or not, never share records.  The state of the index that a process reads once (see
+        @ref providerindexutil_reload) is read by the first lookup that needs it, in whichever thread makes it, and
+        what is reported while it is read is reported to that thread's inspection.  Records about the host (the index
+        directory, the index files, the staging directory of a build) are only recorded for a caller that may read
+        external information (see @ref providerindexutil_external_info).
+
+        An exception that the code raises is returned in the result instead of being raised, so that the diagnostics
+        of a failed run are returned too.
+
+        @par Example:
+        @code{.py}
+hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+    return ProviderIndexUtil::tryGetActionMetadata("MyApp", "my-action");
+});
+foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.records) {
+    printf("%s: %s: %s (app %y)\n", record.severity.toString(), record.reason.toString(), record.text, record.app);
+}
+        @endcode
+
+        @param body the code to run, which can call the index APIs of the module and
+        \c ProviderIndex::createDataProviderIndex()
+        @param limit the maximum number of records to return, from 1 to
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit"
+
+        @return the value that the code returned or the exception that it raised, and the diagnostics
+
+        @throw INVALID-ARGUMENT \a limit is out of range
+
+        @since ProviderIndexUtil 1.3
+    */
+    static hash<ProviderIndexInspectionInfo> inspect(code<auto()> body, int limit = DefaultMaxDiagnostics) {
+        ProviderIndexDiagnosticScope scope(limit);
+        on_exit scope.end();
+        hash<ProviderIndexInspectionInfo> rv = <ProviderIndexInspectionInfo>{};
+        try {
+            rv.result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.exception = ex;
+        }
+        scope.end();
+        rv.diagnostics = scope.getDiagnostics();
+        return rv;
+    }
+
+    #! Returns the diagnostic reporters of the modules that index data providers, for trusted library initialization
+    /** A library such as \c ProviderIndex keeps the hash in a \c private:internal static and uses the reporters only
+        for the diagnostics of its own index lookups and builds.  A caller that may not register process-wide
+        functionality (see @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
+        "SandboxManager::isProcessWideRegistrationAllowed()") or that is restricted from any functional domain (see
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), and so sandboxed or
+        restricted code, gets @ref nothing: such code cannot add records to an inspection (qore#8838).  Only the
+        functional domains of @ref Qore::DomainCodeMap "DomainCodeMap" count: a parse option that is not one of them,
+        such as @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING", which keeps the Program from being debugged, does not
+        limit what its code can do, and a Program restricted only by such options gets the reporters.
+
+        @return @ref nothing for a sandboxed or restricted caller, otherwise a hash of call
+        references with the following keys:
+        - \c add: reports a diagnostic to the inspection of the current thread, if there is one, and never raises an
+          exception; takes a @ref ProviderIndexDiagnosticReason and, optionally, the canonical names of the module, the
+          app and the action that it is about
+        - \c merge: adds the diagnostics that an index worker returned as plain data to the inspection of the current
+          thread, checked as if they were reported in this thread and bounded (see @ref providerindexutil_diagnostics),
+          and never raises an exception
+        - \c run: takes code that returns a hash and a limit from 1 to
+          @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit"; it runs the code like inspect(), but
+          raises the exception that the code raises, and returns the hash with the diagnostics of the call in its
+          \c diagnostics key (a @ref ProviderIndexDiagnosticsInfo hash)
+
+        @since ProviderIndexUtil 1.3
+    */
+    static *hash<string, code> getIndexDiagnosticReporters() {
+        # neither sandboxed code nor code restricted by its parse options from any functional domain
+        if (SandboxManager::isProcessWideRegistrationAllowed()
+                && !SandboxManager::isCallerRestricted(ProviderIndexUtil::AllDomains)) {
+            return {
+                "add": \ProviderIndexUtil::addDiagnostic(),
+                "merge": \ProviderIndexUtil::mergeDiagnostics(),
+                "run": \ProviderIndexUtil::runWithDiagnostics(),
+            };
+        }
+    }
+
+    #! Runs code that returns a hash and adds the diagnostics that the module reported while it ran to the result
+    /** Unlike inspect(), an exception that the code raises is raised to the caller.  The records are also given to the
+        inspection that encloses the call.  The scope of the records is ended when the call returns, so it never
+        outlives the call (qore#8838).
+
+        @throw INVALID-ARGUMENT \a limit is out of range
+    */
+    private:internal static hash<auto> runWithDiagnostics(code<hash<auto>()> body, int limit) {
+        ProviderIndexDiagnosticScope scope(limit);
+        on_exit scope.end();
+        hash<auto> rv = body();
+        scope.end();
+        return rv + {"diagnostics": scope.getDiagnostics()};
+    }
+
+    #! Reports a diagnostic to the inspection of the current thread, if there is one; never raises an exception
+    /** The text and the severity of the record are those of the reason; the identifiers are the canonical names of
+        the registration that the diagnostic is about.  Other modules get it with getIndexDiagnosticReporters().
+    */
+    private:internal static addDiagnostic(ProviderIndexDiagnosticReason reason, *string module, *string app,
+            *string action) {
+        try {
+            if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
+                scope.report(reason, module, app, action);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the report of a diagnostic never fails the work that it is about
+        }
+    }
+
+    #! Adds the diagnostics that an index worker returned to the current inspection; never raises an exception
+    /** The records are checked as if they were reported in this thread, and the records and the counts that are taken
+        are bounded.  Other modules get it with getIndexDiagnosticReporters().
+    */
+    private:internal static mergeDiagnostics(auto diagnostics) {
+        try {
+            if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
+                scope.merge(diagnostics);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the diagnostics of a worker never fail the build
+        }
     }
 
     #! Reports the module's own diagnostic while it handles a lookup

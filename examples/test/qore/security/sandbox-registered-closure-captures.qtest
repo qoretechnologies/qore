@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - most checks run Programs in the test's own process
 
 %modern
 %no-child-restrictions
@@ -10,6 +11,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class SandboxRegisteredClosureCapturesTest
 
@@ -93,6 +95,24 @@ list<code> sub host_self_pair() {
     code get = auto sub () { return v; };
     code set = sub (auto x) { v = x; };
     return (get, set);
+}
+
+#! a closure of the host over a reference that its caller gives it (qore#9043)
+code sub host_ref_closure(reference<auto> r) {
+    return auto sub () { return r; };
+}
+
+#! an object of the host whose closure returns its member through a reference (qore#9043)
+class HostRefBox {
+    public {
+        auto m = 1;
+    }
+
+    #! a closure over a reference to the member m
+    code getter() {
+        reference<auto> r = \self.m;
+        return auto sub () { return r; };
+    }
 }
 
 class SandboxRegisteredClosureCapturesTest inherits QUnit::Test {
@@ -230,6 +250,28 @@ list<code> sub make_holding(string key, auto init) {
     return (reg,);
 }
 
+#! closures that remove or delete a variable of the fixed scalar type given; the host registers the first
+list<code> sub make_typed_holding(string key, string tname, auto init) {
+    switch (tname) {
+        case 'int': {
+            int v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+        case 'float': {
+            float v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+        case 'bool': {
+            bool v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+    }
+    throw 'TEST-ERROR', sprintf('unknown type %y', tname);
+}
+
 #! runs the closure of kind what that make_holding() kept, and returns what it returns or the error
 string sub use_kept(string key, string what, auto x) {
     return run(auto sub () { return kept{key}{what}(x); });
@@ -308,6 +350,146 @@ string sub callit(code c, auto x) {
 string sub own_object() {
     return 'unused';
 }
+
+class TRefBox {
+    public {
+        auto m = 1;
+    }
+}
+
+our auto g = 1;
+
+#! a closure of the host over a reference to w, and closures that write w directly and through a reference that
+#! is taken after the registration (qore#9043)
+list<code> sub make_ref(string key) {
+    auto w = 1;
+    code reg = host_ref_closure(\\w);
+    kept{key} = {
+        'direct': sub (auto x) { w = x; },
+        'ref': sub (auto x) { sub (reference<auto> r) { r = x; }(\\w); },
+    };
+    return (reg,);
+}
+
+#! the same through a chain of references: the host's closure captured a reference to the reference parameter r,
+#! which refers to w
+list<code> sub make_ref_chain(string key) {
+    auto w = 1;
+    list<code> l = make_ref_chain_intern(key, \\w);
+    kept{key}.w = sub (auto x) { w = x; };
+    return l;
+}
+
+list<code> sub make_ref_chain_intern(string key, reference<auto> r) {
+    code reg = host_ref_closure(\\r);
+    kept{key} = {
+        'direct': sub (auto x) { r = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to an element of the hash h
+list<code> sub make_ref_elem(string key) {
+    auto h = {'a': 1, 'z': 's'};
+    code reg = host_ref_closure(\\h.a);
+    kept{key} = {
+        'direct': sub (auto x) { h.a = x; },
+        'other': sub (auto x) { h.b = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to the member m of an object of the tenant
+list<code> sub make_ref_member(string key) {
+    TRefBox o();
+    code reg = host_ref_closure(\\o.m);
+    kept{key} = {
+        'direct': sub (auto x) { o.m = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to the global variable g
+code sub make_ref_global() {
+    return host_ref_closure(\\g);
+}
+
+#! writes the member m of the object o
+string sub set_member(object o, auto x) {
+    return run(auto sub () { o.m = x; return 'changed'; });
+}
+
+#! a value that holds a reference to w as an element, which the host registers (qore#9043): how is 'list', 'hash',
+#! 'nested' (a list in a hash in a list), 'list-closure' (a closure of the tenant over a list that holds it) or
+#! 'member' (a member of an object of the host)
+list<auto> sub make_ref_in(string key, string how) {
+    auto w = 1;
+    auto w2 = 1;
+    list<auto> l = ();
+    push l, \\w;
+    auto v;
+    if (how == 'hash') {
+        v = {'r': \\w};
+    } else if (how == 'nested') {
+        v = ({'h': l},);
+    } else if (how == 'list-closure') {
+        v = auto sub () { return l; };
+    } else if (how == 'member') {
+        v = host_new();
+        v.m = l;
+    } else {
+        v = l;
+    }
+    kept{key} = {
+        'direct': sub (auto x) { w = x; },
+        'ref': sub (auto x) { sub (reference<auto> r) { r = x; }(\\w); },
+        'get': auto sub (auto x) { return w; },
+        # the element of the list replaced with a reference to w2
+        'replace': sub (auto x) { l[0] = \\w2; },
+        # a write through the reference that the element holds
+        'elem': sub (auto x) { l[0] = x; },
+        'w2': sub (auto x) { w2 = x; },
+    };
+    return (v,);
+}
+
+#! a list that holds a reference to the reference parameter r, which refers to w, which holds the object o
+list<auto> sub make_ref_chain_in(string key, object o) {
+    auto w = o;
+    list<auto> l = make_ref_chain_in_intern(key, \\w);
+    kept{key}.w = sub (auto x) { w = x; };
+    return l;
+}
+
+list<auto> sub make_ref_chain_in_intern(string key, reference<auto> r) {
+    list<auto> l = ();
+    push l, \\r;
+    kept{key} = {
+        'direct': sub (auto x) { r = x; },
+    };
+    return (l,);
+}
+
+#! a value that holds a reference to the global variable g as an element: in a list, or nested in a hash
+auto sub make_global_in(string how) {
+    list<auto> l = ();
+    push l, \\g;
+    return how == 'hash' ? {'a': ('x', l)} : l;
+}
+
+#! a registration by governed code of a list, with a reference to a local variable as an element if ref is true
+string sub register_ref_in(string key, bool ref) {
+    return run(auto sub () {
+        auto w = 1;
+        list<auto> l = ();
+        push l, 1;
+        if (ref) {
+            push l, \\w;
+        }
+        set_app_registry(key, l);
+        return 'registered';
+    });
+}
 ";
     }
 
@@ -330,6 +512,17 @@ string sub own_object() {
         addTestCase("a closure that captured the variable written by the host", \selfCapturingTest());
         addTestCase("a weak reference inside the value of a captured variable", \nestedWeakTest());
         addTestCase("code under an isolation domain changes no captured variable", \isolationDomainTest());
+        addTestCase("a reference that a closure registered by the host captured", \capturedReferenceTest());
+        addTestCase("a reference to a member of the host's object", \capturedMemberReferenceTest());
+        addTestCase("a reference to a global variable", \capturedGlobalReferenceTest());
+        addTestCase("a reference that the registered value holds as an element", \referenceInValueTest());
+        addTestCase("a reference that a later write stores in the registered value", \referenceReplacedTest());
+        addTestCase("a reference to a global variable as an element", \globalReferenceInValueTest());
+        addTestCase("a registration by governed code of a reference as an element", \governedReferenceInValueTest());
+        addTestCase("a chain of references whose variable is busy", \referenceChainBusyTest());
+        addTestCase("a host write through a reference to a registered variable", \hostWriteThroughReferenceTest());
+        addTestCase("remove and delete of a captured variable of a fixed scalar type in every execution mode",
+            \typedRemovalModesTest());
         set_return_value(main());
     }
 
@@ -350,9 +543,39 @@ string sub own_object() {
         return sm;
     }
 
+    #! runs typed-removal.q in every execution mode and on the IR tier (qore#7937)
+    /** The IR interpreter and native code remove a captured variable through its lvalue, whose registered write is
+        committed when the lvalue ends, and left a variable of a fixed scalar type with 0, 0.0 or False; the AST
+        interpreter removes it directly.  ExecModeHarness runs the script so that its closures run on the tier of each
+        execution mode whatever the thresholds of the environment are
+    */
+    typedRemovalModesTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s %%s %s/%s", libqore_dir,
+            libqore_dir, libqore_dir, qore_bin, get_script_dir(), "sandbox-registered-closure-captures/typed-removal.q");
+        # every row of the script: the tenant's and the host's closures for each type and kind of removal
+        list<string> rows;
+        foreach string type in ("int", "float", "bool", "*int", "list", "auto", "object") {
+            foreach string what in ("remove", "delete", "value") {
+                # the host only removes an object from a registered variable
+                foreach string who in (type == "object" ? ("host",) : ("tenant", "host")) {
+                    rows += sprintf("%s %s %s: ok", who, what, type);
+                }
+            }
+        }
+        string expected = foldl $1 + "\n" + $2, rows;
+        expected += "\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf(cmd, "--exec-mode=" + mode)), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf(cmd, "--exec-mode=tiered")),
+            ExecModeHarness::IRTierName);
+    }
+
     private static Program tenant(*string domain) {
         Program p(PO_MODERN);
-        foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair")) {
+        foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair", "host_ref_closure")) {
             p.importFunction(f);
         }
         p.setSandboxManager(manager(domain));
@@ -454,6 +677,31 @@ string sub own_object() {
             set_app_registry(k, lp[0]);
             assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " plain data");
             assertEq(NOTHING, get_app_registry(k)(), what + ": the variable is cleared");
+        }
+        # a variable of a fixed scalar type is left with no value (NOTHING), not 0, 0.0 or False; the IR interpreter and
+        # native code are tested by typedRemovalModesTest()
+        foreach string type in ("int", "float", "bool") {
+            foreach string what in ("remove", "delete") {
+                string k = key("rm-" + type + "-" + what);
+                list<code> lt = p.callFunction("make_typed_holding", k, type, type == "bool" ? True : 5);
+                set_app_registry(k, lt[0]);
+                assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " " + type);
+                assertEq(NOTHING, get_app_registry(k)(), what + " " + type + ": the variable has no value");
+            }
+        }
+        # the same in code that no sandbox governs
+        foreach string type in ("int", "float", "bool") {
+            string k = key("rm-host-" + type);
+            code rm;
+            code reg;
+            switch (type) {
+                case "int": { int v = 5; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+                case "float": { float v = 2.5; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+                case "bool": { bool v = True; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+            }
+            set_app_registry(k, reg);
+            rm();
+            assertEq(NOTHING, get_app_registry(k)(), "host remove " + type + ": the variable has no value");
         }
     }
 
@@ -602,6 +850,202 @@ string sub own_object() {
         pair[1](pair[0]);
         assertTrue(get_app_registry(key("self")) instanceof code);
         assertEq(pair[0], pair[0]());
+    }
+
+    #! registers the host's closure that the tenant function func made, and runs the tenant's writer what with x;
+    #! returns its result and the value of the registered closure afterwards (qore#9043)
+    private list<string> refCase(string func, string what, auto x) {
+        Program p = tenant();
+        string k = key("ref-" + func + "-" + what);
+        list<code> l = p.callFunction(func, k);
+        set_app_registry(k, l[0]);
+        string r = p.callFunction("use_kept", k, what, x);
+        return (r, sprintf("%y", get_app_registry(k)()));
+    }
+
+    capturedReferenceTest() {
+        # the writer of each tenant function, and the value of the registered closure after plain data is stored
+        list<list<string>> cases = (
+            ("make_ref", "direct", "5"),
+            ("make_ref", "ref", "5"),
+            ("make_ref_chain", "direct", "5"),
+            ("make_ref_chain", "w", "5"),
+            ("make_ref_elem", "direct", "5"),
+            ("make_ref_elem", "other", "1"),
+            ("make_ref_member", "direct", "5"),
+        );
+        foreach list<string> c in (cases) {
+            string desc = c[0] + " " + c[1];
+            # code or an object that the registered closure would return: refused, the variable keeps its value
+            list<string> l = refCase(c[0], c[1], sub () {});
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " code");
+            assertEq("1", l[1], desc + ": the variable keeps its value after code");
+            l = refCase(c[0], c[1], new HostBox());
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " object");
+            assertEq("1", l[1], desc + ": the variable keeps its value after an object");
+            # plain data is stored
+            l = refCase(c[0], c[1], 5);
+            assertEq("null", l[0], desc + " plain data");
+            assertEq(c[2], l[1], desc + ": plain data stored");
+        }
+    }
+
+    capturedMemberReferenceTest() {
+        Program p = tenant();
+        HostRefBox b();
+        code c = b.getter();
+        set_app_registry(key("refmember"), c);
+        # the object whose member the reference designates is marked, though the closure is bound to it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_member", b, sub () {}), "code");
+        assertEq(1, c(), "the member keeps its value");
+        assertEq("\"changed\"", p.callFunction("set_member", b, 5), "plain data");
+        assertEq(5, c(), "plain data stored");
+    }
+
+    capturedGlobalReferenceTest() {
+        Program p = tenant();
+        string k = key("refglobal");
+        code c = p.callFunction("make_ref_global");
+        # a global variable cannot be registered: the registration is refused
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "reference to a global variable", \set_app_registry(), (k, c));
+        assertEq(NOTHING, get_app_registry(k), "nothing registered");
+    }
+
+    #! registers the value of make_ref_in() in the way how (the list itself captured in a closure of the host for
+    #! 'host-closure'), and runs the tenant's writer what with x; returns its result and the value of w afterwards
+    #! (qore#9043)
+    private list<string> refInCase(string how, string what, auto x) {
+        Program p = tenant();
+        string k = key("refin-" + how + "-" + what);
+        auto v = p.callFunction("make_ref_in", k, how == "host-closure" ? "list" : how)[0];
+        if (how == "host-closure") {
+            list<auto> lv = v;
+            v = auto sub () { return lv; };
+        }
+        set_app_registry(k, v);
+        string r = p.callFunction("use_kept", k, what, x);
+        return (r, p.callFunction("use_kept", k, "get", NOTHING));
+    }
+
+    referenceInValueTest() {
+        foreach string how in ("list", "hash", "nested", "host-closure", "list-closure", "member") {
+            foreach string what in ("direct", "ref") {
+                string desc = how + " " + what;
+                # code or an object that the registered value would hold through the reference: refused
+                list<string> l = refInCase(how, what, sub () {});
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " code");
+                assertEq("1", l[1], desc + ": the variable keeps its value after code");
+                l = refInCase(how, what, new HostBox());
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " object");
+                assertEq("1", l[1], desc + ": the variable keeps its value after an object");
+                # plain data is stored
+                l = refInCase(how, what, 5);
+                assertEq("null", l[0], desc + " plain data");
+                assertEq("5", l[1], desc + ": plain data stored");
+            }
+        }
+    }
+
+    referenceReplacedTest() {
+        Program p = tenant();
+        # governed code: a reference written to the registered list is refused, as the write of a registered variable
+        # takes only plain data and registered objects; the list keeps the reference to w, whose writes stay checked
+        string k = key("refin-replace");
+        code c = p.callFunction("make_ref_in", k, "list-closure")[0];
+        set_app_registry(k, c);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "replace", NOTHING), "replace");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "direct", sub () {}), "w");
+        # a write of the element of the registered list goes through the reference that it holds, to w, by the rule of
+        # w (the list is not changed)
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "elem", sub () {}), "elem code");
+        assertEq("1", p.callFunction("use_kept", k, "get", NOTHING), "elem code: w keeps its value");
+        assertEq("null", p.callFunction("use_kept", k, "elem", 5), "elem plain data");
+        assertEq("5", p.callFunction("use_kept", k, "get", NOTHING), "elem plain data: stored in w");
+
+        # host code: a value with a reference written to a registered variable, or to a member of a registered
+        # object, is marked with the variable that the reference designates
+        list<code> pair = host_pair();
+        set_app_registry(key("refin-host-var"), pair[0]);
+        string kv = key("refin-host-var-value");
+        pair[1](p.callFunction("make_ref_in", kv, "list")[0]);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", kv, "direct", sub () {}), "variable");
+        assertEq("1", p.callFunction("use_kept", kv, "get", NOTHING), "the variable keeps its value");
+        HostBox b();
+        set_app_registry(key("refin-host-member"), b);
+        string km = key("refin-host-member-value");
+        b.m = p.callFunction("make_ref_in", km, "hash")[0];
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", km, "direct", sub () {}), "member");
+        assertEq("null", p.callFunction("use_kept", km, "direct", 5), "member: plain data");
+        assertEq("5", p.callFunction("use_kept", km, "get", NOTHING), "member: plain data stored");
+    }
+
+    globalReferenceInValueTest() {
+        Program p = tenant();
+        foreach string how in ("list", "hash") {
+            string k = key("refin-global-" + how);
+            auto v = p.callFunction("make_global_in", how);
+            # a global variable cannot be registered: the registration is refused
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "reference.*to a global variable", \set_app_registry(), (k, v),
+                how);
+            assertEq(NOTHING, get_app_registry(k), how + ": nothing registered");
+            # also by a host store in a registered object
+            HostBox b();
+            set_app_registry(key("refin-global-box-" + how), b);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "reference.*to a global variable", sub () { b.m = v; }, NOTHING,
+                how + " store");
+            assertEq(NOTHING, b.m, how + ": nothing stored");
+        }
+    }
+
+    governedReferenceInValueTest() {
+        Program p = tenant();
+        assertEq("\"registered\"", p.callFunction("register_ref_in", key("refin-gov-plain"), False), "control");
+        string k = key("refin-gov");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("register_ref_in", k, True));
+        assertEq(NOTHING, get_app_registry(k), "nothing registered");
+    }
+
+    referenceChainBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # the n-th variable of the chain (1: the reference parameter, 2: the variable that it refers to) is taken as
+        # held by another thread by the walk of a host store in a registered object, which then waits for it with no
+        # lock held and walks the value again
+        foreach int n in (1, 2) {
+            string k = key("refin-busy-" + n);
+            HostBox target();
+            list<auto> l = p.callFunction("make_ref_chain_in", k, target);
+            HostBox b();
+            set_app_registry(key("refin-busy-box-" + n), b);
+            call_function("dbg_registration_reference_busy", n);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            b.m = l[0];
+            assertEq("list", b.m.type(), n + ": the assignment is made");
+            assertTrue(SandboxManager::isRegisteredObject(target), n + ": the object that the chain reaches");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "direct", sub () {}),
+                n + ": r");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "w", sub () {}), n + ": w");
+        }
+    }
+
+    hostWriteThroughReferenceTest() {
+        # the holder of the reference (a captured variable, or a member of a registered object) is not the variable
+        # that the write changes: a host write through it to a registered variable of a declared type is made
+        int target = 1;
+        reference<auto> r = \target;
+        code c = auto sub () { return r; };
+        set_app_registry(key("ref-host-write"), c);
+        r = 2;
+        assertEq(2, target, "captured holder");
+        assertEq(2, c());
+        int mt = 1;
+        HostBox b();
+        b.m = \mt;
+        set_app_registry(key("ref-host-write-member"), b);
+        b.m = 3;
+        assertEq(3, mt, "member holder");
     }
 
     governedRegistrationTest() {

@@ -771,10 +771,12 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
                 response = send();
             } catch (hash<ExceptionInfo> ex) {
                 settle(ticket);
-                if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || ex.arg.status_code != 429) {
+                # ex.arg is of any type: only a hash is read (qore#9047)
+                hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                if (ex.err != "REST-RESPONSE-ERROR" || exarg.status_code != 429) {
                     rethrow;
                 }
-                *int advised_ms = retryAfterMs(ex.arg.headers);
+                *int advised_ms = retryAfterMs(exarg.headers);
                 int delay_ms;
                 if (exists advised_ms) {
                     int advised = advised_ms;
@@ -792,7 +794,7 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
                         "status_code": 429,
                         "attempts": attempts,
                         "retry_after_ms": advised_ms,
-                        "body": ex.arg.body,
+                        "body": exarg.body,
                     } + (info.error_arg ?? {});
                 }
                 report(info, <RateLimitEventInfo>{"type": "retry", "attempt": attempts, "delay_ms": delay_ms,
@@ -1582,13 +1584,14 @@ public class AbstractEmbedder {
     private throwEmbedderModelConfigError(hash<ExceptionInfo> orig,
             string backend, *string model) {
         bool is_hash = orig.arg.typeCode() == NT_HASH;
-        *int status_code = is_hash && orig.arg.hasKey("status_code") ? orig.arg.status_code : NOTHING;
+        # auto: a status_code of another type than int is reported as is, not a RUNTIME-TYPE-ERROR
+        auto status_code = is_hash && orig.arg.hasKey("status_code") ? orig.arg.status_code : NOTHING;
         auto body = is_hash && orig.arg.hasKey("body") ? orig.arg.body : NOTHING;
         auto attempts = is_hash && orig.arg.hasKey("attempts") ? (orig.arg.attempts ?? 1) : 1;
         throw "EMBEDDER-MODEL-CONFIG-ERROR",
             sprintf("%s: model %y rejected by backend (HTTP %s): %s",
                 backend, model ?? "<unset>",
-                exists status_code ? string(status_code) : "?",
+                exists status_code ? sprintf("%s", status_code) : "?",
                 orig.desc),
             {
                 "backend": backend,
@@ -2265,6 +2268,27 @@ public class RagProviderRegistry {
         remove chunker_cache{type};
     }
 
+    #! Loads the module of a factory that is not registered, for a getter that lazy-loads it
+    /** @throw RAG-CONFIG-ERROR the module cannot be loaded, or the caller is governed by a sandbox and the module is
+        not loaded: sandboxed code loads no provider module on demand (qore#9062)
+    */
+    private:internal static loadProviderModule(string module_name, string what, string type) {
+        # sandboxed code loads no provider module (qore#9062)
+        if (SandboxManager::isSandboxed()) {
+            if (get_module_hash().hasKey(module_name)) {
+                return;
+            }
+            throw "RAG-CONFIG-ERROR", sprintf("provider module %y for %s %y is not loaded and cannot be loaded from a "
+                "sandbox", module_name, what, type);
+        }
+        try {
+            load_module(module_name);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "RAG-CONFIG-ERROR", sprintf("cannot load provider module %y for %s %y: %s", module_name, what, type,
+                ex.desc), ex;
+        }
+    }
+
     # process-wide registry getter (qore#8245)
     #! Returns the embedder factory for the given backend, lazy-loading its module if needed
     static *AbstractEmbedderFactory getEmbedderFactory(string type) {
@@ -2275,13 +2299,7 @@ public class RagProviderRegistry {
         if (!module_name) {
             return NOTHING;
         }
-        try {
-            load_module(module_name);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("cannot load provider module %y for embedder %y: %s",
-                    module_name, type, ex.desc), ex;
-        }
+        RagProviderRegistry::loadProviderModule(module_name, "embedder", type);
         return embedder_cache{type};
     }
 
@@ -2295,13 +2313,7 @@ public class RagProviderRegistry {
         if (!module_name) {
             return NOTHING;
         }
-        try {
-            load_module(module_name);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("cannot load provider module %y for reranker %y: %s",
-                    module_name, type, ex.desc), ex;
-        }
+        RagProviderRegistry::loadProviderModule(module_name, "reranker", type);
         return reranker_cache{type};
     }
 
@@ -2315,13 +2327,7 @@ public class RagProviderRegistry {
         if (!module_name) {
             return NOTHING;
         }
-        try {
-            load_module(module_name);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("cannot load provider module %y for vector store %y: %s",
-                    module_name, type, ex.desc), ex;
-        }
+        RagProviderRegistry::loadProviderModule(module_name, "vector store", type);
         return vector_store_cache{type};
     }
 
@@ -2335,13 +2341,7 @@ public class RagProviderRegistry {
         if (!module_name) {
             return NOTHING;
         }
-        try {
-            load_module(module_name);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("cannot load provider module %y for chunker %y: %s",
-                    module_name, type, ex.desc), ex;
-        }
+        RagProviderRegistry::loadProviderModule(module_name, "chunker", type);
         return chunker_cache{type};
     }
 

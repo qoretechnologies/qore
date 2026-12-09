@@ -43,10 +43,7 @@ target_include_directories(cppapiuser PRIVATE
     ${CMAKE_BINARY_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    # ql_cppapiuser.qpp includes <qore/QoreSocketObject.h>, which includes OpenSSL's headers (not in a default
-    # include path on macOS)
-    ${OPENSSL_INCLUDE_DIR})
+    ${CMAKE_SOURCE_DIR}/include)
 target_compile_definitions(cppapiuser PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H
@@ -768,6 +765,10 @@ set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontro
     ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe privdtorprobe moddepbase
     moddepuser exportprobe ${_isomod_modules})
 foreach(_cppapi_test_module ${_cppapi_test_modules})
+    if (NOT TARGET ${_cppapi_test_module})
+        message(FATAL_ERROR "${_cppapi_test_module} in _cppapi_test_modules of ${CMAKE_CURRENT_SOURCE_DIR} is not a "
+            "target")
+    endif()
     # the modules are not linked with libqore (except isomodd), so they get the include directories of its public
     # headers here (OpenSSL etc.; qore#8642)
     qore_add_libqore_include_dirs(${_cppapi_test_module})
@@ -776,7 +777,8 @@ foreach(_cppapi_test_module ${_cppapi_test_modules})
 endforeach()
 
 # a module added to this directory must be added to the list above, or it builds only where libqore's dependencies are
-# in a default include path and its files for another module API are left behind (qore#8642)
+# in a default include path and its files for another module API are left behind (qore#8642); this check sees only the
+# targets defined above it, so it must stay at the end of this file
 get_property(_cppapi_dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_cppapi_dir_target ${_cppapi_dir_targets})
     get_target_property(_cppapi_dir_target_type ${_cppapi_dir_target} TYPE)

@@ -1906,7 +1906,7 @@ end";
             enabled and \c log_bin_trust_function_creators is not set
         */
         private checkSequenceFunctionRefusal(string sql, hash<ExceptionInfo> ex) {
-            auto code = ex.arg.typeCode() == NT_HASH ? ex.arg.alterr_code : NOTHING;
+            auto code = sqlutil_get_vendor_error_code(ex);
             if (code != 1418 && code != 1419) {
                 return;
             }
@@ -2849,6 +2849,15 @@ end";
             if (opts.table_encoding) {
                 table_encoding = opts.table_encoding;
             }
+        }
+
+        #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+        /** @return the schema (database) of the table
+
+            @since %MysqlSqlUtil 1.6
+        */
+        private *string getOwnTableSchemaName() {
+            return schema;
         }
 
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)

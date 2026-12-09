@@ -261,7 +261,15 @@ $function$
     before the alignment SQL runs, so a template <tt>WHEN</tt> that the server rejects for the current table (for
     example, one that uses a column that the same template adds: undefined column or function, datatype mismatch or
     syntax error) cannot equal the existing trigger, which is dropped and created again; the error, if the expression
-    is really invalid, is then reported when the SQL is executed.
+    is really invalid, is then reported when the SQL is executed.  Only an error of the <tt>CREATE TRIGGER</tt>
+    statement of the deparse can be an error of the expression: every error of a statement before it (the
+    temporary table that is created like the table, the temporary function) is an error of the environment and
+    raises, with the same SQLSTATE that the expression gives in the <tt>CREATE TRIGGER</tt> (for example 42P01, for a
+    table that is missing).  In a transaction of the caller that is already aborted (SQLSTATE \c 25P02) the
+    alignment raises an error: the server's own error of the queries that read the table, or, for a table whose
+    triggers are deparsed first (a \c manual table: the savepoint of the deparse is its first statement),
+    \c TRIGGER-WHEN-NORMALIZATION-ERROR naming SQLSTATE 25P02; the aborted transaction is never classified as an
+    error of the expression.
 
     On PostgreSQL 13+, a partition template may omit or declare a row trigger cloned from its partitioned parent; a
     matching declaration aligns cleanly without SQL, while a conflicting definition with the same name raises
@@ -281,6 +289,13 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - fixed the classification of a failed server-side deparse of a trigger <tt>WHEN</tt> condition: only an error of
+      the <tt>CREATE TRIGGER</tt> statement of the deparse can be an error of the template's own expression, so every
+      such error (including the SQLSTATEs 42P01, 42P02, 42P17, 42P21, 42704 and 3F000) now gives a drop and create of
+      the trigger, and an error of the statements before it, such as a missing table, raises
+      \c TRIGGER-WHEN-NORMALIZATION-ERROR; the error message no longer repeats the requirements of the deparse
+      for an unexpected server error
+      (<a href="https://github.com/qoretechnologies/qore/issues/8848">issue 8848</a>)
     - fixed the foreign constraints of a table that references a partitioned table, which were described with the
       rows that PostgreSQL adds to the catalog for each partition of the referenced table, so that aligning an
       unchanged table dropped them; a partition is still described with the foreign constraints declared on it and
@@ -1230,20 +1245,29 @@ string sub pgsql_normalize_trigger_clauses(string src) {
     return prefix + for_clause + tail;
 }
 
-# returns True if the SQLSTATE of a server error raised while a template's WHEN expression was deparsed means that the
-# expression itself is not valid against the table's current row type (qore#8788): undefined column (42703) or
-# function (42883), ambiguous column or function (42702, 42725), datatype mismatch or a cast that cannot be done
-# (42804, 42846), an indeterminate type (42P18), an aggregate or window function where it is not allowed (42803, 42P20),
-# a function used as the wrong kind of object (42809), syntax error (42601), an unsupported construct such as a
-# subquery (0A000), and the data exceptions that the server raises while it converts a constant of the expression
-# (22P02 invalid text representation, 22003 out of range, 22007 and 22008 date and time).  Each of them is produced by
-# a template WHEN in the test PgsqlPartitionAlignment.qtest.  Any other SQLSTATE says nothing about the expression, so
-# the caller raises instead of treating the triggers as unequal: privilege 42501, read-only 25006, aborted transaction
-# 25P02, lock timeout 55P03, resource and connection errors, and the other errors of the environment, including 42704
-# (a missing type, but also a missing tablespace) and the rest of class 22 (a setting, 22023)
+# returns True if the SQLSTATE of the server error raised by the CREATE TRIGGER statement of the deparse of a template's
+# WHEN expression (qore#8788, qore#8848) means that the expression itself is not valid against the table's current row
+# type: undefined column (42703) or function (42883), ambiguous column or function (42702, 42725), datatype mismatch or
+# a cast that cannot be done (42804, 42846), an indeterminate type (42P18), an aggregate or window function where it
+# is not allowed (42803, 42P20), a function used as the wrong kind of object (42809), syntax error (42601), an
+# unsupported construct such as a subquery (0A000), the data exceptions that the server raises while it converts a
+# constant of the expression (22P02 invalid text representation, 22003 out of range, 22007 and 22008 date and time),
+# and the errors that only a name, a parameter or a type of the expression can cause in that statement: a missing
+# table or a missing-FROM-clause reference such as new.nocol.x (42P01), an undefined parameter such as $1 (42P02), an
+# invalid object definition (42P17), a collation mismatch (42P21), a missing type (42704) and a missing schema
+# (3F000).  Each of them is produced in the test PgsqlPartitionAlignment.qtest; 42P17 by the WHEN of an INSERT
+# trigger that references OLD, or of a DELETE trigger that references NEW, in the CREATE TRIGGER (qore#8848).
+#
+# The caller applies it only to an error of the CREATE TRIGGER statement: the statements before it (the temporary
+# table created LIKE the target, the temporary function) and the catalog read after it cannot fail because of the
+# expression, so the same codes there (a missing table for the LIKE step, a missing tablespace or type of the
+# environment) are errors of the environment and raise.  So does every other SQLSTATE of the CREATE TRIGGER: privilege
+# 42501, read-only 25006, aborted transaction 25P02, lock timeout 55P03, resource and connection errors, and the
+# rest of class 22 (a setting, 22023)
 bool sub pgsql_when_expression_error(string sqlstate) {
     return inlist(sqlstate, ("42703", "42883", "42702", "42725", "42804", "42846", "42P18", "42803", "42P20",
-        "42809", "42601", "0A000", "22P02", "22003", "22007", "22008"));
+        "42809", "42601", "0A000", "22P02", "22003", "22007", "22008", "42P01", "42P02", "42P17", "42P21", "42704",
+        "3F000"));
 }
 
 # parses the WHEN (...) clause location, timing/event header, and orientation from a trigger source for server-side
@@ -4958,6 +4982,52 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return schema;
     }
 
+    #! Returns @ref True if the given name is this table's own name (see SqlUtil::AbstractTable::isOwnTableName())
+    /** A name is resolved as the constructor resolves it: an unquoted identifier is not folded to lower case, and a
+        quoted one is given without its quotes, so the name must be the table's name in the catalog; as the SQL of a
+        query folds an unquoted identifier to lower case, an unquoted name or schema must also be in lower case; a
+        name with a
+        schema must have the table's schema (\c pg_temp for a temporary table of the connection), and a name without
+        one is resolved as the constructor resolves it: a temporary table of the connection with the name first,
+        else the connection's default schema (see get_pgsql_default_schema()); the queries read only the catalog
+        entries of the table's own name
+
+        @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %PgsqlSqlUtilBase 1.19
+    */
+    private bool isOwnTableNameImpl(string table) {
+        # the table of a recursive query has no schema and is not in the catalog
+        if (recursive_cte) {
+            return AbstractTable::isOwnTableNameImpl(table);
+        }
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
+        string relname = getRelationName();
+        if (on.name != relname) {
+            return False;
+        }
+        # an unquoted identifier is found in the catalog as given, but PostgreSQL folds it to lower case in the SQL
+        # of a query, so only a name in lower case gives a table that a query can access
+        if ((on.sql_name == on.name && on.name != on.name.lwr())
+            || (exists on.schema && on.sql_schema == on.schema && on.schema != on.schema.lwr())) {
+            return False;
+        }
+        if (exists on.schema) {
+            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+        }
+        # a name without a schema: as the table's own name if it was given without one
+        if (name_unqualified) {
+            return True;
+        }
+        *hash<auto> row = ds.selectRow("select n.nspname schemaname from pg_catalog.pg_class c "
+            "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "where c.relname = %v and c.relkind in ('r', 'p') "
+            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", relname);
+        return (row ? row.schemaname : get_pgsql_default_schema(ds)) == schema;
+    }
+
     #! returns the data tablespace name for the table or @ref nothing if none is known
     *string getTablespaceName() {
         return tablespace;
@@ -6935,8 +7005,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR the server could not deparse the template \c WHEN expression for a
         reason other than an error in the expression itself: a role without \c TEMP privilege, a read-only session,
-        or any other server error (the safe choice: an environment problem is reported and never turned into a
-        spurious drop/create)
+        or any other server error, including an error of a statement before the \c CREATE \c TRIGGER of the deparse
+        (the safe choice: an environment problem is reported and never turned into a spurious drop/create)
     */
     private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
         # Normalize both ON targets to the table being aligned, matching PgsqlTrigger::getCreateSql() (qore#8825):
@@ -6970,7 +7040,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! deparses a template trigger's WHEN clause on the PostgreSQL server inside a rolled-back savepoint/transaction
     /** @return the template source with its \c WHEN clause in the server's deparsed form, or @ref nothing if the
-        server rejects the \c WHEN expression as invalid for this table (see pgsql_when_expression_error())
+        \c CREATE \c TRIGGER statement of the deparse fails with an error of the expression: the server rejects the
+        \c WHEN expression as invalid for this table (see pgsql_when_expression_error()); an error of any other
+        statement is never one of the expression
+
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR the deparse failed for another reason (qore#8848)
     */
     private *string canonicalizeTriggerWhenOnServer(string trigger_name, hash<auto> tparts) {
         bool in_tx = ds.inTransaction();
@@ -6991,6 +7065,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         string tmp_tr = "__qore_wn_" + id + "_tr";
         bool sp_created = False;
         bool tx_started = False;
+        # whether the statement that is running is the CREATE TRIGGER of the template's WHEN expression: only an error
+        # of that statement can be an error of the expression (qore#8848)
+        bool in_create_trigger = False;
         try {
             if (in_tx) {
                 ds.execRaw("savepoint " + sp);
@@ -7014,9 +7091,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             ds.execRaw(sprintf("create temp table %s (like %s)", tmp_tbl, getSqlName()));
             ds.execRaw(sprintf("create function pg_temp.%s() returns trigger language plpgsql as "
                 "$$ begin return new; end $$", tmp_fn));
+            in_create_trigger = True;
             ds.execRaw(sprintf("create trigger %s %s on pg_temp.%s "
                 "for each %s %s execute function pg_temp.%s()",
                 tmp_tr, tparts.header_before_on, tmp_tbl, tparts.orientation, tparts.when_clause, tmp_fn));
+            in_create_trigger = False;
             *hash<auto> row = ds.selectRow("select pg_catalog.pg_get_triggerdef(oid) as triggerdef "
                 "from pg_catalog.pg_trigger "
                 "where tgrelid = %v::regclass and tgname = %v", "pg_temp." + tmp_tbl, tmp_tr);
@@ -7034,22 +7113,22 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (ex.err == "TRIGGER-WHEN-NORMALIZATION-ERROR") {
                 rethrow;
             }
-            *string sqlstate = ex.arg.typeCode() == NT_HASH ? ex.arg.alterr : NOTHING;
-            if (sqlstate && pgsql_when_expression_error(sqlstate)) {
+            *string sqlstate = sqlutil_get_sql_state(ex);
+            if (in_create_trigger && sqlstate && pgsql_when_expression_error(sqlstate)) {
                 return;
             }
             string cause;
             if (sqlstate == "42501") {
-                cause = "the role lacks a required privilege (TEMP privilege on the database to create temporary "
-                    "objects, and SELECT on the table to copy its row type)";
+                cause = "the role lacks a required privilege (TEMP privilege on the database to create the temporary "
+                    "objects, or SELECT privilege on the table to copy its row type)";
             } else if (sqlstate == "25006") {
-                cause = "the session is read-only";
+                cause = "the session is read-only (the normalization creates temporary objects, so it needs a "
+                    "writable session)";
             } else {
                 cause = sprintf("unexpected server error%s", sqlstate ? sprintf(" (SQLSTATE %s)", sqlstate) : "");
             }
             throw "TRIGGER-WHEN-NORMALIZATION-ERROR", sprintf("table %y trigger %y: server-side WHEN normalization "
-                "failed, as %s (it needs TEMP privilege and a writable session): %s: %s",
-                getSqlName(), trigger_name, cause, ex.err, ex.desc);
+                "failed, as %s: %s: %s", getSqlName(), trigger_name, cause, ex.err, ex.desc);
         }
     }
 

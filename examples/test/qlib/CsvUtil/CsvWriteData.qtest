@@ -8,6 +8,7 @@
 %requires QUnit
 %requires DataProvider
 %requires CsvUtil
+%requires FsUtil
 
 %exec-class CsvWriteDataTest
 
@@ -33,7 +34,9 @@ class CsvWriteDataTest inherits QUnit::Test {
         addTestCase("no records", \testNoRecords());
         addTestCase("the read-data action reads the data back", \testReadBack());
         addTestCase("a path or stream is completed and no data is returned", \testDestination());
+        addTestCase("the provider names give no password", \nameUserInfoTest());
         addTestCase("quoting by type and fields without a value (issue #3113)", \testQuoting());
+        addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
         set_return_value(main());
     }
 
@@ -161,5 +164,103 @@ class CsvWriteDataTest inherits QUnit::Test {
         assertTrue(action.options.hasKey("quote_types"));
         assertTrue(action.options.hasKey("quote_null"));
         assertThrows("CSVSTREAMWRITER-ERROR", "unknown type", sub () { getProvider({"quote_types": ("foo",)}); });
+    }
+
+    #! the name and description of the CSV providers give its location with any password masked (qore#9022)
+    nameUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        TmpDir tmp("qore-name-userinfo-");
+        string dir = tmp.path + "/usr:" + secret + "@hostx";
+        mkdir(dir);
+        string path = dir + "/in.csv";
+        writeFile(path, "a,b\n1,2\n");
+        CsvReadDataProvider reader({"path": path});
+        checkMasked(reader.getName(), secret, "name");
+        checkNoRecordCreation(reader, secret);
+        # ... and created with a path argument
+        checkMasked((new CsvReadDataProvider(path)).getName(), secret, "name");
+
+        CsvWriteDataProvider writer({"path": dir + "/out.csv"});
+        checkMasked(writer.getName(), secret, "name");
+
+        # an ordinary path is given as is
+        string plain = tmp.path + "/plain.csv";
+        writeFile(plain, "a,b\n1,2\n");
+        assertEq(plain, (new CsvReadDataProvider({"path": plain})).getName());
+    }
+
+    #! Creates a file with the given contents
+    private static writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(contents);
+        f.close();
+    }
+
+    #! Checks that a provider name or description gives the location with the password masked
+    private checkMasked(string text, string secret, string label) {
+        assertEq(-1, text.find(secret), label + " gives no password: " + text);
+        assertRegex("usr:<masked>@hostx/", text, label);
+    }
+
+    #! Checks that creating a record in a read-only provider fails with no password in the error
+    private checkNoRecordCreation(AbstractDataProvider provider, string secret) {
+        try {
+            provider.createRecord({"a": 1});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
+            assertRegex("usr:<masked>@hostx/", ex.desc);
+        }
+    }
+
+    #! the names, descriptions and errors of the providers give no password of a location in an encoding that is
+    #! not compatible with ASCII (qore#9022)
+    encodedNameTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # a writer can create its file, and the bytes of such a location have no '/', so the file would be made in
+        # the working directory: the test works in a directory of its own
+        TmpDir tmp("qore-name-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.csv", enc);
+            foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
+                string label = enc + ": " + i.key;
+                AbstractDataProvider p;
+                try {
+                    p = i.value(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    checkNoSecret(get_exception_string(ex), secret, enc, label + ": error");
+                    continue;
+                }
+                checkNoSecret(p.getName(), secret, enc, label + ": name");
+                assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
+                checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
+            }
+        }
+    }
+
+    #! Returns the providers checked with a location in another encoding
+    private hash<string, code> getEncodedProviders() {
+        return {
+            "CSV read": AbstractDataProvider sub (string path) {
+                return new CsvReadDataProvider({"path": path});
+            },
+            "CSV write": AbstractDataProvider sub (string path) {
+                return new CsvWriteDataProvider({"path": path});
+            },
+        };
+    }
+
+    #! Checks that a text gives no password as is, in the given encoding or in UTF-16
+    private checkNoSecret(string text, string secret, string enc, string label) {
+        binary b = binary(text);
+        foreach string form in (secret, convert_encoding(secret, enc), convert_encoding(secret, "UTF-16LE")) {
+            assertEq(-1, b.find(binary(form)), label + ": no password");
+        }
     }
 }

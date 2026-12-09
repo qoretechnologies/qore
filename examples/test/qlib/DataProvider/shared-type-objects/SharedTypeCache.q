@@ -86,8 +86,9 @@ Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCA
 tenant.setSandboxManager(new SandboxManager());
 tenant.parse(TenantCode, "tenant");
 
-# the event type of the FtpPollerUtil module, which the tenant's lookup loads, registers it when it is initialized;
-# and the type registered at run time
+# the event type of the FtpPollerUtil module, which registers it when it is initialized; sandboxed code loads no type
+# module on demand (qore#9062), so the host loads it; and the type registered at run time
+load_module("FtpPollerUtil");
 foreach string path in (("qore/ftp/event", "test/qore-7728/runtime")) {
     printf("%s:\n", path);
     map printf("  %s\n", $1), tenant.callFunction("probe", path);

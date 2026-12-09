@@ -1010,11 +1010,12 @@ string sub own_ping(string url) {
             assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;", \parse_url(),
                 sprintf("http://[::1:%d]/", rest_port6));
         }
-        # a "?" followed by an "@" and a port: the client takes the text up to the "@" for user information and connects
-        # to the port after the "@", but the URL without its path reads as the host before the "?" with the default
-        # port and a query (a host followed by a "?" and a port without an "@" was such a case until qore#8827 made the
-        # client end the host at the "?")
-        push cases, ("http://127.0.0.1", sprintf("http://127.0.0.1?x:p@127.0.0.1:%d/", rest_port));
+        # a "?" followed by an "@" and a port: the client took the text up to the "@" for user information and
+        # connected to the port after the "@", while the URL without its path reads as the host before the "?" with
+        # the default port and a query; the user information ends at the "?", and as release 2.2.1 read it up to the
+        # "@", the URL is refused before any check (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(),
+            sprintf("http://127.0.0.1?x:p@127.0.0.1:%d/", rest_port));
 
         code make_http = AbstractConnection sub (string url, *hash<auto> opts) {
             return new HttpConnection("http", "test", url, {"monitor": False}, opts ?? {});
@@ -1066,12 +1067,12 @@ string sub own_ping(string url) {
         }
 
         foreach hash<auto> kind in ({"name": "HTTP", "make": make_http}, {"name": "JSON-RPC", "make": make_jsonrpc}) {
-            # a proxy URL with "?" followed by user information and a port reads as the proof's proxy without its path
-            # (a host followed by a "?" and a port without an "@" was such a case until qore#8827 made the client end
-            # the host at the "?")
+            # a proxy URL with "?" followed by user information and a port read as the proof's proxy without its path;
+            # the user information ends at the "?", and as release 2.2.1 read it up to the "@", the HTTP client refuses
+            # the URL, and the check of the JSON-RPC connection refuses it before (qore#8827)
             AbstractConnection pconn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": "http://127.0.0.1"});
-            assertEq("PERMISSION-DENIED", p.callFunction("proxy_ping", pconn, "http://127.0.0.1?x:p@127.0.0.1:3129/"),
-                kind.name + ": a proxy host with \"?\"");
+            assertEq(kind.name == "HTTP" ? "HTTP-CLIENT-URL-ERROR" : "PERMISSION-DENIED", p.callFunction("proxy_ping",
+                pconn, "http://127.0.0.1?x:p@127.0.0.1:3129/"), kind.name + ": a proxy host with \"?\"");
 
             string label = sprintf("%s: credentials in the proxy option", kind.name);
             AbstractConnection conn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": proxy});

@@ -2238,7 +2238,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (!q_absolute_path(root->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", root->c_str());
+            "got '%s'", qore_msg_path(*root).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
@@ -2253,7 +2253,7 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            root->c_str());
+            qore_msg_path(*root).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
@@ -3314,9 +3314,12 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     Before anything is marked, every object that the walk reaches, of a selected class or not, is checked: an object
     that records the provenance of a sandbox (also an object of a library class that restricted code created, see
     @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a selected class
-    that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  References, and
-    weak references to lists and hashes, are not followed (for code that a sandbox governs they are refused, as by
-    checkProcessWideRegistrationOf()); the private data of a builtin class is read only through its registered
+    that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  Weak references
+    to lists and hashes are not followed, and references are refused, for code that a sandbox governs, as by
+    checkProcessWideRegistrationOf(); for code that no sandbox governs, a weak reference to a list or a hash is not
+    followed, and a reference (an element, a member, or one that a closure captured) is followed to the local variable
+    or object member that it designates, and refuses the publication if it designates any other storage (a global,
+    thread-local or static class variable); the private data of a builtin class is read only through its registered
     visitor.
 
     The publication waits for no lock that other code can hold: the lock of each object (and of each variable that a
@@ -3390,8 +3393,10 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
       or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
       access level, what closures captured and the private data that the visitors of builtin classes read, as by the
-      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
-      governs they are refused, as by the publication)
+      publication; references and weak references to lists and hashes are refused for code that a sandbox governs;
+      for code that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an
+      element, a member, or one that a closure captured) is followed as by the publication (to the local variable or
+      object member that it designates; any other storage refuses the value)
     - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
       classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in

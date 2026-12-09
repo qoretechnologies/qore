@@ -3810,7 +3810,7 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
     }
     if (!q_absolute_path(dir->c_str())) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "absolute path; got: '%s'", dir->c_str());
+            "absolute path; got: '%s'", qore_msg_path(*dir).c_str());
     }
     // the directory is checked without trailing separators, which stat() refuses on Windows (except for a drive's root)
     std::string check(dir->c_str());
@@ -3822,7 +3822,7 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
     struct stat sbuf;
     if (stat(check.c_str(), &sbuf) || !S_ISDIR(sbuf.st_mode)) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "existing directory; '%s' is not", dir->c_str());
+            "existing directory; '%s' is not", qore_msg_path(*dir).c_str());
     }
     qore_program_private::get(*p)->setTempDir(dir->c_str());
 }
@@ -4181,6 +4181,17 @@ int Program::getProgramId() [flags=CONSTANT] {
 //! Loads a %Qore module into the Program object at run-time
 /** If a feature with the same name already exists, then this feature's code is imported into the current Program object if necessary and no further action is taken.
 
+    A Program that is not given the system API (@ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API") does not inherit the
+    features of the parent Program that name binary modules (it has the builtin features of the library, such as
+    \c "sql" and \c "threads", as any Program), so a binary module that the process has loaded already is
+    merged into it by this method and by \c %requires as one that the process has not loaded (the module's namespaces,
+    classes, functions and constants are then present in the Program); a Program that does not keep part of the system
+    API out inherits the module with the rest of it, and a Program that keeps only part of it out keeps the part that
+    its options keep out (see @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES "PO_NO_INHERIT_SYSTEM_CLASSES" and the related
+    options).  A Program that is not given the system API and may not load modules
+    (@ref Qore::PO_NO_MODULES "PO_NO_MODULES") raises a \c LOAD-MODULE-ERROR exception for a binary module that the
+    process has loaded already, as for any other module that it does not have.
+
     Note that modules providing objects resolved at parse time (classes, constants, functions, etc) must be loaded prior to parsing.
 
     @param module_name either a feature name (a module will be searched with this feature name) or a path to a module to load
@@ -4437,7 +4448,7 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
-    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the modules that the Program creating it has loaded; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations
+    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
 
     @see
     - Program::loadApplyToPrivateUserModule()
@@ -4507,7 +4518,7 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
-    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the modules that the Program creating it has loaded; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations
+    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
 
     @see
     - Program::loadApplyToPrivateUserModule()

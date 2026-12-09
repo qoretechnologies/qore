@@ -464,10 +464,10 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
 
         *HttpClientIo::HttpClientConnection conn;
         *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
-        *HttpClientIo::HttpClientConnection h1 = driveUntilH1RaceLeg(mgr, url, \n, \conn);
+        assertTrue(exists n, "the race is in flight");
+        *HttpClientIo::HttpClientConnection h1 = waitForH1RaceLeg(mgr, server);
         # a failed assertion ends the test case
         assertTrue(exists h1, "the race started an HTTP/1.1 candidate, which is a race leg");
-        server.waitForConnection(2);
         HttpClientIo::HttpClientConnection h3 = mgr.getCandidates("h3")[0];
         HttpClientIo::HttpClientConnection h2 = mgr.getCandidates("h2")[0];
         assertEq(HttpClientIo::HttpClientConnectionState::Connecting, h3.getConnectionState(),
@@ -478,10 +478,8 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
             "HTTP/1.1 is connecting");
 
         server.release(2);
-        while (n) {
-            waitAndAcknowledge(mgr, n);
-            n = mgr.acquireConnectionAsync(url, \conn);
-        }
+        # the manager drives the race to its end, and then signals the notifier; the connection tracked lost the race
+        acquire(mgr, url, n, \conn);
         assertTrue(conn === h1, "the HTTP/1.1 candidate won");
         assertTrue(conn.isReady(), "the winner is ready");
         assertFalse(mgr.isUnresolvedRaceLeg(conn), "a winner is no longer a race leg");
@@ -506,10 +504,10 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
 
         *HttpClientIo::HttpClientConnection conn;
         *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
-        *HttpClientIo::HttpClientConnection h1 = driveUntilH1RaceLeg(mgr, url, \n, \conn);
+        assertTrue(exists n, "the race is in flight");
+        *HttpClientIo::HttpClientConnection h1 = waitForH1RaceLeg(mgr, server);
         # a failed assertion ends the test case
         assertTrue(exists h1, "the race started an HTTP/1.1 candidate, which is a race leg");
-        server.waitForConnection(2);
 
         mgr.abandonAsyncHEForUrl(url);
         assertEq(0, mgr.getRaceCount(), "the race was abandoned");
@@ -541,10 +539,10 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
 
         *HttpClientIo::HttpClientConnection conn;
         *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
-        *HttpClientIo::HttpClientConnection h1 = driveUntilH1RaceLeg(mgr, url, \n, \conn);
+        assertTrue(exists n, "the race is in flight");
+        *HttpClientIo::HttpClientConnection h1 = waitForH1RaceLeg(mgr, server);
         # a failed assertion ends the test case
         assertTrue(exists h1, "the race started an HTTP/1.1 candidate, which is a race leg");
-        server.waitForConnection(2);
         assertEq(HttpClientIo::HttpClientConnectionState::Connecting, h1.getConnectionState(),
             "HTTP/1.1 is connecting");
 
@@ -602,36 +600,41 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
         }
     }
 
-    #! Drives an async race until it has an HTTP/1.1 candidate, and returns it, or until it ends
-    /** The HTTP/1.1 connection is held by the server, so the race cannot end before the HTTP/1.1 candidate exists,
-        unless it was never started
+    #! Waits until the async race that the manager drives has an HTTP/1.1 candidate, and returns it
+    /** The manager starts the HTTP/1.1 candidate once the server refused HTTP/2 via ALPN (connection 1); the
+        HTTP/1.1 connection (connection 2) is held by the server, so the race cannot end before the HTTP/1.1
+        candidate exists, unless it was never started.  The candidate is a leg of the race before the server accepts
+        its connection (it is registered in the step that submits it, with the lock of the races held)
 
         @param mgr the manager
-        @param url the URL of the server
-        @param n the notifier of the race; NOTHING if the race ended
-        @param conn the connection acquired, if the race ended
+        @param server the server
 
         @return the HTTP/1.1 candidate, if the race started one
     */
-    private *HttpClientIo::HttpClientConnection driveUntilH1RaceLeg(RaceRecordingManager mgr, string url,
-            reference<*EventNotifier> n, reference<*HttpClientIo::HttpClientConnection> conn) {
-        while (n) {
-            *HttpClientIo::HttpClientConnection h1 = mgr.getH1RaceLeg();
-            if (h1) {
-                return h1;
-            }
-            waitAndAcknowledge(mgr, n);
-            n = mgr.acquireConnectionAsync(url, \conn);
-        }
+    private *HttpClientIo::HttpClientConnection waitForH1RaceLeg(RaceRecordingManager mgr, Http1OnlyServer server) {
+        server.waitForConnection(2);
+        return mgr.getH1RaceLeg();
     }
 
-    #! Waits for a notifier of an async race and acknowledges it
-    /** The race arms a recheck timer whenever it returns a notifier, so the wait ends with a wakeup; the bound is a
-        fail-safe
+    #! Acquires a connection with an async race, as a poll operation does, and returns the connection acquired
+    /** The manager drives the race and signals the notifier when the race ends; the error of a race that failed is
+        raised, and a connection tracked that lost the race is acquired again (it gets the pooled winner)
+
+        @param mgr the manager
+        @param url the URL of the server
+        @param n the notifier of a race in flight, if any
+        @param conn the connection tracked; set to the connection acquired
     */
-    private waitAndAcknowledge(RaceRecordingManager mgr, EventNotifier n) {
-        mgr.getController().waitForNotifier(n, Http1OnlyServer::EventTimeout, Http1OnlyServer::EventTimeout);
-        n.acknowledge();
+    private acquire(RaceRecordingManager mgr, string url, *EventNotifier n,
+            reference<*HttpClientIo::HttpClientConnection> conn) {
+        while (n) {
+            mgr.getController().waitForNotifier(n, Http1OnlyServer::EventTimeout, Http1OnlyServer::EventTimeout);
+            n.acknowledge();
+            if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+                throw race_err.err, race_err.desc, race_err.arg;
+            }
+            n = mgr.acquireConnectionAsync(url, \conn);
+        }
     }
 
     #! Returns a manager for automatic protocol selection with HTTP/3
@@ -683,10 +686,7 @@ public class HttpClientIoHttp1RaceTest inherits QUnit::Test {
             case "connection acquisition": {
                 *HttpClientIo::HttpClientConnection conn;
                 *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
-                while (n) {
-                    waitAndAcknowledge(mgr, n);
-                    n = mgr.acquireConnectionAsync(url, \conn);
-                }
+                acquire(mgr, url, n, \conn);
                 assertTrue(conn.isReady(), api + ": the connection acquired is ready");
                 hash<auto> resp = mgr.request(url, "GET", "/");
                 return {"status_code": resp.status_code, "body": resp.body, "protocol": resp.protocol};

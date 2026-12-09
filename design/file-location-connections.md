@@ -178,13 +178,24 @@ connections as their native tier 1b handler) refuses location `headers` that nam
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
 `X-Host`, `X-HTTP-Host-Override`, `X-Rewrite-URL`, `Proxy` (httpoxy), `Proxy-*`, `X-Forwarded*`,
 `X-Original-*`, pseudo-headers, the client-address family `X-Real-IP`, `True-Client-IP`, `X-Client-IP`,
-`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-Remote-Addr`, `X-ProxyUser-Ip`,
-`CF-Connecting-IP`, `Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Envoy-External-Address`, the path and scheme
-headers `X-Envoy-Original-Path`, `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, and names that are not HTTP
-tokens, checked before lower-casing as `lwr()` folds some non-ASCII letters and anchored with `\z` (a `$`
-also matches before a final newline); names are
-compared case-insensitively with `_` taken as `-`, as CGI/WSGI-style servers fold them; `.` is part of a
-name, so `X.Forwarded.For` is another header), that frame the message, apply to the connection or route
+`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-ProxyUser-Ip`, `CF-Connecting-IP`,
+`Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Remote-*`, the path, scheme and proxy-control headers
+`Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, `X-Envoy-*` (Envoy trusts them from internal callers, and
+some choose the upstream host), the identity family `Remote-*` (Authelia's `Remote-User`, `-Groups`,
+`-Email`, `-Name`), `Sudo`, `X-Middleware-Subrequest`, `Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`,
+`X-Authenticated-*`, `GAP-Auth` (oauth2-proxy), the identity proxy headers `X-authentik-*`, `X-Pomerium-*`,
+`X-Amzn-OIDC-*`, `X-Goog-Authenticated-User-*`, `X-Goog-IAP-JWT-Assertion`, `X-MS-Client-Principal*`,
+`Cf-Access-*` (also the `CF-Access-Client-Id`/`-Secret` service-token credentials), the Azure App Service
+token store `X-MS-TOKEN-*`, the Kong consumer headers `X-Consumer-*`, `X-Credential-Identifier`,
+`X-Anonymous-Consumer`, and the mTLS client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`,
+`X-SSL-Cert`, `X-Client-Cert`, `X-Client-Cert-*` (Google Cloud load balancers), `X-Amzn-Mtls-*` (AWS ALB),
+`X-ARR-ClientCert` (they ride on the connection's credentials, so they could change the identity a request
+acts as, not just swap in credentials the caller has), and names that are not HTTP tokens, checked before
+lower-casing as `lwr()` folds some
+non-ASCII letters and anchored with `\z` (a `$` also matches before a final newline); names are compared
+case-insensitively with every non-alphanumeric character taken as `-`, as servers that map names to
+variables can fold `_`, `.` and others, so `X.Forwarded.For` is refused like `X-Forwarded-For`; a `headers`
+option that is not a hash raises `LOCATION-ERROR`), that frame the message, apply to the connection or route
 it (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`, `Upgrade`, `Expect`, `Keep-Alive`,
 `Trailer`, `Via`, `Max-Forwards`: the client frames requests on a shared connection and chooses the
 proxy), or that
@@ -192,8 +203,12 @@ override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Metho
 rather than treated as a write method, as a server may honor them on any request). A deny-list
 is used rather than an allow-list, as locations legitimately send application headers (`Accept`,
 `Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate. The list is
-best-effort: it covers the common framing, routing, override and client-address headers; a server that
-trusts other custom headers for routing or authentication must not rely on it.
+best-effort: it covers the common framing, routing, override, client-address and identity headers; a server
+that trusts other custom headers for routing or authentication must not rely on it.
+
+The client certificate and key files of an HTTP connection (`ssl_cert_path`, `ssl_key_path`) are read by
+the target handler; an error that reads one is raised with its code and error number but without the path,
+as the paths are secret options.
 
 A new connection type with a redirect, or a new option of a target handler, must be checked against these
 rules.

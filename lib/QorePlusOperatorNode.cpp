@@ -213,7 +213,7 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
             QoreStringNodeValueHelper rstr(*rh);
             str->concat(*rstr, xsink);
         } else {
-            QoreStringValueHelper r(*rh, str->getEncoding(), xsink);
+            QoreStringValueHelper r(*rh, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
             if (*xsink)
                 return QoreValue();
             str->concat(*r, xsink);

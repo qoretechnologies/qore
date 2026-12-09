@@ -361,7 +361,8 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
 #endif
     if (ifd < 0) {
         if (!*xsink) {
-            xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'", tmp_path);
+            xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'",
+                qore_msg_path(tmp_path).c_str());
         }
         return -1;
     }
@@ -370,7 +371,7 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
         if (fstat(ifd, &sbuf) || sbuf.st_dev != tmp_dev || sbuf.st_ino != tmp_ino) {
             ::close(ifd);
             xsink->raiseException("FTP-FILE-WRITE-ERROR", "the temporary file '%s' was replaced during the "
-                "download", tmp_path);
+                "download", qore_msg_path(tmp_path).c_str());
             return -1;
         }
     }
@@ -381,7 +382,7 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
         int en = errno;
         ::close(ifd);
         if (!*xsink) {
-            xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", local_path);
+            xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", qore_msg_path(local_path).c_str());
         }
         return -1;
     }
@@ -803,27 +804,39 @@ struct qore_ftp_private {
     }
 
     // private unlocked
-    DLLLOCAL void setURLIntern(const QoreString* url_str, ExceptionSink* xsink) {
+    DLLLOCAL void setURLIntern(const QoreString* url_arg, ExceptionSink* xsink) {
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, so that the user name,
+        // password and path are sent with its bytes, as in release 2.2.1 (qore#9022); a URL that is not valid in its
+        // encoding is refused without its text
+        std::string utf8;
+        bool converted;
+        if (!q_url_wire_text(*url_arg, utf8, converted, xsink)) {
+            if (!*xsink) {
+                xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
+            }
+            return;
+        }
+        QoreString utf8_str(utf8, QCS_UTF8);
+        const QoreString* url_str = converted ? &utf8_str : url_arg;
         // a URL with a NUL character would be parsed cut at the NUL character, and a CR or LF in its user name or
         // password would end the USER or PASS command and start another one; it is not shown in the exception, as it
         // can contain a password
         if (q_check_line_text(url_str->c_str(), url_str->size(), "URL", "URLs", "FTP-URL-ERROR", true, xsink)) {
             return;
         }
-        QoreURL url(url_str);
-        // a URL whose text before "://" is not a scheme is refused without its text, which can hold the user
-        // information before the "://"; it is not read as a URL without a scheme, which would connect with plain FTP
-        // to the host after the "://" (qore#8959)
-        if (q_url_has_invalid_scheme(std::string(url_str->c_str(), url_str->size()))) {
-            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
-            return;
-        }
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, url_str->c_str(), 0);
         // a URL that the parser refuses is not given in any form, also not with its password masked, as the
-        // credentials in it cannot be found reliably (qore#8959)
+        // credentials in it cannot be found reliably; a URL whose text before "://" is not a scheme is refused, and
+        // not read as a URL without a scheme, which would connect with plain FTP to the host after the "://"
+        // (qore#8959); the parser's message, which gives no text of the URL, says why it is refused (qore#8827)
         if (!url.isValid()) {
-            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed");
+            q_raise_url_refused(xsink, "FTP-URL-ERROR", "", parse_sink);
             return;
         }
+        assert(!parse_sink);
         if (!url.getHost()) {
             xsink->raiseException("FTP-URL-ERROR", "no hostname given in URL '%s'",
                 q_mask_url_password(url_str->c_str()).c_str());
@@ -2481,7 +2494,7 @@ int QoreFtpClient::get(const char* remotepath, const char* localname, ExceptionS
     struct stat tmp_sbuf;
     if (fstat(os->getFD(), &tmp_sbuf)) {
         xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot get the status of temporary file '%s'",
-            tmp_path.c_str());
+            qore_msg_path(tmp_path.c_str()).c_str());
         return -1;
     }
     os->close(xsink);

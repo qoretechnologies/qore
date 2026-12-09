@@ -13455,8 +13455,13 @@ static uint64_t qore_rt_fold_string_join_checked(
         result_priv->concat(*entry_str, xsink);
         return !(xsink && *xsink);
     };
-    if (!append_value(first)) {
-        return toBits(QoreValue());
+    if (first.getType() == NT_STRING) {
+        QoreStringNodeValueHelper entry_str(first);
+        if (entry_str->getEncoding() == encoding) {
+            result->concat(entry_str->c_str(), entry_str->size());
+        } else if (!append_value(first)) {
+            return toBits(QoreValue());
+        }
     }
 
     // as the AST interpreter's string fold (QoreFoldlOperatorNode), which checks every 100 elements
@@ -13624,9 +13629,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_join_start(
     }
     if (first.getType() == NT_STRING) {
         QoreStringValueHelper first_string(first);
-        result->concat(*first_string, xsink);
-        if (xsink && *xsink) {
-            return toBits(QoreValue());
+        if (first_string->getEncoding() == encoding) {
+            result->concat(first_string->c_str(), first_string->size());
+        } else {
+            result->concat(*first_string, xsink);
+            if (xsink && *xsink) {
+                return toBits(QoreValue());
+            }
         }
     }
     result->concat(*separator, xsink);
@@ -13751,7 +13760,8 @@ static QORE_ALWAYS_INLINE bool qore_rt_string_join_append_raw(qore_string_privat
     }
     // note: safe; an inline short string, which has no node, was appended above
     const qore_string_private* vp = qore_string_private::get(*static_cast<const QoreStringNode*>(node));
-    if (vp->getEncoding() != p->getEncoding()) {
+    if (vp->getEncoding() != p->getEncoding()
+            || (p->getEncoding() != QCS_UTF8 && qore_encoding_private::get(*p->getEncoding())->swapped_enc)) {
         return false;
     }
     p->concat(vp);
@@ -13772,20 +13782,24 @@ static QORE_ALWAYS_INLINE uint64_t qore_rt_string_method_join_step(QoreStringNod
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
         QoreStringValueHelper separator_str(separator);
-        p->concat(*separator_str);
+        if (separator_str->size()) {
+            p->concat_intern(separator_str->c_str(), separator_str->size());
+        }
     }
     if (!qore_rt_string_join_append_raw(p, value)) [[unlikely]] {
         if (value.getType() != NT_STRING) {
             p->terminate(len);
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
-        QoreStringValueHelper string(value, join->getEncoding(), xsink);
+        QoreStringValueHelper string(value, p->getEffectiveEncoding(), xsink);
         if (xsink && *xsink) [[unlikely]] {
             // the join of the values before this one
             p->terminate(len);
             return qore_rt_string_method_join_failed(fromBits(join_bits), value, xsink);
         }
-        p->concat(*string);
+        if (string->size()) {
+            p->concat_intern(string->c_str(), string->size());
+        }
     }
     join->ref();
     return join_bits;
@@ -13804,15 +13818,20 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     }
 
     if (first.isNothing()) {
-        // the start
+        // the start (QoreIRLowering only lowers MethodJoin for QCS_DEFAULT constant separators)
         QoreStringValueHelper separator(separator_value);
-        QoreStringNodeHolder result(new QoreStringNode(separator->getEncoding()));
+        const qore_string_private* sp = qore_string_private::get(**separator);
+        const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
+        const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : separator->getEncoding();
+        QoreStringNodeHolder result(new QoreStringNode(out_enc));
         if (value.getType() == NT_STRING) {
-            QoreStringValueHelper string(value, separator->getEncoding(), xsink);
+            QoreStringValueHelper string(value, eff_enc, xsink);
             if (xsink && *xsink) [[unlikely]] {
                 return qore_rt_string_method_join_failed(QoreValue(), value, xsink);
             }
-            qore_string_private::get(*result)->concat(*string);
+            if (string->size()) {
+                result->concat(string->c_str(), string->size());
+            }
         }
         return toBits(QoreValue(result.release()));
     }
@@ -14223,7 +14242,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_concat_multi(uint64_t* args, int na
         QoreValue v = fromBits(args[i]);
         if (v.getType() == NT_STRING) {
             QoreStringValueHelper s(v);
-            result->concat(*s, xsink);
+            if (i == 0 && s->getEncoding() == enc) {
+                result->concat(s->c_str(), s->size());
+            } else {
+                result->concat(*s, xsink);
+            }
             if (xsink && *xsink) {
                 result->deref();
                 return toBits(QoreValue());
@@ -14297,6 +14320,10 @@ static int64_t qore_rt_string_concat_multi_measure_work(
                 direct = false;
                 break;
             }
+            if (current != QCS_UTF8 && qore_encoding_private::get(*current)->isGenericUnicode()) {
+                direct = false;
+                break;
+            }
             if (!encoding) {
                 encoding = current;
             } else if (encoding != current) {
@@ -14339,6 +14366,10 @@ static int64_t qore_rt_string_concat_multi_search_work(
                 const QoreStringNode* string = value.get<const QoreStringNode>();
                 current = string ? string->getEncoding() : QCS_DEFAULT;
             } else {
+                same_encoding = false;
+                break;
+            }
+            if (current != QCS_UTF8 && qore_encoding_private::get(*current)->isGenericUnicode()) {
                 same_encoding = false;
                 break;
             }
@@ -14454,7 +14485,11 @@ static int64_t qore_rt_string_concat_multi_pipeline_search_work(
             continue;
         }
         QoreStringValueHelper string(value);
-        concatenated.concat(*string, xsink);
+        if (i == 0 && string->getEncoding() == encoding) {
+            concatenated.concat(string->c_str(), string->size());
+        } else {
+            concatenated.concat(*string, xsink);
+        }
         if (xsink && *xsink) {
             return 0;
         }
@@ -31736,7 +31771,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_predicate_native_work(ui
         return eval_predicate(short_pattern, ::strlen(short_pattern));
     }
 
-    QoreStringValueHelper pattern(arg, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(arg, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;
@@ -31792,7 +31827,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_find_native_work(uint64_
     QoreValue v = fromBits(val_bits);
     QoreStringValueHelper str(v);
     QoreValue substring = fromBits(substring_bits);
-    QoreStringValueHelper pattern(substring, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(substring, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;
@@ -31835,7 +31870,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_rfind_native_work(uint64
     QoreValue v = fromBits(val_bits);
     QoreStringValueHelper str(v);
     QoreValue substring = fromBits(substring_bits);
-    QoreStringValueHelper pattern(substring, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(substring, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;

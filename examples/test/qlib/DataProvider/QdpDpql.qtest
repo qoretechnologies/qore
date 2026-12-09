@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qdp in child processes of its own binary started without an execution mode
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

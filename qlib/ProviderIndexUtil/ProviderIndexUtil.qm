@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -222,10 +222,83 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetActionFai
     @ref ProviderIndexUtil::ProviderIndexUtil::hasIndexedFailureInfo() "ProviderIndexUtil::hasIndexedFailureInfo()"
     reports.
 
+    @section providerindexutil_diagnostics Structured Diagnostics of an Inspection
+
+    The module logs the warnings and errors that it finds while it reads an index or, with \c ProviderIndex, builds
+    one.  A caller that must explain why an index or an inspection of providers is not as expected, as when the index
+    that was discovered and the index that is installed are the same but an app is still unavailable, cannot rely on
+    the log, which has no structure and is shared by all threads.  Each inspection can instead collect structured
+    diagnostic records (@ref ProviderIndexUtil::ProviderIndexDiagnosticInfo "ProviderIndexDiagnosticInfo") with
+    @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()", also when it completes with
+    warnings only:
+
+    @code{.py}
+hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+    return ProviderIndexUtil::tryGetActionMetadata(app, action);
+});
+foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.records) {
+    printf("%s %s: %s (app %y, action %y)\n", record.severity.toString(), record.reason.toString(), record.text,
+        record.app, record.action);
+}
+if (inspection.diagnostics.truncated) {
+    printf("%d more diagnostic(s)\n", inspection.diagnostics.total - inspection.diagnostics.records.size());
+}
+    @endcode
+
+    A record has a closed @ref ProviderIndexUtil::ProviderIndexDiagnosticReason "reason code", a
+    @ref ProviderIndexUtil::ProviderIndexDiagnosticSeverity "severity", a short text that this module owns (the same
+    for every record with the same reason, see @ref ProviderIndexUtil::DiagnosticReasons "DiagnosticReasons"), and,
+    when they are known where the diagnostic is reported, the canonical names of the provider module, the app and the
+    action that it is about.  A diagnostic about the module or the host as a whole, such as the fallback of an index
+    build to the calling process, has no app.  The result has the number of different records reported and says if
+    that is more than the records that it holds (@ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo
+    "ProviderIndexDiagnosticsInfo"); the number of records is limited by the \a limit argument, by default
+    @ref ProviderIndexUtil::DefaultMaxDiagnostics "DefaultMaxDiagnostics".  The memory of an inspection is bounded: it
+    tracks up to four times @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records and
+    does not count the different records reported after that, so the number of different records reported in the
+    thread of the inspection is then at least the one returned.  The counts that the index workers of a build return
+    are added to it, so with workers it can also be greater than the number of different records, and it is never
+    greater than four million (see @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo::total "total").
+
+    The records are made where the diagnostic is reported, from the registration that it is about: they never hold the
+    description of an exception, an argument of a message, a connection URL, a file path or a value of a tenant, which
+    are only logged, so the records can be shown to a caller that may not see them.  The module reports each
+    diagnostic to the inspection of its own thread, so inspections in different threads never share records.  An
+    inspection lasts as long as the call of inspect(): inspections nest, the records of an inner one are given to the
+    ones that enclose it, and no inspection outlives its call, so code that runs inside an inspection can neither read
+    its records nor receive the records of later inspections.  Only the modules that index data providers report
+    records: the reporters are given only to trusted library initialization
+    (@ref ProviderIndexUtil::ProviderIndexUtil::getIndexDiagnosticReporters()
+    "ProviderIndexUtil::getIndexDiagnosticReporters()"), so restricted code cannot add records to an inspection that
+    encloses it.  The records of an index build that the module's
+    worker processes report come back with the results of the workers and are given to the inspection of the build;
+    @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "ProviderIndex::createDataProviderIndex()" also
+    returns them in the \c diagnostics member of its result.  A reason that is about the host (its index directory,
+    its index files or the staging directory of a build) is only recorded for an inspection created by code that may
+    read external information (see @ref providerindexutil_external_info); Qorus and other consumers filter the
+    records further by the apps and actions that their user may see.
+
+    What is reported while the index that a process uses is read for the first time, which any lookup can do first,
+    goes to the inspection of the thread that made that lookup.
+
     See @subpage providerindexutil_relnotes "Release Notes" for the changes in each version.
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_3 ProviderIndexUtil v1.3
+    - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",
+      @ref ProviderIndexUtil::ProviderIndexUtil::getIndexDiagnosticReporters()
+      "ProviderIndexUtil::getIndexDiagnosticReporters()",
+      @ref ProviderIndexUtil::ProviderIndexDiagnosticInfo "ProviderIndexDiagnosticInfo",
+      @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo "ProviderIndexDiagnosticsInfo",
+      @ref ProviderIndexUtil::ProviderIndexInspectionInfo "ProviderIndexInspectionInfo",
+      @ref ProviderIndexUtil::ProviderIndexDiagnosticReason "ProviderIndexDiagnosticReason" and
+      @ref ProviderIndexUtil::ProviderIndexDiagnosticSeverity "ProviderIndexDiagnosticSeverity", which return the
+      warnings and errors of an inspection as bounded structured records with closed reason codes and the canonical
+      module, app and action that they are about, and never the descriptions of errors, paths or URLs (see
+      @ref providerindexutil_diagnostics; <a href="https://github.com/qoretechnologies/qore/issues/8838">issue
+      8838</a>)
 
     @section providerindexutil_v1_2 ProviderIndexUtil v1.2
     - added @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir()

@@ -35,7 +35,7 @@
 %allow-weak-references
 
 %requires Mime >= 1.7
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -262,6 +262,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       from the client masks with its mask (issues
       <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a> and
       <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
+    - the request targets that a client writes in its logs and exception messages have the values of their sensitive
+      query parameters masked, also without a URL path mask (see @ref RestClient::RestClient::maskDiagnosticPath()
+      "maskDiagnosticPath()"), and the redirect errors of the HTTP client that it passes on give the values of every
+      query parameter masked (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -660,9 +664,8 @@ public class RestDiagnostics {
         @since RestClient 2.7
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
+        return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
     }
 
     #! Returns a set of lower-case header names
@@ -684,6 +687,25 @@ public class RestDiagnostics {
             rv{name.lwr()} = True;
         }
         return rv;
+    }
+
+    #! Merges additional sensitive header names into an existing \c sensitive_headers option value
+    /** Returns a deduplicated list of lower-case header names; calling this method again with its own output
+        produces the same list.
+
+        @param existing existing \c sensitive_headers option value, if any
+        @param extra additional header names to include
+
+        @return a deduplicated list of lower-case header names
+
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+        @since RestClient 2.7
+    */
+    static list<string> mergeSensitiveHeaders(*softlist<auto> existing, softlist<string> extra) {
+        hash<string, bool> seen = existing ? RestDiagnostics::normalizeHeaderNames(existing) : {};
+        seen += RestDiagnostics::normalizeHeaderNames(extra);
+        return keys seen;
     }
 
     #! Returns a copy of headers suitable for diagnostics
@@ -1419,7 +1441,11 @@ public hashdecl RestResponseInfo {
     *string request_method;
 
     #! The request path
-    /** @since RestClient 2.4
+    /** A diagnostic value: \c RestClientIo gives it with its secret URL path segments (see the URL path mask of the
+        client) and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
+
+        @since RestClient 2.4
     */
     *string request_path;
 
@@ -1451,14 +1477,17 @@ public hashdecl RestResponseInfo {
     *string status_message;
 
     #! The absolute URL of the request that produced the response, after any redirects, without user information
-    /** Set by \c RestClientIo, which follows redirects with all of its request APIs
+    /** Set by \c RestClientIo, which follows redirects with all of its request APIs; a diagnostic value, with any
+        password, the secret URL path segments and the values of the sensitive query parameters masked as in
+        \c request_path
 
         @since RestClient 2.7
     */
     *string effective_url;
 
     #! The redirects followed to get the response, in the order followed; not set if no redirect was followed
-    /** Set by \c RestClientIo
+    /** Set by \c RestClientIo; diagnostic values: the URLs and locations of the redirects and their \c Location
+        headers are masked as \c effective_url is
 
         @since RestClient 2.7
     */
@@ -1649,6 +1678,32 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     */
     auto preprocessRequestBody(auto request_body) {
         return request_body;
+    }
+
+    #! Returns @ref True if copyWithUrl() may give the owner of \a original to the copy that its class made (qore#8630)
+    /** The copy is made by the class of \a original (its copySelf(), copySelfWithTlsCredentials() and constructor),
+        whoever calls copyWithUrl().  copyWithUrl() may give it the owner of \a original if:
+        - it has that owner already, so its owner does not change; or
+        - no restricted %Program declared the class of \a original, so trusted code made the copy, and the code that
+          checks is not restricted (Qore::SandboxManager::isRestricted(); the check runs in a method of the copy, so
+          it is restricted also if a restricted sandbox governs the copy) or the caller of copyWithUrl() owns the copy
+
+        Code of a class that a restricted %Program declared can keep a reference to what it returns, so copyWithUrl()
+        never changes the owner of a copy that such code made, also when trusted code calls it: such code cannot get
+        a client of another owner, such as one that a host factory lent to it creates, relabelled to its own owner.
+
+        @param original the client that copyWithUrl() copies
+        @param copy_owner_pgm_id the owner of the copy (see Qore::SandboxManager::getCallerProgramId())
+        @param original_owner_pgm_id the owner of \a original
+        @param caller_pgm_id the %Program of the code that called copyWithUrl()
+
+        @return @ref True if the copy may be given the owner of \a original
+    */
+    private static bool copyOwnerAllowed(AbstractRestClient original, *int copy_owner_pgm_id,
+            *int original_owner_pgm_id, *int caller_pgm_id) {
+        return copy_owner_pgm_id == original_owner_pgm_id
+            || (!SandboxManager::isFromRestrictedProgram(original)
+                && (!SandboxManager::isRestricted() || copy_owner_pgm_id == caller_pgm_id));
     }
 }
 
@@ -2448,6 +2503,15 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
+
+        #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
+        transient int instance_seq = copy_seq.next();
+
+        #! True once copyWithUrl() has applied owner state to this freshly constructed copy (qore#8630)
+        transient bool copy_owner_sealed = False;
+
+        #! Global monotonic sequence for fresh-copy verification (qore#8630)
+        static Sequence copy_seq(1);
     }
 
     private {
@@ -2862,6 +2926,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             token_api_key_header = opts.token_api_key_header;
             # the header that carries the token is a credential
             sensitive_headers{token_api_key_header.lwr()} = True;
+            HTTPClient::addSensitiveHeaders(token_api_key_header);
         }
         if (opts.rest_body_auth_error_check) {
             rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -3213,7 +3278,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.7
     */
     addSensitiveHeaders(softlist<auto> names) {
-        sensitive_headers += RestDiagnostics::normalizeHeaderNames(names);
+        hash<string, bool> normalized = RestDiagnostics::normalizeHeaderNames(names);
+        sensitive_headers += normalized;
+        if (normalized) {
+            HTTPClient::addSensitiveHeaders(keys normalized);
+        }
     }
 
     #! Returns the names of the headers declared sensitive for this client
@@ -3331,33 +3400,55 @@ rest.addSensitiveHeaders("Qorus-Token");
         return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
     }
 
-    #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
-    /** Fails closed to \c "/<masked>" if the callback raises an exception.
+    #! Masks secret segments and sensitive query values in a diagnostic URL path
+    /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
+        \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in the
+        result are masked as with @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()"
+        (the default @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode), also without a callback.
 
         @since %RestClient 2.7
     */
     string maskDiagnosticPath(string path) {
         *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+        return mask_sensitive_url_query_values(mask ? RestDiagnostics::maskUrlPath(mask, path) : path);
     }
 
-    #! Masks password and any secret URL path segments in a diagnostic URL string
-    /** @since %RestClient 2.7
+    #! Masks the password, any secret URL path segments and sensitive query values in a diagnostic URL string
+    /** The query values are masked after the path, as with @ref maskDiagnosticPath().
+
+        @since %RestClient 2.7
     */
     string maskDiagnosticUrl(string url_str) {
-        return RestDiagnostics::maskUrl(url_path_mask, url_str);
+        return mask_sensitive_url_query_values(RestDiagnostics::maskUrl(url_path_mask, url_str));
     }
 
     #! Masks sensitive URL path segments in an HTTP request-line string (such as \c "GET /path HTTP/1.1")
     /** @param req_uri the HTTP request-line string from \c info."request-uri"
 
-        @return the request-line string with its request target masked if a URL path mask is configured
+        @return the request-line string with its request target masked with the URL path mask, if one is configured,
+        and then with the values of its sensitive query parameters masked, as with @ref maskDiagnosticPath(); the
+        bytes of a string that is not valid in its encoding are read as ISO-8859-1, and a string that cannot be masked
+        otherwise is returned as \c "<masked>"
+
+        @note this method does not throw exceptions; it is called in exception handlers, where an exception would
+        replace the one that is handled
 
         @since %RestClient 2.7
     */
     string maskDiagnosticRequestUri(string req_uri) {
-        *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+        try {
+            # a regular expression cannot match a string that is not valid in its encoding (qore#9001)
+            if (!req_uri.isEncodingValid()) {
+                req_uri = force_encoding(req_uri, "ISO-8859-1");
+            }
+            *code<string(string)> mask = url_path_mask;
+            string rv = mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+            *list<string> m = (rv =~ x/^([A-Z]+ )(\S+)( .*)$/);
+            return m ? m[0] + mask_sensitive_url_query_values(m[1]) + m[2] : mask_sensitive_url_query_values(rv);
+        } catch () {
+            # fails closed: no part of the request line is given
+            return "<masked>";
+        }
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
@@ -4023,28 +4114,49 @@ hash<auto> ans = rest.del("/orders/1");
                 }
             }
             if (credentials) {
-                return keepOwner(cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials)));
+                *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+                int min_copy_seq = copy_seq.next();
+                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq, copy_caller_pgm_id);
             }
             # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
             opts -= connection_tls_paths;
         }
-        return keepOwner(copySelf(opts));
+        *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
+        int min_copy_seq = copy_seq.next();
+        return keepOwner(copySelf(opts), min_copy_seq, copy_caller_pgm_id);
     }
 
     #! Gives a copy of this client the owner of this client (qore#7864)
     /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
         client otherwise; the copy also gets the URL path mask of this client (see setUrlPathMask())
     */
-    private AbstractRestClient keepOwner(AbstractRestClient copy) {
+    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq,
+            *int expected_owner_pgm_id) {
         if (copy instanceof RestClient) {
-            cast<RestClient>(copy).owner_pgm_id = owner_pgm_id;
+            RestClient rc = cast<RestClient>(copy);
+            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy owned by this caller
+            # before mutating owner_pgm_id or the URL path mask (qore#8630)
+            rc.claimFreshCopy(min_copy_seq, expected_owner_pgm_id, self);
+            rc.owner_pgm_id = owner_pgm_id;
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
             if (mask) {
-                cast<RestClient>(copy).setUrlPathMaskIntern(mask);
+                rc.setUrlPathMaskIntern(mask);
             }
         }
         return copy;
+    }
+
+    #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
+    private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClient original) {
+        # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the owner
+        # of the original (see AbstractRestClient::copyOwnerAllowed())
+        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
+                || !AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id, original.owner_pgm_id,
+                    expected_owner_pgm_id)) {
+            throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClient instance";
+        }
+        copy_owner_sealed = True;
     }
 
     #! Constructs a sibling instance of this client's own class from resolved options
@@ -4059,6 +4171,10 @@ hash<auto> ans = rest.del("/orders/1");
         distribution uses.  A subclass whose constructor does not take those arguments must
         override this method.
 
+        An override must return a client that it constructs in this call.  If a restricted %Program declares the
+        subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
+        has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
+
         @param opts the resolved constructor options, including the new URL and any inherited
         OAuth2 token state
 
@@ -4068,6 +4184,24 @@ hash<auto> ans = rest.del("/orders/1");
     */
     private AbstractRestClient copySelf(hash<auto> opts) {
         return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True));
+    }
+
+    #! Constructs a sibling instance of this client's own class with bound TLS credentials
+    /** Subclasses whose constructor does not accept \c (hash<auto> opts, bool do_not_connect,
+        hash<RestConnectionTlsCredentials> credentials) should override this method to forward \a credentials to their
+        own constructor, preserving mTLS client certificates and origin binding.  An override must return a client
+        as copySelf() does.
+
+        @param opts resolved constructor options for the copy
+        @param credentials bound TLS credentials to preserve on the copy
+
+        @return a newly constructed @ref AbstractRestClient instance
+
+        @since RestClient 2.7
+    */
+    private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
+            hash<RestConnectionTlsCredentials> credentials) {
+        return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials));
     }
 
     #! Closes the client by disconnecting the underlying HTTP connection
@@ -4843,6 +4977,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.2
     */
     setAltTokenSigner(code signer, string signer_header) {
+        # the signature authenticates the token request to its origin
+        HTTPClient::addSensitiveHeaders(signer_header);
         alt_token_signer = signer;
         alt_token_signer_header = signer_header;
     }
@@ -5743,6 +5879,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             try {
                 maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
                 if (signer && shdr.val()) {
+                    # the signature authenticates the request to its origin
+                    HTTPClient::addSensitiveHeaders(shdr);
                     hdr{shdr} = signer({
                         "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,

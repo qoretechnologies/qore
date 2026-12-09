@@ -176,11 +176,14 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 "supported; the proxy credentials are given separately");
             return;
         }
-        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 or parse_url() take for
-        // the end of the user information, a user name and a password that looks like a port before it would be read
-        // as the host and the port, where they read another host; such a URL is refused with the rule of parse_url()
-        // and the same fixed message, which gives no text of the URL, so that the parsers cannot read it differently
-        // (qore#8827)
+        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 took for the end of the
+        // user information, a user name and a password that looks like a port before it would be read as the host and
+        // the port, where it read another host; such a URL is refused with the rule of parse_url() and the same fixed
+        // message, which gives no text of the URL, so that the parsers cannot read it differently; a URL in which
+        // release 2.2.1 read no user information, as it ended the authority at the same '?' or '/' ("user:1234?x@y"
+        // or "host:3128?u=a@b"), is read with the host and the port before it, as parse_url() and RFC 3986 read it;
+        // parse_url() reads user information only in the authority that is checked here, and a URL in which it reads
+        // any is refused, so that a change of either parser cannot make them read a URL differently (qore#8827)
         if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
                 || q_url_parser_reads_user_info(opts_.proxy_url)) {
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);

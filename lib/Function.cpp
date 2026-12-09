@@ -1941,8 +1941,11 @@ private:
     infrastructure, or lift its policy for the infrastructure's own I/O.  A call of one of them is therefore refused
     only if the Program of the code that makes it (the Program running when the call is made: for a call reference or
     a closure, the Program that created it) is sandboxed (qore_program_is_sandboxed(): it has a sandbox, or sandboxed
-    code created it or loaded it by a path that it chose), and then by every sandbox that governs the call, so
-    sandboxed code cannot establish a barrier of its own, nor can a Program that it creates.  Code of a Program that
+    code created it or loaded it by a path that it chose), and then by every sandbox that governs the calling code
+    as its own: a Program's own manager that governs alone (also a trusted one) ends the lookup, so the restricted
+    callers of the code of a Program whose own sandbox allows uncontrolled APIs do not count here, as they do for
+    every other API of the domain (qore#8947; qore_calling_code_sandbox_allows_uncontrolled_apis()); sandboxed code
+    cannot establish a barrier of its own, nor can a Program that it creates.  Code of a Program that
     is not sandboxed may call them for a sandboxed caller further down the call stack, for the provenance of the
     object or callback that it runs, and in a thread that sandboxed code started.
 
@@ -2017,8 +2020,11 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
         return 0;
     }
     // the sandbox introspection and barrier APIs: trusted code calls them for its sandboxed callers
-    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202)
-    if (is_caller_judged_uncontrolled_api(func, variant) && !qore_calling_code_is_sandboxed()) {
+    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202): the code of a
+    // Program that is not sandboxed, and the code of a Program whose own sandbox allows uncontrolled APIs (a trusted
+    // manager), also while it runs for restricted code, which is refused every other API of the domain (qore#8947)
+    if (is_caller_judged_uncontrolled_api(func, variant)
+            && (!qore_calling_code_is_sandboxed() || qore_calling_code_sandbox_allows_uncontrolled_apis())) {
         return 0;
     }
     std::string class_path = func->classPath();

@@ -490,8 +490,10 @@ do, also when the constant has its value already. The callers are:
   the function's first call (`qore_aot_materialize_lazy_function_context()`);
 - the default of a class member (`resolveDeferredNativeExprDefault()`) and the
   default of a static class member (for a constant that has its value when the module
-  is loaded, the default is now evaluated on its first access instead of being assigned
-  then);
+  is loaded, the reader now produces a `RuntimeConstantRefNode` instead of copying
+  the value directly; the generated `__svar_init::...` function does its own compiled
+  constant load and assigns the value at module load, while the reference in `vi->exp`
+  is evaluated on first access only when no init function was generated);
 - the default of a parameter or of a closure (`VT_EXPR_NATIVE`).
 
 When the module is loaded, the constants of the module are still pending, so a
@@ -537,4 +539,4 @@ the changed readers, whose functions are called first and whose same-module and
 cross-module member defaults, static member defaults and parameter defaults are used
 first (these hold with and without it; the cross-module defaults read a constant of
 another already-loaded module and therefore exercise the changed `wrap = true` branch,
-with static member defaults deferred to first access).
+which the test verifies via `QORE_AOT_CONST_TRACE`).

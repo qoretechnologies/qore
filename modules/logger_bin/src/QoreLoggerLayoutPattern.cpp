@@ -43,6 +43,11 @@ static QoreNeverDestroyed<SimpleRefHolder<QoreStringNode>> logger_layout_LineDel
 #endif
 SimpleRefHolder<QoreStringNode>& QoreLoggerLayoutPattern::LineDelimeter = logger_layout_LineDelimeter_storage.value;
 
+void QoreLoggerLayoutPattern::del() {
+    HostName = nullptr;
+    LineDelimeter = nullptr;
+}
+
 // the depth of the public format calls of code restricted from external information in this thread (qore#7586)
 static thread_local int logger_host_info_suppressed = 0;
 // true while an appender formats in this thread

@@ -77,6 +77,13 @@ class GenericUnicodeBomTest inherits QUnit::Test {
         addTestCase("later text in an explicit byte order", \testLaterExplicitText());
         addTestCase("writes", \testWrites());
         addTestCase("parse_xml", \testParseXml());
+        addTestCase("LE BOM concatenation and insertion (qore#9024)", \testLeBomConcatAndSplice());
+        addTestCase("LE/BE BOM strmul and odd-length invalid input (qore#9024)", \testBomStrmul());
+        addTestCase("BE/LE BOM comparisons and comparePartial (qore#9024)", \testBomComparisons());
+        addTestCase("Fused map-join with BOM separator (qore#9024)", \testFusedJoinBom());
+        addTestCase("LE BOM searches, split, replace and line ops (qore#9024)", \testLeBomSearchesAndSplit());
+        addTestCase("LE BOM character walks, slicing, reverse and transforms (qore#9024)",
+            \testLeBomCharWalksAndTransforms());
         set_return_value(main());
     }
 
@@ -621,5 +628,312 @@ class GenericUnicodeBomTest inherits QUnit::Test {
             }
         }
 %endif
+    }
+
+    #! concatenation, appending and splicing on a generic UTF-16/UTF-32 string with a little-endian BOM (qore#9024)
+    testLeBomConcatAndSplice() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary le_bytes = f.bom_le + binary(convert_encoding(Text, f.le));
+            string canon_enc = tag(binary(), f.enc).encoding();
+            string le = tag(le_bytes, f.enc);
+            assertEq(canon_enc, le.encoding(), f.enc + " le premise encoding");
+            string be = tag(binary(convert_encoding("PQ", f.be)), f.enc);
+            string be_bom = tag(f.bom_be + binary(convert_encoding(Text, f.be)), f.enc);
+            assertEq(canon_enc, be_bom.encoding(), f.enc + " be_bom premise encoding");
+
+            # + and += with UTF-8 string, 3-way concat (JIT multi-concat parity), and non-string RHS
+            assertEq(Text + "x", convert_encoding(le + "x", "UTF-8"), f.enc + " le + 'x'");
+            assertEq(Text + "xy", convert_encoding(le + "x" + "y", "UTF-8"), f.enc + " le + 'x' + 'y'");
+            assertEq((le + "x").length() + 1, (le + "x" + "y").length(), f.enc + " 3-way concat length parity");
+            assertEq(Text + "42", convert_encoding(le + 42, "UTF-8"), f.enc + " le + 42");
+            string app = le;
+            app += "x";
+            assertEq(Text + "x", convert_encoding(app, "UTF-8"), f.enc + " le += 'x'");
+
+            # BE generic + LE-BOM generic must convert LE-BOM to BE instead of mixing byte orders
+            assertEq("PQ" + Text, convert_encoding(be + le, "UTF-8"), f.enc + " be + le");
+            assertEq(Text + "PQ", convert_encoding(le + be, "UTF-8"), f.enc + " le + be");
+            # BE-BOM operand's BOM is stripped on concat; invalid generic operand raises ENCODING-CONVERSION-ERROR (S4)
+            assertEq(Text + Text, convert_encoding(be_bom + be_bom, "UTF-8"), f.enc + " be_bom + be_bom strips BOM");
+            assertEq("PQ" + Text, convert_encoding(be + be_bom, "UTF-8"), f.enc + " be + be_bom strips BOM");
+            assertThrows("ENCODING-CONVERSION-ERROR", sub () { string _ = be + tag(<ff>, f.enc); }, NOTHING,
+                f.enc + " be + invalid odd-length generic operand");
+
+            # splice inserting after the BOM keeps LE byte order
+            string sp = le;
+            splice sp, 2, 0, "x";
+            assertEq("AxB€😀\n中", convert_encoding(sp, "UTF-8"), f.enc + " splice insert at 2");
+
+            # splice removing the BOM promotes to explicit LE so remaining LE bytes are not misread as BE
+            string sp0 = le;
+            string removed = extract sp0, 0, 1;
+            assertEq(f.le, sp0.encoding(), f.enc + " extract BOM promotes encoding to explicit LE");
+            assertEq(Text, convert_encoding(sp0, "UTF-8"), f.enc + " extract BOM leaves valid LE");
+            assertEq("", convert_encoding(removed, "UTF-8"), f.enc + " extracted BOM alone");
+
+            # splice inserting before the BOM promotes to explicit LE
+            string sp_pre = le;
+            splice sp_pre, 0, 0, "x";
+            assertEq(f.le, sp_pre.encoding(), f.enc + " splice before BOM promotes encoding to explicit LE");
+            assertEq("x\uFEFF" + Text, convert_encoding(sp_pre, "UTF-8"), f.enc + " splice before BOM");
+
+            # extract inside the string returns a valid LE substring
+            string ex_src = le;
+            string ex_mid = extract ex_src, 3, 2;
+            assertEq(f.le, ex_mid.encoding(), f.enc + " extract mid encoding");
+            assertEq("€😀", convert_encoding(ex_mid, "UTF-8"), f.enc + " extract mid");
+            assertEq("AB\n中", convert_encoding(ex_src, "UTF-8"), f.enc + " extract mid remainder");
+
+            # join, fused <list>::join(), and strmul() strip separator/unit BOM in both byte orders (S2)
+            string le_sep = tag(f.bom_le + binary(convert_encoding(",", f.le)), f.enc);
+            string j_le = join(le_sep, ("A", "B", "C"));
+            assertEq(f.le, j_le.encoding(), f.enc + " join LE sep encoding");
+            assertEq("A,B,C", convert_encoding(j_le, "UTF-8"), f.enc + " join LE sep");
+            string fj_le = (map $1 + "", ("A", "B", "C")).join(le_sep);
+            assertEq(f.le, fj_le.encoding(), f.enc + " fused list::join LE sep encoding");
+            assertEq("A,B,C", convert_encoding(fj_le, "UTF-8"), f.enc + " fused list::join LE sep");
+            string be_sep = tag(f.bom_be + binary(convert_encoding(",", f.be)), f.enc);
+            string j_be = join(be_sep, ("A", "B", "C"));
+            assertEq(f.be, j_be.encoding(), f.enc + " join BE sep encoding");
+            assertEq("A,B,C", convert_encoding(j_be, "UTF-8"), f.enc + " join BE sep");
+            string fj_be = (map $1 + "", ("A", "B", "C")).join(be_sep);
+            assertEq(f.be, fj_be.encoding(), f.enc + " fused list::join BE sep encoding");
+            assertEq("A,B,C", convert_encoding(fj_be, "UTF-8"), f.enc + " fused list::join BE sep");
+            # no-BOM generic separator: leading U+FEFF element promotes to explicit BE; ordinary text keeps generic tag
+            string nobom_sep = tag(binary(convert_encoding(",", f.be)), f.enc);
+            string j_nobom_bom = join(nobom_sep, ("\uFEFFb", "c"));
+            assertEq(f.be, j_nobom_bom.encoding(), f.enc + " join no-BOM sep with leading U+FEFF promotes to BE");
+            assertEq("\uFEFFb,c", convert_encoding(j_nobom_bom, "UTF-8"), f.enc + " join no-BOM sep keeps U+FEFF");
+            string fj_nobom_bom = (map $1 + "", ("\uFEFFb", "c")).join(nobom_sep);
+            assertEq(f.be, fj_nobom_bom.encoding(), f.enc + " fused join no-BOM sep with leading U+FEFF promotes to BE");
+            assertEq("\uFEFFb,c", convert_encoding(fj_nobom_bom, "UTF-8"), f.enc + " fused join no-BOM sep keeps U+FEFF");
+            string j_nobom_plain = join(nobom_sep, ("a", "b"));
+            assertEq(canon_enc, j_nobom_plain.encoding(), f.enc + " join no-BOM sep ordinary text keeps generic tag");
+            assertEq("a,b", convert_encoding(j_nobom_plain, "UTF-8"), f.enc + " join no-BOM sep ordinary text");
+
+            string le_unit = tag(f.bom_le + binary(convert_encoding("ab,", f.le)), f.enc);
+            string m_le = strmul(le_unit, 3, 1);
+            assertEq(f.le, m_le.encoding(), f.enc + " strmul LE BOM encoding");
+            assertEq("ab,ab,ab", convert_encoding(m_le, "UTF-8"), f.enc + " strmul LE BOM");
+            string be_unit = tag(f.bom_be + binary(convert_encoding("ab,", f.be)), f.enc);
+            string m_be = strmul(be_unit, 3, 1);
+            assertEq(f.be, m_be.encoding(), f.enc + " strmul BE BOM encoding");
+            assertEq("ab,ab,ab", convert_encoding(m_be, "UTF-8"), f.enc + " strmul BE BOM");
+
+            # soft equality and comparison for both LE-BOM and BE-BOM generic strings (S5b)
+            string be_same = tag(binary(convert_encoding(Text, f.be)), f.enc);
+            assertTrue(le == be_same, f.enc + " le == be_same");
+            assertEq(0, le <=> be_same, f.enc + " le <=> be_same");
+            assertTrue(be_bom == Text, f.enc + " be_bom == UTF-8 Text");
+            assertTrue(be_bom == be_same, f.enc + " be_bom == be_same");
+            assertEq(0, be_bom <=> be_same, f.enc + " be_bom <=> be_same");
+            assertEq(0, be_bom.comparePartial("AB"), f.enc + " be_bom.comparePartial('AB')");
+            assertNeq(0, be_bom.comparePartial("\uFEFFAB"), f.enc + " be_bom.comparePartial literal U+FEFF");
+        }
+    }
+
+    #! isolated strmul BOM-strip and odd-length invalid generic input tests (qore#9024 fu2)
+    testBomStrmul() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            string le_unit = tag(f.bom_le + binary(convert_encoding("ab,", f.le)), f.enc);
+            string m_le = strmul(le_unit, 3, 1);
+            assertEq(f.le, m_le.encoding(), f.enc + " isolated strmul LE BOM encoding");
+            assertEq("ab,ab,ab", convert_encoding(m_le, "UTF-8"), f.enc + " isolated strmul LE BOM");
+            string be_unit = tag(f.bom_be + binary(convert_encoding("ab,", f.be)), f.enc);
+            string m_be = strmul(be_unit, 3, 1);
+            assertEq(f.be, m_be.encoding(), f.enc + " isolated strmul BE BOM encoding");
+            assertEq("ab,ab,ab", convert_encoding(m_be, "UTF-8"), f.enc + " isolated strmul BE BOM");
+            string odd_le = tag(f.bom_le + <41>, f.enc);
+            assertThrows("ENCODING-CONVERSION-ERROR", \strmul(), (odd_le, 2),
+                f.enc + " strmul odd-length after BOM");
+        }
+    }
+
+    #! isolated BE/LE BOM comparison and comparePartial tests (qore#9024 fu2)
+    testBomComparisons() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            string le = tag(f.bom_le + binary(convert_encoding(Text, f.le)), f.enc);
+            string be_bom = tag(f.bom_be + binary(convert_encoding(Text, f.be)), f.enc);
+            string be_same = tag(binary(convert_encoding(Text, f.be)), f.enc);
+            assertTrue(be_bom == Text, f.enc + " isolated be_bom == UTF-8 Text");
+            assertTrue(be_bom == be_same, f.enc + " isolated be_bom == be_same");
+            assertTrue(le == be_bom, f.enc + " isolated le == be_bom");
+            assertEq(0, be_bom <=> be_same, f.enc + " isolated be_bom <=> be_same");
+            assertEq(0, be_bom.comparePartial("AB"), f.enc + " isolated be_bom.comparePartial('AB')");
+            assertNeq(0, be_bom.comparePartial("\uFEFFAB"), f.enc + " isolated be_bom.comparePartial literal U+FEFF");
+        }
+    }
+
+    private static string passthrough(string s) {
+        return s;
+    }
+
+    #! isolated fused non-identity map-join exercising qore_rt_string_method_join_step (qore#9024 fu2)
+    testFusedJoinBom() {
+        list<string> items = ("A", "B", "C");
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            string le_sep = tag(f.bom_le + binary(convert_encoding(",", f.le)), f.enc);
+            string fj_le = (map GenericUnicodeBomTest::passthrough($1), items).join(le_sep);
+            assertEq(f.le, fj_le.encoding(), f.enc + " fused non-identity join LE sep encoding");
+            assertEq("A,B,C", convert_encoding(fj_le, "UTF-8"), f.enc + " fused non-identity join LE sep");
+            string be_sep = tag(f.bom_be + binary(convert_encoding(",", f.be)), f.enc);
+            string fj_be = (map GenericUnicodeBomTest::passthrough($1), items).join(be_sep);
+            assertEq(f.be, fj_be.encoding(), f.enc + " fused non-identity join BE sep encoding");
+            assertEq("A,B,C", convert_encoding(fj_be, "UTF-8"), f.enc + " fused non-identity join BE sep");
+        }
+    }
+
+    #! searches, split, replace, regex, getLine and chomp on a generic UTF-16/UTF-32 string with LE BOM (qore#9024)
+    testLeBomSearchesAndSplit() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary le_bytes = f.bom_le + binary(convert_encoding(Text, f.le));
+            string le = tag(le_bytes, f.enc);
+
+            # index / rindex / find / rfind
+            assertEq(1, index(le, "A"), f.enc + " index('A')");
+            assertEq(3, le.find("€"), f.enc + " find('€')");
+            assertEq(4, index(le, "😀"), f.enc + " index('😀')");
+            assertEq(6, rindex(le, "中"), f.enc + " rindex('中')");
+            assertEq(2, le.rfind("B"), f.enc + " rfind('B')");
+            assertEq(-1, index(le, "Z"), f.enc + " index missing");
+
+            # startsWith / endsWith / contains
+            assertTrue(le.contains("😀"), f.enc + " contains('😀')");
+            assertTrue(le.endsWith("中"), f.enc + " endsWith('中')");
+            assertTrue(le.startsWith("\uFEFFA"), f.enc + " startsWith BOM+A");
+            assertFalse(le.contains("Z"), f.enc + " contains missing");
+
+            # split() function, <string>::split() method, and StringSplitIterator strip BOM consistently (S1)
+            string csv = tag(f.bom_le + binary(convert_encoding("A,B,€,😀", f.le)), f.enc);
+            list<string> raw_p1 = split(",", csv);
+            list<string> raw_p2 = csv.split(",");
+            assertEq(f.le, raw_p1[0].encoding(), f.enc + " split() piece 0 encoding");
+            assertEq(f.le, raw_p2[0].encoding(), f.enc + " <string>::split() piece 0 encoding");
+            list<string> p1 = map convert_encoding($1, "UTF-8"), raw_p1;
+            list<string> p2 = map convert_encoding($1, "UTF-8"), raw_p2;
+            list<string> p3 = map convert_encoding($1, "UTF-8"), (new StringSplitIterator(csv, ","));
+            assertEq(("A", "B", "€", "😀"), p1, f.enc + " split()");
+            assertEq(("A", "B", "€", "😀"), p2, f.enc + " <string>::split()");
+            assertEq(("A", "B", "€", "😀"), p3, f.enc + " StringSplitIterator");
+            # split with no match also drops the BOM
+            assertEq(("A,B,€,😀",), (map convert_encoding($1, "UTF-8"), csv.split(";")), f.enc + " split() no match");
+            # BE-BOM and no-BOM generic split preserve U+FEFF at the start of middle and trailing pieces
+            string canon_enc = tag(binary(), f.enc).encoding();
+            string csv_be = tag(f.bom_be + binary(convert_encoding("A,\uFEFFB,C", f.be)), f.enc);
+            assertEq(("A", "\uFEFFB", "C"), (map convert_encoding($1, "UTF-8"), csv_be.split(",")),
+                f.enc + " BE-BOM <string>::split preserves middle U+FEFF");
+            assertEq(("A", "\uFEFFB", "C"), (map convert_encoding($1, "UTF-8"), split(",", csv_be)),
+                f.enc + " BE-BOM split() preserves middle U+FEFF");
+            # BE-BOM StringSplitIterator with generic separator (sep_encoding == enc) strips BOM
+            string nobom_sep = tag(binary(convert_encoding(",", f.be)), f.enc);
+            list<string> raw_iter_be = map $1, (new StringSplitIterator(csv_be, nobom_sep));
+            assertEq(1, raw_iter_be[0].length(), f.enc + " BE-BOM StringSplitIterator piece 0 has BOM stripped");
+            assertEq(("A", "\uFEFFB", "C"), (map convert_encoding($1, "UTF-8"), raw_iter_be),
+                f.enc + " BE-BOM StringSplitIterator with generic sep");
+            string csv_nobom = tag(binary(convert_encoding("A,\uFEFFB,C", f.be)), f.enc);
+            list<string> raw_nobom = csv_nobom.split(",");
+            assertEq(canon_enc, raw_nobom[0].encoding(), f.enc + " no-BOM split piece 0 keeps generic tag");
+            assertEq(f.be, raw_nobom[1].encoding(), f.enc + " no-BOM split middle U+FEFF piece promotes to BE");
+            assertEq(canon_enc, raw_nobom[2].encoding(), f.enc + " no-BOM split ordinary piece 2 keeps generic tag");
+            assertEq(("A", "\uFEFFB", "C"), (map convert_encoding($1, "UTF-8"), raw_nobom),
+                f.enc + " no-BOM <string>::split preserves middle U+FEFF");
+            assertEq(("A", "\uFEFFB", "C"), (map convert_encoding($1, "UTF-8"), split(",", csv_nobom)),
+                f.enc + " no-BOM split() preserves middle U+FEFF");
+            # Odd-length truncated generic input after BOM raises ENCODING-CONVERSION-ERROR
+            string odd_le = tag(f.bom_le + <41>, f.enc);
+            assertThrows("ENCODING-CONVERSION-ERROR", \split(), (",", odd_le),
+                f.enc + " split() odd-length after BOM");
+            assertThrows("ENCODING-CONVERSION-ERROR", sub () { list<string> _ = odd_le.split(","); }, NOTHING,
+                f.enc + " <string>::split() odd-length after BOM");
+
+            # replace()
+            assertEq("AZ€😀\n中", convert_encoding(replace(le, "B", "Z"), "UTF-8"), f.enc + " replace('B','Z')");
+            assertEq(Text, convert_encoding(replace(le, "\uFEFF", ""), "UTF-8"), f.enc + " replace BOM");
+
+            # regex and regex_subst
+            assertTrue(le =~ /€😀/, f.enc + " regex match");
+            assertEq("AZ€😀\n中", convert_encoding(regex_subst(le, "B", "Z"), "UTF-8"), f.enc + " regex_subst");
+
+            # getLine() and chomp()
+            int bc = 0;
+            *string line1 = le.getLine(0, NOTHING, True, \bc);
+            assertEq("AB€😀", convert_encoding(line1, "UTF-8"), f.enc + " getLine line 1");
+            *string line2 = le.getLine(bc, NOTHING, True, \bc);
+            assertEq("中", convert_encoding(line2, "UTF-8"), f.enc + " getLine line 2");
+
+            string with_nl = tag(f.bom_le + binary(convert_encoding("AB\r\n", f.le)), f.enc);
+            assertEq("AB", convert_encoding(chomp(\with_nl), "UTF-8"), f.enc + " chomp CRLF return");
+            assertEq("AB", convert_encoding(with_nl, "UTF-8"), f.enc + " chomp CRLF result");
+        }
+    }
+
+    #! character walks, slicing, reverse, case and trim on a generic UTF-16/UTF-32 string with LE BOM (qore#9024)
+    testLeBomCharWalksAndTransforms() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary le_bytes = f.bom_le + binary(convert_encoding(Text, f.le));
+            string le = tag(le_bytes, f.enc);
+            string le_explicit = tag(le_bytes, f.le);
+
+            # length() and getUnicode() match explicit LE (including surrogate pair 😀 in UTF-16)
+            assertEq(le_explicit.length(), le.length(), f.enc + " length()");
+            assertEq(7, le.length(), f.enc + " length() == 7");
+            assertEq(0xfeff, le.getUnicode(0), f.enc + " cp[0] BOM");
+            assertEq(ord("A"), le.getUnicode(1), f.enc + " cp[1] A");
+            assertEq(0x20ac, le.getUnicode(3), f.enc + " cp[3] €");
+            assertEq(0x1f600, le.getUnicode(4), f.enc + " cp[4] 😀");
+            assertEq(0x4e2d, le.getUnicode(6), f.enc + " cp[6] 中");
+
+            # substr(), [], [a..b]
+            assertEq(f.le, le.substr(1).encoding(), f.enc + " le.substr(1) encoding");
+            assertEq(Text, convert_encoding(le.substr(1), "UTF-8"), f.enc + " substr(1)");
+            assertEq("😀", convert_encoding(le.substr(4, 1), "UTF-8"), f.enc + " substr(4, 1)");
+            assertEq("😀", convert_encoding(le[4], "UTF-8"), f.enc + " le[4]");
+            assertEq("AB€😀", convert_encoding(le[1..4], "UTF-8"), f.enc + " le[1..4]");
+
+            # Ordinary BE/no-BOM generic slice keeps the generic tag; only BOM-look-alike slices promote to explicit BE
+            string canon_enc = tag(binary(), f.enc).encoding();
+            string be_plain = tag(binary(convert_encoding("ABCD", f.be)), f.enc);
+            assertEq(canon_enc, be_plain.substr(1, 2).encoding(), f.enc + " ordinary BE substr(1, 2) keeps generic tag");
+            assertEq("BC", convert_encoding(be_plain.substr(1, 2), "UTF-8"), f.enc + " ordinary BE substr(1, 2) text");
+
+            # BE/no-BOM generic slice taken after byte 0 uses explicit BE when starting with U+FEFF (S5a)
+            string be_mid_bom = tag(binary(convert_encoding("A\uFEFFB", f.be)), f.enc);
+            string be_sub = be_mid_bom.substr(1);
+            assertEq(f.be, be_sub.encoding(), f.enc + " BE substr(1) encoding");
+            assertEq("\uFEFFB", convert_encoding(be_sub, "UTF-8"), f.enc + " BE substr(1) preserves U+FEFF");
+            string be_rng = be_mid_bom[1..2];
+            assertEq(f.be, be_rng.encoding(), f.enc + " BE [1..2] encoding");
+            assertEq("\uFEFFB", convert_encoding(be_rng, "UTF-8"), f.enc + " BE [1..2] preserves U+FEFF");
+
+            # reverse() keeps surrogate pairs intact and yields valid LE
+            assertEq("中\n😀€BA\uFEFF", convert_encoding(reverse(le), "UTF-8"), f.enc + " reverse()");
+
+            # upr() / lwr()
+            assertEq(Text.lwr(), convert_encoding(le.lwr(), "UTF-8"), f.enc + " lwr()");
+            assertEq(Text.upr(), convert_encoding(le.upr(), "UTF-8"), f.enc + " upr()");
+
+            # ltrim() removing BOM + A promotes to explicit LE
+            assertEq("B€😀\n中", convert_encoding(ltrim(le, "\uFEFFA"), "UTF-8"), f.enc + " ltrim BOM+A");
+
+            # StringCharIterator yields the same code points as explicit LE
+            list<int> cps = ();
+            foreach string ch in (le) {
+                cps += ch.getUnicode(0);
+            }
+            list<int> expected_cps = ();
+            foreach string ch in (le_explicit) {
+                expected_cps += ch.getUnicode(0);
+            }
+            assertEq(expected_cps, cps, f.enc + " foreach code points");
+        }
+
+        # Truncated 1-/2-/3-byte generic UTF-16/UTF-32 strings must not crash or mis-detect swapped BOM
+        assertThrows("INVALID-ENCODING", sub () { tag(<ff>, "UTF-16").length(); }, NOTHING, "1-byte UTF-16 length");
+        assertEq(1, tag(<fffe>, "UTF-16").length(), "2-byte UTF-16 LE BOM alone length");
+        if (!encoding_cannot_convert("UTF-32", "A")) {
+            assertThrows("INVALID-ENCODING", sub () { tag(<fffe00>, "UTF-32").length(); }, NOTHING,
+                "3-byte UTF-32 length");
+            assertEq(1, tag(<fffe0000>, "UTF-32").length(), "4-byte UTF-32 LE BOM alone length");
+        }
     }
 }

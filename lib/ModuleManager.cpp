@@ -4122,7 +4122,8 @@ static void qore_append_unsupported_api_modules(QoreString& desc, const std::vec
                     continue;
                 }
                 desc.sprintf("; found '%s' built for module API %u.%u: rebuild it for module API %d.%d",
-                    file_name_only ? base : path, major, minor, QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR);
+                    qore_msg_text(file_name_only ? base : path).c_str(), major, minor, QORE_MODULE_API_MAJOR,
+                    QORE_MODULE_API_MINOR);
             }
         }
     }
@@ -5028,24 +5029,25 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     // are the modules that its loads require (see QoreRestrictedMessageScopeHelper)
     if (qore_msg_restricted()) {
         SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("feature '%s' is not builtin and no module "
-            "with this name could be found in the module path", name));
+            "with this name could be found in the module path", qore_msg_text(name).c_str()));
         qore_append_unsupported_api_modules(**desc, search_paths, name, true);
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), desc.release());
         return nullptr;
     }
+    // the feature name and each directory are shown valid in the default encoding (qore#9064)
     SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("feature '%s' is not builtin and no module with "
-        "this name could be found in the module path: ", name));
+        "this name could be found in the module path: ", qore_msg_text(name).c_str()));
     if (!ctx_prepended.empty()) {
         bool first = true;
         for (const std::string& p : ctx_prepended) {
-            desc->sprintf("%s%s", first ? "" : ":", p.c_str());
+            desc->sprintf("%s%s", first ? "" : ":", qore_msg_text(p.c_str()).c_str());
             first = false;
         }
         desc->concat(':');
     }
     moduleDirList.appendPath(**desc);
     for (const std::string& p : ctx_appended) {
-        desc->sprintf(":%s", p.c_str());
+        desc->sprintf(":%s", qore_msg_text(p.c_str()).c_str());
     }
     qore_append_unsupported_api_modules(**desc, search_paths, name);
     xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), desc.release());
@@ -5913,7 +5915,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the files that were found to be library code are the files that are read; the module keeps the path that it was
@@ -7347,7 +7349,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the file that was found to be library code is the file that is read; the module keeps the path that it was
@@ -7586,7 +7588,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // source text is never library code; loaded while library code is initialized, it is governed by the sandbox of
@@ -8302,7 +8304,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the file that was found to be library code is the file that is read and loaded; the module keeps the path that

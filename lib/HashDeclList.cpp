@@ -145,6 +145,11 @@ int HashDeclList::importSystemHashDecls(const HashDeclList& source, qore_ns_priv
         if (i.second->isSystem()) {
             hm_qth_t::const_iterator ci = hm.find(i.second->getName());
             if (ci != hm.end()) {
+                // a hashdecl of a binary module that the Program loaded itself, imported from the parent that has
+                // the module too, is the hashdecl to import (qore#8863)
+                if (qore_import_is_own_module_definition(i.second->getModuleName(), ci->second->getModuleName())) {
+                    continue;
+                }
                 xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system hashdecl %s::%s due to the " \
                     "presence of an existing hashdecl with the same name in the target namespace", ns->name.c_str(),
                     ci->second->getName());

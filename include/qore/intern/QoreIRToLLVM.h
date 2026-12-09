@@ -1476,6 +1476,18 @@ private:
     //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
     //! returns false
     bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
+    //! true if \a bb is reachable from the entry only through the exception edges of the checks of \a reach: a block
+    //! that the lowered code does not have (a block that cannot be reached at all is not one)
+    static bool isRefOnlyBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
+        return reach.all.count(bb) && !reach.main.count(bb);
+    }
+    //! Returns the predecessor edges of \a head (0 if null); with \a reach (in the size reference mode: see
+    //! getRefOnlyExceptionReach()), those of the lowered code only: not the exception edge of a check of \a reach,
+    //! nor an edge from a block that only such edges reach (isRefOnlyBlock()), so that both modes make the same
+    //! decisions on them (exitEdges(), prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray(); qore#8143)
+    /** An edge is counted per branch, as llvm::pred_begin() / llvm::pred_end() count them
+    */
+    static size_t headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach);
 
     //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
     void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
@@ -3235,22 +3247,28 @@ private:
     //! Route boxed exit cleanup through qore_rt_cleanup_run_frame() when the
     //! inline per-slot triples would need (slots x exit_edges) PHIs.
     /** @param llvm_func the function being finalized
-        @param exit_edges the number of edges reaching the shared cleanup block
+        @param exit_edges the number of edges reaching the shared cleanup block that choose the form: in the size
+        reference mode, those of the lowered code (headEdges(), qore#8143)
+        @param phi_edges the number of edges reaching the shared cleanup block, whose PHI operands the inline form
+        adds to the JIT's size budget (addExitPhiInputs()); at least \a exit_edges
 
         @return true if the table was prepared; emitPreinstantiatedCleanup() then
         emits a single runtime call in place of the per-slot triples
     */
-    bool prepareBoxedExitCleanupArray(llvm::Function* llvm_func, size_t exit_edges);
+    bool prepareBoxedExitCleanupArray(llvm::Function* llvm_func, size_t exit_edges, size_t phi_edges);
 
     //! Route iterator cleanup through qore_rt_iterator_cleanup_frame() when the
     //! inline per-iterator sequence would need (iterators x exits) PHIs.
     /** @param llvm_func the function being finalized
-        @param exits the number of return/resume sites that repeat the sequence
+        @param exits the number of return/resume sites that repeat the sequence and edges into the error return
+        that choose the form: in the size reference mode, those of the lowered code (headEdges(), qore#8143)
+        @param phi_exits the number of those sites and edges, whose PHI operands the inline form adds to the JIT's
+        size budget (addExitPhiInputs()); at least \a exits
 
         @return true if the table was prepared; emitIteratorCleanup() then emits a
         single runtime call in place of the per-iterator sequence
     */
-    bool prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits);
+    bool prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits, size_t phi_exits);
 
     //! PHI-operand budget above which local cleanup switches to the array form.
     /** Overridable with QORE_JIT_CLEANUP_PHI_BUDGET; 0 disables the array form.

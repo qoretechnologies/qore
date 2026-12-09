@@ -1589,8 +1589,6 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             push system_blocks, {"text": extra_system_prompt};
         }
 
-        # True if the last message sent is a user message of tool results, to which the next tool result is added
-        bool last_tool_results;
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
                 if (msg.content_parts) {
@@ -1626,16 +1624,11 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 };
                 # Converse requires the results of all the tool calls of an assistant turn in the one user message
                 # that follows it (HTTP 400 otherwise), so consecutive tool results share a user message, in order
-                if (last_tool_results) {
-                    push wire_messages[wire_messages.size() - 1].content, result;
-                } else {
-                    push wire_messages, {"role": "user", "content": (result,)};
-                    last_tool_results = True;
-                }
+                appendConverseMessage(\wire_messages, "user", (result,));
                 continue;
             }
-            last_tool_results = False;
 
+            int content_parts_start = content_blocks.size();
             if (msg.content_parts) {
                 foreach hash<QoreLlmUtils::ContentPart> part
                         in (msg.content_parts) {
@@ -1663,7 +1656,9 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                     }
                     addCachePoint(\content_blocks, part.cache_control);
                 }
-            } else if (msg.content.val()) {
+            }
+            # content parts that give no block: the text content is sent
+            if (content_blocks.size() == content_parts_start && msg.content.val()) {
                 push content_blocks, {"text": msg.content};
             }
 
@@ -1680,13 +1675,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 }
             }
 
-            if (!content_blocks) {
-                content_blocks = ({"text": ""},);
-            }
-            push wire_messages, {
-                "role": msg.role == "assistant" ? "assistant" : "user",
-                "content": content_blocks,
-            };
+            appendConverseMessage(\wire_messages, msg.role == "assistant" ? "assistant" : "user", content_blocks);
         }
 
         # auto!: the configuration takes values of different types
@@ -2070,6 +2059,48 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             };
         }
         return rv;
+    }
+
+    #! Adds a message with the given role and content blocks to the Converse messages
+    /** Converse requires the roles of the messages to alternate between \c user and \c assistant (HTTP 400
+        otherwise), so content for the role of the last message is added to that message, after its blocks: a user
+        message that follows tool results, for example, joins the user message of the tool results.  Claude
+        requires the \c toolResult blocks of a user message before its other blocks, so the \c toolResult blocks
+        of a merged user message come first, in their order, followed by its other blocks in their order.  An
+        empty message gets a single empty text block, which is dropped when content is added to the message.
+
+        @note Merged assistant messages keep the blocks of each message in place: the reasoning blocks of a later
+        message follow the content of the earlier one, so the merged message leads with reasoning only if the
+        first message does.  A provider returns one assistant message per turn with its reasoning first, so this
+        arises only for assistant messages that the caller split.
+    */
+    private:internal static appendConverseMessage(reference<list<hash<auto>>> wire_messages, string role,
+            list<hash<auto>> content_blocks) {
+        int last = wire_messages.size() - 1;
+        if (last < 0 || wire_messages[last].role != role) {
+            push wire_messages, {
+                "role": role,
+                "content": content_blocks ?: ({"text": ""},),
+            };
+            return;
+        }
+        if (!content_blocks) {
+            return;
+        }
+        list<hash<auto>> last_content = wire_messages[last].content;
+        if (last_content.size() == 1 && last_content[0].size() == 1 && last_content[0].text === "") {
+            last_content = content_blocks;
+        } else {
+            last_content += content_blocks;
+        }
+        if (role == "user") {
+            # the tool results first, then the other blocks, each in their order
+            list<hash<auto>> results = select last_content, exists $1.toolResult;
+            if (results) {
+                last_content = results + select last_content, !exists $1.toolResult;
+            }
+        }
+        wire_messages[last].content = last_content;
     }
 
     #! Adds a cache point after the last block when the block it follows is marked for the prompt cache

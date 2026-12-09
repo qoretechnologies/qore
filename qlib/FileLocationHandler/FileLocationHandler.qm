@@ -115,6 +115,36 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     - @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper": output stream wrapper class for handling
       background I/O operations
 
+    @section filelocationhandler_schemes Location Schemes
+
+    A location string that starts with a scheme-shaped prefix followed by \c "://" is read by the handler registered
+    for that scheme.  The prefix is made of the characters of a URL scheme (RFC 3986: letters, digits, \c "+",
+    \c "-" and \c ".") and \c "_", and can start with a letter, a digit or \c "_".  A location with such a prefix
+    for which no handler is registered is refused with a \c LOCATION-ERROR exception ("unknown location scheme");
+    it is never read or written as a local file.  The message of the error names the scheme only if it is a valid
+    URL scheme (see @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()") and gives no part of the location,
+    as the location can hold user information.
+
+    Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
+    after another character, such as a \c "/" or a space.  A Windows path such as \c "c:\\dir\\file" or
+    \c "c:/dir/file" is a file path as well, but a drive letter followed by a doubled slash, as in
+    \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
+    releases); write such a path with a single slash or with a \c "file://" prefix.
+
+    A local file path can hold text that looks like user information, as a URL with a typo that has no
+    scheme-shaped prefix does.  If @ref Qore::get_masked_url() "get_masked_url()" would change the path, the errors
+    of the \c "file://" handler (such as \c FILE-OPEN2-ERROR for a file that cannot be opened) give
+    \c "<masked>" in its place, in their message and their argument, and keep their code and error number; the
+    errors of other paths give the path as is.  The path is checked as text in any encoding, also one in an
+    encoding whose bytes are not those of its characters in UTF-8, such as an EBCDIC encoding.  The rule is
+    fail-safe, so some ordinary paths are masked as well,
+    such as a relative path whose first directory has a name like a timestamp with colons
+    (\c "2026-12-08T10:00:00/log.txt").  Percent-encoded characters are not decoded for the check: a path in
+    which the \c ":" or the \c "@" of user information is percent-encoded (\c "%3A", \c "%40") is not taken
+    to hold user information.  A location that cannot be used as a file path, one with a NUL byte (as any location
+    in UTF-16 has) or one that is not valid in its encoding, is refused by the \c "file://" handler with a
+    \c LOCATION-ERROR exception that gives no part of it.
+
     @section filelocationhandler_env FileLocationHandler Environment variable
 
     The \c QORE_FILE_LOCATION_HANDLERS environment variable will be read to initialize modules that provide support
@@ -251,19 +281,30 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
       \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL, \c Proxy, and any \c Proxy-*, \c X-Forwarded*,
       \c X-Original-* or <tt>:</tt>-prefixed header
     - headers that name the client's address: \c X-Real-IP, \c True-Client-IP, \c X-Client-IP,
-      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip,
-      \c CF-Connecting-IP, \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address
-    - headers that name the path or the scheme of the request: \c X-Envoy-Original-Path, \c Front-End-Https,
-      \c X-Url-Scheme, \c X-Scheme
+      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-ProxyUser-Ip, \c CF-Connecting-IP,
+      \c Fastly-Client-IP, \c X-Azure-ClientIP, and any \c X-Remote-* header
+    - headers that name the path or the scheme of the request, or that control a proxy: \c Front-End-Https,
+      \c X-Url-Scheme, \c X-Scheme, and any \c X-Envoy-* header
+    - headers that assert the client's identity or ask the server to act as another user: \c Sudo,
+      \c X-Middleware-Subrequest, the client certificate headers \c X-Client-Cert, \c X-SSL-Cert,
+      \c X-ARR-ClientCert and any \c SSL-Client-*, \c X-SSL-Client-*, \c X-Amzn-Mtls-* (AWS ALB) or
+      \c X-Client-Cert-* (Google Cloud load balancers), the identity proxy headers \c X-Goog-IAP-JWT-Assertion,
+      \c GAP-Auth (oauth2-proxy) and any \c Remote-* (Authelia, also \c Remote-User), \c X-authentik-*,
+      \c X-Pomerium-*, \c X-Amzn-OIDC-*, \c X-Goog-Authenticated-User-*, \c X-MS-Client-Principal* or
+      \c Cf-Access-* (which also covers the \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of
+      a service token), the Azure App Service token store headers \c X-MS-TOKEN-*, the Kong consumer headers
+      \c X-Credential-Identifier, \c X-Anonymous-Consumer and any \c X-Consumer-*, and any \c Impersonate-*,
+      \c X-Auth-Request-*, \c X-WEBAUTH-* or \c X-Authenticated-* header
     - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
       \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,
       \c Max-Forwards
     - headers that override the request method: \c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override
 
-    Header names are compared without case and with \c "_" taken as \c "-"; a name that is not an HTTP token is
-    refused too.  The list is best-effort: it covers the common framing, routing, override and client-address
-    headers, and a server that trusts other custom headers to decide its routing or authentication must not rely
-    on it.
+    Header names are compared without case and with every character other than a letter or a digit (such as
+    \c "_" or \c ".") taken as \c "-"; a name that is not an HTTP token is refused too, and a \c headers option
+    that is not a hash raises \c LOCATION-ERROR.  The list is best-effort: it covers the common framing, routing,
+    override, client-address and identity headers, and a server that trusts other custom headers to decide its
+    routing or authentication must not rely on it.
 
     @par Example: a location that repeats or leaves out a fixed option
     @code{.py}
@@ -360,7 +401,7 @@ binary contents = op.getOutput();
     to decode it, using the declared \c charset if they wish.
 
     |!Key|!Description
-    |\c requested_location|the location as requested, without location options and without user information; for a handler bound to a client (see @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()" and @ref FileLocationHandler::FileLocationHandler::getRestHandlerForClient() "getRestHandlerForClient()"), whose locations are paths that the client resolves, the URL of the first request made
+    |\c requested_location|the location as requested, without location options and without user information, or \c "<masked>" for a location that @ref Qore::parse_url() "parse_url()" refuses or that could still hold a password without its user information, also when it has no user information (see @ref FileLocationHandler::FileResourceInfo "FileResourceInfo"); for a handler bound to a client (see @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()" and @ref FileLocationHandler::FileLocationHandler::getRestHandlerForClient() "getRestHandlerForClient()"), whose locations are paths that the client resolves, the URL of the first request made
     |\c effective_location|the absolute URI that produced the data, without a fragment; @ref nothing if unknown
     |\c media_type|the media type declared by the transport, in lower case and without parameters
     |\c charset|the character encoding declared by the transport
@@ -397,8 +438,11 @@ binary contents = op.getOutput();
 
     @par Example: retrieving a document and resolving a relative reference in it
     @code{.py}
-hash<FileResourceResult> res = FileLocationHandler::getResourceFromLocation("https://example.com/svc/root.wsdl");
-string base = res.info.effective_location ?? res.info.requested_location;
+string location = "https://example.com/svc/root.wsdl";
+hash<FileResourceResult> res = FileLocationHandler::getResourceFromLocation(location);
+# requested_location is for display and can be "<masked>", so the location requested is the base without an
+# effective location
+string base = res.info.effective_location ?? location;
 # an import in the document with location "../types/common.xsd" is retrieved from:
 string import_location = resolve_url(base, "../types/common.xsd", RESOLVE_URL_STRICT | RESOLVE_URL_NO_FRAGMENT);
     @endcode
@@ -564,6 +608,12 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
+    - a location whose scheme has a \c "+", \c "-" or \c "." and no handler is refused and not opened as a
+      local file; the error for an unknown scheme (which was refused before when it had only word characters)
+      gives no user information of the location; the errors of a local file path that may hold a password do not
+      give the path; and a location that cannot be used as a file path (with a NUL byte or not valid in its
+      encoding) is refused with an error that does not give it (see @ref filelocationhandler_schemes;
+      <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section filelocationhandler_v2_3 FileLocationHandler v2.3
     - implemented support for non-blocking I/O from file handlers
