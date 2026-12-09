@@ -42,6 +42,47 @@ class SendErrorHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! the text of the errors that handlers return; it has HTML markup, which an HTML page must escape
+const MarkupText = "<b>error-text</b> & <script>x()</script>";
+
+#! returns an error response with a text body and no Content-Type
+class ReturnErrorHandler inherits AbstractHttpRequestHandler {
+    constructor(bool socket_view = False) {
+        if (socket_view) {
+            # the response is sent on the socket of the request, not by the asynchronous I/O controller
+            setHandlerSocketView();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return <HttpResponseInfo>{"code": 404, "body": MarkupText};
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return handleRequest(cx, hdr, body);
+    }
+}
+
+#! returns an error response with a body and a Content-Type of its own, or with a binary body
+class ReturnTypedErrorHandler inherits AbstractHttpRequestHandler {
+    private {
+        bool json;
+    }
+
+    constructor(bool json) {
+        self.json = json;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (json) {
+            return <HttpResponseInfo>{"code": 404, "body": "{\"error\": \"<b>\"}",
+                "hdr": {"Content-Type": MimeTypeJson}};
+        }
+        return <HttpResponseInfo>{"code": 404, "body": binary(MarkupText)};
+    }
+}
+
 class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
     public {
         #! Accept field lines, and whether the error body is HTML
@@ -99,6 +140,10 @@ class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setHandler("error", "/throw", NOTHING, new AcceptErrorHandler());
         server.setHandler("send-error", "/send", NOTHING, new SendErrorHandler(server));
+        server.setHandler("return-error", "/ret", NOTHING, new ReturnErrorHandler());
+        server.setHandler("return-error-socket", "/sockret", NOTHING, new ReturnErrorHandler(True));
+        server.setHandler("return-typed-error", "/json-error", NOTHING, new ReturnTypedErrorHandler(True));
+        server.setHandler("return-binary-error", "/binary-error", NOTHING, new ReturnTypedErrorHandler(False));
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
 
@@ -106,6 +151,9 @@ class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
         addTestCase("HTTP/1.1: the error body of a handler error", \errorBodyTest());
         addTestCase("HTTP/1.1: the error body of sendHttpError()", \sendHttpErrorTest());
         addTestCase("HTTP/1.1: the error response to a HEAD request", \headTest());
+        addTestCase("HTTP/1.1: the text body of an error that a handler returns", \returnedErrorTest());
+        addTestCase("HTTP/1.1: an error body with a Content-Type, or binary, that a handler returns",
+            \returnedTypedErrorTest());
         set_return_value(main());
     }
 
@@ -149,6 +197,52 @@ class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
                 assertEq(500, hdr.status_code, desc);
                 assertRegex("^" + (c[1] ? MimeTypeHtml : MimeTypeText) + ";", hdr."content-type", desc);
             }
+        }
+    }
+
+    returnedErrorTest() {
+        # the text is negotiated and escaped as with sendHttpError(), whether the asynchronous I/O controller sends the
+        # response (/ret) or the response is sent on the socket of the request (/sockret)
+        foreach list<auto> c in (Cases) {
+            foreach string path in ("/ret", "/sockret") {
+                hash<auto> resp = sendRequest("GET", path, c[0]);
+                string desc = sprintf("%s %y", path, c[0]);
+                assertEq(404, resp.hdr.status_code, desc);
+                if (c[1]) {
+                    assertRegex("^<html>", resp.body, desc);
+                    assertRegex("^" + MimeTypeHtml + ";", resp.hdr."content-type", desc);
+                    # the markup of the text is escaped
+                    assertRegex("&lt;b&gt;error-text&lt;/b&gt; &amp; &lt;script&gt;", resp.body, desc);
+                    assertNRegex("<b>|<script>", resp.body, desc);
+                } else {
+                    assertEq(MarkupText, resp.body, desc);
+                    assertRegex("^" + MimeTypeText + ";", resp.hdr."content-type", desc);
+                }
+                # a HEAD request gets the Content-Type of the GET request
+                hash<auto> hdr = sendRequest("HEAD", path, c[0]).hdr;
+                assertEq(404, hdr.status_code, desc + " HEAD");
+                assertRegex("^" + (c[1] ? MimeTypeHtml : MimeTypeText) + ";", hdr."content-type", desc + " HEAD");
+                # a Content-Length of a HEAD response is that of the body of the GET response
+                if (exists hdr."content-length") {
+                    assertEq(resp.body.size(), int(hdr."content-length"), desc + " HEAD Content-Length");
+                }
+            }
+        }
+    }
+
+    returnedTypedErrorTest() {
+        foreach list<auto> accept in ((), ("text/html",), ("*/*",)) {
+            string desc = sprintf("%y", accept);
+            # a body with a Content-Type of the handler is sent as it is
+            hash<auto> resp = sendRequest("GET", "/json-error", accept);
+            assertEq(404, resp.hdr.status_code, desc);
+            assertEq("{\"error\": \"<b>\"}", resp.body, desc);
+            assertRegex("^" + MimeTypeJson, resp.hdr."content-type", desc);
+            # a binary body is not text: it is sent as it is with the default type of binary data
+            resp = sendRequest("GET", "/binary-error", accept);
+            assertEq(404, resp.hdr.status_code, desc);
+            assertEq(MarkupText, resp.body, desc);
+            assertRegex("^" + MimeTypeOctetStream, resp.hdr."content-type", desc);
         }
     }
 

@@ -3314,8 +3314,9 @@ public class AbstractAuthenticator {
 
     #! returns the default Content-Type for a 401 response based on the request's Accept header
     /** Default behaviour: returns @ref Mime::MimeTypeHtml "MimeTypeHtml" when
-        the request's \c Accept header explicitly includes \c text/html
-        (browsers always do); otherwise returns
+        the request's \c Accept header gives \c text/html a higher quality value than \c application/json (content
+        negotiation, RFC 9110 section 12.5.1; see @ref HttpUtil::http_accept_quality() "http_accept_quality()"), as
+        browsers do; otherwise returns
         @ref Mime::MimeTypeJson "MimeTypeJson". This covers the common cases
         without forcing API clients to opt in:
         - browser request (\c text/html , \c application/xhtml+xml , ...) - HTML
@@ -3325,6 +3326,7 @@ public class AbstractAuthenticator {
         - explicit \c application/yaml or other non-HTML type - JSON
           (closer-to-JSON envelope is more useful than text/html for
           machine consumers)
+        - \c text/html with a quality value of 0 (not acceptable), or an \c Accept header that is not valid - JSON
 
         Subclasses can override this method to force a specific content type
         for their auth surface.
@@ -3336,16 +3338,22 @@ public class AbstractAuthenticator {
         @since HttpServerUtil 1.6
     */
     string getDefault401ContentType(*hash<auto> cx) {
-        *string accept = http_get_list_field(cx.hdr, "accept") ?? cx.hdr.Accept;
-        if (accept && accept =~ /text\/html/i) {
-            return MimeTypeHtml;
+        list<string> accept = http_get_list_field_elements(cx.hdr, "accept");
+        if (!accept && cx.hdr.Accept.typeCode() == NT_STRING) {
+            # a header hash built by user code with the field name as sent
+            accept = http_get_list_field_elements({"accept": cx.hdr.Accept}, "accept");
         }
-        return MimeTypeJson;
+        if (!accept) {
+            return MimeTypeJson;
+        }
+        *float html = http_accept_quality(accept, "text/html");
+        # a field that is not valid states no preference
+        return exists html && html > http_accept_quality(accept, "application/json") ? MimeTypeHtml : MimeTypeJson;
     }
 
     #! returns the response body for a 401 response with the given message and content type
-    /** Default behaviour: returns \a msg as-is for
-        @ref Mime::MimeTypeHtml "MimeTypeHtml"; returns a JSON envelope
+    /** Default behaviour: returns \a msg with its HTML markup escaped (@ref Qore::html_encode() "html_encode()") for
+        @ref Mime::MimeTypeHtml "MimeTypeHtml", as the message can contain data of the request; returns a JSON envelope
         <tt>{"err": "AUTH-REQUIRED", "desc": &lt;msg&gt;}</tt> when the content type is
         @ref Mime::MimeTypeJson "MimeTypeJson", so API clients that expect
         JSON deserialisation get a parseable response.
@@ -3366,6 +3374,10 @@ public class AbstractAuthenticator {
                 "desc": msg,
             });
         }
+        # HTML and XHTML, also with parameters or whitespace that an override can give
+        if (content_type =~ /^\s*(text\/html|application\/xhtml\+xml)\s*($|;)/i) {
+            return html_encode(msg);
+        }
         return msg;
     }
 
@@ -3373,8 +3385,8 @@ public class AbstractAuthenticator {
     /** The response body and \c Content-Type are negotiated from the request's
         \c Accept header via @ref getDefault401ContentType() and
         @ref format401Body(); API clients that accept JSON receive a JSON
-        envelope, while browser/HTML clients receive the bare-string body for
-        back-compat.
+        envelope, while browser/HTML clients receive the message with its HTML markup escaped; use the other variant
+        of this method to send a body of a given type as it is.
 
         @param msg message body to return
         @param cx the call context hash; see @ref httpserverutil_request_context for information about this value
@@ -3385,7 +3397,11 @@ public class AbstractAuthenticator {
     }
 
     #! returns a 401 response with the given string argument as the message body
-    /** @param msg message body to return
+    /** The message is sent as it is, labelled with \a content_type: it must not contain data of the request unless it
+        is escaped for that type (ex: with @ref Qore::html_encode() "html_encode()" for HTML); the other variant of
+        this method escapes it
+
+        @param msg message body to return
         @param content_type the Content-Type header value to return
         @param hdr additional headers to return
         @param cx the call context hash; see @ref httpserverutil_request_context for information about this value

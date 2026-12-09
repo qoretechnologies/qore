@@ -121,7 +121,8 @@ hash<string, int> sub get_calls() {
         Socket c();
         c.connect("127.0.0.1:" + port, HangGuard);
         on_exit c.close();
-        c.send(sprintf("GET /x HTTP/1.1\r\nHost: localhost\r\n%s\r\n",
+        # the request prefers plain text, so an error text is sent as it is, not in the HTML page
+        c.send(sprintf("GET /x HTTP/1.1\r\nHost: localhost\r\nAccept: text/plain\r\n%s\r\n",
             authorization ? sprintf("Authorization: %s\r\n", authorization) : ""));
         hash<auto> h = c.readHTTPHeader(HangGuard);
         *string body = h."content-length".toInt() ? c.recv(h."content-length".toInt(), HangGuard) : NOTHING;

@@ -96,6 +96,13 @@ class HttpAcceptQualityTest inherits QUnit::Test {
         # a quoted string with semicolons, commas, escaped quotes and backslashes
         assertEq(0.7, quality("text/plain;x=\"a;b, c\", text/html;q=0.7"));
         assertEq(0.7, quality("text/plain;x=\"a\\\"b\\\\\", text/html;q=0.7"));
+        # a semicolon and multi-byte characters in a quoted string
+        assertEq(0.3, quality("text/plain;x=\"é; q=1\", text/html;q=0.3"));
+        assertEq(0.4, quality("text/html;q=0.4;x=\"ü;ö\""));
+        # a parameter before the weight: the range matches no media type without it
+        assertEq(0.0, quality("text/html;x=\"ü;ö\";q=0.4"));
+        # a long quoted string
+        assertEq(0.6, quality("text/html;q=0.6;x=\"" + strmul("é;", 30000) + "\""));
     }
 
     invalidTest() {
@@ -114,7 +121,9 @@ class HttpAcceptQualityTest inherits QUnit::Test {
     }
 
     invalidMediaTypeTest() {
-        foreach string media_type in ("text", "text/", "/html", "text/html/x", "text/html;level=1", "") {
+        foreach string media_type in ("text", "text/", "/html", "text/html/x", "text/html;level=1", "",
+                # not token characters, and media ranges with a wildcard
+                "te xt/html", "text/html ", " text/html", "text/ht\"ml", "text/htmé", "*/*", "text/*", "*/html") {
             assertThrows("HTTP-ACCEPT-ERROR", \http_accept_quality(), (("*/*",), media_type), media_type);
         }
     }

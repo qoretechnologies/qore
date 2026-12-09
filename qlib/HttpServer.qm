@@ -184,9 +184,10 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @section httpserver_error_bodies The Body of an Error Response
 
     The error text of an error response that the server sends (an error of a handler, a request that it cannot serve,
-    or @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()" with a text message and no \c Content-Type) is
-    sent as an HTML page (\c text/html) or as plain text (\c text/plain), as the \c Accept field of the request
-    prefers (content negotiation, RFC 9110 section 12.5.1; see
+    an error response with a text body and no \c Content-Type that a handler returns, or
+    @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()" with a text message and no \c Content-Type) is
+    sent as an HTML page with the text escaped (\c text/html) or as plain text (\c text/plain), as the \c Accept
+    field of the request prefers (content negotiation, RFC 9110 section 12.5.1; see
     @ref HttpUtil::http_accept_quality() "http_accept_quality()"):
     - a request without an \c Accept field gets the HTML page
     - a request whose \c Accept field gives \c text/html a higher quality value than \c text/plain gets the HTML
@@ -199,7 +200,8 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     .
 
     The \c Content-Type of the response, also of the response to a \c HEAD request, gives the type of the body that is
-    sent.
+    sent.  A streamed error body (a \c chunked_body or a \c send_callback) is not negotiated: it is sent as it is, so
+    a handler that streams text with request data must give its \c Content-Type and escape the text for it.
 
     @section httpserver_handler_socket The Socket of a Request
 
@@ -517,11 +519,11 @@ log("started listener on %s", lh.desc);
       HTTP/1.1 connection was closed), a repeated \c Expect got none until the client sent the body, and a repeated
       \c Accept did not select an HTML error body
       (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
-    - the error text of an error response is sent as an HTML page only if the \c Accept field of the request gives
+    - the text of an error response without a \c Content-Type (an error of a handler, a text body of an error
+      response that a handler returns, or @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()") is sent as
+      an HTML page with the text escaped only to a request without an \c Accept field or whose \c Accept field gives
       \c text/html a higher quality value than \c text/plain, and as plain text with \c Content-Type \c text/plain
-      otherwise (see @ref httpserver_error_bodies): a field that named \c text/html with a quality value of 0, below
-      that of \c text/plain, <tt>text/</tt><tt>*</tt> or <tt>*</tt><tt>/</tt><tt>*</tt>, or as well as \c text/plain,
-      or that was not valid got the HTML page, and plain text was sent with \c Content-Type \c text/html
+      otherwise (see @ref httpserver_error_bodies); every request got the HTML page in %HttpServer 1.4
       (<a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
       list of sensitive names masked, and
@@ -4986,13 +4988,21 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         body (the usual way to answer one) keeps its \c 200 status; only a \c GET response without a body is changed to
         \c 204.
 
+        An error response (status code 400 or higher) with a text body and no \c Content-Type gets the body and the
+        \c Content-Type of the error response to a \c GET request: the text as an HTML page or as plain text, as the
+        request prefers (see @ref httpserver_error_bodies).
+
         @param rv the response, with the message body that a \c GET request would get; its headers are set
         @param cx the connection context
         @param s the client socket
     */
-    private:internal static prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
+    private:internal prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
         string encoding = cx."response-encoding" ?? s.getEncoding().lwr();
-        if (!rv.hdr."Content-Type") {
+        if (rv."code" >= 400 && rv.body.typeCode() == NT_STRING && !rv.hdr."Content-Type") {
+            hash<auto> err = getNegotiatedErrorBody(rv."code", rv.body, cx, encoding);
+            rv.body = err.body;
+            rv.hdr."Content-Type" = err.content_type;
+        } else if (!rv.hdr."Content-Type") {
             if (*string default_content_type = getDefaultContentType(rv, encoding)) {
                 rv.hdr."Content-Type" = default_content_type;
             }
@@ -5276,6 +5286,25 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             "</address></body></html>",
                 status_code, HttpServer::HttpCodes{status_code}, HttpServer::HttpCodes{status_code},
                 html_encode(msg), address);
+    }
+
+    #! Returns the body and the \c Content-Type of an error response with a text message and no \c Content-Type
+    /** The message is sent as an HTML page with the message escaped (\c text/html) or as plain text (\c text/plain),
+        as the \c Accept field of the request prefers (see @ref httpserver_error_bodies)
+
+        @param status_code the HTTP status code of the response
+        @param msg the text of the error
+        @param cx the call context of the request
+        @param encoding the character encoding of the response
+
+        @return a hash with \c body: the body, and \c content_type: the value of the \c Content-Type header
+    */
+    private hash<auto> getNegotiatedErrorBody(int status_code, string msg, hash<auto> cx, string encoding) {
+        bool html = acceptsHtml(cx);
+        return {
+            "body": html ? getHtmlErrorMessage(status_code, msg) : msg,
+            "content_type": (html ? MimeTypeHtml : MimeTypeText) + ";charset=" + http_get_charset_label(encoding),
+        };
     }
 
     #! Returns @ref True if the error body of a response to the request is HTML, @ref False if it is plain text
@@ -7913,10 +7942,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!encoding) {
             encoding = s.getEncoding().lwr();
         }
-        bool html = acceptsHtml(cx);
-        string err_body = html ? getHtmlErrorMessage(status_code, msg) : msg;
+        hash<auto> err = getNegotiatedErrorBody(status_code, msg, cx, encoding);
+        string err_body = err.body;
         hash<auto> err_hdr = getResponseHeaders(cx."listener-id") + {
-            "Content-Type": (html ? MimeTypeHtml : MimeTypeText) + ";charset=" + http_get_charset_label(encoding),
+            "Content-Type": err.content_type,
             "Date": getDateHeader(),
         };
         if (extra_hdrs) {
@@ -8261,13 +8290,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # Capture the error response for the async I/O controller to send
                 # through h2op (HTTP/2) or sendHTTPResponse (HTTP/1.x), rather than
                 # sending directly on the socket which would bypass the poll operation
-                # state machine and corrupt the connection lifecycle; the body has the same default
-                # Content-Type as with sendHttpError() and a successful response
+                # state machine and corrupt the connection lifecycle
                 if (!rv.hdr."Content-Type") {
-                    *string default_content_type = getDefaultContentType(rv, cx."response-encoding"
-                        ?? s.getEncoding().lwr());
-                    if (default_content_type) {
-                        rv.hdr."Content-Type" = default_content_type;
+                    string encoding = cx."response-encoding" ?? s.getEncoding().lwr();
+                    if (rv.body.typeCode() == NT_STRING) {
+                        # a text message is sent as sendHttpError() sends it: an HTML page with the message escaped,
+                        # or plain text, as the request prefers (see @ref httpserver_error_bodies)
+                        hash<auto> err = getNegotiatedErrorBody(rv."code", rv.body, cx, encoding);
+                        rv.body = err.body;
+                        rv.hdr."Content-Type" = err.content_type;
+                    } else {
+                        # binary data or a streamed body: the default Content-Type of a successful response
+                        *string default_content_type = getDefaultContentType(rv, encoding);
+                        if (default_content_type) {
+                            rv.hdr."Content-Type" = default_content_type;
+                        }
                     }
                 }
                 doResponse(listener, s, cx, rv, chunked_allowed, after_send, \async_response_out,
