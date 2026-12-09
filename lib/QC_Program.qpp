@@ -4174,7 +4174,9 @@ int Program::getProgramId() [flags=CONSTANT] {
     classes, functions and constants are then present in the Program); a Program that does not keep part of the system
     API out inherits the module with the rest of it, and a Program that keeps only part of it out keeps the part that
     its options keep out (see @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES "PO_NO_INHERIT_SYSTEM_CLASSES" and the related
-    options).
+    options).  A Program that is not given the system API and may not load modules
+    (@ref Qore::PO_NO_MODULES "PO_NO_MODULES") raises a \c LOAD-MODULE-ERROR exception for a binary module that the
+    process has loaded already, as for any other module that it does not have.
 
     Note that modules providing objects resolved at parse time (classes, constants, functions, etc) must be loaded prior to parsing.
 

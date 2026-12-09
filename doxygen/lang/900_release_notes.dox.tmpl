@@ -3744,8 +3744,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
     - a %Program with @ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API" now gets the namespaces of a loaded binary module
-      from @ref Qore::Program::loadModule() "Program::loadModule()" and \c %requires (\c UNKNOWN-NAMESPACE before)
-      (<a href="https://github.com/qoretechnologies/qore/issues/8863">issue 8863</a>)
+      from @ref Qore::Program::loadModule() "Program::loadModule()" and \c %requires, no longer lists its parent's
+      binary modules in @ref Qore::Program::getFeatureList() "getFeatureList()" until it loads them, and with
+      @ref Qore::PO_NO_MODULES "PO_NO_MODULES" cannot load them (<a href="https://github.com/qoretechnologies/qore/issues/8863">issue 8863</a>)
 
     - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
       UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
