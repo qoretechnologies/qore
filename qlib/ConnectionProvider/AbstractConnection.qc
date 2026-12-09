@@ -3351,11 +3351,28 @@ scheme://user:pass@hostname:port/path
 
         This method can be overloaded in connections where are options created dynamically for example
 
+        A \c sensitive_headers option (such as the one of @ref HttpConnection, which the connections that take its
+        options have too) is checked here: a name that is not a non-empty string or that contains a control
+        character is rejected when the connection is created, as the clients and connection managers of the
+        connection would reject it, and as the names are used to redact header options in connection information
+
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
-        return ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
+        hash<auto> rv = ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
             check_required);
+        if (exists rv.sensitive_headers) {
+            try {
+                HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(rv.sensitive_headers);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SENSITIVE-HEADER-ERROR") {
+                    rethrow;
+                }
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: invalid \"sensitive_headers\" option: %s",
+                    name, ex.desc);
+            }
+        }
+        return rv;
     }
 
     #! Common construtor implementation

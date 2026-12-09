@@ -704,7 +704,8 @@ public class RestDiagnostics {
 
         @return a deduplicated list of lower-case header names
 
-        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character (see
+        @ref normalizeHeaderNames())
 
         @since RestClient 2.7
     */
@@ -2929,10 +2930,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             sensitive_headers = RestDiagnostics::normalizeHeaderNames(opts.sensitive_headers);
         }
         if (opts.token_api_key_header) {
+            # the header that carries the token is a credential; its name is checked as every declared name is
+            hash<string, bool> token_header = RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
+            HTTPClient::addSensitiveHeaders(keys token_header);
+            sensitive_headers += token_header;
             token_api_key_header = opts.token_api_key_header;
-            # the header that carries the token is a credential
-            sensitive_headers{token_api_key_header.lwr()} = True;
-            HTTPClient::addSensitiveHeaders(token_api_key_header);
         }
         if (opts.rest_body_auth_error_check) {
             rest_body_auth_error_check = opts.rest_body_auth_error_check;

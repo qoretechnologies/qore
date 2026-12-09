@@ -8032,14 +8032,8 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     addSensitiveHeaders(softlist<auto> names) {
-        hash<string, bool> add = {};
-        foreach auto h in (names) {
-            HttpClientConnectionManager::checkSensitiveHeaderName(h);
-            string lh = h.lwr();
-            if (lh != "proxy-authorization") {
-                add{lh} = True;
-            }
-        }
+        # every name is checked before any is declared
+        hash<string, bool> add = map {$1: True}, HttpClientConnectionManager::checkSensitiveHeaderNames(names);
         if (!add) {
             return;
         }
@@ -8055,13 +8049,43 @@ printf("%d connection(s) migrated\n", migrated);
         opts.sensitive_headers = keys (cur + add);
     }
 
+    #! Checks sensitive header names before they are declared
+    /** The names are checked as the \c sensitive_headers option and @ref addSensitiveHeaders() of a manager check
+        them, and as @ref Qore::HTTPClient::addSensitiveHeaders() "HTTPClient::addSensitiveHeaders()" does, so that
+        code that takes the names in an option of its own rejects them when they are given, not only when a
+        connection manager is created from them
+
+        @param names the header names
+
+        @return the names, each in lower case, without duplicates and without \c Proxy-Authorization, which is
+        never stripped
+
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character
+
+        @since HttpClientIo 1.0
+    */
+    static list<string> checkSensitiveHeaderNames(softlist<auto> names) {
+        hash<string, bool> rv = {};
+        foreach auto h in (names) {
+            HttpClientConnectionManager::checkSensitiveHeaderName(h);
+            string lh = h.lwr();
+            if (lh != "proxy-authorization") {
+                rv{lh} = True;
+            }
+        }
+        return keys rv;
+    }
+
     #! Checks a sensitive header name of the \c sensitive_headers option or of @ref addSensitiveHeaders()
     /** @throw SENSITIVE-HEADER-ERROR the name is not a non-empty string, or it contains a control character
     */
     private:internal static checkSensitiveHeaderName(auto h) {
-        if (h.typeCode() != NT_STRING || !h.val()) {
+        if (h.typeCode() != NT_STRING) {
             throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got type %y",
                 h.type());
+        }
+        if (!h.val()) {
+            throw "SENSITIVE-HEADER-ERROR", "a sensitive header name must be a non-empty string; got an empty string";
         }
         # a header name never contains a control character such as CR or LF (RFC 9110 section 5.1)
         if (h =~ /[[:cntrl:]]/) {

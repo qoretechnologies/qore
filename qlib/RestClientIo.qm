@@ -1486,9 +1486,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             # Must be set before setToken() so it routes the initial token correctly
             if (opts.token_api_key_header.val()) {
+                # the header that carries the token is a credential; its name is checked as every declared name is,
+                # so that a client whose name is rejected is not created (with any connection manager)
+                sensitive_headers += RestClient::RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
                 token_api_key_header_val = opts.token_api_key_header.lwr();
-                # the header that carries the token is a credential
-                sensitive_headers{token_api_key_header_val} = True;
             }
 
             if (opts.rest_body_auth_error_check) {
