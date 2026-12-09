@@ -13815,14 +13815,13 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     }
 
     if (first.isNothing()) {
-        // the start (QoreIRLowering only lowers MethodJoin for QCS_DEFAULT constant separators)
+        // the start (QoreIRLowering only lowers MethodJoin for QCS_DEFAULT constant separators, which are always
+        // ASCII-compatible and never generic UTF-16/UTF-32)
         QoreStringValueHelper separator(separator_value);
-        const qore_string_private* sp = qore_string_private::get(**separator);
-        const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
-        const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : separator->getEncoding();
-        QoreStringNodeHolder result(new QoreStringNode(out_enc));
+        const QoreEncoding* sep_enc = separator->getEncoding();
+        QoreStringNodeHolder result(new QoreStringNode(sep_enc));
         if (value.getType() == NT_STRING) {
-            QoreStringValueHelper string(value, eff_enc, xsink);
+            QoreStringValueHelper string(value, sep_enc, xsink);
             if (xsink && *xsink) [[unlikely]] {
                 return qore_rt_string_method_join_failed(QoreValue(), value, xsink);
             }
