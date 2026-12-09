@@ -577,7 +577,7 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
 }
 
 qore_ns_private* typed_hash_decl_private::enterNamespace(QoreNamespaceEntry& h) const {
-    return h.enterDeclNamespace(nsLock(), ns_cell->ns);
+    return h.enterDeclNamespace(nsLock(), ns_cell->ns, name.c_str());
 }
 
 std::mutex& typed_hash_decl_private::cacheLock() const {

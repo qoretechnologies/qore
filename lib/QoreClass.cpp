@@ -10088,8 +10088,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
 //! hashdecl or enum reached in a Program, with the name of the namespace, and 13 in TypedHashDecl::getProgram() and
 //! getProgramDepRef() after they have read the Program that owns the namespace of the hashdecl, with the name of the
 //! hashdecl, and 14 when a new instance of a generic hashdecl added at run time has entered the generic's namespace
-//! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591);
-//! debug builds only
+//! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591),
+//! 15 in QoreNamespaceEntry::enterDeclNamespace() after it has referenced the runtime namespace lock of the root of
+//! the namespace of a hashdecl or an enum of another Program and before it takes its read lock, 16 once it holds the
+//! read lock, with the name of the declaration, and 17 in HashDeclList::resolveExternalParentHashDecls() before it
+//! reads the namespace of the parent of a hashdecl, with the name of the hashdecl (qore#8591); debug builds only
 /** At points 9 to 11 and 13 the hook is called with no lock held: it can wait for another thread that destroys the
     namespace (at 13 the Program is retained if it was read by getProgramDepRef(), and not if by getProgram()).
     At point 14 the thread holds the read lock of the runtime namespace of the root namespace of the generic's
