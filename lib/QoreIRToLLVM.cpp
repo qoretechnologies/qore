@@ -6708,13 +6708,16 @@ size_t QoreIRToLLVM::headEdges(const llvm::BasicBlock* head, const RefOnlyExcept
     if (!reach) {
         return static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
     }
-    // in the size reference mode, the edges of the lowered code only: not the exception edge of a check that only
-    // that mode makes, nor an edge from a block that only such edges reach (qore#8143)
+    // in the size reference mode, the edges of the lowered code only (qore#8143): not the exception edge of a check
+    // that only that mode makes, nor an edge from a block that it creates for those checks only (isRefOwnBlock();
+    // no shape is known where such a block is a predecessor of a head: their edge blocks lead into a try block's
+    // handler, and finalizeOrderedErrorReturnEdges() added no block to the edge of such a check in any shape tried,
+    // so this keeps the count on the model of getRefOnlyExceptionReach() without changing it there); the edges from
+    // a block that the lowered code has without predecessors are counted, as there (in code without debugger hooks,
+    // the returns and the rethrow of the handler of a try block whose only checks are such checks)
     size_t edges = 0;
     for (const llvm::BasicBlock* pred : llvm::predecessors(head)) {
-        // defensive: no shape is known where a block that only such edges reach is a predecessor of a head (the
-        // exception edges of the checks of the coercions go to the head itself, or into a try block's handler)
-        if (isRefOnlyBlock(*reach, pred)) {
+        if (isRefOwnBlock(*reach, pred)) {
             continue;
         }
         auto i = reach->edge.find(pred);
@@ -8545,7 +8548,9 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         return;
     }
     // in the size reference mode with checks that only it makes, the blocks added here are candidates of its own
-    // blocks: those of the edges of such checks (getRefOnlyExceptionReach())
+    // blocks: those of the edges of such checks (getRefOnlyExceptionReach(); no shape is known where it adds one to
+    // the edge of such a check, which has no release of a temporary of its statement before the error return in
+    // every shape tried, but a block added for it would be one that the lowered code does not have)
     llvm::BasicBlock* last_block = size_reference_mode && !ref_only_exception_checks.empty() ? &llvm_func->back()
         : nullptr;
     // the strongly connected component of each block that is in a cycle, computed on first use: a temporary
@@ -8878,31 +8883,6 @@ bool QoreIRToLLVM::getRefOnlyExceptionReach(const llvm::Function* llvm_func, Ref
     if (reach.edge.empty()) {
         return false;
     }
-    // the blocks reachable from the entry, with or without the exception edges of those checks (a walk over the
-    // terminators of the blocks, as a block of a function being lowered can have none yet: qoreForEachSuccessor())
-    auto walk = [&](bool skip_ref_only, std::unordered_set<const llvm::BasicBlock*>& seen) {
-        std::vector<const llvm::BasicBlock*> work;
-        work.push_back(&llvm_func->getEntryBlock());
-        seen.insert(work.back());
-        while (!work.empty()) {
-            const llvm::BasicBlock* bb = work.back();
-            work.pop_back();
-            const llvm::BasicBlock* skipped = nullptr;
-            if (skip_ref_only) {
-                auto i = reach.edge.find(bb);
-                if (i != reach.edge.end()) {
-                    skipped = i->second;
-                }
-            }
-            qoreForEachSuccessor(bb, [&](const llvm::BasicBlock* succ) {
-                if (succ != skipped && seen.insert(succ).second) {
-                    work.push_back(succ);
-                }
-            });
-        }
-    };
-    walk(false, reach.all);
-    walk(true, reach.main);
     // the blocks of the size reference mode's own: the candidates whose every predecessor edge is the exception edge
     // of such a check or comes from another one of them, to a fixed point (a candidate without predecessors is one)
     std::vector<const llvm::BasicBlock*> candidates;
@@ -8945,15 +8925,16 @@ size_t QoreIRToLLVM::getBigFunctionBlockCount(const llvm::Function* llvm_func) c
     if (!getRefOnlyExceptionReach(llvm_func, reach)) {
         return size;
     }
-    // a check reached without those edges splits its block, which is one block of the lowered code
+    // a check splits its block, which is one block of the lowered code, unless its block is one of the size
+    // reference mode's own
     size_t splits = 0;
     for (const auto& [bb, edge] : reach.edge) {
-        if (reach.main.count(bb)) {
+        if (!isRefOwnBlock(reach, bb)) {
             ++splits;
         }
     }
-    assert(reach.main.size() > splits && reach.all.size() <= size);
-    return reach.main.size() - splits + (size - reach.all.size());
+    assert(size > reach.own.size() + splits);
+    return size - reach.own.size() - splits;
 }
 
 // documented in QoreIRToLLVM.h
@@ -26135,8 +26116,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // instructions the lowered IR contains.
     //
     // In the size reference mode, the form is chosen on the exits and edges of the lowered code, as the exit frame
-    // slots are (exitEdges()): the exception edges of the checks that only that mode makes, and the blocks that only
-    // they reach, are not counted for the choice, only for the PHI operands of the inline form (qore#8143)
+    // slots are (exitEdges()): the exception edges of the checks that only that mode makes, and the blocks that it
+    // creates for them only (isRefOwnBlock()), are not counted for the choice, only for the PHI operands of the
+    // inline form (qore#8143)
     RefOnlyExceptionReach ref_only_reach;
     const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, ref_only_reach) ? &ref_only_reach
         : nullptr;
@@ -26153,9 +26135,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (term && (llvm::isa<llvm::ReturnInst>(term)
                     || llvm::isa<llvm::ResumeInst>(term))) {
                 ++exit_edges;
-                // defensive, as in headEdges(): no shape is known that returns or resumes from a block that only
-                // the exception edges of those checks reach
-                if (!ref_only || !isRefOnlyBlock(*ref_only, &bb)) {
+                // as in headEdges(): a block that the lowered code has returns or resumes there too, if only as a
+                // block without predecessors (the handler of a try block whose only checks are such checks, in code
+                // without debugger hooks); the blocks of the size reference mode's own have no return or resume in
+                // any shape tried, which this keeps out of the count if one does
+                if (!ref_only || !isRefOwnBlock(*ref_only, &bb)) {
                     ++lowered_exit_edges;
                 }
             }
@@ -26181,10 +26165,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         // allocator superlinear on large function bodies.
         //
         // In the size reference mode, the form is chosen on the edges of the lowered code, as for the iterators above
-        // (qore#8143); the reach is taken again, as the reach taken there has none of the edge blocks that
-        // finalizeOrderedErrorReturnEdges() added since (defensive: no shape is known where it adds one to the
-        // exception edge of such a check, which goes to the head without a release of the statement's temporaries,
-        // so both reaches give the same count in every shape tried)
+        // (qore#8143); the reach is taken again, as the reach taken there has none of the blocks that
+        // finalizeOrderedErrorReturnEdges() added since, the candidates of the size reference mode's own blocks among
+        // them (no shape is known where it adds one to the edge of such a check: both reaches give the same count in
+        // every shape tried)
         RefOnlyExceptionReach exit_reach;
         const RefOnlyExceptionReach* exit_ref_only = getRefOnlyExceptionReach(llvm_func, exit_reach) ? &exit_reach
             : nullptr;

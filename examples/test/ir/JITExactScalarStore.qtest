@@ -378,10 +378,12 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         not (which the lowering records as SizeReductions::table_exits): the inline, split and narrowed releases of the
         temporary exit cleanup lines, and the cleanup table lines of the locals and iterators, which this case does
         not compare; the shapes here have the same lines. With one budget for both modes, every temp-exit-cleanup,
-        cleanup-frame and cleanup table line is the same (testSizeReferenceCleanupTableDecisions(),
-        testSizeReferenceGateDecisions()), but for the inline and split releases of the temporaries that the exit PHI
-        operand budget of the lowered code (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS) cuts, which the size reference mode
-        leaves out by design; the empty-slot-release lines, which no case here compares, can differ
+        cleanup-frame, cleanup table and empty-slot-release line is the same, with and without debugger hooks
+        (testSizeReferenceCleanupTableDecisions(), testSizeReferenceGateDecisions()), but for the inline and split
+        releases of the temporaries that the exit PHI operand budget of the lowered code
+        (QORE_JIT_EXIT_CLEANUP_PHI_INPUTS) cuts, which the size reference mode leaves out by design, and for the PHI
+        operands of the inline forms (phi-inputs), which the size reference mode also counts for the edges of its own
+        checks
     */
     testSizeReferenceExitDecisions() {
         foreach hash<auto> spec in ((
@@ -406,7 +408,14 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         calls of the exit cleanup (kept=big-fn), and the guards of the calls count its blocks too: the blocks of the
         exception checks that only the size reference mode makes, and the release chains of their edges, are not
         counted there (QoreIRToLLVM::getBigFunctionBlockCount()), so that both modes decide alike at every threshold.
-        Counting them made the size reference mode alone keep the calls of number n=5 k=16 at 330.
+        Counting them made the size reference mode alone keep the calls of number n=5 k=16 at 330.  The blocks of
+        the lowered code are counted even if only the exception edges of those checks reach them there: in code
+        without debugger hooks, the lowered code has the handler of a try block whose only checks are such checks as
+        blocks without predecessors; leaving them out, the size reference mode guarded the 66 flagged calls of
+        try-returns (float, 3 converted and 3 exact stores, a handler with 20 returns) at the thresholds 240 to 600
+        at the PHI operand budget 16, where the lowered code leaves them unguarded.  The blocks that the size
+        reference mode creates for its own checks are not counted: counting the edge blocks of try-args (float, 3
+        converted and 3 exact stores), the size reference mode alone left its 3 flagged calls unguarded at 280
     */
     testSizeReferenceBigFunctionDecisions() {
         foreach hash<auto> spec in ((
@@ -434,6 +443,32 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             }
             assertTrue(kept > 0 && inlined > 0, sprintf("%s n=%d k=%d: the range %d to %d has thresholds of both forms "
                 "(kept: %d, inlined: %d)", spec.local, spec.n, spec.k, spec.from, spec.to, kept, inlined));
+        }
+        # the guards of the flagged calls in code without debugger hooks, at one PHI operand budget for both modes
+        foreach hash<auto> spec in ((
+            {"kind": "try-returns", "n": 3, "k": 3, "r": 20, "from": 480, "to": 720, "step": 40, "fn": "t"},
+            {"kind": "try-args", "n": 3, "k": 3, "from": 240, "to": 320, "step": 20, "fn": "top"},
+        )) {
+            string code = getTryCode(spec.kind, "float", spec.n, spec.k, True, spec.r ?? 2);
+            string expected = getAstOutput(code);
+            int guarded = 0;
+            int unguarded = 0;
+            for (int t = spec.from; t <= spec.to; t += spec.step) {
+                string label = sprintf("%s %%no-debugging float n=%d k=%d threshold %d", spec.kind, spec.n, spec.k, t);
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_PHI_INPUTS=0"
+                    + " QORE_JIT_CLEANUP_PHI_BUDGET=16 QORE_AOT_BIG_FN_THRESHOLD=" + t);
+                assertEq(expected, r.stdout, label + ": output");
+                hash<string, string> low = checkSameDecisions(r.stderr, label, True, True, True);
+                if (low{spec.fn} =~ / flagged=[1-9]/) {
+                    ++guarded;
+                } else if (low{spec.fn}) {
+                    ++unguarded;
+                }
+            }
+            # the premise: in the range, the lowered code guards its flagged calls at some thresholds and not at others
+            assertTrue(guarded > 0 && unguarded > 0, sprintf("%s %%no-debugging: the thresholds %d to %d have both "
+                "(guarded: %d, unguarded: %d)", spec.kind, spec.from, spec.to, guarded, unguarded));
         }
     }
 
@@ -485,7 +520,8 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         (QoreIRToLLVM::getExceptionEdgeTarget()), made the slots set before the chain hold no value on every path,
         and the size reference mode flagged 6 calls of try-args (float, 1 converted and 1 exact store) and the
         lowered code 3.  With one PHI operand budget for both modes, and the exit PHI operand budget of the
-        temporaries off, every line of both modes is the same.
+        temporaries off, every line that checkSameDecisions() compares is the same in both modes, with and without
+        debugger hooks.
 
         In code without debugger hooks (%no-debugging), a try block whose only checks are such checks has no exception
         edge in the lowered code, which still has its handler, as a block without predecessors; the size reference
@@ -534,7 +570,7 @@ class JITExactScalarStoreTest inherits QUnit::Test {
                     # the size check passed (runJit() checks the exit status)
                     continue;
                 }
-                hash<string, string> low = checkSameDecisions(r.stderr, label, !no_debugging, !no_debugging, True);
+                hash<string, string> low = checkSameDecisions(r.stderr, label, True, True, True);
                 if ((low{kind == "try-args" ? "top" : "t"} ?? "") =~ / gated=1 /) {
                     ++gated;
                 }
