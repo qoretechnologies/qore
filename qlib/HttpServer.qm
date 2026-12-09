@@ -9041,12 +9041,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             bool deregistered = False;
             bool cb_handed_over = False;
             *HttpServerAsyncIo::AbstractSseConnection sse_conn;
+            int stream_id = cx."header-info".stream_id;
+            *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
             try {
-                int stream_id = cx."header-info".stream_id;
                 hash<auto> resp_hdr = rv.hdr ?? {};
                 # HTTP/2 and HTTP/3 do not use chunked Transfer-Encoding
                 remove resp_hdr."Transfer-Encoding";
-                *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
                 Socket sse_sock = s;
                 *code<nothing()> wake_cb;
                 if (ctrl) {
@@ -9166,9 +9166,28 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         logErrorToListener(listener, "cid %d: error closing SSE connection %y of handler %y: %s",
                             cx.id, cid, cx.handler_name, get_exception_string(ex1));
                     }
-                } else if (!deregistered) {
-                    deregisterSseConnection(listener, handler, cx, cid);
+                } else {
+                    # End/reset the stream so the client sees the failure at once instead of timing out (qore#8926)
+                    try {
+                        if (sse_conn) {
+                            sse_conn.abort();
+                        } else if (sse_is_http3) {
+                            s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                        } else {
+                            s.resetHttp2Stream(stream_id);
+                        }
+                    } catch () {
+                        # the stream has already ended
+                    }
+                    if (ctrl) {
+                        ctrl.wakeSocket(s);
+                    }
+                    if (!deregistered) {
+                        deregisterSseConnection(listener, handler, cx, cid);
+                    }
                 }
+                # Mark dedicated so the controller does not submit a duplicate response on the reset/ended stream
+                request_helper.setDedicated();
             }
         } else if (async_response_out) {
             # HTTP/1.x SSE path — use the poll-op state machine in the

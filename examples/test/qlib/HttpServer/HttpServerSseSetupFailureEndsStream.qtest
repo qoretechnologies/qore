@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HttpServer failed SSE setup ends/resets HTTP/2 and HTTP/3 streams immediately (qore#8926)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires ServerSentEventHandler
+
+%exec-class HttpServerSseSetupFailureEndsStreamTest
+
+#! ServerSentEventHandler whose getConnectionImpl() throws to simulate setup failure after headers are submitted
+class FailingGetConnSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue deregistered();
+    }
+
+    private {
+        Mutex rec_m();
+        list<string> dereg_list = ();
+    }
+
+    constructor(bool use_request_sock = False) : ServerSentEventHandler() {
+        if (use_request_sock) {
+            setHandlerSocketView();
+        }
+    }
+
+    ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        throw "SSE-GET-CONN-TEST-ERROR", sprintf("simulated getConnectionImpl failure for %y", cid);
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            push dereg_list, cid;
+        }
+        deregistered.push(cid);
+        ServerSentEventHandler::deregisterConnection(cid);
+    }
+
+    list<string> getDeregistered() {
+        AutoLock al(rec_m);
+        return dereg_list;
+    }
+}
+
+#! Http2SseStream whose setMaxBufferSize() throws so configureSseStream() fails with sse_conn non-NOTHING
+class FailingConfigH2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_cb)
+            : Http2SseStream(sock, stream_id, wake_cb, True) {
+    }
+
+    setMaxBufferSize(int max_size) {
+        throw "SSE-CONFIG-H2-TEST-ERROR", "simulated configureSseStream failure on H2";
+    }
+}
+
+#! Http3SseStream whose setMaxBufferSize() throws so configureSseStream() fails with sse_conn non-NOTHING
+class FailingConfigH3SseStream inherits HttpServerAsyncIo::Http3SseStream {
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_cb)
+            : Http3SseStream(sock, session_id, stream_id, wake_cb, True) {
+    }
+
+    setMaxBufferSize(int max_size) {
+        throw "SSE-CONFIG-H3-TEST-ERROR", "simulated configureSseStream failure on H3";
+    }
+}
+
+#! Socket handler returning FailingConfigH{2,3}SseStream or invalid header to test all H2/H3 setup failure paths
+class FailingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
+    public {
+        Queue deregistered();
+        *hash<auto> extra_hdr;
+    }
+
+    private {
+        Mutex rec_m();
+        list<string> dereg_list = ();
+    }
+
+    constructor(*hash<auto> extra_hdr) : AbstractHttpSocketHandler() {
+        self.extra_hdr = extra_hdr;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> resp_hdr = {"Content-Type": MimeTypeSse};
+        if (extra_hdr) {
+            resp_hdr += extra_hdr;
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": resp_hdr,
+        };
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return False;
+    }
+
+    HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
+        return new FailingConfigH2SseStream(sock, stream_id, wake_cb);
+    }
+
+    HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int session_id, int stream_id, *code<nothing()> wake_cb) {
+        return new FailingConfigH3SseStream(sock, session_id, stream_id, wake_cb);
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            push dereg_list, cid;
+        }
+        deregistered.push(cid);
+    }
+
+    list<string> getDeregistered() {
+        AutoLock al(rec_m);
+        return dereg_list;
+    }
+}
+
+#! Regression test for qore#8926: failed SSE setup ends/resets the client's HTTP/2 and HTTP/3 stream immediately
+class HttpServerSseSetupFailureEndsStreamTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+        const ClientRequestTimeout = 5s;
+    }
+
+    constructor() : QUnit::Test("HttpServerSseSetupFailureEndsStreamTest", "1.0", \ARGV) {
+        addTestCase("HTTP/2 getConnectionImpl() failure resets stream immediately (qore#8926)",
+            \testH2GetConnectionImplFailure());
+        addTestCase("HTTP/3 getConnectionImpl() failure cancels stream immediately (qore#8926)",
+            \testH3GetConnectionImplFailure());
+        addTestCase("HTTP/2 configureSseStream() failure aborts sse_conn immediately (qore#8926)",
+            \testH2ConfigureFailureAbortsStream());
+        addTestCase("HTTP/3 configureSseStream() failure aborts sse_conn immediately (qore#8926)",
+            \testH3ConfigureFailureAbortsStream());
+        addTestCase("HTTP/2 header submit failure resets stream immediately (qore#8926)",
+            \testH2HeaderSubmitFailureResetsStream());
+        addTestCase("HTTP/1.1 request-socket getConnectionImpl() failure closes connection (qore#8926)",
+            \testH1GetConnectionImplFailureControl());
+        set_return_value(main());
+    }
+
+    private static hash<auto> getTlsCertKey() {
+        string dir = get_script_dir() + "/../ConnectionProvider";
+        return {
+            "cert": new SSLCertificate(ReadOnlyFile::readTextFile(dir + "/mycert.pem")),
+            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(dir + "/mykey.pem"), "password"),
+        };
+    }
+
+    private static HttpClientIo::HttpClientConnectionManager makeClientMgr(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(
+            <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "accept_all_certs": True,
+                "request_timeout": ClientRequestTimeout,
+                "connect_timeout": 15s,
+            }
+        );
+    }
+
+    #! Sends a multiplexed SSE request and asserts the stream ends/resets without hitting ClientRequestTimeout
+    private assertStreamResetImmediately(string proto, int port, string label) {
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr(proto);
+        on_exit {
+            mgr.closeAll();
+            delete mgr;
+        }
+        *hash<ExceptionInfo> got_ex;
+        try {
+            mgr.request("https://127.0.0.1:" + port, "GET", "/sse", {"Accept": "text/event-stream"});
+        } catch (hash<ExceptionInfo> ex) {
+            got_ex = ex;
+        }
+        assertTrue(exists got_ex, label + ": client received stream reset error");
+        assertNeq("HTTPCLIENT-TIMEOUT", got_ex.err,
+            sprintf("%s: stream ended immediately instead of timing out (err=%y desc=%y)",
+                label, got_ex.err, got_ex.desc));
+    }
+
+    testH2GetConnectionImplFailure() {
+        hash<auto> tls = getTlsCertKey();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h2", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingGetConnSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+        }).port;
+        hs.waitForAsyncIo();
+
+        assertStreamResetImmediately("h2", port, "H2 getConnectionImpl");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H2 getConnectionImpl deregistered <cx.id>:<stream_id>");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H2 getConnectionImpl deregisterConnection called once");
+    }
+
+    testH3GetConnectionImplFailure() {
+        hash<auto> tls = getTlsCertKey();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h3", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingGetConnSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        assertStreamResetImmediately("h3", port, "H3 getConnectionImpl");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H3 getConnectionImpl deregistered <cx.id>:<stream_id>");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H3 getConnectionImpl deregisterConnection called once");
+    }
+
+    testH2ConfigureFailureAbortsStream() {
+        hash<auto> tls = getTlsCertKey();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h2-cfg", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingSetupSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "sse_max_buffer_size": 4096,
+        }).port;
+        hs.waitForAsyncIo();
+
+        assertStreamResetImmediately("h2", port, "H2 configureSseStream");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H2 configureSseStream deregistered <cx.id>:<stream_id>");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H2 configureSseStream deregisterConnection called once");
+    }
+
+    testH3ConfigureFailureAbortsStream() {
+        hash<auto> tls = getTlsCertKey();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h3-cfg", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingSetupSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "enable_h3": True,
+            "sse_max_buffer_size": 4096,
+        }).port;
+        hs.waitForAsyncIo();
+
+        assertStreamResetImmediately("h3", port, "H3 configureSseStream");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H3 configureSseStream deregistered <cx.id>:<stream_id>");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H3 configureSseStream deregisterConnection called once");
+    }
+
+    testH2HeaderSubmitFailureResetsStream() {
+        hash<auto> tls = getTlsCertKey();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h2-hdr", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingSetupSseHandler handler({"Content-Length": "not-a-number"});
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+        }).port;
+        hs.waitForAsyncIo();
+
+        assertStreamResetImmediately("h2", port, "H2 header submit failure");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", dereg_cid, "H2 header submit failure deregistered <cx.id>:<stream_id>");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H2 header submit failure deregisterConnection called once");
+    }
+
+    testH1GetConnectionImplFailureControl() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("sse-8926-h1", LoggerLevel::getLevelError())});
+        on_exit hs.stop();
+        FailingGetConnSseHandler handler(True);
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        Socket c();
+        c.connect("127.0.0.1:" + port, Timeout);
+        on_exit c.close();
+        c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        assertEq(200, h.status_code, "H1 control: server sent 200 header before setup failed");
+        # Connection must close immediately on setup failure
+        bool closed = False;
+        try {
+            binary chunk = c.recvBinary(0, ClientRequestTimeout);
+            if (!chunk.size()) {
+                closed = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                closed = True;
+            } else {
+                rethrow;
+            }
+        }
+        assertTrue(closed, "H1 control: connection closed immediately after setup failure");
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertRegex("^[0-9]+$", dereg_cid, "H1 control deregistered cx.id");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "H1 control deregisterConnection called once");
+    }
+}
