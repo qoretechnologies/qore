@@ -2023,6 +2023,12 @@
     additive in module API 2.4;
     <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
 
+    @par Reflection of Declarations of Deleted Programs in the C++ API
+    Binary modules find the namespace of a declaration in a Program with \c qore_program_find_decl_namespace() and
+    retain the Program that declares a typed hash with \c TypedHashDecl::getProgramDepRef()
+    (\c _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF), as either can be deleted in another thread (additive in module API
+    2.4; <a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>).
+
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
