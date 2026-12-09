@@ -991,6 +991,10 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         on_exit set_global_tls_verify_mode(mode);
         string pin = pki.localhost_cert;
         hash<auto> test_ca = {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": True};
+        hash<auto> ca_store = {"ssl_trust_store": new SSLTrustStore(new SSLCertificate(
+            ReadOnlyFile::readTextFile(pki.ca_file))), "ssl_verify_cert": True};
+        hash<auto> other_store = {"ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
+            "ssl_verify_cert": True};
         # a token is cached for the TLS settings of its request: one fetched without verification is never served to
         # a request that verifies, and one verified with the trust of one CA is never served to a request that trusts
         # other certificates; such a request reaches the endpoint, which fails its verification (qore#9028)
@@ -1010,6 +1014,12 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
             checkCachedToken(f, cred_trusted, test_ca, "Strict, verified with the test CA again");
             checkCredentialEndpoint(f, cred_trusted, {"ssl_verify_cert": True}, False,
                 "Strict, verified with the default CAs after a fetch verified with the test CA");
+            # a trust store is keyed by its certificates: a token verified with a store of the test CA is not served
+            # to a request with a store of other certificates
+            checkCredentialEndpoint(f, cred_trusted, ca_store, True, "Strict, verified with a store of the test CA");
+            checkCachedToken(f, cred_trusted, ca_store, "Strict, verified with a store of the test CA again");
+            checkCredentialEndpoint(f, cred_trusted, other_store, False,
+                "Strict, verified with a store of other certificates after a fetch verified with the test CA's store");
         }
     }
 }
