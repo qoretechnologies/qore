@@ -2410,7 +2410,9 @@ size_t q_find_last_path_sep_windows(const QoreString& path) {
         if (b.charlen) {
             // ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*): walk character
             // boundaries from the start so a trail byte equal to '\\' (0x5c on Windows) is never mistaken
-            // for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip, qore#9026)
+            // for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip, qore#9026).
+            // Note: for non-Windows encodings such as ISO 6937, an invalid diacritic lead byte followed by
+            // '/' or '\\' is stepped as one 2-byte sequence by b.charlen.
             const char* p = path.c_str();
             const size_t len = path.size();
             size_t last = (size_t)-1;

@@ -178,7 +178,7 @@ public class BasenameTest inherits QUnit::Test {
         }
 
         # SF1: on POSIX, byte 0x2f is always a path separator (even in ISO 6937 after a diacritic lead byte 0xc1)
-        if (!PlatformOS || PlatformOS != "Windows") {
+        if (PlatformOS != "Windows") {
             string iso6937 = binary_to_string(<2f612fc12f62>, "ISO6937");
             assertEq(<62>, binary(basename(iso6937)), "ISO6937 POSIX basename splits on byte 0x2f");
             assertEq(<2f612fc1>, binary(dirname(iso6937)), "ISO6937 POSIX dirname splits on byte 0x2f");

@@ -1444,9 +1444,9 @@ string basename(string path) [flags=CONSTANT,NAMED_ARGS] {
     const QoreEncoding* enc = path->getEncoding();
     if (q_path_needs_utf8_roundtrip(enc)) {
         // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
-        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings including Shift_JIS
-        // and CP932 (which have needs_boundary_check == true) keep their raw bytes and are scanned at character
-        // boundaries by q_find_last_path_sep() (qore#9026)
+        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings keep their raw
+        // bytes (split at byte 0x2f on POSIX, and walked at character boundaries on Windows so a 0x5c DBCS trail
+        // byte is not mistaken for '\\'; qore#9026)
         TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
         if (!utf8_path) {
             return QoreValue();
@@ -1497,9 +1497,9 @@ string dirname(string path) [flags=CONSTANT,NAMED_ARGS] {
     const QoreEncoding* enc = path->getEncoding();
     if (q_path_needs_utf8_roundtrip(enc)) {
         // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
-        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings including Shift_JIS
-        // and CP932 (which have needs_boundary_check == true) keep their raw bytes and are scanned at character
-        // boundaries by q_find_last_path_sep() (qore#9026)
+        // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings keep their raw
+        // bytes (split at byte 0x2f on POSIX, and walked at character boundaries on Windows so a 0x5c DBCS trail
+        // byte is not mistaken for '\\'; qore#9026)
         TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
         if (!utf8_path) {
             return QoreValue();
