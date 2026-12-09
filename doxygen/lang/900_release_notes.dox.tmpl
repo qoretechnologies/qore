@@ -93,8 +93,8 @@
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
-    UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows DBCS paths no longer split on a
-    \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
+    UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows @ref Qore::basename() and
+    @ref Qore::dirname() no longer split DBCS paths on a \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
 
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
