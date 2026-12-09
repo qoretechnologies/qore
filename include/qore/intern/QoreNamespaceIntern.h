@@ -480,28 +480,41 @@ public:
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
         }
-        // copy public typedefs if not disabled by parse options; all typedefs for a debugger
-        if (!(po & PO_NO_TYPEDEF)) {
-            for (const auto& i : old.typedefMap) {
-                if (i.second->pub || q_inherit_all_user_code) {
-                    std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
-                    // the Program that the namespace is copied into does not export the public typedefs that it
-                    // inherited, as it does not export the classes that it inherited (qore#9051)
-                    td->inherited = td->pub;
-                    TypedefEntry*& slot = typedefMap[i.first];
-                    assert(!slot);
-                    slot = td.release();
+        // the destructor does not run if the constructor throws: the members are destroyed, but the typedef entries
+        // and the retained namespaces that they hold as raw pointers are released here
+        try {
+            // copy public typedefs if not disabled by parse options; all typedefs for a debugger
+            if (!(po & PO_NO_TYPEDEF)) {
+                for (const auto& i : old.typedefMap) {
+                    if (i.second->pub || q_inherit_all_user_code) {
+                        std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
+                        // the Program that the namespace is copied into does not export the public typedefs that it
+                        // inherited, as it does not export the classes that it inherited (qore#9051)
+                        td->inherited = td->pub;
+                        // the map holds the entry once the slot is made; a slot that cannot be made leaves the entry
+                        // to the holder
+                        TypedefEntry*& slot = typedefMap[i.first];
+                        assert(!slot);
+                        slot = td.release();
+                    }
                 }
             }
-        }
-        // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are copied
-        // with all of their declarations (they are not visible), so that the copy holds references to those types
-        // (qore#7530)
-        for (const QoreNamespace* rns : old.retained_ns) {
-            std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
-            copy->priv->parent = this;
-            retained_ns.push_back(copy.get());
-            copy.release();
+            // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are
+            // copied with all of their declarations (they are not visible), so that the copy holds references to
+            // those types (qore#7530)
+            for (const QoreNamespace* rns : old.retained_ns) {
+                std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
+                copy->priv->parent = this;
+                retained_ns.push_back(copy.get());
+                copy.release();
+            }
+        } catch (...) {
+            for (auto& i : typedefMap) {
+                delete i.second;
+            }
+            typedefMap.clear();
+            deleteRetained();
+            throw;
         }
         assert(name.rfind("::") == std::string::npos);
         assert(path.rfind("::", 0) == 0);
