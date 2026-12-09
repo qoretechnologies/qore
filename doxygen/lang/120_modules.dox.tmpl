@@ -1454,8 +1454,8 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" does not export them, also when it
     declares their namespace @ref mod_public "public", as they are not the module's own declarations.  A module whose
     declarations the @ref Qore::Program "Program" inherited, reinjected into it, declares them again in its source:
-    the @ref Qore::Program "Program" keeps the inherited classes, constants and enums, and the module exports them as
-    its own.
+    the @ref Qore::Program "Program" keeps the inherited classes, constants, enums and typedefs, and the module exports
+    them as its own.
 
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's

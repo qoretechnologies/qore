@@ -4434,7 +4434,7 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
-    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
+    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants, enums and typedefs that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
 
     @see
     - Program::loadApplyToPrivateUserModule()
@@ -4504,7 +4504,7 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     @note
     - it is not an error to set the \a reinject argument to @ref True "True" when the given module has not already been loaded
     - after this call the Program object will be owned by the user module and will no longer be valid, so any accesses to the object after this call will result in an exception
-    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants and enums that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
+    - a Program created without \c PO_NO_INHERIT_USER_CLASSES, \c PO_NO_INHERIT_USER_CONSTANTS and the related options inherits the public declarations of the Program creating it, including those of the modules that it has loaded, and a module loaded into it does not export them; when such a module is reinjected into it, the Program keeps the inherited classes, constants, enums and typedefs that the module's source declares again, and the module exports them as its own declarations (see @ref user_module_inherited_exports)
 
     @see
     - Program::loadApplyToPrivateUserModule()
