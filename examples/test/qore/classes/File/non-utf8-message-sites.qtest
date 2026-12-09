@@ -41,6 +41,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: a region with a NUL character and an invalid byte", \tzRegionNulTest());
         addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
         addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
+        addTestCase("%include: code restricted from external information", \includeNoExternalInfoTest());
         addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
         addTestCase("TimeZone: a path that a sandbox with a time zone budget denies", \tzBudgetDeniedTest());
         addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
@@ -171,6 +172,23 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
         assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
             "zone regions only", ex.desc);
+    }
+
+    #! the errors of %include give code restricted from external information only the file name, also of a path that
+    #! the code passed itself; unrestricted code gets the path as passed
+    includeNoExternalInfoTest() {
+        # the path is given in an environment variable, as source text must be valid
+        setenv("Q9064_INC", bad(dir + "/inc-missing-caf", "/inc-file.q"));
+        on_exit unsetenv("Q9064_INC");
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        hash<ExceptionInfo> ex = assertValid("PARSE-EXCEPTION", "inc-file.q",
+            sub () { p.parse("%include $Q9064_INC\n", "inc"); }, "%include(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot include \"inc-file.q\"; stat() failed: No such file or directory", ex.desc);
+        Program up(PO_NEW_STYLE);
+        ex = assertValid("PARSE-EXCEPTION", "inc-missing-caf\\xe9/inc-file.q",
+            sub () { up.parse("%include $Q9064_INC\n", "inc"); }, "%include");
+        assertEq("cannot include \"" + dir + "/inc-missing-caf\\xe9/inc-file.q\"; stat() failed: No such file or "
+            "directory", ex.desc);
     }
 
     #! returns a Program whose code a sandbox governs that grants a budget for time zones loaded from paths
