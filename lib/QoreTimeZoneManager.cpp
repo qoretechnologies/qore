@@ -2281,14 +2281,20 @@ bool QoreTimeZoneManager::isRegionName(const char* region, size_t len) {
 }
 
 void QoreTimeZoneManager::raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink) {
-    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name
+    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name; the
+    // text between the NUL characters is shown valid in the default encoding (qore#9064), each part on its own, so that
+    // the "\x00" of a NUL character is not escaped again
     const char* str = region.c_str();
+    const size_t len = region.size();
     std::string shown;
-    for (size_t i = 0, e = region.size(); i < e; ++i) {
-        if (str[i]) {
-            shown += str[i];
-        } else {
-            shown += "\\x00";
+    size_t start = 0;
+    for (size_t i = 0; i <= len; ++i) {
+        if (i == len || !str[i]) {
+            shown += qore_msg_text(std::string(str + start, i - start).c_str());
+            if (i < len) {
+                shown += "\\x00";
+            }
+            start = i + 1;
         }
     }
     raiseUnknownRegion(shown.c_str(), xsink);

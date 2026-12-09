@@ -37,6 +37,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: a file that is not a TZif file", \tzGarbageTest());
         addTestCase("TimeZone: a truncated TZif file", \tzTruncatedTest());
         addTestCase("TimeZone: an unknown region", \tzRegionTest());
+        addTestCase("TimeZone: a region with a NUL character and an invalid byte", \tzRegionNulTest());
         addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
         addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
         addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
@@ -132,6 +133,18 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzRegionTest() {
         assertValid("TZINFO-ERROR", "Europe/Pra\\xe9", sub () { TimeZone t(bad("Europe/Pra")); }, "TimeZone(region)");
+    }
+
+    #! a NUL character is shown once escaped as "\x00", also when the region has a byte that is escaped too
+    tzRegionNulTest() {
+        string region = binary_to_string(binary("Europe/Pra") + <00> + binary("gue\\") + <e9>, "UTF-8");
+        assertValid("TZINFO-ERROR", "\"Europe/Pra\\x00gue\\\\\\xe9\"", sub () { TimeZone t(region); },
+            "TimeZone(region with a NUL character)");
+        # a region in an encoding with NUL bytes, such as UTF-16, is shown the same way
+        string utf16 = convert_encoding("Europe/Pra", "UTF-16LE") + binary_to_string(<e900>, "UTF-16LE");
+        assertValid("TZINFO-ERROR", "\"E\\x00u\\x00r\\x00o\\x00p\\x00e\\x00/\\x00P\\x00r\\x00a\\x00\\xe9\\x00\"",
+            sub () { TimeZone::setRegion(utf16); },
+            "TimeZone::setRegion(UTF-16LE)");
     }
 
     tzNoFilesystemTest() {
