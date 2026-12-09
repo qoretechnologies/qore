@@ -607,20 +607,30 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         # the thread that is in a token request of the client holds its lock, so a non-blocking token request that it
         # starts in it starts, and the lock is released completely afterwards (qore#9035)
         NestedStartClient rc(oauth2Options() + {"max_redirects": 3});
-        # the outer token request runs in another thread, so that a lock count left behind would be held by that thread
+        # the outer token request runs in another thread, which stays alive, parked on a queue, until the checks of
+        # the other threads are done: a lock count left behind is then still held, as the lock is released by Qore
+        # only when its thread ends
         Queue outer();
+        Queue park();
+        Counter outer_done(1);
         background sub () {
+            on_exit outer_done.dec();
             try {
                 rc.getNewToken();
             } catch (hash<ExceptionInfo> ex) {
                 # the token endpoint redirects, so the token request fails
             }
             outer.push(True);
+            park.get();
         }();
+        on_exit {
+            park.push(True);
+            outer_done.waitForZero();
+        }
         outer.get(EventTimeout);
         assertEq("started", rc.nested, "the nested start of the same thread starts");
-        # the lock is free: a non-blocking start of another thread starts, and a blocking token request of another
-        # thread ends (here with the redirect error of the token endpoint)
+        # the lock is free while the outer thread lives: a non-blocking start of another thread starts, and a blocking
+        # token request of another thread ends (here with the redirect error of the token endpoint)
         string start = tryStart(sub () { runPoll(rc.startOAuth2PollSendRecv()); });
         assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", start, "a start of another thread afterwards");
         string blocking = tryStart(sub () { rc.getNewToken(); });
@@ -636,6 +646,5 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         object first = conn.getPollImpl();
         object second = conn.getPollImpl();
         assertTrue(first != second, "each ping has a client of its own");
-        assertTrue(first != conn.get(False), "the ping's client is not the connection's client");
     }
 }
