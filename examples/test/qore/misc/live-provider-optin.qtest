@@ -57,10 +57,14 @@ hashdecl LiveProviderReadInfo {
     It also fails a test that loads a client module that finds credentials by itself (the AWS, Azure and Google
     Cloud clients: \c AwsRestClient, \c BedrockRestClient, \c AzureAuth, \c GcpAuth, \c VertexAiRestClient, ...)
     without loading LiveProviderTest.qm, which removes those credentials from the environment unless live calls
-    to the service are enabled.  A file that tests include with \c %include is part of those tests: it loads
-    LiveProviderTest.qm if it loads it itself, or if at least one file includes it and every file that includes it
-    loads LiveProviderTest.qm (itself or in the same way); a file that no scanned file includes is checked on its
-    own (qore#9028).
+    to the service are enabled.  A file that a test includes with \c %include is part of the test's Program, as are
+    the files that it includes in turn; Qore resolves each relative name against the directory of the test (the
+    script of the Program), not of the file that has the directive.  A file loads LiveProviderTest.qm if every
+    Program that it is part of loads it (in any of its files), and it is part of at least one; a test, script or
+    module is always a Program of its own, even if another file includes it, and a file that is part of no Program
+    is checked on its own.  Only the \c %include and \c %requires directives that Qore honours count: at column 0,
+    outside comments, strings and regular expressions.  A file that a Program includes is scanned whatever its
+    extension (ex: \c .inc), if it is in a directory scanned (qore#9028).
 
     A line that does not reach a credential (ex: a test that saves and restores a variable around a case that sets
     a fake value, or opens a connection that it defined itself to a local server) is allowed when it, or the line
@@ -86,6 +90,17 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "qc": True,
             "qm": True,
             "ql": True,
+            "qr": True,
+            # included with %include, so it can load a module (qore#9028)
+            "qi": True,
+        };
+
+        #! the extensions of the files that are parsed on their own: tests and scripts that are run, and modules
+        const RootExtensions = {
+            "qtest": True,
+            "q": True,
+            "qr": True,
+            "qm": True,
         };
 
         #! the credential-like parts of a variable name
@@ -127,6 +142,9 @@ class LiveProviderOptInTest inherits QUnit::Test {
         addTestCase("an escaped literal name is checked as that name", \escapedLiteralTest());
         addTestCase("a constant name is checked as its value", \constantTest());
         addTestCase("a file that tests include is checked with them", \includeTest());
+        addTestCase("a nested include is resolved against the directory of the script", \nestedIncludeTest());
+        addTestCase("a test that another file includes is also checked on its own", \includedScriptTest());
+        addTestCase("only the directives that Qore honours count", \directiveTest());
         addTestCase("no test reads a credential without LiveProviderTest.qm", \repositoryTest());
         set_return_value(main());
     }
@@ -374,15 +392,28 @@ class LiveProviderOptInTest inherits QUnit::Test {
         )));
     }
 
+    #! Returns the files flagged by scanAmbientClients() with the files' lines, as "file:line"
+    private list<string> getFlagged(hash<string, list<string>> files, hash<string, bool> opted_in) {
+        list<string> flagged = ();
+        foreach string file in (sort(keys files)) {
+            flagged += map $1.file + ":" + $1.line, scanAmbientClients(file, files{file}, opted_in{file});
+        }
+        return flagged;
+    }
+
     includeTest() {
-        # the names of the included files, relative to the directory of the file
-        assertEq(("examples/test/a/f.qc", "examples/test/a/g.qc", "examples/test/a/h.qc", "examples/test/b/i.qc",
-            "examples/test/a/j k.qc"), LiveProviderOptInTest::getIncludes("examples/test/a/x.qtest", (
+        # the names of the included files, as Qore takes them
+        assertEq(("f.qc", "./g.qc", "h.qc", "../b/i.qc", "j k.qc", "l.qc", "m.qc", "n 1.qc "),
+            LiveProviderOptInTest::getIncludeNames((
             "%include f.qc",
-            "  %include ./g.qc  ",
+            "%include ./g.qc",
             "%include \"h.qc\"",
             "%include ../b/i.qc",
             "%include 'j k.qc'",
+            "%include\t\"l.qc\"  ",
+            "%include m.qc\r",
+            # white space after an unquoted name is part of it, as in Qore (which then does not find the file)
+            "%include n 1.qc ",
             # not included files
             "# %include n1.qc",
             "string s = \"%include n2.qc\";",
@@ -391,7 +422,12 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "%include",
             "%include \"\"",
             "%includex n5.qc",
+            "%include   ",
         )));
+        # the directory of the script is the base of each name; the delimiters do not count
+        assertEq("examples/test/b/i.qc", LiveProviderOptInTest::resolveInclude("examples/test/a/x.qtest",
+            "../b/i.qc"));
+        assertEq("examples/test/a/g.qc", LiveProviderOptInTest::resolveInclude("examples/test/a/x.qtest", "./g.qc"));
 
         string helper = "%requires ../../LiveProviderTest.qm";
         string amb = "%requires GcpAuth";
@@ -405,14 +441,10 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "examples/test/a/f2.qc": (amb,),
             # included by no file
             "examples/test/a/f3.qc": (amb,),
-            # included through another included file
-            "examples/test/b/t4.qtest": (helper, "%include ../a/g4.qc"),
-            "examples/test/a/g4.qc": ("%include f4.qc",),
-            "examples/test/a/f4.qc": (amb,),
-            # included only in a cycle of files that do not load the helper
+            # included only in a cycle of files that no test includes
             "examples/test/a/c1.qc": (amb, "%include c2.qc"),
             "examples/test/a/c2.qc": ("%include c1.qc",),
-            # in a cycle, but also included by a test that loads the helper and by no other test
+            # in a cycle that only a test that loads the helper includes
             "examples/test/a/t5.qtest": (helper, "%include d1.qc"),
             "examples/test/a/d1.qc": (amb, "%include d2.qc"),
             "examples/test/a/d2.qc": ("%include d1.qc",),
@@ -424,16 +456,21 @@ class LiveProviderOptInTest inherits QUnit::Test {
             # a commented include does not include
             "examples/test/a/t6.qtest": (helper, "# %include f6.qc"),
             "examples/test/a/f6.qc": (amb,),
-            # loads the helper itself
+            # loads the helper itself, and is part of no Program, so it is checked on its own
             "examples/test/a/f7.qc": (helper, amb),
+            # the helper loaded by an included file loads it for the test's Program
+            "examples/test/a/t10.qtest": (amb, "%include h10.qc"),
+            "examples/test/a/h10.qc": (helper,),
+            # an included .qi file is part of the test as any other
+            "examples/test/a/t11.qtest": (helper, "%include f11.qi"),
+            "examples/test/a/f11.qi": (amb,),
+            "examples/test/a/t12.qtest": ("%include f12.qi",),
+            "examples/test/a/f12.qi": (amb,),
         };
         hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
-        list<string> flagged = ();
-        foreach string file in (sort(keys files)) {
-            flagged += map $1.file + ":" + $1.line, scanAmbientClients(file, files{file}, opted_in{file});
-        }
-        assertEq(("examples/test/a/c1.qc:1", "examples/test/a/e1.qc:1", "examples/test/a/f2.qc:1",
-            "examples/test/a/f3.qc:1", "examples/test/a/f6.qc:1"), flagged);
+        assertEq(("examples/test/a/c1.qc:1", "examples/test/a/e1.qc:1", "examples/test/a/f12.qi:1",
+            "examples/test/a/f2.qc:1", "examples/test/a/f3.qc:1", "examples/test/a/f6.qc:1"),
+            getFlagged(files, opted_in));
         assertEq({
             "examples/test/a/t1.qtest": True,
             "examples/test/a/f1.qc": True,
@@ -441,9 +478,6 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "examples/test/a/t3.qtest": False,
             "examples/test/a/f2.qc": False,
             "examples/test/a/f3.qc": False,
-            "examples/test/b/t4.qtest": True,
-            "examples/test/a/g4.qc": True,
-            "examples/test/a/f4.qc": True,
             "examples/test/a/c1.qc": False,
             "examples/test/a/c2.qc": False,
             "examples/test/a/t5.qtest": True,
@@ -455,11 +489,245 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "examples/test/a/e2.qc": False,
             "examples/test/a/t6.qtest": True,
             "examples/test/a/f6.qc": False,
-            "examples/test/a/f7.qc": True,
+            "examples/test/a/f7.qc": False,
+            "examples/test/a/t10.qtest": True,
+            "examples/test/a/h10.qc": True,
+            "examples/test/a/t11.qtest": True,
+            "examples/test/a/f11.qi": True,
+            "examples/test/a/t12.qtest": False,
+            "examples/test/a/f12.qi": False,
         }, opted_in);
         assertEq(("loads GcpAuth without LiveProviderTest.qm",),
             map $1.what, scanAmbientClients("examples/test/a/f2.qc", files."examples/test/a/f2.qc",
                 opted_in."examples/test/a/f2.qc"));
+
+        # a file that a Program includes and that is not scanned (ex: a .inc file) is scanned with it, if it is in a
+        # directory scanned
+        assertEq(("examples/test/a/w.inc", "examples/test/a/x.inc", "examples/test/b/y.inc", "qlib/Q.qm"),
+            LiveProviderOptInTest::getUnscannedIncludes({
+            "examples/test/a/t.qtest": ("%include x.inc", "%include f.qc", "%include ../../../qlib/Q.qm",
+                "%include ../c/g.qc"),
+            "examples/test/a/f.qc": ("%include ../b/y.inc", "%include f.qc"),
+            # resolved against the directory of the script
+            "examples/test/c/g.qc": ("%include w.inc",),
+            # in no Program
+            "examples/test/a/u.qc": ("%include z.inc",),
+        }));
+        map assertTrue(LiveProviderOptInTest::isScannedPath($1), $1), ("examples/test/a/x.inc",
+            "modules/json/test/x.inc");
+        map assertFalse(LiveProviderOptInTest::isScannedPath($1), $1), ("qlib/Q.qm", "examples/testx/a.inc",
+            "modules/json/src/x.inc", "modules/test/x.inc");
+
+        # a .qi file can load a module, so it is scanned, as a .qr script is
+        assertTrue(Extensions.qi);
+        assertTrue(Extensions.qr);
+        # a test, a script and a module are parsed on their own; an included file is not
+        map assertTrue(LiveProviderOptInTest::isRoot($1), $1), ("a/t.qtest", "a/t.q", "a/t.qr", "a/M.qm");
+        map assertFalse(LiveProviderOptInTest::isRoot($1), $1), ("a/f.qc", "a/f.qi", "a/f.ql", "a.q/f");
+    }
+
+    nestedIncludeTest() {
+        # Qore resolves a relative name in an included file against the directory of the script, not of the file
+        # that has the directive (lib/scanner.lpp get_include_file_name())
+        string helper = "%requires ../../LiveProviderTest.qm";
+        string amb = "%requires GcpAuth";
+        hash<string, list<string>> files = {
+            # b/t4 -> ../a/g4.qc -> f4.qc is b/f4.qc, not a/f4.qc
+            "examples/test/b/t4.qtest": (helper, "%include ../a/g4.qc"),
+            "examples/test/a/g4.qc": ("%include f4.qc",),
+            "examples/test/b/f4.qc": (amb,),
+            "examples/test/a/f4.qc": (amb,),
+            # h2/t5 (without the helper) -> ../h/g5.qc -> f5.qc is h2/f5.qc, which h2/t6 (with the helper) includes too
+            "examples/test/h2/t5.qtest": ("%include ../h/g5.qc",),
+            "examples/test/h/g5.qc": ("%include f5.qc",),
+            "examples/test/h2/t6.qtest": (helper, "%include f5.qc"),
+            "examples/test/h2/f5.qc": (amb,),
+            # the same included file has another file in each Program
+            "examples/test/c/t7.qtest": (helper, "%include ../d/g7.qc"),
+            "examples/test/e/t8.qtest": ("%include ../d/g7.qc",),
+            "examples/test/d/g7.qc": ("%include f7.qc",),
+            "examples/test/c/f7.qc": (amb,),
+            "examples/test/e/f7.qc": (amb,),
+        };
+        hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
+        assertEq({
+            "examples/test/b/t4.qtest": True,
+            "examples/test/a/g4.qc": True,
+            "examples/test/b/f4.qc": True,
+            "examples/test/a/f4.qc": False,
+            "examples/test/h2/t5.qtest": False,
+            "examples/test/h/g5.qc": False,
+            "examples/test/h2/t6.qtest": True,
+            "examples/test/h2/f5.qc": False,
+            "examples/test/c/t7.qtest": True,
+            "examples/test/e/t8.qtest": False,
+            "examples/test/d/g7.qc": False,
+            "examples/test/c/f7.qc": True,
+            "examples/test/e/f7.qc": False,
+        }, opted_in);
+        assertEq(("examples/test/a/f4.qc:1", "examples/test/e/f7.qc:1", "examples/test/h2/f5.qc:1"),
+            getFlagged(files, opted_in));
+    }
+
+    includedScriptTest() {
+        # a test, script or module that another file includes is still parsed on its own
+        string helper = "%requires ../../LiveProviderTest.qm";
+        string amb = "%requires GcpAuth";
+        hash<string, list<string>> files = {
+            "examples/test/a/t1.qtest": (helper, "%include t2.qtest", "%include s2.q", "%include r2.qr",
+                "%include M2.qm"),
+            "examples/test/a/t2.qtest": (amb,),
+            "examples/test/a/s2.q": (amb,),
+            "examples/test/a/r2.qr": (amb,),
+            "examples/test/a/M2.qm": (amb,),
+            # an included script that loads the helper itself
+            "examples/test/a/t3.qtest": (helper, "%include t4.qtest"),
+            "examples/test/a/t4.qtest": (helper, amb),
+        };
+        hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
+        assertEq({
+            "examples/test/a/t1.qtest": True,
+            "examples/test/a/t2.qtest": False,
+            "examples/test/a/s2.q": False,
+            "examples/test/a/r2.qr": False,
+            "examples/test/a/M2.qm": False,
+            "examples/test/a/t3.qtest": True,
+            "examples/test/a/t4.qtest": True,
+        }, opted_in);
+        assertEq(("examples/test/a/M2.qm:1", "examples/test/a/r2.qr:1", "examples/test/a/s2.q:1",
+            "examples/test/a/t2.qtest:1"), getFlagged(files, opted_in));
+    }
+
+    directiveTest() {
+        # only the directives that Qore honours count: at column 0, outside comments, strings and regular expressions
+        # (each form checked with qore)
+        assertEq(("%include a.qc", "%requires X", "%include b.qc", "%include c.qc", "%include d.qc", "%include e.qc",
+            "%include f.qc", "%include g.qc", "%include h.qc", "%include i.qc"),
+            LiveProviderOptInTest::getDirectives((
+            "%include a.qc",
+            "%requires X",
+            "    %include n1.qc",
+            "/*",
+            "%include n2.qc",
+            "*/",
+            "%include b.qc",
+            "string s = \"line",
+            "%include n3.qc",
+            "\";",
+            "%include c.qc",
+            "string s = 'line",
+            "%include n4.qc",
+            "';",
+            "%include d.qc",
+            "bool b = (s =~ /x",
+            "%include n5.qc",
+            "/);",
+            "%include e.qc",
+            "s =~ s/x",
+            "%include n6.qc",
+            "/y/g;",
+            "%include f.qc",
+            # a quote in a line comment or in a block comment of the line does not start a string
+            "int i = 1; # \"",
+            "%include g.qc",
+            "int i = 1; /* \" */ int j = 2;",
+            "%include h.qc",
+            # an escaped quote does not end a string, and a comment opener in a string does not start a comment
+            "string s = \"a \\\" /* b",
+            "%include n7.qc",
+            "\"; string t = \"/*\";",
+            "%include i.qc",
+            # a backslash at the end of a line of a string escapes the line break
+            "string s = \"a\\",
+            "%include n8.qc",
+            "\";",
+        )));
+        assertEq(("%include a.qc", "%include b.qc", "%include c.qc", "%include d.qc", "%include e.qc",
+            "%include f.qc", "%include g.qc", "%include h.qc", "%include i.qc", "%include j.qc", "%include k.qc",
+            "%include l.qc", "%include m.qc"), LiveProviderOptInTest::getDirectives((
+            # $# is not a comment
+            "map $#, l; string s = \"x",
+            "%include n1.qc",
+            "\";",
+            "%include a.qc",
+            # a character literal, and a single-quoted string, which has no escapes
+            "auto c = c'\\''; string s = 'x\\';",
+            "%include b.qc",
+            # brace-delimited regular expressions, with nested braces and the replacement part after white space
+            "s =~ s{a{1}",
+            "%include n2.qc",
+            "}",
+            "  {b}; bool m = s !~ m{",
+            "%include n3.qc",
+            "};",
+            "%include c.qc",
+            # a transliteration has two parts, an extraction one
+            "s =~ tr/a/",
+            "%include n4.qc",
+            "/; *list<*string> l = (s =~ x/(a)/);",
+            "%include d.qc",
+            # a regular expression on the next line after the operator
+            "bool b = s =~",
+            "  /x",
+            "%include n5.qc",
+            "/;",
+            "%include e.qc",
+            # a division is not a regular expression
+            "int i = a / b; string s = \"x\";",
+            "%include f.qc",
+            # a string, a character literal and a regular expression that end at the end of the line
+            "string s = \"x\"",
+            "%include g.qc",
+            "s = 'x'",
+            "%include h.qc",
+            "auto c = c'x'",
+            "%include i.qc",
+            "bool b = s =~ /x/",
+            "%include j.qc",
+            "s =~ s/x/y/",
+            "%include k.qc",
+            # an escaped delimiter does not end a regular expression
+            "bool b = s =~ /a\\/",
+            "%include n6.qc",
+            "/;",
+            "%include l.qc",
+            # the replacement part of a brace-delimited substitution on the next line
+            "s =~ s{a}",
+            "{",
+            "%include n7.qc",
+            "};",
+            "%include m.qc",
+        )));
+
+        string helper = "%requires ../../LiveProviderTest.qm";
+        string amb = "%requires GcpAuth";
+        hash<string, list<string>> files = {
+            # a test that loads the helper with an include in a block comment, a multi-line string or a regular
+            # expression, or an indented one, includes no file
+            "examples/test/a/t1.qtest": (helper, "/*", "%include f1.qc", "*/"),
+            "examples/test/a/f1.qc": (amb,),
+            "examples/test/a/t2.qtest": (helper, "string src = \"", "%include f2.qc", "\";"),
+            "examples/test/a/f2.qc": (amb,),
+            "examples/test/a/t3.qtest": (helper, "    %include f3.qc"),
+            "examples/test/a/f3.qc": (amb,),
+            "examples/test/a/t4.qtest": (helper, "bool b = (s =~ /", "%include f4.qc", "/);"),
+            "examples/test/a/f4.qc": (amb,),
+            # a helper directive in a comment, in a string or an indented one does not load the helper
+            "examples/test/a/t5.qtest": (amb, "/*", helper, "*/"),
+            "examples/test/a/t6.qtest": (amb, "string src = \"", helper, "\";"),
+            "examples/test/a/t7.qtest": (amb, "    " + helper),
+            # a file included at column 0 after them
+            "examples/test/a/t8.qtest": (helper, "/*", "%include f9.qc", "*/", "%include f8.qc"),
+            "examples/test/a/f8.qc": (amb,),
+            "examples/test/a/f9.qc": (amb,),
+        };
+        hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
+        assertEq(("examples/test/a/f1.qc:1", "examples/test/a/f2.qc:1", "examples/test/a/f3.qc:1",
+            "examples/test/a/f4.qc:1", "examples/test/a/f9.qc:1", "examples/test/a/t5.qtest:1",
+            "examples/test/a/t6.qtest:1", "examples/test/a/t7.qtest:1"), getFlagged(files, opted_in));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("/*", helper, "*/")));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("/* x */", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("%requires(reexport) ../../LiveProviderTest.qm",)));
     }
 
     repositoryTest() {
@@ -487,6 +755,23 @@ class LiveProviderOptInTest inherits QUnit::Test {
                 found += scanDir(root, "modules/" + name + "/test", consts, \files);
             }
         }
+        # a file that a test includes is part of the test whatever its extension (ex: .inc), so it is scanned too, if
+        # it is in a directory scanned
+        hash<string, bool> tried = {};
+        while (True) {
+            list<string> more = select LiveProviderOptInTest::getUnscannedIncludes(files),
+                !tried{$1} && LiveProviderOptInTest::isScannedPath($1) && is_file(root + "/" + $1);
+            if (!more) {
+                break;
+            }
+            foreach string rel in (more) {
+                tried{rel} = True;
+                found += scanFile(root, rel, consts, \files);
+            }
+        }
+        # every file that a Program includes in a directory scanned is scanned (except the exempt ones)
+        assertEq((), select LiveProviderOptInTest::getUnscannedIncludes(files),
+            !Exempt{$1} && LiveProviderOptInTest::isScannedPath($1) && is_file(root + "/" + $1));
         # a file that tests include is checked with them
         hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
         foreach string file in (sort(keys files)) {
@@ -635,19 +920,72 @@ class LiveProviderOptInTest inherits QUnit::Test {
         }
         foreach string name in (sort(d.listFiles() ?? ())) {
             *string ext = (name =~ x/\.([^.]+)$/)[0];
-            if (!exists ext || !Extensions{ext} || Exempt{rel + "/" + name}) {
+            if (!exists ext || !Extensions{ext}) {
                 continue;
             }
-            ReadOnlyFile f(path + "/" + name, NOTHING, ENCODING_ERRORS_KEEP);
-            string text = f.read(-1) ?? "";
-            if (!text.isEncodingValid()) {
-                continue;
-            }
-            list<string> lines = text.split("\n");
-            rv += scanLines(rel + "/" + name, lines, consts);
-            files{rel + "/" + name} = lines;
+            rv += scanFile(root, rel + "/" + name, consts, \files);
         }
         return rv;
+    }
+
+    #! Scans a file relative to the repository root for the lines that reach a credential, unless it is exempt
+    /** @param root the repository root
+        @param rel the file, relative to the repository root
+        @param consts the constants of modules that name a variable
+        @param files the lines of the file are added here, for scanAmbientClients()
+
+        @return the lines that reach a credential
+    */
+    private list<hash<LiveProviderReadInfo>> scanFile(string root, string rel, hash<string, list<string>> consts,
+            reference<hash<string, list<string>>> files) {
+        if (Exempt{rel}) {
+            return ();
+        }
+        ReadOnlyFile f(root + "/" + rel, NOTHING, ENCODING_ERRORS_KEEP);
+        string text = f.read(-1) ?? "";
+        if (!text.isEncodingValid()) {
+            return ();
+        }
+        list<string> lines = text.split("\n");
+        files{rel} = lines;
+        return scanLines(rel, lines, consts);
+    }
+
+    #! Returns True if a path relative to the repository root is in a directory scanned (@ref ScanDirs or
+    #! modules/*/test)
+    static bool isScannedPath(string rel) {
+        foreach string dir in (ScanDirs) {
+            if (rel.equalPartial(dir + "/")) {
+                return True;
+            }
+        }
+        return rel =~ /^modules\/[^\/]+\/test\//;
+    }
+
+    #! Returns the files that the Programs of the scripts in \a files include but that are not in \a files, relative
+    #! to the repository root (see getOptedIn())
+    static list<string> getUnscannedIncludes(hash<string, list<string>> files) {
+        hash<string, bool> rv = {};
+        foreach string script in (keys files) {
+            if (!LiveProviderOptInTest::isRoot(script)) {
+                continue;
+            }
+            hash<string, bool> seen = {script: True};
+            list<string> todo = (script,);
+            while (todo) {
+                string file = shift todo;
+                foreach string name in (LiveProviderOptInTest::getIncludeNames(files{file})) {
+                    string included = LiveProviderOptInTest::resolveInclude(script, name);
+                    if (!files.hasKey(included)) {
+                        rv{included} = True;
+                    } else if (!seen{included}) {
+                        seen{included} = True;
+                        todo += included;
+                    }
+                }
+            }
+        }
+        return sort(keys rv);
     }
 
     #! Returns the directives that load a client module that finds credentials by itself, if the file does not load
@@ -677,92 +1015,267 @@ class LiveProviderOptInTest inherits QUnit::Test {
     }
 
     #! Returns True if the lines of a file load LiveProviderTest.qm
+    /** Only a \c %requires directive that Qore honours counts (see getDirectives()): one in a comment, in a string
+        (ex: the source of a Program that the test parses) or an indented one does not load the helper for the file
+    */
     static bool loadsHelper(list<string> lines) {
-        return exists (select lines, $1 =~ /^\s*%requires(?:\s*\([^)]*\))?\s+\S*LiveProviderTest\.qm\b/)[0];
+        string re = "^%requires(?:\\s*\\([^)]*\\))?\\s+\\S*LiveProviderTest\\.qm\\b";
+        # only a file that has such a line at all is scanned for its directives
+        if (!exists (select lines, $1.regex(re))[0]) {
+            return False;
+        }
+        return exists (select LiveProviderOptInTest::getDirectives(lines), $1.regex(re))[0];
     }
 
-    #! Returns the files that a file includes with \c %include, relative to the repository root
-    /** A relative name is taken relative to the directory of the file; a name that starts with an environment
-        variable or an absolute name is not returned, so the file that it names is checked on its own
+    #! Returns the lines of a file that Qore takes as parse directives
+    /** Qore takes a line as a directive (ex: \c %include, \c %requires) only if it starts with \c % at column 0
+        outside a comment, a string, a character literal and a regular expression (lib/scanner.lpp); an indented
+        directive is a parse error.  This follows Qore's scanner for the constructs that can span lines: <tt>/</tt><tt>*
+        *</tt><tt>/</tt> comments, double-quoted strings (with backslash escapes), single-quoted strings (without
+        escapes), character literals (<tt>c'x'</tt>), and the regular expressions after \c =~ and \c !~ (with the
+        \c s, \c x, \c tr and \c m forms and brace delimiters); a \c # comment ends at the end of the line, and
+        <tt>$#</tt> is not a comment.  The rest of a directive line is the directive's argument.
 
-        @param file the file, relative to the repository root
-        @param lines the lines of the file
+        @param lines the lines of a file
+
+        @return the directive lines
     */
-    static list<string> getIncludes(string file, list<string> lines) {
+    static list<string> getDirectives(list<string> lines) {
         list<string> rv = ();
+        # the state at the start of the rest of the line: "" (code), "/*" (a block comment), "\"" (a string), "'" (a
+        # single-quoted string), "c'" (a character literal), "re" (a regular expression)
+        # (each match below has two groups: an extraction whose only group is empty returns no list)
+        string state = "";
+        # a regular expression: the delimiter ("/" or "{"; "" before it), the parts left (2 for s and tr), the
+        # depth of nested braces, and True while waiting for a delimiter after whitespace
+        string re_delim;
+        int re_parts;
+        int re_depth;
+        bool re_wait;
+        bool re_neg;
         foreach string line in (lines) {
-            *string name = (line =~ x/^\s*%include\s+(\S.*?)\s*$/)[0];
+            if (state == "" && line =~ /^%/) {
+                rv += line;
+                continue;
+            }
+            string rest = line;
+            while (True) {
+                if (state == "") {
+                    *list<*string> m = (rest =~ x/^.*?(\$#|#|\/\*|"|(?<![A-Za-z0-9_])c'|'|=~|!~)(.*)$/);
+                    # the rest of the line is code, or a line comment
+                    if (!m || m[0] == "#") {
+                        break;
+                    }
+                    rest = m[1] ?? "";
+                    if (m[0] == "$#") {
+                        continue;
+                    }
+                    if (m[0] == "=~" || m[0] == "!~") {
+                        state = "re";
+                        re_neg = m[0] == "!~";
+                        re_delim = "";
+                        re_wait = True;
+                        re_depth = 0;
+                    } else {
+                        state = m[0];
+                    }
+                    continue;
+                }
+                if (state == "/*") {
+                    int end = rest.find("*/");
+                    if (end < 0) {
+                        break;
+                    }
+                    rest = rest.substr(end + 2);
+                    state = "";
+                    continue;
+                }
+                if (state == "'") {
+                    *list<*string> m = (rest =~ x/^([^']*')(.*)$/);
+                    if (!m) {
+                        break;
+                    }
+                    rest = m[1] ?? "";
+                    state = "";
+                    continue;
+                }
+                if (state == "\"" || state == "c'") {
+                    *list<*string> m = state == "\""
+                        ? (rest =~ x/^((?:[^"\\]|\\.)*")(.*)$/)
+                        : (rest =~ x/^((?:[^'\\]|\\.)*')(.*)$/);
+                    # a backslash at the end of the line escapes the line break
+                    if (!m) {
+                        break;
+                    }
+                    rest = m[1] ?? "";
+                    state = "";
+                    continue;
+                }
+                # a regular expression
+                @assert(state == "re");
+                if (re_wait) {
+                    rest = regex_subst(rest, "^\\s+", "");
+                    if (!rest.val()) {
+                        break;
+                    }
+                    if (re_delim == "{") {
+                        # the replacement part of a brace-delimited substitution or transliteration
+                        if (rest[0] != "{") {
+                            state = "";
+                            continue;
+                        }
+                        rest = rest.substr(1);
+                        re_wait = False;
+                        continue;
+                    }
+                    *list<*string> m = re_neg
+                        ? (rest =~ x/^(m)?([\/{])(.*)$/)
+                        : (rest =~ x/^(s|x|tr|m)?([\/{])(.*)$/);
+                    # not a regular expression: a parse error
+                    if (!m) {
+                        state = "";
+                        continue;
+                    }
+                    re_parts = (m[0] == "s" || m[0] == "tr") ? 2 : 1;
+                    re_delim = m[1];
+                    rest = m[2] ?? "";
+                    re_wait = False;
+                    continue;
+                }
+                if (re_delim == "/") {
+                    *list<*string> m = (rest =~ x/^((?:[^\/\\]|\\.)*\/)(.*)$/);
+                    if (!m) {
+                        break;
+                    }
+                    rest = m[1] ?? "";
+                    if (!--re_parts) {
+                        state = "";
+                    }
+                    continue;
+                }
+                *list<*string> m = (rest =~ x/^(?:[^{}\\]|\\.)*([{}])(.*)$/);
+                if (!m) {
+                    break;
+                }
+                rest = m[1] ?? "";
+                if (m[0] == "{") {
+                    ++re_depth;
+                } else if (re_depth) {
+                    --re_depth;
+                } else if (!--re_parts) {
+                    state = "";
+                } else {
+                    re_wait = True;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the names of the files that a file includes with the \c %include directives that Qore honours
+    /** The names are given as Qore takes them (lib/scanner.lpp get_include_file_name()): the delimiters of a quoted
+        name are removed; a name that starts with an environment variable or an absolute name is not returned (the
+        file that it names is checked on its own), nor is an empty name
+
+        @param lines the lines of the file
+
+        @return the names, as given (relative to the directory of the script, see resolveInclude())
+    */
+    static list<string> getIncludeNames(list<string> lines) {
+        # only a file that has such a line at all is scanned for its directives
+        if (!exists (select lines, $1 =~ /^%include/)[0]) {
+            return ();
+        }
+        list<string> rv = ();
+        foreach string line in (LiveProviderOptInTest::getDirectives(lines)) {
+            # the argument is the rest of the line after the white space (not a line break)
+            *string name = (line =~ x/^%include[ \t\r]+([^ \t\r][^\r]*)/)[0];
             if (!name) {
                 continue;
             }
-            # the delimiters are not part of the name
-            if (name =~ /^(["']).*\1$/) {
-                name = name.substr(1, -1);
+            # the delimiters of a quoted name are not part of it; white space after the closing one is ignored
+            if (name =~ /^["']/) {
+                string quoted = regex_subst(name, "[ \t]+$", "");
+                if (quoted.size() >= 2 && quoted[quoted.size() - 1] == quoted[0]) {
+                    name = quoted.substr(1, -1);
+                }
             }
             if (!name.val() || name =~ /^[$\/]/) {
                 continue;
             }
-            rv += normalize_dir("/" + dirname(file) + "/" + name, "/").substr(1);
+            rv += name;
         }
         return rv;
     }
 
-    #! Returns, for each file, True if it is part only of tests that load LiveProviderTest.qm
-    /** A file is part only of such tests if it loads LiveProviderTest.qm itself, or if every chain of the files that
-        include it with \c %include, followed from the file, ends at a file that loads LiveProviderTest.qm, and at
-        least one does: a file that no file includes, or that only files that do not load the helper include (ex:
-        a test that does not load it, or a cycle of such files), is not
+    #! Returns the file that a relative %include name refers to in the Program of a script, relative to the
+    #! repository root
+    /** Qore looks for an included file in the directory of the script (the top-level file of the Program, whatever
+        the file that has the directive), then in \c QORE_INCLUDE_DIR and the include path (lib/scanner.lpp
+        get_include_file_name()); the directories after the script's depend on the environment, so only the
+        script's directory is taken
+
+        @param script the script, relative to the repository root
+        @param name the name as given (see getIncludeNames())
+    */
+    static string resolveInclude(string script, string name) {
+        return normalize_dir("/" + dirname(script) + "/" + name, "/").substr(1);
+    }
+
+    #! Returns True if a file is parsed on its own: a test or a script that is run, or a module, which is parsed in a
+    #! Program of its own
+    static bool isRoot(string file) {
+        return RootExtensions{(file =~ x/\.([^.\/]+)$/)[0] ?? ""} ?? False;
+    }
+
+    #! Returns, for each file, True if every Program that it is part of loads LiveProviderTest.qm
+    /** Each file parsed on its own (see isRoot()) is the script of a Program; the Program has the files that the
+        script includes with \c %include, the files that they include, and so on, each resolved against the
+        directory of the script (see resolveInclude()); a \c %requires in any of them loads LiveProviderTest.qm for
+        the Program.  A file is part only of Programs that load it if at least one Program has the file, and every
+        Program that has it loads LiveProviderTest.qm; a script is a Program of its own, even if another script
+        includes it.  A file that is part of no Program (ex: one that no script includes, or that only a cycle of
+        files that no script includes includes) is checked on its own.
 
         @param files the lines of each file by its path relative to the repository root
 
-        @return each file -> True if it is part only of tests that load LiveProviderTest.qm
+        @return each file -> True if every Program that it is part of loads LiveProviderTest.qm
     */
     static hash<string, bool> getOptedIn(hash<string, list<string>> files) {
-        # file -> the files that include it
-        hash<string, list<string>> includers = {};
-        foreach hash<auto> i in (files.pairIterator()) {
-            foreach string name in (LiveProviderOptInTest::getIncludes(i.key, i.value)) {
-                includers{name} += (i.key,);
-            }
-        }
-        hash<string, bool> helper = map {$1: LiveProviderOptInTest::loadsHelper(files{$1})}, keys files;
+        hash<string, list<string>> names = map {$1.key: LiveProviderOptInTest::getIncludeNames($1.value)},
+            files.pairIterator();
+        hash<string, bool> helper = map {$1.key: LiveProviderOptInTest::loadsHelper($1.value)}, files.pairIterator();
+        # file -> True while every Program that has it loads the helper; a file of no Program has no key
         hash<string, bool> rv = {};
-        foreach string file in (keys files) {
-            rv{file} = LiveProviderOptInTest::isOptedIn(file, helper, includers);
-        }
-        return rv;
-    }
-
-    #! Returns True if a file is part only of tests that load LiveProviderTest.qm; see getOptedIn()
-    /** @param file the file
-        @param helper each file -> True if it loads LiveProviderTest.qm
-        @param includers each file -> the files that include it
-    */
-    private static bool isOptedIn(string file, hash<string, bool> helper, hash<string, list<string>> includers) {
-        if (helper{file}) {
-            return True;
-        }
-        # the files reached from the file through the files that include them, which do not load the helper
-        hash<string, bool> seen = {file: True};
-        list<string> todo = (file,);
-        bool found = False;
-        while (todo) {
-            string name = shift todo;
-            *list<string> names = includers{name};
-            # a file that no file includes is a test of its own, which does not load the helper
-            if (!names) {
-                return False;
+        foreach string script in (keys files) {
+            if (!LiveProviderOptInTest::isRoot(script)) {
+                continue;
             }
-            foreach string includer in (names) {
-                if (helper{includer}) {
-                    found = True;
-                } else if (!seen{includer}) {
-                    seen{includer} = True;
-                    todo += includer;
+            # the files of the script's Program
+            hash<string, bool> seen = {script: True};
+            list<string> todo = (script,);
+            bool loads = False;
+            while (todo) {
+                string file = shift todo;
+                if (helper{file}) {
+                    loads = True;
+                }
+                foreach string name in (names{file}) {
+                    string included = LiveProviderOptInTest::resolveInclude(script, name);
+                    if (!files.hasKey(included) || seen{included}) {
+                        continue;
+                    }
+                    seen{included} = True;
+                    todo += included;
                 }
             }
+            map rv{$1} = (rv{$1} ?? True) && loads, keys seen;
         }
-        return found;
+        hash<string, bool> opted_in = {};
+        foreach string file in (keys files) {
+            opted_in{file} = rv{file} ?? False;
+        }
+        return opted_in;
     }
 
     #! Returns the lines that reach a credential without LiveProviderTest.qm
