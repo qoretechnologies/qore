@@ -8,7 +8,6 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Logger
-%requires AsyncSocketIo
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpServerUtil
@@ -18,21 +17,29 @@
 
 %exec-class HttpServerWsSetupFailureEndsStreamTest
 
-#! Captures server log messages to verify exception safety
+#! Captures server log messages to verify that the injected handler error was hit after CONNECT 2xx
 class WsLogCaptureAppender inherits LoggerAppenderWithLayout {
     private {
         Mutex lm();
         list<string> all_lines = ();
+        bool throw_on_err;
     }
 
-    constructor() : LoggerAppenderWithLayout("ws-9090-log", new LoggerLayoutPattern("%m")) {
+    constructor(bool throw_on_err = False)
+            : LoggerAppenderWithLayout("ws-9090-log", new LoggerLayoutPattern("%m")) {
+        self.throw_on_err = throw_on_err;
         open();
     }
 
     processEventImpl(int type, auto params) {
         if (type == EVENT_LOG) {
-            AutoLock al(lm);
-            push all_lines, params;
+            {
+                AutoLock al(lm);
+                push all_lines, params;
+            }
+            if (throw_on_err && params.find("WS-GET-CONN-TEST-ERROR") >= 0) {
+                throw "WS-LOGGER-TEST-ERROR", "simulated logger failure in extended CONNECT catch";
+            }
         }
     }
 
@@ -47,64 +54,43 @@ class WsLogCaptureAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! AsyncSocketIoController subclass that counts wakeSocket() calls and can inject a throw on a specific call
-class WsInstrumentedAsyncCtrl inherits AsyncSocketIo::AsyncSocketIoController {
-    private {
-        Mutex m();
-        int wake_count = 0;
-        int throw_on_wake = 0;
-    }
-
-    constructor() : AsyncSocketIoController() {
-    }
-
-    reset(int throw_on = 0) {
-        AutoLock al(m);
-        wake_count = 0;
-        throw_on_wake = throw_on;
-    }
-
-    int getWakeCount() {
-        AutoLock al(m);
-        return wake_count;
-    }
-
-    wakeSocket(AbstractPollableIoObjectBase sock) {
-        int n;
-        bool do_throw;
-        {
-            AutoLock al(m);
-            n = ++wake_count;
-            do_throw = (throw_on_wake > 0 && n == throw_on_wake);
-        }
-        if (do_throw) {
-            throw "WS-INJECTED-WAKE-ERROR", sprintf("simulated wakeSocket failure on call #%d", n);
-        }
-        AsyncSocketIoController::wakeSocket(sock);
-    }
-}
-
-#! HttpServer subclass that injects WsInstrumentedAsyncCtrl
-class WsInstrumentedHttpServer inherits HttpServer::HttpServer {
-    public {
-        WsInstrumentedAsyncCtrl test_ctrl();
-    }
-
-    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
-    }
-
-    AsyncSocketIo::AsyncSocketIoController getGlobalAsyncCtrl() {
-        return test_ctrl;
-    }
-}
-
 #! WebSocketHandler whose getConnectionImpl() throws after the server submits the CONNECT 200 response
 class FailingGetConnWsHandler inherits WebSocketHandler::WebSocketHandler {
+    public {
+        Queue get_conn_hit();
+    }
+
     constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        get_conn_hit.push(cid);
         throw "WS-GET-CONN-TEST-ERROR", sprintf("simulated WebSocket getConnectionImpl failure for %y", cid);
+    }
+}
+
+#! HttpServer subclass that allows a finite 200 response on extended CONNECT to test WebSocketClient's reset message
+class NoRefusalHttpServer inherits HttpServer::HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private bool refuseNonTunnelExtendedConnectResponse(hash<auto> cx, hash<auto> hdr, hash<auto> rv) {
+        return False;
+    }
+}
+
+#! Socket handler that answers extended CONNECT with a finite 200 (ending the stream) to test client reset diagnostic
+class Plain200ConnectHandler inherits HttpServer::AbstractHttpSocketHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "ok",
+            "hdr": {"Content-Type": "text/plain"},
+        };
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return False;
     }
 }
 
@@ -131,7 +117,7 @@ class EchoWsHandler inherits WebSocketHandler::WebSocketHandler {
 #! Regression test for qore#9090: failed WebSocket extended CONNECT setup ends/resets HTTP/2 and HTTP/3 streams
 class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
     public {
-        const Timeout = 60s;
+        const Timeout = 30s;
     }
 
     constructor() : QUnit::Test("HttpServerWsSetupFailureEndsStreamTest", "1.0", \ARGV) {
@@ -139,8 +125,10 @@ class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
             \testH2WsGetConnectionImplFailure());
         addTestCase("HTTP/3 WebSocket getConnectionImpl() failure ends stream immediately (qore#9090)",
             \testH3WsGetConnectionImplFailure());
-        addTestCase("HTTP/2/3 catch wakeSocket() throw still cleans up WebSocket stream (qore#9090)",
-            \testWsCatchWakeThrowExceptionSafe());
+        addTestCase("HTTP/2/3 WebSocket reset happens before throwing logger (qore#9090)",
+            \testWsResetBeforeThrowingLogger());
+        addTestCase("WebSocketClient reports stream closed/reset after CONNECT accepted (qore#9090)",
+            \testWsResetDiagnosticMessage());
         addTestCase("HTTP/1.1 WebSocket getConnectionImpl() failure closes connection control (qore#9090)",
             \testH1WsGetConnectionImplFailureControl());
         addTestCase("Normal HTTP/2 and HTTP/3 WebSocket echo control (qore#9090)",
@@ -148,13 +136,12 @@ class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private hash<auto> runFailingWs(string proto, int throw_on_wake = 0) {
-        WsLogCaptureAppender appender();
+    private hash<auto> runFailingWs(string proto, bool throw_in_logger = False) {
+        WsLogCaptureAppender appender(throw_in_logger);
         Logger logger("ws-9090-" + proto, LoggerLevel::getLevelError());
         logger.addAppender(appender);
-        WsInstrumentedHttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
         on_exit hs.stop();
-        hs.test_ctrl.reset(throw_on_wake);
         FailingGetConnWsHandler handler(logger);
         hs.setDefaultHandler("ws", handler);
         hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
@@ -191,39 +178,95 @@ class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
         }
 
         auto ev = closed_q.get(Timeout);
+        string hit_cid = handler.get_conn_hit.get(Timeout);
         hs.stop();
         return {
             "event": ev,
-            "wakes": hs.test_ctrl.getWakeCount(),
+            "hit_cid": hit_cid,
             "appender": appender,
         };
     }
 
+    #! Verifies the event is either a clean stream close or the exact post-CONNECT stream-closed/reset WEBSOCKET-ERROR
+    private assertWsStreamEndedAfterConnect(string proto, hash<auto> r, string label) {
+        assertTrue(r.hit_cid.val(), label + ": server reached getConnectionImpl() after CONNECT 2xx");
+        assertTrue(r.appender.hasMessage("WS-GET-CONN-TEST-ERROR"),
+            label + ": server logged injected getConnectionImpl() error");
+        if (r.event === "closed") {
+            assertEq("closed", r.event, label + ": client observed stream close");
+        } else {
+            assertEq(NT_HASH, r.event.typeCode(),
+                sprintf("%s: expected 'closed' or ExceptionInfo hash, got %y", label, r.event));
+            assertEq("WEBSOCKET-ERROR", r.event.err,
+                sprintf("%s: exact WebSocket client error code (desc=%y)", label, r.event.desc));
+            # Depending on I/O thread scheduling under load, the client sees either:
+            # 1. CONNECT 2xx followed by stream close/reset before frame state install, or
+            # 2. stream reset arriving before the 2xx HEADERS frame is flushed (status code '0')
+            assertRegex("(accepted the WebSocket CONNECT request.*the stream was closed or reset after the CONNECT "
+                "was accepted|returned status code '0' to our WebSocket CONNECT request)", r.event.desc,
+                label + ": error confirms stream was reset/closed by setup failure");
+            assertFalse(r.event.desc.find("not a WebSocket endpoint") >= 0,
+                label + ": misleading 'not a WebSocket endpoint' text removed");
+        }
+    }
+
     testH2WsGetConnectionImplFailure() {
         hash<auto> r = runFailingWs("h2");
-        assertTrue(exists r.event, "H2 WS: client received stream end/error immediately");
-        assertTrue(r.wakes >= 2, sprintf("H2 WS: wakeSocket called after CONNECT 200 and in catch (got %d)", r.wakes));
+        assertWsStreamEndedAfterConnect("h2", r, "H2 WS");
     }
 
     testH3WsGetConnectionImplFailure() {
         hash<auto> r = runFailingWs("h3");
-        assertTrue(exists r.event, "H3 WS: client received stream end/error immediately");
-        assertTrue(r.wakes >= 2, sprintf("H3 WS: wakeSocket called after CONNECT 200 and in catch (got %d)", r.wakes));
+        assertWsStreamEndedAfterConnect("h3", r, "H3 WS");
     }
 
-    testWsCatchWakeThrowExceptionSafe() {
+    testWsResetBeforeThrowingLogger() {
         foreach string proto in (("h2", "h3")) {
-            # Call #1 is after CONNECT 200 submit; call #2 is inside the catch after stream reset/cancel
-            hash<auto> r = runFailingWs(proto, 2);
-            assertTrue(exists r.event, proto + " WS catch wake throw: client still received stream end");
-            assertFalse(r.appender.hasMessage("WS-INJECTED-WAKE-ERROR"),
-                proto + " WS catch wake throw: wakeSocket exception swallowed inside catch try/catch");
+            hash<auto> r = runFailingWs(proto, True);
+            assertWsStreamEndedAfterConnect(proto, r, proto + " WS throwing logger");
+        }
+    }
+
+    testWsResetDiagnosticMessage() {
+        Logger logger("ws-9090-diag", LoggerLevel::getLevelError());
+        NoRefusalHttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        Plain200ConnectHandler handler();
+        hs.setDefaultHandler("ws", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        foreach hash<auto> tc in ((
+            {"proto": "h2", "opts": {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}},
+            {"proto": "h3", "opts": {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}},
+        )) {
+            WebSocketClient wsc(sub (*data msg) {}, tc.opts + {"ssl_verify_cert": False, "logger": logger});
+            on_exit try { wsc.disconnect(); } catch () {}
+            *hash<ExceptionInfo> got_ex;
+            try {
+                wsc.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                got_ex = ex;
+            }
+            assertTrue(exists got_ex, tc.proto + " diagnostic: connect() raised WEBSOCKET-ERROR");
+            assertEq("WEBSOCKET-ERROR", got_ex.err, tc.proto + " diagnostic: exact error code");
+            assertRegex("accepted the WebSocket CONNECT request.*the stream was closed or reset after the CONNECT "
+                "was accepted", got_ex.desc, tc.proto + " diagnostic: accurate post-CONNECT close/reset message");
+            assertFalse(got_ex.desc.find("not a WebSocket endpoint") >= 0,
+                tc.proto + " diagnostic: misleading 'not a WebSocket endpoint' text absent");
         }
     }
 
     testH1WsGetConnectionImplFailureControl() {
         hash<auto> r = runFailingWs("h1");
-        assertTrue(exists r.event, "H1 WS control: client connection closed immediately");
+        assertTrue(r.hit_cid.val(), "H1 WS control: server reached getConnectionImpl()");
+        assertEq("closed", r.event, "H1 WS control: client connection closed immediately");
     }
 
     testH2H3WsEchoControl() {

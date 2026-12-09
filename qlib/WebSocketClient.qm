@@ -7228,8 +7228,8 @@ ws.setEventQueue();
         checkHandshakeCanceled();
         if (stream.isDone()) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but ended the stream with its "
-                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
-                get_masked_url(http_opts.url));
+                "response; the stream was closed or reset after the CONNECT was accepted",
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
         }
         Queue frame_queue();
         # an HTTP/2 stream's queue is registered before the frame state is installed, as the poll operation did:
@@ -7241,7 +7241,7 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
+                "the stream was closed or reset after the CONNECT was accepted", is_h3 ? "HTTP/3" : "HTTP/2",
                 get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;

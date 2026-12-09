@@ -8483,6 +8483,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
+                        # End/reset the stream before logging so even a throwing logger cannot leave the client
+                        # hanging (qore#9090); Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread
+                        # themselves.  setDedicatedExternal() runs only after start() returns, so the stream is never
+                        # externally managed here.
+                        try {
+                            if (is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                            } else {
+                                s.resetHttp2Stream(stream_id);
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the socket is closed
+                        }
                         if (ex.err == "SOCKET-NOT-OPEN") {
                             logErrorToListener(listener, "cid %d: %s extended CONNECT handler %y: socket closed by "
                                 "remote", cx.id, proto_label, cx.handler_name);
@@ -8492,22 +8505,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 : get_exception_string(ex);
                             logErrorToListener(listener, "cid %d: error in %s extended CONNECT handler %y: %s",
                                 cx.id, proto_label, cx.handler_name, desc);
-                        }
-                        # End/reset the stream if the handler did not take ownership so the client sees the failure
-                        # at once instead of hanging until timeout (qore#9090)
-                        if (!request_helper.isDedicatedExternal()) {
-                            try {
-                                if (is_http3) {
-                                    s.cancelQuicStream(cx."header-info".session_id, stream_id);
-                                } else {
-                                    s.resetHttp2Stream(stream_id);
-                                }
-                                if (ctrl) {
-                                    ctrl.wakeSocket(s);
-                                }
-                            } catch (hash<ExceptionInfo> ex1) {
-                                # the stream has already ended or the controller/socket is closed
-                            }
                         }
                     }
                     # a handler that did not take over the end of the stream does not need the holder: the request
