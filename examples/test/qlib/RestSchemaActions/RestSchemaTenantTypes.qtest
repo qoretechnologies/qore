@@ -961,11 +961,23 @@ string sub read_cache_member(object so, string name) {
         # the tenant's build, started once the wait on the shared schema's lock is armed
         Counter build_start(1);
         done.inc();
-        int build_tid = background sub () {
-            on_exit done.dec();
-            build_start.waitForZero();
-            results.push(pgms.d.callFunction("graft_property", wrap, hso));
-        }();
+        int build_tid;
+        try {
+            build_tid = background sub () {
+                on_exit done.dec();
+                build_start.waitForZero();
+                results.push(pgms.d.callFunction("graft_property", wrap, hso));
+            }();
+        } catch (hash<ExceptionInfo> ex) {
+            done.dec();
+            rethrow;
+        }
+        # the thread is released on an error, so that the wait for it at the end returns
+        on_error {
+            if (build_start.getCount()) {
+                build_start.dec();
+            }
+        }
         call_function("dbg_lock_wait_arm", shared_lock, build_tid);
         build_start.dec();
         call_function("dbg_lock_wait_wait", 60000);
@@ -1011,15 +1023,27 @@ string sub read_cache_member(object so, string name) {
     private startReader(Mutex lock, Counter done, Queue q, code read) {
         Counter start(1);
         done.inc();
-        int tid = background sub () {
-            on_exit done.dec();
-            start.waitForZero();
-            try {
-                q.push(read());
-            } catch (hash<ExceptionInfo> ex) {
-                q.push(ex.err);
+        int tid;
+        try {
+            tid = background sub () {
+                on_exit done.dec();
+                start.waitForZero();
+                try {
+                    q.push(read());
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+        } catch (hash<ExceptionInfo> ex) {
+            done.dec();
+            rethrow;
+        }
+        # the thread is released on an error, so that the caller's wait for it returns
+        on_error {
+            if (start.getCount()) {
+                start.dec();
             }
-        }();
+        }
         call_function("dbg_lock_wait_arm", lock, tid);
         start.dec();
         call_function("dbg_lock_wait_wait", 60000);
