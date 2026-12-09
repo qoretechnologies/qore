@@ -7941,20 +7941,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Classifies whether a response is an SSE stream (returns \c SseFlag* bits)
-    /** Single source of truth for SSE stream eligibility used by refusesLongLived(), sendReply(), and
-        takeSseSource() so that drain/stop refusal and stream routing cannot drift (qore#9042).
+    /** Single source of truth for SSE stream eligibility used by refusesLongLived() and sendReply() (which passes
+        the resulting \c SseFlagStream bit to takeSseSource()) so that drain/stop refusal and stream routing cannot
+        drift (qore#9042).
 
         @param rv the handler response hash
         @param content_type the effective \c Content-Type header value (after canonicalization and configured-header
         merge)
         @param head @ref True for a HEAD request
-        @param async_sse_available @ref True when an async SSE stream can be started for \c rv.sse_source (HTTP/2,
-        HTTP/3, or HTTP/1.x with \c async_response_out; @ref True in refusesLongLived())
 
         @return a bitmask of \c SseFlagMediaType, \c SseFlagWouldStream, and \c SseFlagStream
     */
-    private:internal static int classifySseResponse(hash<auto> rv, auto content_type, bool head,
-            bool async_sse_available = True) {
+    private:internal static int classifySseResponse(hash<auto> rv, auto content_type, bool head) {
         if (!content_type || content_type.typeCode() != NT_STRING
                 || !content_type.lwr().startsWith(MimeTypeSse)
                 || !isEventStreamMediaType(content_type)) {
@@ -7963,7 +7961,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         int flags = SseFlagMediaType;
         if (rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
             if (rv.sse_source) {
-                if (async_sse_available && (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
+                if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
                     flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
                 }
             } else if (!exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
@@ -8162,9 +8160,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the exact media type check is made only for a value that can be an event stream, as this runs for every
             # response
             if (ct.startsWith(MimeTypeSse)) {
-                sse_flags = classifySseResponse(rv, rv.hdr."Content-Type", head,
-                    (cx."header-info".http2 ?? False) || (cx."header-info".http3 ?? False)
-                    || exists async_response_out);
+                sse_flags = classifySseResponse(rv, rv.hdr."Content-Type", head);
                 if (sse_flags & SseFlagMediaType) {
                     # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset
                     # of the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
