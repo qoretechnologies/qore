@@ -3132,6 +3132,26 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     @since %Qore 3.0
 
+    @subsection error_message_paths Paths and Names in Error Messages
+
+    An error message (an exception's description or argument, or a warning) that gives a path, a
+    file name, or another string that the calling code passed (a class name, a source label, a time
+    zone region or offset, a socket target) gives it unchanged when it is valid in the default
+    character encoding.  When its bytes are not valid in that encoding, it is escaped so that the
+    message is always valid text:
+    - each byte that is not valid is shown as \c \\xNN, and each backslash as \c \\\\, so that a
+      literal <tt>\\xe9</tt> in a name differs from the byte \c 0xe9
+    - the escaped text is cut after 256 bytes, followed by \c "..."
+
+    A path is given as the bytes that the operating system gets for it: where a path string in another
+    encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
+    characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
+    file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
+    encoding is converted to the default encoding.  Code restricted from external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets only the file name of a path.
+
+    @since %Qore 3.0
+
     @subsection path_nul_characters Paths With NUL Characters
 
     An operating system path is a NUL-terminated string, so a string with a NUL character cannot
@@ -3147,7 +3167,8 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       offset of the NUL character; for a file or directory path or a UNIX domain socket path (as
       opposed to a socket target, a module name or a time zone region or path, whose description is
       the same for all code), code that is sandboxed or restricted from external information
-      (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets the description
+      (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), including a module that is loaded
+      and initialized for code restricted from external information, gets the description
       <tt>path contains a NUL character; paths cannot contain NUL characters</tt> instead, without
       the path and the offset, as it is given no paths of the host in other messages either
     - an API that reports errors with its return value and @ref Qore::errno() "errno()" returns its
@@ -3157,9 +3178,10 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     Because the string is refused before the sandbox check, the error is the same with or without
     a sandbox (only the description of a path differs, as above): it is never a
-    \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL character.  A time zone region (as opposed to a zoneinfo file path) with a NUL character raises
-    the error of every region that cannot be loaded, \c TZINFO-ERROR <tt>unknown time zone region</tt>,
-    showing each NUL character as <tt>\\x00</tt>; see @ref sandbox_fs_tz_regions.
+    \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL character.  A time zone region (as
+    opposed to a zoneinfo file path) with a NUL character raises the error of every region that
+    cannot be loaded, \c TZINFO-ERROR <tt>unknown time zone region</tt>, showing each NUL character
+    as <tt>\\x00</tt>; see @ref sandbox_fs_tz_regions.
 
     @code{.py}
 string path = "/data/report.csv\x00.txt";

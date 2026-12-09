@@ -644,7 +644,7 @@ static SSLTrustStore SSLTrustStore::getDefault() [dom=FILESYSTEM,EXTERNAL_INFO] 
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "no CA certificate was found in the default locations '%s' and "
-            "'%s'", file.c_str(), dir.c_str());
+            "'%s'", qore_msg_path(file.c_str()).c_str(), qore_msg_path(dir.c_str()).c_str());
         return QoreValue();
     }
     QoreSSLTrustStore* ts = QoreSSLTrustStore::get(holder.certs.data(), holder.certs.size(), xsink);

@@ -5790,7 +5790,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the files that were found to be library code are the files that are read; the module keeps the path that it was
@@ -7224,7 +7224,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the file that was found to be library code is the file that is read; the module keeps the path that it was
@@ -7463,7 +7463,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // source text is never library code; loaded while library code is initialized, it is governed by the sandbox of
@@ -8179,7 +8179,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
-            "trusted build of library code", feature ? feature : path);
+            "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
     }
     // the file that was found to be library code is the file that is read and loaded; the module keeps the path that

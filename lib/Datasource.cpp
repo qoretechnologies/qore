@@ -964,13 +964,13 @@ static QoreHashNode* qore_dbi_check_socket_target(const char* driver, const Qore
         const QoreDsRestrictingManagers& managers, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS
     xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which cannot be "
-        "checked against the sandbox on this platform", driver, path->c_str());
+        "checked against the sandbox on this platform", driver, qore_msg_path(*path).c_str());
     return nullptr;
 #else
     // an abstract socket (Linux) is not a file that the filesystem policy can decide on
     if (path->empty() || path->c_str()[0] != '/') {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which is not an "
-            "absolute path and cannot be checked against the sandbox", driver, path->c_str());
+            "absolute path and cannot be checked against the sandbox", driver, qore_msg_path(*path).c_str());
         return nullptr;
     }
     for (QoreSandboxManager* sm : managers.get()) {
