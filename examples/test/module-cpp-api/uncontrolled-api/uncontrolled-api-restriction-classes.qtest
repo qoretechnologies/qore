@@ -611,15 +611,21 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         # lift (qore#7832; the library relief covers only the classes of the module's own Program)
         assertEq("42", res."first-load"."library-module-ext-dynamic-sandboxed-baseline-trusting",
             mode + ": PO_NO_UNCONTROLLED_APIS caller, run time, trusting sandbox: the module's declaration relieves");
+        # the relief does not lift a sandbox that refuses uncontrolled APIs: the module's object is refused by the
+        # sandbox when the module's code calls the class's constructor
+        assertEq("\"INVALID-FUNCTION-ACCESS\"",
+            res."first-load"."library-module-ext-dynamic-sandboxed-baseline-refusing",
+            mode + ": PO_NO_UNCONTROLLED_APIS caller, run time, refusing sandbox: the sandbox refuses");
+        # the class that the caller imposes refuses the class found at run time (the check of the class created by
+        # name) and the function called with call_function() (the variant check), under either sandbox
         foreach string sb in (("trusting", "refusing")) {
-            assertRegex("^\"[A-Z-]+\"$", res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
+            assertEq("\"CREATE-OBJECT-ERROR\"", res."first-load"{"library-module-ext-dynamic-sandboxed-" + sb},
                 mode + ": PO_NO_EXTERNAL_PROCESS caller, run time, " + sb + " sandbox: the caller's class refuses");
-            assertRegex("^\"[A-Z-]+\"$", res."first-load"{"library-module-ext-call-function-sandboxed-" + sb},
+            assertEq("\"INVALID-FUNCTION-ACCESS\"",
+                res."first-load"{"library-module-ext-call-function-sandboxed-" + sb},
                 mode + ": PO_NO_EXTERNAL_PROCESS caller, call_function(), " + sb + " sandbox: the caller's class "
                 "refuses");
         }
-        assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
-            mode + ": a refusing sandbox refuses");
         # a library module that declares EXTERNAL_PROCESS as well as the uncontrolled-API domain, called by a
         # sandboxed PO_NO_EXTERNAL_PROCESS caller: its declaration does not lift the class that the caller imposes from
         # the uncontrolled APIs that it calls; each path gives what it gives for the module that declares only the

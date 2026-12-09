@@ -2135,8 +2135,10 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         const QoreParseOptions po = (code.pgm && code.pgm == pgm)
             ? qore_relieve_module_declared_domains(class_po, &code)
             : class_po;
+        // the library relief is for the Program of the code as decided only: code that the decision found not to
+        // be a module's own has no Program and no relief (fail closed)
         denied = qore_denied_domains(domain, po)
-            | qore_builtin_member_uncontrolled_api_denied(domain, cls, class_po, code.pgm ? code.pgm : pgm);
+            | qore_builtin_member_uncontrolled_api_denied(domain, cls, class_po, code.pgm);
     }
     // a call that entered another Program is also checked against the restrictions of the caller
     // (qore_get_runtime_variant_denied_domains())
@@ -5234,11 +5236,12 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     rv |= qore_denied_domains(vflags, po);
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce, as for
     // PO_NO_UNCONTROLLED_APIS; the code of a library module trusted with uncontrolled APIs is trusted with what they
-    // reach (qore#7832)
+    // reach (qore#7832): the Program of the code as decided (user_dom_code, or for a call through a call reference,
+    // which has none, the calling code), never the current Program; code that the decision found not to be a
+    // module's own has no Program and no relief (fail closed)
     if ((vflags & QDOM_UNCONTROLLED_API) && (class_po.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
-        const QoreProgram* user_dom_code_pgm = qore_caller_code_pgm(user_dom_code);
         rv |= qore_uncontrolled_api_implied_denied(variant, class_po,
-            user_dom_code_pgm ? user_dom_code_pgm : ::getProgram());
+            qore_caller_code_pgm(user_dom_code ? user_dom_code : caller_code));
     }
     return rv;
 }

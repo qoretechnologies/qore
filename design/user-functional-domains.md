@@ -224,7 +224,8 @@ rest (class domain, builtins) is checked as before.
   (`qore_uncontrolled_api_implied_denied()`, `qore_builtin_member_uncontrolled_api_denied()`) are checked against the
   options before that relief: at the four sites in lib/Function.cpp that relieve at check time (the member check of
   the own Program and its caller re-check, the variant check and the entered builtin method, which the fixed-call
-  check calls with the Program of the calling code that #8634 decides), for an object created by name, whose class's
+  check calls with the decision on the calling code from the caller's Program, a `QoreCallerCode` with the Program of
+  the code and the domains that the decision read (#8634, #8778)), for an object created by name, whose class's
   domain is checked with the #8643 relief and whose restriction classes without it
   (`qore_class_private::runtimeCheckInstantiateClassByName()`), and for a call reference that the module's code
   creates, whose creator options are relieved when the reference is created (`qore_current_creator_parse_options()`
