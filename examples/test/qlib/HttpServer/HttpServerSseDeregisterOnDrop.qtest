@@ -1,0 +1,998 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HttpServer SSE deregisterConnection() on dropped HTTP/1.x, HTTP/2, and HTTP/3 streams
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires ServerSentEventHandler
+
+%exec-class HttpServerSseDeregisterOnDropTest
+
+#! Captures server log lines for deterministic waits and error-log assertions
+class TestLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Queue messages();
+    }
+
+    private {
+        Mutex lm();
+        list<string> all_lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("sse-dereg-drop", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            {
+                AutoLock al(lm);
+                push all_lines, params;
+            }
+            messages.push(params);
+        }
+    }
+
+    waitFor(string substr, timeout to = 30s) {
+        while (True) {
+            string msg = messages.get(to);
+            if (msg.find(substr) >= 0) {
+                return;
+            }
+        }
+    }
+
+    bool hasMessage(string substr) {
+        AutoLock al(lm);
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+#! Tracks stop() on an AbstractSseEventSource to prove run.end() executes even if deregisterConnection() throws
+class TrackedSseSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        Counter stopped(1);
+    }
+
+    private {
+        Mutex m();
+        int stops = 0;
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+    }
+
+    stop() {
+        AutoLock al(m);
+        ++stops;
+        if (stopped.getCount()) {
+            stopped.dec();
+        }
+    }
+
+    int getStops() {
+        AutoLock al(m);
+        return stops;
+    }
+}
+
+#! HttpListener subclass whose logError() throws when raise_on_log is True (SF-B / qore#8731 probe)
+class RaisingLogHttpListener inherits HttpServer::HttpListener {
+    private {
+        bool raise_on_log;
+    }
+
+    constructor(HttpServer server, code req_handler, int id, Sequence seq, hash<HttpListenerOptionInfo> info,
+            bool raise_on_log) : HttpListener(server, req_handler, id, seq, info) {
+        self.raise_on_log = raise_on_log;
+    }
+
+    logError(string fmt, ...) {
+        if (raise_on_log) {
+            throw "LISTENER-LOG-ERROR", "simulated listener logError failure";
+        }
+        call_function_args(\HttpListener::logError(), (fmt,) + argv);
+    }
+}
+
+#! HttpServer subclass that instantiates RaisingLogHttpListener
+class RaisingLogHttpServer inherits HttpServer::HttpServer {
+    private {
+        bool raise_on_log;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, bool raise_on_log) : HttpServer(opts) {
+        self.raise_on_log = raise_on_log;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new RaisingLogHttpListener(server, \handleRequest(), id, seqSessions, info, raise_on_log);
+    }
+}
+
+#! Recording SSE handler that tracks every deregisterConnection(cid) call and can hold inside handleRequest()
+class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue entered();
+        Queue deregistered();
+        Counter release(0);
+        bool use_request_sock = False;
+        bool hold_request = False;
+        bool throw_on_deregister = False;
+        bool set_close_flag = False;
+        bool throw_in_h1_setup = False;
+        *hash<auto> extra_hdr;
+        *TrackedSseSource attached_source;
+    }
+
+    private {
+        Mutex rec_m();
+        list<string> dereg_list = ();
+    }
+
+    constructor(bool use_request_sock = False, bool hold_request = False, bool throw_on_deregister = False,
+            *hash<auto> extra_hdr) : ServerSentEventHandler() {
+        self.use_request_sock = use_request_sock;
+        self.hold_request = hold_request;
+        self.throw_on_deregister = throw_on_deregister;
+        self.extra_hdr = extra_hdr;
+        if (use_request_sock) {
+            setHandlerSocketView();
+        }
+        if (hold_request) {
+            release.inc();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        string cid = (cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id
+            ? sprintf("%d:%d", cx.id, cx."header-info".stream_id)
+            : string(cx.id);
+        if (hold_request) {
+            entered.push(cid);
+            release.waitForZero(30s);
+        } else {
+            entered.push(cid);
+        }
+        hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, b);
+        if (extra_hdr) {
+            rv.hdr += extra_hdr;
+        }
+        if (set_close_flag) {
+            rv.close = True;
+        }
+        if (attached_source) {
+            rv.sse_source = attached_source;
+        }
+        return rv;
+    }
+
+    HttpServerAsyncIo::HttpSseStreamPollOperation setupAsyncSseConnection(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        if (throw_in_h1_setup) {
+            throw "SETUP-H1-TEST-ERROR", "simulated HTTP/1.x setupAsyncSseConnection failure";
+        }
+        return ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            push dereg_list, cid;
+        }
+        deregistered.push(cid);
+        ServerSentEventHandler::deregisterConnection(cid);
+        if (throw_on_deregister) {
+            throw "DEREGISTER-TEST-ERROR", sprintf("simulated deregister failure for %y", cid);
+        }
+    }
+
+    list<string> getDeregistered() {
+        AutoLock al(rec_m);
+        return dereg_list;
+    }
+
+    releaseAll() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
+#! Minimal AbstractHttpSocketHandler without setupAsyncSseConnection{ForRequest,Http2,Http3}()
+class MissingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
+    public {
+        Queue entered();
+        Queue deregistered();
+    }
+
+    private {
+        Mutex rec_m();
+        list<string> dereg_list = ();
+    }
+
+    constructor(bool use_request_sock = False) : AbstractHttpSocketHandler() {
+        if (use_request_sock) {
+            setHandlerSocketView();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        string cid = (cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id
+            ? sprintf("%d:%d", cx.id, cx."header-info".stream_id)
+            : string(cx.id);
+        entered.push(cid);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+        };
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return False;
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            push dereg_list, cid;
+        }
+        deregistered.push(cid);
+    }
+
+    list<string> getDeregistered() {
+        AutoLock al(rec_m);
+        return dereg_list;
+    }
+}
+
+#! Http2SseStream subclass that can throw after setPeerCloseCallback() stores the callback or in setEndCallback()
+class ThrowingEndCbH2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    private {
+        bool throw_on_end_cb;
+        bool throw_after_peer_close_store;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_cb, bool throw_on_end_cb,
+            bool throw_after_peer_close_store = False)
+            : Http2SseStream(sock, stream_id, wake_cb, True) {
+        self.throw_on_end_cb = throw_on_end_cb;
+        self.throw_after_peer_close_store = throw_after_peer_close_store;
+    }
+
+    setPeerCloseCallback(*code<nothing()> cb) {
+        Http2SseStream::setPeerCloseCallback(cb);
+        if (throw_after_peer_close_store) {
+            throw "POST-STORE-CB-TEST-ERROR", "simulated failure after storing peer-close callback";
+        }
+    }
+
+    setEndCallback(*code<nothing()> cb) {
+        if (throw_on_end_cb) {
+            throw "SET-END-CB-TEST-ERROR", "simulated failure after setPeerCloseCallback";
+        }
+        Http2SseStream::setEndCallback(cb);
+    }
+}
+
+#! Handler whose setupAsyncSseConnectionHttp2() returns a ThrowingEndCbH2SseStream (optionally pre-closed)
+class CustomH2SseHandler inherits HttpServer::AbstractHttpSocketHandler {
+    public {
+        Queue entered();
+        Queue deregistered();
+        bool throw_on_deregister = False;
+        bool throw_on_end_cb = False;
+        bool pre_close = True;
+        bool throw_after_peer_close_store = False;
+        *TrackedSseSource attached_source;
+    }
+
+    private {
+        Mutex rec_m();
+        list<string> dereg_list = ();
+    }
+
+    constructor(bool throw_on_deregister, *TrackedSseSource src, bool throw_on_end_cb = False,
+            bool pre_close = True, bool throw_after_peer_close_store = False) : AbstractHttpSocketHandler() {
+        self.throw_on_deregister = throw_on_deregister;
+        self.attached_source = src;
+        self.throw_on_end_cb = throw_on_end_cb;
+        self.pre_close = pre_close;
+        self.throw_after_peer_close_store = throw_after_peer_close_store;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        entered.push(sprintf("%d:%d", cx.id, cx."header-info".stream_id));
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+        };
+        if (attached_source) {
+            rv.sse_source = attached_source;
+        }
+        return rv;
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return False;
+    }
+
+    HttpServerAsyncIo::AbstractSseConnection setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
+        ThrowingEndCbH2SseStream stream(sock, stream_id, wake_cb, throw_on_end_cb, throw_after_peer_close_store);
+        if (pre_close) {
+            # Mark peer closed before returning so setPeerCloseCallback() fires synchronously
+            stream.notifyPeerClosed();
+        }
+        return stream;
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            push dereg_list, cid;
+        }
+        deregistered.push(cid);
+        if (throw_on_deregister) {
+            throw "DEREGISTER-TEST-ERROR", sprintf("simulated H2 deregister failure for %y", cid);
+        }
+    }
+
+    list<string> getDeregistered() {
+        AutoLock al(rec_m);
+        return dereg_list;
+    }
+}
+
+#! Verifies HttpServer calls deregisterConnection() exactly once on every dropped SSE stream path (qore#8908)
+class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("HttpServerSseDeregisterOnDropTest", "1.0", \ARGV) {
+        addTestCase("HTTP/1.x 406 without Accept: text/event-stream deregisters once (qore#8908)",
+            \testHttp1NotAcceptable406Deregisters());
+        addTestCase("HTTP/1.x missing setupAsyncSseConnectionForRequest() fails before header (qore#8908)",
+            \testHttp1MissingSetupForRequestChecksBeforeHeader());
+        addTestCase("HTTP/1.x sendHTTPResponseHeader() failure deregisters once (qore#8908)",
+            \testHttp1HeaderSendFailureDeregisters());
+        addTestCase("HTTP/1.x handler_close SSE refusal deregisters once (qore#8908)",
+            \testHandlerCloseDeregisters());
+        addTestCase("HTTP/1.x setupAsyncSseConnection() failure deregisters once (qore#8908)",
+            \testHttp1SetupThrowsDeregisters());
+        addTestCase("HTTP/2 submitHttp2StreamingResponseHeaders() failure deregisters once (qore#8908)",
+            \testHttp2HeaderSubmitFailureDeregisters());
+        addTestCase("HTTP/2 pre-closed stream with throwing deregister runs once and stops source (qore#8908)",
+            \testHttp2PreClosedStreamExactlyOnce());
+        addTestCase("HTTP/2 stored unfired callback catch notifies peer closed before disconnect (qore#8908)",
+            \testHttp2StoredUnfiredCallbackCatchNotifiesPeerClosed());
+        addTestCase("HTTP/2 missing setupAsyncSseConnectionHttp2() returns 500 before header (qore#8908)",
+            \testHttp2MissingSetupMethodReturns500AndDeregisters());
+        addTestCase("HTTP/3 missing setupAsyncSseConnectionHttp3() returns 500 before header (qore#8908)",
+            \testHttp3MissingSetupMethodReturns500AndDeregisters());
+        addTestCase("HTTP/1.x mid-stream close with throwing deregister runs once and stops source (qore#8908)",
+            \testHttp1EndCallbackThrowsRunsSourceStop());
+        addTestCase("HTTP/1.x raising listener logError in end callback still stops source (qore#8908)",
+            \testHttp1EndCallbackRaisingListenerRunsSourceStop());
+        addTestCase("refusesLongLived() 503 during stop drain deregisters once on HTTP/1.1 and HTTP/2 (qore#8908)",
+            \testRefusesLongLivedDrain503Deregisters());
+        set_return_value(main());
+    }
+
+    private static hash<auto> getTlsCertKey() {
+        string dir = get_script_dir() + "/../ConnectionProvider";
+        return {
+            "cert": new SSLCertificate(ReadOnlyFile::readTextFile(dir + "/mycert.pem")),
+            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(dir + "/mykey.pem"), "password"),
+        };
+    }
+
+    private static HttpClientIo::HttpClientConnectionManager makeClientMgr(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(
+            <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "accept_all_certs": True,
+                "request_timeout": Timeout,
+                "connect_timeout": 15s,
+            }
+        );
+    }
+
+    private testHttp1NotAcceptable406Deregisters() {
+        foreach bool throws_err in (False, True) {
+            TestLogAppender appender();
+            Logger logger("sse-406", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            RecordingSseHandler handler(True, False, throws_err);
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+
+            string cid;
+            {
+                Socket c();
+                c.connect("127.0.0.1:" + port, Timeout);
+                on_exit c.close();
+                c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\n\r\n");
+                cid = handler.entered.get(Timeout);
+                hash<auto> h = c.readHTTPHeader(Timeout);
+                assertEq(406, h.status_code, sprintf("406 returned (throws=%y)", throws_err));
+            }
+
+            string dereg_cid = handler.deregistered.get(Timeout);
+            hs.stop();
+            assertEq(cid, dereg_cid, sprintf("deregisterConnection received cx.id (throws=%y)", throws_err));
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("deregisterConnection called exactly once after stop (throws=%y)", throws_err));
+            if (throws_err) {
+                assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+                    "throwing deregisterConnection() was logged and swallowed");
+            }
+        }
+    }
+
+    private testHttp1MissingSetupForRequestChecksBeforeHeader() {
+        TestLogAppender appender();
+        Logger logger("sse-no-setup", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        MissingSetupSseHandler handler(True);
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(500, h.status_code,
+                "missing setupAsyncSseConnectionForRequest() returns 500 before sending 200 stream header");
+        }
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        hs.stop();
+        assertEq(cid, dereg_cid, "deregisterConnection called with cx.id");
+        assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+    }
+
+    private testHttp1HeaderSendFailureDeregisters() {
+        foreach bool throws_err in (False, True) {
+            TestLogAppender appender();
+            Logger logger("sse-hdr-fail", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            # Invalid CR/LF header value makes sendHTTPResponseHeader() throw deterministically
+            RecordingSseHandler handler(True, False, throws_err, {"X-Bad": "bad\r\nvalue"});
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+
+            string cid;
+            {
+                Socket c();
+                c.connect("127.0.0.1:" + port, Timeout);
+                on_exit c.close();
+                c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+                cid = handler.entered.get(Timeout);
+                string dereg_cid = handler.deregistered.get(Timeout);
+                assertEq(cid, dereg_cid,
+                    sprintf("deregisterConnection called with cx.id on header send failure (throws=%y)", throws_err));
+            }
+            hs.stop();
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("deregisterConnection called exactly once after stop (throws=%y)", throws_err));
+            assertTrue(appender.hasMessage("error sending the header of the event stream"),
+                "confirmed sendHTTPResponseHeader failure path executed");
+            if (throws_err) {
+                assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+                    "throwing deregisterConnection() was logged and swallowed");
+            }
+        }
+    }
+
+    private testHandlerCloseDeregisters() {
+        TestLogAppender appender();
+        Logger logger("sse-handler-close", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RecordingSseHandler handler(False, False, False);
+        handler.set_close_flag = True;
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(500, h.status_code, "handler_close SSE response returns 500");
+        }
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        hs.stop();
+        assertEq(cid, dereg_cid, "deregisterConnection called with cx.id on handler_close refusal");
+        assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+    }
+
+    private testHttp1SetupThrowsDeregisters() {
+        TestLogAppender appender();
+        Logger logger("sse-h1-setup-throws", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RecordingSseHandler handler(False, False, False);
+        handler.throw_in_h1_setup = True;
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid, "deregisterConnection called with cx.id when setupAsyncSseConnection throws");
+        }
+
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
+        assertTrue(appender.hasMessage("SETUP-H1-TEST-ERROR"), "setupAsyncSseConnection exception was logged");
+    }
+
+    private testHttp2HeaderSubmitFailureDeregisters() {
+        hash<auto> tls = getTlsCertKey();
+        foreach bool throws_err in (False, True) {
+            TestLogAppender appender();
+            Logger logger("sse-h2-fail", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            # Malformed Content-Length makes submitHttp2StreamingResponseHeaders() throw deterministically
+            RecordingSseHandler handler(False, False, throws_err, {"Content-Length": "not-a-number"});
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": tls.cert,
+                "key": tls.key,
+            }).port;
+            hs.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+            Counter req_done(1);
+            on_exit {
+                mgr.closeAll();
+                req_done.waitForZero(Timeout);
+                delete mgr;
+            }
+            string url = "https://127.0.0.1:" + port;
+            background sub () {
+                on_exit req_done.dec();
+                try {
+                    mgr.request(url, "GET", "/sse", {"Accept": "text/event-stream"});
+                } catch () {
+                    # expected: stream is closed/reset when header submission fails
+                }
+            }();
+
+            string cid = handler.entered.get(Timeout);
+            assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/2 SSE cid has <cx.id>:<stream_id> form");
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid,
+                sprintf("HTTP/2 deregisterConnection received <cx.id>:<stream_id> (throws=%y)", throws_err));
+
+            mgr.closeAll();
+            assertEq(0, req_done.waitForZero(Timeout), "HTTP/2 client request thread finished");
+            hs.stop();
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("HTTP/2 deregisterConnection called exactly once after stop (throws=%y)", throws_err));
+            assertTrue(appender.hasMessage("error setting up HTTP/2 SSE connection"),
+                "confirmed HTTP/2 submitHttp2StreamingResponseHeaders failure path executed");
+            if (throws_err) {
+                assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+                    "HTTP/2 throwing deregisterConnection() was logged and swallowed");
+            }
+        }
+    }
+
+    private testHttp2PreClosedStreamExactlyOnce() {
+        hash<auto> tls = getTlsCertKey();
+        foreach list<bool> cfg in ((False, False), (True, False), (False, True)) {
+            bool throws_err = cfg[0];
+            bool throws_end_cb = cfg[1];
+            TestLogAppender appender();
+            Logger logger("sse-h2-preclosed", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            TrackedSseSource src();
+            CustomH2SseHandler handler(throws_err, src, throws_end_cb, True);
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": tls.cert,
+                "key": tls.key,
+            }).port;
+            hs.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+            Counter req_done(1);
+            on_exit {
+                mgr.closeAll();
+                req_done.waitForZero(Timeout);
+                delete mgr;
+            }
+            string url = "https://127.0.0.1:" + port;
+            background sub () {
+                on_exit req_done.dec();
+                try {
+                    mgr.request(url, "GET", "/sse", {"Accept": "text/event-stream"});
+                } catch () {
+                    # stream is pre-closed / ended
+                }
+            }();
+
+            string cid = handler.entered.get(Timeout);
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid,
+                sprintf("pre-closed H2 stream deregistered cid (throws=%y)", throws_err));
+            assertEq(0, src.stopped.waitForZero(Timeout),
+                sprintf("sse_source stopped even when deregisterConnection throws=%y", throws_err));
+
+            mgr.closeAll();
+            assertEq(0, req_done.waitForZero(Timeout), "pre-closed H2 client request thread finished");
+            hs.stop();
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("pre-closed H2 stream deregisterConnection called exactly once after stop (throws=%y)",
+                    throws_err));
+            assertEq(1, src.getStops(),
+                sprintf("sse_source stopped once after stop (throws=%y)", throws_err));
+            if (throws_err) {
+                assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+                    "throwing deregisterConnection() in end callback was logged");
+            }
+        }
+    }
+
+    private testHttp2StoredUnfiredCallbackCatchNotifiesPeerClosed() {
+        # Stream is NOT pre-closed, so setPeerCloseCallback() stores the callback without firing it,
+        # then throws before register_sse_close_notify() runs; the catch must call notifyPeerClosed()
+        # so deregisterConnection() and sse_source.stop() both run BEFORE the client disconnects
+        # (fails on base and kills mutant removing notifyPeerClosed()).
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender appender();
+        Logger logger("sse-h2-unfired-cb", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        TrackedSseSource src();
+        CustomH2SseHandler handler(False, src, False, False, True);
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+        Counter req_done(1);
+        on_exit {
+            mgr.closeAll();
+            req_done.waitForZero(Timeout);
+            delete mgr;
+        }
+        string url = "https://127.0.0.1:" + port;
+        background sub () {
+            on_exit req_done.dec();
+            try {
+                mgr.request(url, "GET", "/sse", {"Accept": "text/event-stream"});
+            } catch () {
+                # stream ended by server catch
+            }
+        }();
+
+        string cid = handler.entered.get(Timeout);
+        # Assert deregistration and source stop happen while the client is still connected
+        string dereg_cid = handler.deregistered.get(Timeout);
+        assertEq(cid, dereg_cid, "stored unfired H2 callback deregistered cid before client disconnect");
+        assertEq(0, src.stopped.waitForZero(Timeout),
+            "stored unfired H2 callback stopped sse_source before client disconnect");
+
+        mgr.closeAll();
+        assertEq(0, req_done.waitForZero(Timeout), "client request thread finished");
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(),
+            "stored unfired H2 callback deregisterConnection called exactly once after stop");
+        assertEq(1, src.getStops(), "stored unfired H2 callback sse_source stopped once after stop");
+        assertTrue(appender.hasMessage("POST-STORE-CB-TEST-ERROR"),
+            "post-store setPeerCloseCallback() exception was logged");
+    }
+
+    private testHttp2MissingSetupMethodReturns500AndDeregisters() {
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender appender();
+        Logger logger("sse-h2-no-setup", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        MissingSetupSseHandler handler(False);
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/sse",
+            {"Accept": "text/event-stream"});
+        string cid = handler.entered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/2 missing-setup cid has <cx.id>:<stream_id> form");
+        assertEq(500, resp.status_code,
+            "HTTP/2 missing setupAsyncSseConnectionHttp2() returns 500 before sending 200 stream header");
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        mgr.closeAll();
+        hs.stop();
+        assertEq(cid, dereg_cid, "HTTP/2 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
+        assertEq(1, handler.getDeregistered().size(),
+            "HTTP/2 missing-setup deregisterConnection called exactly once after stop");
+    }
+
+    private testHttp3MissingSetupMethodReturns500AndDeregisters() {
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender appender();
+        Logger logger("sse-h3-no-setup", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        MissingSetupSseHandler handler(False);
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h3");
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/sse",
+            {"Accept": "text/event-stream"});
+        string cid = handler.entered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/3 missing-setup cid has <cx.id>:<stream_id> form");
+        assertEq(500, resp.status_code,
+            "HTTP/3 missing setupAsyncSseConnectionHttp3() returns 500 before sending 200 stream header");
+
+        string dereg_cid = handler.deregistered.get(Timeout);
+        mgr.closeAll();
+        hs.stop();
+        assertEq(cid, dereg_cid, "HTTP/3 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
+        assertEq(1, handler.getDeregistered().size(),
+            "HTTP/3 missing-setup deregisterConnection called exactly once after stop");
+    }
+
+    private testHttp1EndCallbackThrowsRunsSourceStop() {
+        TestLogAppender appender();
+        Logger logger("sse-h1-end-throws", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        TrackedSseSource src();
+        RecordingSseHandler handler(False, False, True);
+        handler.attached_source = src;
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "HTTP/1.1 SSE stream started");
+            c.close();
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid, "HTTP/1.1 end callback deregistered cid");
+            assertEq(0, src.stopped.waitForZero(Timeout),
+                "HTTP/1.1 sse_source stopped even when deregisterConnection() throws");
+        }
+        hs.stop();
+        assertEq(1, handler.getDeregistered().size(), "HTTP/1.1 deregisterConnection called exactly once after stop");
+        assertEq(1, src.getStops(), "HTTP/1.1 sse_source stopped once");
+        assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+            "throwing deregisterConnection() in HTTP/1.1 end callback was logged");
+    }
+
+    private testHttp1EndCallbackRaisingListenerRunsSourceStop() {
+        foreach bool raise_on_log in (False, True) {
+            TestLogAppender appender();
+            Logger logger("sse-h1-raising-listener", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            RaisingLogHttpServer hs(<HttpServerOptionInfo>{"logger": logger}, raise_on_log);
+            on_exit hs.stop();
+            TrackedSseSource src();
+            RecordingSseHandler handler(False, False, True);
+            handler.attached_source = src;
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+
+            string cid;
+            {
+                Socket c();
+                c.connect("127.0.0.1:" + port, Timeout);
+                on_exit c.close();
+                c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+                cid = handler.entered.get(Timeout);
+                hash<auto> h = c.readHTTPHeader(Timeout);
+                assertEq(200, h.status_code,
+                    sprintf("HTTP/1.1 SSE stream started (raise_on_log=%y)", raise_on_log));
+                c.close();
+                string dereg_cid = handler.deregistered.get(Timeout);
+                assertEq(cid, dereg_cid,
+                    sprintf("HTTP/1.1 end callback deregistered cid (raise_on_log=%y)", raise_on_log));
+                assertEq(0, src.stopped.waitForZero(Timeout),
+                    sprintf("sse_source stopped even when listener.logError throws=%y", raise_on_log));
+            }
+            hs.stop();
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("deregisterConnection called once after stop (raise_on_log=%y)", raise_on_log));
+            assertEq(1, src.getStops(),
+                sprintf("sse_source stopped once after stop (raise_on_log=%y)", raise_on_log));
+        }
+    }
+
+    private testRefusesLongLivedDrain503Deregisters() {
+        # HTTP/1.1 drain refusal (normal and throwing deregisterConnection)
+        foreach bool throws_err in (False, True) {
+            TestLogAppender appender();
+            Logger logger("sse-drain-h1", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": Timeout});
+            RecordingSseHandler handler(False, True, throws_err);
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+
+            Counter stop_done(0);
+            on_exit {
+                handler.releaseAll();
+                hs.stopImmediate();
+                stop_done.waitForZero(Timeout);
+            }
+
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+
+            string cid = handler.entered.get(Timeout);
+
+            stop_done.inc();
+            background sub () {
+                on_exit stop_done.dec();
+                hs.stop();
+            }();
+            appender.waitFor("drain started", Timeout);
+
+            handler.releaseAll();
+
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(503, h.status_code, sprintf("HTTP/1.1 drain returns 503 (throws=%y)", throws_err));
+            c.close();
+            assertEq(0, stop_done.waitForZero(Timeout), sprintf("server stop completed (throws=%y)", throws_err));
+
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid, sprintf("HTTP/1.1 drain deregistered cx.id (throws=%y)", throws_err));
+            assertEq(1, handler.getDeregistered().size(),
+                sprintf("HTTP/1.1 drain deregisterConnection called exactly once after stop (throws=%y)", throws_err));
+            if (throws_err) {
+                assertTrue(appender.hasMessage("DEREGISTER-TEST-ERROR"),
+                    "HTTP/1.1 drain throwing deregisterConnection() was logged and swallowed");
+            }
+        }
+
+        # HTTP/2 drain refusal: verifies "<cx.id>:<stream_id>" cid on multiplexed drain 503
+        {
+            hash<auto> tls = getTlsCertKey();
+            TestLogAppender appender();
+            Logger logger("sse-drain-h2", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": Timeout});
+            RecordingSseHandler handler(False, True, False);
+            hs.setDefaultHandler("sse", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": tls.cert,
+                "key": tls.key,
+            }).port;
+            hs.waitForAsyncIo();
+
+            Counter stop_done(0);
+            HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr("h2");
+            Counter req_done(1);
+            on_exit {
+                handler.releaseAll();
+                mgr.closeAll();
+                hs.stopImmediate();
+                req_done.waitForZero(Timeout);
+                stop_done.waitForZero(Timeout);
+                delete mgr;
+            }
+
+            Queue resp_q();
+            string url = "https://127.0.0.1:" + port;
+            background sub () {
+                on_exit req_done.dec();
+                resp_q.push(mgr.request(url, "GET", "/sse", {"Accept": "text/event-stream"}));
+            }();
+
+            string cid = handler.entered.get(Timeout);
+            assertRegex("^[0-9]+:[0-9]+$", cid, "HTTP/2 drain cid has <cx.id>:<stream_id> form");
+
+            stop_done.inc();
+            background sub () {
+                on_exit stop_done.dec();
+                hs.stop();
+            }();
+            appender.waitFor("drain started", Timeout);
+
+            handler.releaseAll();
+
+            hash<auto> resp = resp_q.get(Timeout);
+            assertEq(503, resp.status_code, "HTTP/2 drain returns 503");
+            mgr.closeAll();
+            assertEq(0, req_done.waitForZero(Timeout), "HTTP/2 drain client request finished");
+            assertEq(0, stop_done.waitForZero(Timeout), "HTTP/2 drain server stop completed");
+
+            string dereg_cid = handler.deregistered.get(Timeout);
+            assertEq(cid, dereg_cid, "HTTP/2 drain deregistered <cx.id>:<stream_id>");
+            assertEq(1, handler.getDeregistered().size(),
+                "HTTP/2 drain deregisterConnection called exactly once after stop");
+        }
+    }
+}
