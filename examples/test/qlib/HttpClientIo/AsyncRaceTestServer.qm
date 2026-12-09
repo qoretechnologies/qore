@@ -44,7 +44,7 @@ public class GatedHttp1Server {
         #! the held connections wait for it to reach zero
         Counter late_gate(1);
         bool late_open = False;
-        #! the number of connections that passed the gate
+        #! the number of connections that passed the gate since holdFrom() was called (not counted before)
         int passed = 0;
         #! the number of connections that completed their TLS handshake
         int handshakes = 0;
@@ -128,7 +128,8 @@ public class GatedHttp1Server {
     }
 
     #! Holds the TLS handshakes of the connections that pass the gate as the @p n th one (from 1) or later
-    /** They go on when openLate() or stop() is called
+    /** The connections are counted from the first one that passes the gate after this call; the held ones go on when
+        openLate() or stop() is called
     */
     holdFrom(int n) {
         AutoLock al(m);
