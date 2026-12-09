@@ -2795,6 +2795,15 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
         return schema;
     }
 
+    #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+    /** @return the schema of the table
+
+        @since %MssqlSqlUtilBase 1.1
+    */
+    private *string getOwnTableSchemaName() {
+        return schema;
+    }
+
     #! returns the data filegroup name for the table or @ref nothing if none is known
     *string getTablespaceName() {
         return filegroup;

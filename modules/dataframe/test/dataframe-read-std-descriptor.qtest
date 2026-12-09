@@ -68,6 +68,10 @@ class DataFrameReadStdDescriptorTest inherits QUnit::Test {
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r1.moves_delta.toInt(), "read-no-sandbox/" + mode + ": moved off fd 1");
             }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq("0", r1.pass1_hook_runs, "read-no-sandbox/" + mode
+                    + ": a FIFO cannot seek, so readCSV() takes the non-seekable path");
+            }
 
             hash<string, string> r2 = runChild("read-sandbox", mode);
             assertEq("2", r2.rows, "read-sandbox/" + mode + ": read 2 rows");
@@ -100,6 +104,10 @@ class DataFrameReadStdDescriptorTest inherits QUnit::Test {
         foreach string mode in (Modes) {
             hash<string, string> r = runChild("read-seekable", mode);
             assertEq("2", r.rows, "read-seekable/" + mode + ": read 2 rows from regular file");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq("1", r.pass1_hook_runs, "read-seekable/" + mode
+                    + ": the two-pass seek path ran (tellg() and seekg() work on QoreFdIStream)");
+            }
             assertEq("closed", r.stdout_after, "read-seekable/" + mode + ": fd 1 stays closed");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertGe(1, r.moves_delta.toInt(), "read-seekable/" + mode + ": moved off fd 1");

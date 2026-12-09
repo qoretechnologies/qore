@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - dlopen of the AOT-compiled RestClientIo module and the native contexts of its functions, which are built on their first call
+
+%modern
+# required for Program::loadApplyToUserModule()
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ConnectionProvider
+%requires RestClient
+%requires QUnit
+
+%exec-class RestClientIoAfterProviderReinjectionTest
+
+#! RestClientIo loaded after ConnectionProvider was reinjected into a Program that inherited it (qore#8948)
+/** A Program created by code that has loaded ConnectionProvider inherits its public declarations.  When the module is
+    reinjected into it, its source declares them again, and the Program keeps the inherited ones; the reinjected
+    module must export them, as RestClientIo, loaded afterwards, gets ConnectionProvider from it (RestClient
+    reexports it).  When it exported none of them, the first call of RestClientIo::setupNegotiateAuth() could not
+    resolve ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues: the AOT-compiled module raised
+    AOT-CONTEXT-ERROR, and its source raised parse errors.
+
+    The scenario runs before any test case, as the first action of the test, before any RestClientIo exists: the
+    result does not depend on the order of the test cases.
+*/
+class RestClientIoAfterProviderReinjectionTest inherits QUnit::Test {
+    private {
+        #! the error loading RestClientIo or creating its clients, if any
+        *hash<ExceptionInfo> error;
+
+        #! a client created with the default options
+        *object client;
+
+        #! the error of a client with an invalid delegation mode for Negotiate authentication
+        *hash<ExceptionInfo> negotiate_error;
+    }
+
+    constructor() : QUnit::Test("RestClientIoAfterProviderReinjectionTest", "1.0") {
+        # RestClientIo is not loaded yet; it is loaded after ConnectionProvider is reinjected
+        bool loaded_before = exists get_module_hash().RestClientIo;
+        reinjectProviderAndCreateClients();
+
+        addTestCase("RestClientIo is loaded after ConnectionProvider is reinjected", sub () {
+            assertFalse(loaded_before);
+            assertTrue(get_module_hash().ConnectionProvider.reinjected);
+        });
+        addTestCase("RestClientIo clients can be created after ConnectionProvider is reinjected", \clients());
+        set_return_value(main());
+    }
+
+    private reinjectProviderAndCreateClients() {
+        # the Program inherits the public declarations of ConnectionProvider from this Program
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        try {
+            load_module("RestClientIo");
+            client = create_object("RestClientIo::RestClientIo", {"url": "http://127.0.0.1:1"});
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+            return;
+        }
+        try {
+            create_object("RestClientIo::RestClientIo", {
+                "url": "http://127.0.0.1:1",
+                "negotiate_auth": True,
+                "negotiate_delegation_mode": "invalid-mode",
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            negotiate_error = ex;
+        }
+    }
+
+    clients() {
+        assertNothing(error, error ? get_exception_string(error) : "");
+        assertEq("RestClientIo", client.className());
+        assertEq("http://127.0.0.1:1", client.getUrl());
+        # the delegation modes are checked against the constant of the reinjected module's HttpConnection class
+        assertEq("NEGOTIATE-AUTH-ERROR", negotiate_error.err);
+        assertRegex("invalid negotiate_delegation_mode.*none", negotiate_error.desc);
+    }
+}

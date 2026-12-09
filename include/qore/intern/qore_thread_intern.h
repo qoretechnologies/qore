@@ -927,17 +927,56 @@ DLLLOCAL QoreParseOptions runtime_get_effective_program_parse_options();
     that call is made on behalf of the helper's Program, so the options are those of that Program
 */
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
-//! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
-/** \a code_pgm is nullptr for code that runs in the Program of a library module that declares functional domains but
+
+//! the code making a call, as decided when the options of the call are taken (qore#8634)
+/** The domains that the library module of the code's Program declares relieve the restrictions of the module's own
+    code only (qore_relieve_module_declared_domains()).  The relief uses the domains that the decision read (\a dom),
+    never another load of them: the domains can be applied to a Program after the decision (a Program container that
+    trusted code loads a library module into, Program::loadApplyToUserModule()), and the relief must not apply
+    domains that the decision did not see (it fails closed, qore#8778)
+*/
+struct QoreCallerCode {
+    //! the Program of the code making the call; nullptr for code that runs in the Program of a library module that
+    //! declares functional domains but is not that module's own code (runtime_runs_library_own_code())
+    const QoreProgram* pgm;
+    //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
+    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
+    int64 dom;
+
+    //! no code: no Program and no domains
+    DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {
+    }
+
+    //! the tag of the constructor that leaves \a dom unset
+    struct NoDomInit {};
+
+    //! no code, with \a dom unset: for the member of a call (CodeEvaluationHelper) that the capture of the code making
+    //! it sets, both fields together, before it is read; a store of \a dom on every call is saved, and \a dom is never
+    //! read without a Program; such a value must not be copied before the capture sets it
+    DLLLOCAL explicit QoreCallerCode(NoDomInit) : pgm(nullptr) {
+    }
+};
+
+//! as runtime_take_call_caller_parse_options(), and returns the code making the call in \a code
+/** \a code has no Program for code that runs in the Program of a library module that declares functional domains but
     is not that module's own code (runtime_runs_library_own_code(), qore#8634): the domains that the module declares
     relieve nothing for it (qore_relieve_module_declared_domains())
 */
-DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
-DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
-//! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
-//! without taking the Program that a callback is called for: for an operation that is decided as a call is but makes
-//! none, such as a member access served by builtin code (qore#8026)
-DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm);
+DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(QoreCallerCode& code);
+DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, QoreCallerCode& code);
+//! returns the options and the code (\a code) that runtime_take_call_caller_parse_options() would return, without
+//! taking the Program that a callback is called for: for an operation that is decided as a call is but makes none,
+//! such as a member access served by builtin code (qore#8026)
+DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(QoreCallerCode& code);
+
+#ifdef DEBUG
+//! a hook that the capture of the code making a call runs once it has read the domains for its decision, before it
+//! returns them (runtime_take_call_caller_parse_options(), runtime_get_call_caller_parse_options(),
+//! runtime_caller_code_program()), with the Program decided for: for the test of the relief that follows the decision
+//! with domains applied in between (qore#8778, ut_module_trust_relief_uses_decided_domains() in lib/ql_debug.cpp)
+typedef void (*qore_dbg_after_caller_code_decision_t)(const QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_after_caller_code_decision_t> qore_dbg_after_caller_code_decision;
+#endif
 
 //! returns the parse options of \a pgm with the active runtime parse options override applied
 /** for a call that has already switched to the Program it runs in; \a pgm is the calling Program
@@ -1754,10 +1793,15 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     @param policy resolve the policy managers (true) or the governing ones (false)
     @param found if not nullptr, set to true if any manager was visited, so that the caller can tell a policy that
     allows uncontrolled APIs from one that cannot be resolved (issue #6942)
+    @param past_trusting true (the default) to resolve the restriction of the code: a trusted manager of a Program
+    does not end the walk, so code that it governs and that runs for restricted code is refused them (qore#8947);
+    false for the sandbox of the calling code alone, where the first Program with a manager of its own that governs
+    alone ends the walk (the caller-judged APIs; see check_sandbox_restricted_builtin())
 
     @since Qore 3.0
 */
-DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr,
+        bool past_trusting = true);
 //! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
 //! qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
@@ -2076,6 +2120,17 @@ public:
         (qore_sandbox_context_is_restricted())
     */
     bool restricted = false;
+    //! True if the capturing code was refused uncontrolled APIs by the policy lookup of its sandboxes when the context
+    //! was captured (qore_sandbox_allows_uncontrolled_apis() with the \c Policy purpose); implies \a restricted
+    /** The restriction that the work that continues the context keeps for a policy lookup
+        (qore_thread_reached_context_restricted(); qore#8947).  \a restricted is decided through a policy barrier and
+        a system-policy capability, as code is restricted whatever policy governs it, but the policy lookup of the
+        capturing code is not: code that runs in a policy barrier or a system-policy capability is not refused
+        uncontrolled APIs by the sandboxes of the callers outside it, and the work that it continues is not either
+        (a datasource that the host's code creates in a barrier for a sandboxed request, for example, whose
+        option-setter record is decided by a policy lookup that finds no manager there)
+    */
+    bool policy_restricted = false;
     //! The application that the capturing code acted for (see qore_aio_caller_app_id()), QORE_NO_PROGRAM_ID for none,
     //! or 0 if no sandbox governed it (qore#7148)
     /** The host's code that continues the context (in a thread or a task that the capturing code started or submitted,
@@ -2601,10 +2656,15 @@ DLLLOCAL bool qore_caller_no_external_info(const QoreProgram* pgm = nullptr);
 //! (qore_caller_no_external_info())
 DLLLOCAL std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm = nullptr);
 
-//! Returns \a path for a message: its file name only for code restricted from external information
+//! Returns \a path for a message: its file name only for code restricted from external information,
+//! and guaranteed valid UTF-8 (invalid UTF-8 bytes escaped as \c \xNN)
 /** @see QoreRestrictedMessageScopeHelper
 */
 DLLLOCAL std::string qore_msg_path(const char* path);
+
+//! Returns \a path for a message, converting from its encoding to QCS_DEFAULT when possible and
+//! guaranteeing valid UTF-8
+DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
@@ -2872,15 +2932,16 @@ struct QoreCallParseOptionsOverride {
 //! another Program, or nullptr (QoreRuntimePoState::code_pgm; qore#7202)
 DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
 
-//! returns \a pgm as the Program of the code that makes a call, or nullptr if \a pgm is the Program of a library
-//! module that declares functional domains and the code running is not the module's own (qore#8634)
+//! returns the code making a call that runs in \a pgm: \a pgm with the domains that its module declares, or no Program
+//! if \a pgm is the Program of a library module that declares functional domains and the code running is not the
+//! module's own (qore#8634)
 /** For the checks of the functional domains of a call that take the Program of the calling code from the current
     Program rather than from runtime_take_call_caller_parse_options() or runtime_get_call_caller_parse_options()
     (variants found by argument types, variants fixed by the caller, the variants listed for a call), as those
     functions decide it: the domains that the module declares relieve only its own code (see
-    qore_relieve_module_declared_domains()); nullptr gives no relief (fails closed)
+    qore_relieve_module_declared_domains()); no Program gives no relief (fails closed)
 */
-DLLLOCAL const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm);
+DLLLOCAL QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm);
 
 //! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
 /** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
@@ -3639,6 +3700,15 @@ DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted)
     Unlike qore_caller_is_sandboxed(), only the code that calls the builtin is looked at, not the code that it serves.
 */
 DLLLOCAL bool qore_calling_code_is_sandboxed();
+
+//! Returns true if the sandbox of the calling code allows uncontrolled APIs, not counting its restricted callers
+/** As qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy), where the first Program with a manager
+    of its own that governs alone ends the walk also if the manager allows uncontrolled APIs (a trusted manager): the
+    code that a trusted manager governs is judged by that manager for the caller-judged APIs, also while it runs for
+    restricted code, which makes it restricted for every other API of the domain (qore#8947; see
+    check_sandbox_restricted_builtin())
+*/
+DLLLOCAL bool qore_calling_code_sandbox_allows_uncontrolled_apis();
 
 //! Records that code that is not trusted (see qore_calling_code_is_untrusted()) in the current Program created \a sm
 /** Called by the SandboxManager constructors that %Qore code calls; see qore_sandbox_manager_check_change()
@@ -6006,7 +6076,7 @@ private:
 
 //! Makes the thread quiescent while it waits in a builtin's blocking wait made for the program (issue #6419)
 /** The thread's epoch is cleared before the wait and published again after it, unless the thread runs a frame that
-    holds a type read through a derived type (QoreTypeUnsafeFrameHelper); afterwards, the retired declarations that are
+    holds a type read through a derived type (qore_type_unsafe_frame_add()); afterwards, the retired declarations that are
     pending are freed if they can be.  Only for waits that no type check spans: see "Quiescent waits" in
     design/derived-type-retirement.md for the list and the review of each.
 */
@@ -6053,23 +6123,9 @@ DLLLOCAL bool qore_type_retirement_is_freeing();
 DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
 #endif
 
-//! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
-/** The waits of the thread are not quiescent while it lives (see QoreTypeQuiescentWaitHelper)
-*/
-class QoreTypeUnsafeFrameHelper {
-public:
-    DLLLOCAL QoreTypeUnsafeFrameHelper();
-    DLLLOCAL ~QoreTypeUnsafeFrameHelper();
-
-    DLLLOCAL QoreTypeUnsafeFrameHelper(const QoreTypeUnsafeFrameHelper&) = delete;
-    DLLLOCAL QoreTypeUnsafeFrameHelper& operator=(const QoreTypeUnsafeFrameHelper&) = delete;
-
-private:
-    void* td;
-};
-
-//! Enters (\a delta 1) or leaves (\a delta -1) a frame that holds a type read through a derived type; see
-//! QoreTypeUnsafeFrameHelper
+//! Enters (\a delta 1) or leaves (\a delta -1) a frame that holds a type read through a derived type across the code
+//! that it runs (issue #6419): the waits of the thread are not quiescent (see QoreTypeQuiescentWaitHelper) while it
+//! runs one
 DLLLOCAL void qore_type_unsafe_frame_add(int delta);
 //! Returns the number of such frames that the current thread runs (debug checks and tests)
 DLLLOCAL unsigned qore_type_unsafe_frames();

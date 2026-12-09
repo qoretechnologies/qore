@@ -21959,12 +21959,27 @@ size_t qore_ir_fuse_string_transform_consumers(QoreIRFunction& func) {
     return fusions.size() + switch_fusions.size();
 }
 
+//! returns true if \a ti is the type of a value that holds no other values: an int, a float, a bool, a string, a date,
+//! a binary or a number, whose release cannot run a destructor
+static bool qore_ir_is_scalar_value_type(const QoreTypeInfo* ti) {
+    return ti && (ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo || ti == stringTypeInfo
+        || ti == dateTypeInfo || ti == binaryTypeInfo || ti == numberTypeInfo || ti == softBigIntTypeInfo
+        || ti == softFloatTypeInfo || ti == softBoolTypeInfo || ti == softStringTypeInfo);
+}
+
+//! returns true if \a ti is a list type whose elements hold no other values (list<int>, list<string>, ...)
+/** A list of such a type holds no value whose release can run a destructor, so the release of a reference to it
+    cannot be observed (qore#5578)
+*/
+static bool qore_ir_list_release_unobservable(const QoreTypeInfo* ti) {
+    return QoreTypeInfo::isListType(ti)
+        && qore_ir_is_scalar_value_type(QoreTypeInfo::getUniqueReturnComplexList(ti));
+}
+
 // documented in QoreIRAnalysis.h
 bool qore_ir_value_may_be_observable(const QoreIRFunction& func, QoreIRValue value, const QoreTypeInfo* declared) {
     auto scalar = [](const QoreTypeInfo* ti) -> bool {
-        return ti && (ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo || ti == stringTypeInfo
-            || ti == dateTypeInfo || ti == binaryTypeInfo || ti == numberTypeInfo || ti == softBigIntTypeInfo
-            || ti == softFloatTypeInfo || ti == softBoolTypeInfo || ti == softStringTypeInfo);
+        return qore_ir_is_scalar_value_type(ti);
     };
     if (scalar(declared)) {
         return false;
@@ -22266,6 +22281,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             case QoreIROpcode::SubAny:
             case QoreIROpcode::CastList:
             case QoreIROpcode::CastHash:
+            // the size of a list (l.size()) keeps nothing of it: the read is released after it, as in
+            // <tt>splice l, l.size(), 0, x</tt>, which would otherwise copy the list (qore#5578)
+            case QoreIROpcode::ListSize:
                 return true;
             default:
                 return false;
@@ -22407,6 +22425,12 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                         && !QoreTypeInfo::parseAcceptsReturns(ti, NT_BINARY)) {
                     continue;
                 }
+                in_place_read = true;
+            } else if ((top_level || load->local->isTopLevel()) && qore_ir_list_release_unobservable(ti)) {
+                // a top-level list whose elements hold no other values (list<int>, list<string>, ...): the release of
+                // a read of it cannot run a destructor either, and it is released before a change of the list in
+                // place, such as <tt>splice l, l.size(), 0, x</tt>, which would otherwise copy the list (qore#5578);
+                // in a function, such a read is released before any write of the local below
                 in_place_read = true;
             } else if (top_level || load->local->isTopLevel()) {
                 continue;

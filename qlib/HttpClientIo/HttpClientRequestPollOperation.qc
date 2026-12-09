@@ -252,16 +252,26 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @param body the request body, if any
         @param opts options for the operation
 
-        @throw HTTPCLIENT-URL-ERROR the URL has no host
+        @throw HTTPCLIENT-URL-ERROR the URL cannot be parsed (the message gives no form of it) or has no host
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field frames the message or is specific to the connection
+        (see @ref httpclientio_request_headers)
     */
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
+        }
+        # the URL is parsed before it is checked, so that the error for a URL that the parser refuses is the parser's,
+        # which gives no form of the URL (qore#8959)
+        try {
+            parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "HTTPCLIENT-URL-ERROR", ex.desc;
         }
         *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
         if (!parts || !parts[1].val()) {
@@ -521,7 +531,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             rejectIntern(translateError(<ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
                 "desc": sprintf("no response received for %s %s within the timeout", getFollower().getMethod(),
-                    getFollower().getRequestUrl()),
+                    http_client_diagnostic_target(getFollower().getRequestUrl())),
             }));
         }
     }
@@ -586,6 +596,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             });
             rf = new HttpRedirectFollower(url, path, method, headers, body,
                 opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+            # the URLs in its errors are given with their sensitive query values masked
+            rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
         return rf;
     }
@@ -734,7 +746,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         int max_size = opts.max_response_body_size ?? mgr.getMaxResponseBodySize();
         if (max_size > 0 && !opts.keep_stream && !opts.headers_only && body_size > max_size) {
             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the maximum "
-                "response body size of %d bytes", rf.getRequestUrl(), max_size);
+                "response body size of %d bytes", http_client_diagnostic_target(rf.getRequestUrl()), max_size);
         }
         body_chunks += bin;
     }
@@ -916,7 +928,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
-                ? "connection" : "response", opts.connect_only ? rf.getOrigin() : rf.getRequestUrl());
+                ? "connection" : "response",
+                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
             # a connection that was not established after a retried attempt gives the error of that attempt
             if (state == ST_CONNECTING && retried_error) {
                 throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
@@ -935,22 +948,43 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (io_timeout > 0 && state == ST_RECEIVING && stream
                 && stream.getInactiveTimeSince(sent_us) >= io_timeout * 1000) {
             throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)", io_timeout,
-                rf.getRequestUrl());
+                http_client_diagnostic_target(rf.getRequestUrl()));
         }
     }
 
-    #! Returns @ref True while the tracked connection is still connecting
+    #! Returns @ref True while the tracked connection is still connecting, or is a leg of an unresolved race
+    /** The connection manager drives a happy-eyeballs race to its end and signals the operation's notifier then, so
+        a leg of a race that is still in flight is pending whether or not it has settled itself (qore#8913)
+    */
     private bool connectionPending() {
-        return exists tracked && !HttpClientRequestPollOperation::failed(tracked) && !tracked.isReady()
-            && !mgr.isUnresolvedRaceLeg(tracked);
+        if (!exists tracked) {
+            return False;
+        }
+        if (!HttpClientRequestPollOperation::failed(tracked) && !tracked.isReady()) {
+            return True;
+        }
+        return mgr.isUnresolvedRaceLeg(tracked);
     }
 
     #! Counts the tracked connection as a failed attempt if it failed before it could be used
-    /** @throw HTTPCLIENT-CONNECT-ERROR the connection attempts failed more often than allowed
+    /** A candidate of a happy-eyeballs race that another candidate won is not a failed attempt (qore#8922), and the
+        error of a race that failed is raised as it is (qore#8913)
+
+        @throw HTTPCLIENT-CONNECT-ERROR the connection attempts failed more often than allowed, or the race of the
+        connection failed with it
+        @throw SOCKET-CONNECT-ERROR, SOCKET-SSL-ERROR, NETWORK-ACCESS-DENIED the race of the connection failed with it
     */
     private checkConnectionFailure() {
         *HttpClientConnection conn = remove tracked;
         if (!conn || !HttpClientRequestPollOperation::failed(conn) || mgr.isUnresolvedRaceLeg(conn)) {
+            return;
+        }
+        # the outcome of a race is recorded before the race leaves the races in flight (see
+        # HttpClientConnectionManager::isUnresolvedRaceLeg())
+        if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+            throw race_err.err, race_err.desc, race_err.arg;
+        }
+        if (conn.lostRace()) {
             return;
         }
         *hash<auto> err = conn.getPollOperation().getError();
@@ -1004,11 +1038,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         };
     }
 
-    #! Returns a URL without user information, for error messages
+    #! Returns a URL without user information and with its sensitive query values masked, for error messages
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
         try {
-            return regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1");
+            # any password is masked first, as the expression ends the user information at a '/', '?' or '#', which
+            # a password can have (a raw '#' as before Qore 3; qore#8827)
+            return http_client_diagnostic_target(regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1"));
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }

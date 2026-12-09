@@ -471,7 +471,7 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
             if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.desc =~ /Connection refused/) {
                 throw ex.err, sprintf("%s; no debug server listens at %y: check that the debug server runs and the "
                     "port that it printed when it started (qdbg-server prints \"debug server listening on port "
-                    "<port>\")", ex.desc, args.url), ex.arg;
+                    "<port>\")", ex.desc, get_masked_url(args.url)), ex.arg;
             }
             rethrow;
         }

@@ -28,7 +28,9 @@
     statements in no exception region of its frame is closed, after its catch variable is released, by a throw or
     rethrow in it (x1, x2), and, when a call in it raises an exception or it runs a thread_exit, left where the
     exception leaves the frame (k1-k5) or lands in it (k6-k8), before the locals of the blocks around it are
-    released; s2 covers the order of the blocks of such a catch block in another try block.  CatchScopeHandlers.q gives the output of
+    released; s2 covers the order of the blocks of such a catch block in another try block.  An exception raised in such a
+    region before the frame opened a catch scope, or after it closed it, leaves the catch scopes of the callers open
+    (u1, u2; qore#9067).  CatchScopeHandlers.q gives the output of
     the AST interpreter in every execution mode and compiled with qcc.
 */
 class CatchScopeHandlersTest inherits QUnit::Test {
@@ -120,6 +122,10 @@ k8: [\"del:arg\", \"del:local\"]
 k8: [\"del:arg\", \"del:local\"]
 s2: [\"sel a\", \"sel b\", \"sel c\", \"caught:RANGE-ERROR\", \"[3, 4]\"]
 s2: [\"sel a\", \"sel b\", \"sel c\", \"caught:RANGE-ERROR\", \"[3, 4]\"]
+u1: [\"del:inner\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
+u1: [\"del:inner\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
+u2: [\"del:inner\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
+u2: [\"del:inner\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
 ";
 
         #! the optimization levels of the AOT compiles

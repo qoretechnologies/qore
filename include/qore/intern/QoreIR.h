@@ -5709,6 +5709,14 @@ public:
     //! records it)
     bool handler_own_locals_known = false;
 
+    //! For an AOT coordinator: the closure-bound locals whose scope instructions are in its outlined helpers
+    /** A local that several outlined regions share stays in the coordinator's all_body_locals, whose exit cleanup pops
+        its closure variable if it is still on the stack; the helpers push and pop it where its scope begins and ends,
+        so the coordinator does not push it at its entry as a closure-bound local without a scope of its own
+        (QoreIRToLLVM::emitLocalInstantiation(); qore#8607)
+    */
+    std::unordered_set<const void*> outlined_scoped_locals;
+
     // Mapping of LocalVar* pointers to their slot IDs (computed during IR analysis)
     // Used by the IR interpreter to convert unordered_map lookups to direct array access
     std::unordered_map<const LocalVar*, uint32_t> local_var_slots;
@@ -6146,7 +6154,10 @@ public:
         or a binary, also of top-level code, is released after its last use as well when the statement changes the
         local in place later (qore_ir_get_local_changed_in_place(): splice, extract, += through the lvalue path, ...):
         its reference would otherwise make the change copy the whole value, as in <tt>splice s, s.size() - 2</tt>,
-        while the AST interpreter changes the value that the variable holds alone (qore#8695).
+        while the AST interpreter changes the value that the variable holds alone (qore#8695).  The same applies to a
+        read of a top-level list whose elements hold no other values (list<int>, list<string>, ...), whose release
+        cannot be observed either; and the size of a list (ListSize, as in <tt>splice l, l.size(), 0, x</tt>) is a use
+        that only takes a value from the read (qore#5578).
 
         Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
         thread-local stack and for which only the reads of the last paragraph are released; there, the read of a

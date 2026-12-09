@@ -25,14 +25,45 @@
 #! Contains all public definitions in the BedrockDataProvider module
 public namespace BedrockDataProvider {
 #! Routes Bedrock control-plane and runtime paths to their regional endpoints
-/** Both endpoints use the same SigV4 service name and connection manager.  A single routing client lets
-    schema-derived runtime actions use control-plane reference-data listings without leaking endpoint
-    selection into action implementations.
+/** Both endpoints use the same SigV4 service name.  A single routing client lets schema-derived runtime actions use
+    control-plane reference-data listings without leaking endpoint selection into action implementations.
+
+    The control-plane client shares the connection manager of the runtime client unless the runtime's requests are
+    checked with a pinned certificate (\c ssl_pinned_cert of the client or of its shared connection manager): the pin
+    is that of the runtime server, so a control-plane endpoint of another origin gets a connection manager of its own
+    (@ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"), with the proxy,
+    timeouts, limits, redirect and other settings of the runtime's manager, and its TLS options without the pin and
+    the opt-outs that rely on it (see @ref RestClient::rest_tls_options_for_other_server()
+    "rest_tls_options_for_other_server()"); when the runtime's manager has no trust option, the control plane is
+    verified with the trust options of the client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl()
+    "getTlsOptionsForUrl()"), and always verified, whatever the process-wide TLS verification mode (qore#8723).
+
+    The control-plane client signs its requests with the credentials that the runtime client resolved, also the
+    temporary credentials of a role that it assumed (\c aws_role_arn): it makes no credential exchange of its own.
+
+    The control-plane client is created once, with the router, by the code that creates the router; the choice between
+    a copy of the runtime's manager and the runtime's manager itself is made then.  Code that may not copy the
+    runtime's manager (code that a sandbox restricts and that does not own it, code restricted from the \c NETWORK
+    functional domain, or code for which the manager is bound to the runtime's target) does not get a copy: the
+    control-plane client of a router that it creates uses the runtime's manager, which checks the control-plane
+    requests with the runtime's pin and binding.  @ref close() closes the idle connections of the control plane's own
+    manager without shutting it down, so the control plane stays usable.  The logger and the URL path mask set on the
+    router (setLogger(), setUrlPathMask()) are set on the control-plane client too.
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
+    public {
+        #! The options of the runtime client with which the control-plane client would resolve credentials itself
+        const ControlCredentialOptions = ("aws_keyid", "aws_secret", "aws_token", "aws_role_arn",
+            "aws_role_session_name", "aws_external_id", "aws_sts_endpoint", "aws_sts_region", "aws_duration_seconds");
+    }
+
     private {
-        #! Control-plane client sharing this client's connection manager
+        #! Control-plane client, which shares this client's connection manager unless the manager pins the runtime's
+        #! certificate
         *AwsRestClient::AwsRestClientIo control;
+
+        #! The connection manager of the control-plane client when it does not share this client's manager
+        *HttpClientIo::HttpClientConnectionManager control_mgr;
 
         #! Retains the supplied manager's owner for this router and every child action using it
         *AwsRestClient::AwsRestClientIo source_client;
@@ -47,13 +78,120 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr,
             *AwsRestClient::AwsRestClientIo source_client)
-            : AwsRestClient::AwsRestClientIo(opts, shared_mgr) {
+            : AwsRestClient::AwsRestClientIo(opts + (source_client ? {"url_path_mask_source": source_client} : {}),
+                shared_mgr) {
         self.source_client = source_client;
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
         if (control_url != getUrl()) {
-            control = new AwsRestClient::AwsRestClientIo((opts - "bedrock_control_url")
-                + {"url": control_url}, getConnectionManager());
+            # the control plane signs its requests with the credentials of the runtime client, which resolved them
+            # (from the environment, the instance metadata or an STS AssumeRole exchange made with the TLS options of
+            # a credential exchange of the runtime client); the control-plane client makes no credential exchange of
+            # its own, which would not have the runtime's TLS options (qore#8723)
+            hash<auto> creds = {"aws_keyid": aws_keyid, "aws_secret": aws_secret};
+            if (aws_token.val()) {
+                creds.aws_token = aws_token;
+            }
+            # the control-plane client masks as this client does, from before it sends a request (qore#8810)
+            createControl(opts - ("bedrock_control_url", "url_path_mask_source") - RestClient::ServiceTlsOptions
+                - ControlCredentialOptions + creds + {"url": control_url, "url_path_mask_source": self});
+        }
+    }
+
+    #! Closes all connections of this client and the idle connections of its control-plane client
+    /** As with @ref RestClientIo::RestClientIo::close() "RestClientIo::close()", the connections of a shared
+        connection manager given to the constructor are not closed; the idle connections of the control plane's own
+        connection manager (see @ref BedrockDataProvider::BedrockEndpointRestClientIo "BedrockEndpointRestClientIo")
+        are, without shutting that manager down, so that the control plane stays usable; code that may not change the
+        state of that manager (code that a sandbox restricts and that does not own it) does not close them
+    */
+    close() {
+        on_exit {
+            if (control_mgr) {
+                try {
+                    control_mgr.closeIdleConnections();
+                } catch (hash<ExceptionInfo> ex) {
+                    # code that may not change the state of the manager does not close its connections, as
+                    # RestClientIo::close() does not close a shared manager
+                    if (ex.err != "PERMISSION-DENIED") {
+                        rethrow;
+                    }
+                }
+            }
+        }
+        AwsRestClient::AwsRestClientIo::close();
+    }
+
+    #! Sets the logger of this client and of its control-plane client
+    /** The logger is set on the control-plane client first: the router and its control-plane client are created by
+        the same code, so a caller that may not set it is refused before anything is changed.  The two are not set
+        atomically: concurrent calls can leave the router and its control-plane client with the loggers of different
+        calls
+
+        @copydoc RestClientIo::RestClientIo::setLogger()
+    */
+    setLogger(*LoggerInterface logger) {
+        if (control) {
+            control.setLogger(logger);
+        }
+        AwsRestClient::AwsRestClientIo::setLogger(logger);
+    }
+
+    #! Sets the URL path mask of this client and of its control-plane client
+    /** The mask is set on the control-plane client first: the router and its control-plane client are created by the
+        same code, so a caller that may not set it is refused before anything is changed.  The two are not set
+        atomically: concurrent calls can leave the router and its control-plane client with the masks of different
+        calls; the exceptions of the control-plane requests are masked with the router's mask too (see
+        @ref RestClientIo::RestClientIo::maskDiagnosticException() "maskDiagnosticException()")
+
+        @copydoc RestClientIo::RestClientIo::setUrlPathMask()
+    */
+    setUrlPathMask(*code<string(string)> mask) {
+        if (control) {
+            control.setUrlPathMask(mask);
+        }
+        AwsRestClient::AwsRestClientIo::setUrlPathMask(mask);
+    }
+
+    #! Returns a copy of this client for another URL, whose control-plane client has the URL path mask of this client
+    /** @copydoc RestClientIo::RestClientIo::copyWithUrl()
+    */
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        RestClient::AbstractRestClient copy = AwsRestClient::AwsRestClientIo::copyWithUrl(new_url);
+        # the copy has the mask of this client (RestClientIo::copyWithUrl()), which its control-plane client gets
+        # too; the exceptions of its control-plane requests are masked with the copy's mask in any case
+        if (copy instanceof BedrockEndpointRestClientIo) {
+            cast<BedrockEndpointRestClientIo>(copy).inheritControlUrlPathMask();
+        }
+        return copy;
+    }
+
+    #! Gives the control-plane client of a copy of this client the URL path mask of the copy
+    /** The mask is given with @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()",
+        the mechanism of the clients derived from a client, so that the mask is never given out (qore#8810): on the
+        connection manager of the copy, which the control-plane client shares unless it has a manager of its own, the
+        registration of the copy's mask is copied with no caller check; nothing is done if the copy has no mask.
+
+        Code that may not change the mask of the control-plane client or register the mask with the control plane's
+        own connection manager (code that a sandbox restricts and that does not own them, which copies a client lent
+        to it) leaves the control-plane client without it: its exceptions are masked by the router.  That this is
+        safe rests on two assumptions:
+        - in the cases refused, the control plane's manager is the shared manager of the host, with which the mask
+          of the copied client is registered already (RestClientIo::copyWithUrl() registers it for the copy without
+          a caller check), so that the manager masks what it logs
+        - the control-plane client (an AWS REST client) logs no request paths itself, at the client level, where
+          only its own mask would apply
+    */
+    private:internal inheritControlUrlPathMask() {
+        if (!control) {
+            return;
+        }
+        try {
+            control.inheritUrlPathMaskFrom(self);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
+                rethrow;
+            }
         }
     }
 
@@ -66,9 +204,18 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body,
             *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoRequest(method, path, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
+        *AwsRestClient::AwsRestClientIo c = getControl(path);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoRequest(method, path, body, hdr);
     }
 
     #! Sends a pre-serialized request to the endpoint owning its path
@@ -80,27 +227,98 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
             *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoEncodedRawRequest(method, path, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
+        *AwsRestClient::AwsRestClientIo c = getControl(path);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoEncodedRawRequest(method, path, body, hdr);
     }
 
     #! Routes an explicit target to the endpoint owning its path
     /** @copydoc RestClient::AbstractRestClient::restDoRequestTarget() */
     hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoRequestTarget(method, target, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
+        *AwsRestClient::AwsRestClientIo c = getControl(target.path);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoRequestTarget(method, target, body, hdr);
     }
 
     #! Routes an explicit schema target while preserving SigV4 encoded-path handling
     /** @copydoc RestClient::AbstractRestClient::restDoRawRequestTarget() */
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
-        return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoEncodedRawRequestTarget(method, target, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
+        *AwsRestClient::AwsRestClientIo c = getControl(target.path);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoEncodedRawRequestTarget(method, target, body, hdr);
+    }
+
+    #! Returns the control-plane client for a path of the control plane, or @ref nothing for a runtime path
+    private:internal *AwsRestClient::AwsRestClientIo getControl(string path) {
+        return BedrockEndpointRestClientIo::isRuntimePath(path) ? NOTHING : control;
+    }
+
+    #! Creates the control-plane client in the constructor
+    /** @param control_opts the options of the control-plane client, without its TLS options
+    */
+    private:internal createControl(hash<auto> control_opts) {
+        # the TLS options of the control-plane endpoint: a certificate pinned for the runtime server is not given to
+        # a control-plane endpoint of another origin, nor are the opt-outs that rely on it (qore#8723)
+        hash<auto> tls_opts = getTlsOptionsForUrl(control_opts.url);
+        HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
+        if (!mgr.getSslPinnedCertificate() || exists tls_opts.ssl_pinned_cert) {
+            control_mgr = NOTHING;
+            control = new AwsRestClient::AwsRestClientIo(control_opts + tls_opts, mgr);
+            return;
+        }
+        # the manager checks every server with its pin, so the control-plane client gets a manager of its own: a
+        # copy of the runtime's manager, with its proxy, timeouts, limits and other settings, whose TLS options are
+        # those of the runtime's manager for another server; the trust options of the client apply when the manager
+        # has none
+        hash<auto> mgr_tls = mgr.getTlsOptions();
+        if (!mgr_tls{RestClient::ServiceTlsTrustOptions}.empty()) {
+            tls_opts -= RestClient::ServiceTlsTrustOptions;
+        }
+        try {
+            control_mgr = mgr.copyWithTlsOptions(RestClient::rest_tls_options_for_other_server(tls_opts + mgr_tls));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+            # the code that creates the router may not copy the runtime's manager (code that a sandbox restricts and
+            # that does not own it, code restricted from the network, or code for which the manager is bound to the
+            # runtime's target): the control plane uses the runtime's manager, as the code may use it, which checks
+            # the control-plane server with the pin and the binding of the runtime (fail closed)
+            control_mgr = NOTHING;
+            control = new AwsRestClient::AwsRestClientIo(control_opts, mgr);
+            return;
+        }
+        # the TLS settings are those of the manager
+        control = new AwsRestClient::AwsRestClientIo(control_opts, control_mgr);
     }
 
     #! Returns true for paths belonging to the Bedrock Runtime service

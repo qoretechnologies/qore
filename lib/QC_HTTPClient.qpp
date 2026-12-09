@@ -219,7 +219,8 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_bool_strings
-    The \c ssl_verify_cert option of the constructor must be a boolean value: a \c bool; an \c int, where \c 0 is
+    The \c ssl_verify_cert option of the constructor, and the \c ssl key of an entry of its \c protocols option,
+    must be a boolean value: a \c bool; an \c int, where \c 0 is
     @ref False "False" and any other value @ref True "True"; or a string that is a boolean value: exactly \c "true",
     \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
     @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
@@ -227,8 +228,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     followed by more letters, and ASCII letters are compared without regard to case); or a decimal integer with an
     optional sign, which is @ref True "True" if it is not zero.  These are the spellings that \c parse_boolean_strict()
     of the \c Util module accepts.  Any other string, including an empty or whitespace-only string, a string with
-    surrounding whitespace and a number in another format (ex: \c "1.0"), and a value of any other type (such as a
-    list, a hash, a float, a number, a binary, a date, an object or @ref NULL) raise \c HTTP-CLIENT-OPTION-ERROR,
+    surrounding whitespace, a number in another format (ex: \c "1.0") and a string that is not valid in its encoding,
+    and a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object, a closure
+    or @ref NULL) raise \c HTTP-CLIENT-OPTION-ERROR,
     which names the option and, for a value of another type, the type, but not the value, as it can be a credential.
     This is the rule of a \c bool location option of the \c FileLocationHandler module and of
     \c HttpClientIo::http_client_bool_option(), which the clients of the \c HttpClientIo, \c RestClientIo,
@@ -237,9 +239,11 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
 
     Before %Qore 3.0, the value was converted leniently, which could set the verification of the server other than
     intended (issue #8875): @ref NULL, an empty string, \c 0.0 or an empty list, hash or binary was
-    @ref False "False", and every other non-empty string, also \c "false", \c "no" and \c "off", was
-    @ref True "True".  A configuration that gave such a value gives a \c bool or one of the spellings above, or leaves
-    the option out.
+    @ref False "False", and, under the default @ref perl-bool-eval "%perl-bool-eval", every other non-empty string,
+    also \c "false", \c "no" and \c "off", was @ref True "True" (under @ref strict-bool-eval "%strict-bool-eval",
+    a string was converted as a number, so that \c "false" and \c "no" were @ref False "False" and \c "1abc"
+    @ref True "True").  A configuration that gave such a value gives a \c bool or one of the spellings above, or
+    leaves the option out.
 
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
@@ -677,7 +681,10 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       the URI unreserved character <tt>~</tt> is accepted unencoded (ex: <tt>/~user/catalog.xsd</tt>)
     - \c protocols: A hash describing new protocols, the key is the protocol name and the value is either an integer
       giving the default port number or a hash with \c "port" and \c "ssl" keys giving the default port number and a
-      boolean value to indicate that an SSL connection should be established
+      boolean value to indicate that an SSL connection should be established; \c "ssl" must be a \c bool, an \c int
+      or a boolean string as described in @ref httpclient_bool_strings, else \c HTTP-CLIENT-OPTION-ERROR is raised,
+      which names the key (as \c "protocols.<name>.ssl") but not the value; without it, the protocol does not use TLS
+      (since %Qore 3.0, issue #9017; before, this key was converted leniently, as \c ssl_verify_cert was)
     - \c proxy: The proxy URL for connecting through a proxy
     - \c http_fields_at_top_level: if @ref False "False", the fields of a response are given only under the
       \c "headers" and \c "trailers" keys of the hash that the send methods return, and not at its top level too
@@ -741,7 +748,7 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
     @throw HTTP-CLIENT-OPTION-ERROR the \c ssl_verify_cert option is not a boolean value (see
     @ref httpclient_bool_strings; since %Qore 3.0)
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since
     %Qore 3.0); see @ref httpclient_url_port
@@ -3333,7 +3340,7 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @param url the new URL for the object
 
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol (scheme) passed in URL
     @throw HTTP-CLIENT-URL-ERROR the URL host (for example a decoded UNIX socket path) contains a NUL character;
     see @ref path_nul_characters
@@ -3414,7 +3421,7 @@ nothing HTTPClient::setProxyURL() {
 httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @endcode
 
-    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-PROXY-PROTOCOL-ERROR unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the proxy URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
     @ref httpclient_url_port

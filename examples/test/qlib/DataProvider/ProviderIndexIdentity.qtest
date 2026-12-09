@@ -7,6 +7,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 %requires json
 %requires yaml
 %exec-class ProviderIndexIdentityTest
@@ -133,7 +134,8 @@ class ProviderIndexIdentityTest inherits QUnit::Test {
 
     private unresolvedTest() {
         TmpDir tmp("provider-index-unresolved-");
-        ProviderIndexUtil::setEnvironmentVariable(tmp.path);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(tmp.path);
+        on_exit restore_index_dir();
         hash<DataProviderIndexInfo> original = <DataProviderIndexInfo>{
             "factorymap": {"preserved": "Original"},
         };

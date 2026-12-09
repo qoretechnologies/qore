@@ -52,3 +52,6 @@ qore_rt_dbg_step_aot
 qore_rt_dbg_step_event
 qore_rt_dbg_synthetic_block_step
 qore_rt_dbg_synthetic_block_step_event
+
+# called by the keyed-hash macros in include/qore/intern/qore_keyed_hash.h, which the code of modules can expand
+qore_intern_dbg_keyed_hash_site

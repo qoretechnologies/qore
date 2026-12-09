@@ -677,38 +677,57 @@ public class AbstractFileLocationHandler {
 
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
-        password can contain unencoded \c "/", \c "?", \c "#", \c ":", and \c "@" characters.  If the location
-        cannot be parsed, everything up to the last \c "@" is removed.
+        password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
+        the authority (it must be encoded as \c "%23").  The result is built from the user name and password that
+        @ref Qore::parse_url() "parse_url()" returns, never from masked text: a location in which it finds no user
+        information is returned unchanged, and the user information that it finds is removed as given in the
+        location.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the
+        user information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and so
+        is a location whose result could still hold a password that the parser does not find, which
+        @ref Qore::get_masked_url() "get_masked_url()" would mask in it (such as a password that %Qore 2 read in it,
+        or text after a raw \c "#" that it masks as a fail-safe): the result is never given with any text masked.
 
         @param location a location string
 
-        @return the location string without user information
+        @return the location string without user information, or \c "<masked>" if it cannot be parsed or if its result
+        could hold a password
 
         @since FileLocationHandler 3.0
     */
     static string removeUserInfo(string location) {
-        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
-        if (!parts || parts[1] !~ /@/) {
+        if (location == "") {
             return location;
         }
-        string rest = parts[1];
-        *hash<UrlInfo> url;
+        # the result is built from the fields of parse_url(), which the connection uses, and never from the text of
+        # get_masked_url(), which is for display only and can be masked more than the location's user information
+        # (qore#8959)
+        hash<UrlInfo> url;
         try {
             url = parse_url(location);
         } catch (hash<ExceptionInfo> ex) {
-            # the location cannot be used; never report anything that could be user information
+            return "<masked>";
         }
-        if (url) {
-            if (!exists url.username && !exists url.password) {
-                return location;
-            }
-            string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
-            if (rest.startsWith(user_info)) {
-                return parts[0] + rest.substr(user_info.length());
-            }
+        if (!exists url.username && !exists url.password) {
+            return AbstractFileLocationHandler::checkNoHiddenPassword(location);
         }
-        rest =~ s/^.*@//s;
-        return parts[0] + rest;
+        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        string prefix = parts ? parts[0] : "";
+        string rest = parts ? parts[1] : location;
+        # parse_url() returns the user name and password as given in the location (it does not decode them)
+        string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
+        if (rest.startsWith(user_info)) {
+            return AbstractFileLocationHandler::checkNoHiddenPassword(prefix + rest.substr(user_info.length()));
+        }
+        # the user information was not found where the parser read it
+        return "<masked>";
+    }
+
+    #! Returns a location built from the parser's fields, or \c "<masked>" if it could hold a password
+    /** get_masked_url() is used only to decide: a location that it would mask can hold a password that the parser
+        does not find, and no part of it is given (qore#8959)
+    */
+    private:internal static string checkNoHiddenPassword(string location) {
+        return get_masked_url(location) == location ? location : "<masked>";
     }
 
     #! Returns an absolute \c file:// URI for a local path
@@ -780,31 +799,36 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
 
         @throw LOCATION-ERROR the URI is not an absolute \c file URI of a supported form: it has another scheme, an
         authority other than \c localhost, a query (even an empty one), a relative path, a malformed
-        percent-encoded octet, or an encoded NUL character
+        percent-encoded octet, or an encoded NUL character; the message gives the URI as
+        @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if @ref Qore::parse_url()
+        "parse_url()" refuses it
 
         @since FileLocationHandler 3.0
     */
     static string getPathFromFileUri(string uri) {
         *list<*string> parts = (uri =~ x/^[Ff][Ii][Ll][Ee]:(\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/s);
         if (!parts) {
-            throw "LOCATION-ERROR", sprintf("%y is not a file URI", uri);
+            throw "LOCATION-ERROR", sprintf("%y is not a file URI", get_masked_url(uri));
         }
         if (exists parts[0] && parts[1].val() && parts[1].lwr() != "localhost") {
-            throw "LOCATION-ERROR", sprintf("file URI %y names host %y; only local files can be read", uri,
-                parts[1]);
+            # the authority is not given: it can hold user information
+            throw "LOCATION-ERROR", sprintf("file URI %y names a host; only local files can be read",
+                get_masked_url(uri));
         }
         if (exists parts[3]) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file",
+                get_masked_url(uri));
         }
         string path = parts[2] ?? "";
         if (path !~ /^\//) {
-            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", get_masked_url(uri));
         }
         if (path =~ /%(?![0-9A-Fa-f]{2})/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet",
+                get_masked_url(uri));
         }
         if (path =~ /%00/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", get_masked_url(uri));
         }
         path = decode_url(path);
         # a path below the virtual working directory of getFileUri() (qore#7586)
@@ -1554,8 +1578,14 @@ getHandlerNames
         @throw LOCATION-ERROR \a client is not supported, no URL was given for a connection manager, or an unsupported
         request option was given
 
-        @note The client is shared with everything else using the connection, so the handler sends any request
-        headers per request rather than changing the client's own defaults
+        @note
+        - The client is shared with everything else using the connection, so the handler sends any request headers
+          per request rather than changing the client's own defaults
+        - The \c headers option of a location cannot give a header that names the target, carries credentials,
+          names the client's address, frames the message, applies to the connection, routes it through proxies
+          or overrides the request method, nor a header name that is not an HTTP token; such a location raises
+          \c LOCATION-ERROR (see @ref filelocationhandler_conn_fixed for the headers;
+          <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since FileLocationHandler 3.0
     */
@@ -1573,6 +1603,10 @@ getHandlerNames
         another kind of object raise \c UNIMPLEMENTED
 
         @return a file location handler bound to \a client
+
+        @note The \c headers option of a location cannot give a header that names the target or carries credentials,
+        as for @ref getHttpHandlerForClient() (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue
+        8931</a>)
 
         @since FileLocationHandler 3.0
     */

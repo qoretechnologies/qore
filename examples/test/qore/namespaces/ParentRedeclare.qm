@@ -12,8 +12,9 @@ module ParentRedeclare {
     license = "MIT";
 }
 
+# the parent Program declares SharedPort as 8001: the module's code reads the parent's value, which its Program keeps
 public namespace ParentRedeclareNs {
-    public const SharedPort = 8001;
+    public const SharedPort = 8002;
     public const SharedName = "parent-api";
 
     public class SharedClass {
@@ -21,5 +22,15 @@ public namespace ParentRedeclareNs {
 
     public enum SharedEnum : string {
         Value = "value",
+    }
+
+    #! returns the value of SharedPort that the module's code reads
+    public int sub sharedPort() {
+        return SharedPort;
+    }
+
+    #! returns True if the object is of the SharedClass that the module's code uses
+    public bool sub isSharedClass(object o) {
+        return o instanceof SharedClass;
     }
 }

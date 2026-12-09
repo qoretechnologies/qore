@@ -265,13 +265,20 @@ string sub try_poller(object conn, *hash<auto> opts) {
         # a string that is not a boolean value, including an empty or whitespace-only one, raises the error of a bool
         # connection option, which names the option and the value (qore#8744, qore#8857)
         hash<string, FtpConnection> conns = {"no setting": getConnection(), "False": conn};
+        # also a string that is not valid in its encoding, which raises the same error and not the INVALID-ENCODING
+        # of a regular expression (qore#8875)
+        list<string> bad = ("", " ", "ture", binary_to_string(<74ff65>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("no", "UTF-16LE")) + <00d8>, "UTF-16LE"));
         foreach hash<auto> i in (conns.pairIterator()) {
-            foreach string v in (("", " ", "ture")) {
-                string label = sprintf("%y with connection setting %s", v, i.key);
+            foreach string v in (bad) {
+                # a string that is not valid in its encoding cannot be written as text: it is not given
+                bool valid = v.isEncodingValid();
+                string label = sprintf("%s with connection setting %s", valid ? sprintf("%y", v)
+                    : sprintf("invalid %s string %y", v.encoding(), binary(v)), i.key);
                 assertEq(sprintf("CONNECTION-OPTION-ERROR: Connection \"ftp\" (type \"FTP connection\") data provider "
-                    "\"ftppoller\" option \"ssl_verify_cert\" was passed with string %y, which is not a boolean value; "
-                    "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", v),
-                    tryPoller(i.value, {"ssl_verify_cert": v}), label);
+                    "\"ftppoller\" option \"ssl_verify_cert\" was passed with %s, which is not a boolean value; "
+                    "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
+                    valid ? sprintf("string %y", v) : "a string"), tryPoller(i.value, {"ssl_verify_cert": v}), label);
             }
         }
     }

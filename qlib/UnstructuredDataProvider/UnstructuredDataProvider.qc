@@ -355,9 +355,13 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
         if (copts.platformclient) {
             platform_rest = copts.platformclient;
         } else if (copts.apikey.val()) {
+            # When building from a caller-supplied restclient without an explicit url option,
+            # take the URL from the restclient rather than the hosted default filled in by
+            # checkOptions() so self-hosted credentials are never routed to the hosted Platform API.
+            *string eff_url = (copts.restclient && !options.url.val()) ? rest.getUrl() : copts.url;
             platform_opts = {
                 "apikey": copts.apikey,
-                "url": copts.url,
+                "url": eff_url,
                 "platform_url": copts.platform_url,
             };
         }

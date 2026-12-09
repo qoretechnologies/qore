@@ -14,6 +14,7 @@
 %requires Mime
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -21,13 +22,24 @@
 
 #! Verifies that provider-index construction records registration failures and never certifies a partial catalog
 public class ProviderIndexInitializationFailureTest inherits QUnit::Test {
+    private {
+        *string saved_index_dir;
+    }
+
     constructor() : Test("ProviderIndex initialization failures", "1.0") {
+        saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
         addTestCase("structured deferred failure is recorded by repeated discovery", \deferredFailureTest());
         addTestCase("reported eager failure is filtered, retained, and recorded", \eagerFailureTest());
         addTestCase("environment source failures remain visible and retryable", \environmentFailureTest());
         addTestCase("environment provider failures remain visible and retryable",
             \environmentProviderFailureTest());
+        addTestCase("no leftover index dir after failure tests", \noLeftoverIndexDirTest());
         set_return_value(main());
+    }
+
+    private noLeftoverIndexDirTest() {
+        assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "ProviderIndexUtil index dir restored after initialization failure tests");
     }
 
     private registerTestApp(string app) {
@@ -114,6 +126,8 @@ public class ProviderIndexInitializationFailureTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         hash<DataProviderDiscoveryReportInfo> first = createIndexRecordingFailure(app, dir);
         checkFailure(first, "action", app, "broken-action", "DEFERRED-REGISTRATION-ERROR",
             "synthetic deferred action failure", {"state": "deferred"});
@@ -156,6 +170,8 @@ public class ProviderIndexInitializationFailureTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         checkFailure(createIndexRecordingFailure(app, dir), "action", app, "eager-action",
             "EAGER-REGISTRATION-ERROR", "synthetic eager action failure", {"state": "eager"});
 
@@ -191,6 +207,8 @@ public class ProviderIndexInitializationFailureTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         for (int i = 0; i < 2; ++i) {
             try {
                 ProviderIndex::createDataProviderIndex(<DataProviderIndexInfo>{}, dir,
@@ -267,6 +285,8 @@ public class ProviderIndexInitializationFailureTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         for (int i = 0; i < 2; ++i) {
             try {
                 ProviderIndex::createDataProviderIndex(

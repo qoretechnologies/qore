@@ -61,6 +61,7 @@
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QoreNetInternal.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -2024,9 +2025,10 @@ private:
 class QoreSocketControllerDeferredPollOperation : public SocketPollOperationBase {
 public:
     DLLLOCAL QoreSocketControllerDeferredPollOperation(QoreSocket* sock, const QoreEncoding* enc,
-            bool to_string, bool capture_output, const char* active_state, const char* done_state)
+            bool to_string, bool capture_output, const char* active_state, const char* done_state,
+            bool track_text_encoding = true)
             : sock(sock), enc(enc), to_string(to_string), capture_output(capture_output),
-            active_state(active_state), done_state(done_state) {
+            track_text_encoding(track_text_encoding), active_state(active_state), done_state(done_state) {
     }
 
     DLLLOCAL virtual bool goalReached() const override {
@@ -2066,7 +2068,10 @@ public:
                     qore_socket_raise_recv_string_memory_error(xsink, len);
                 } else {
                     nbuf[len] = '\0';
-                    data = new QoreStringNode(nbuf, len, len + 1, enc);
+                    const QoreEncoding* str_enc = track_text_encoding
+                        ? qore_socket_private::get(*sock)->resolveRecvStringEncoding(enc, nbuf, len)
+                        : enc;
+                    data = new QoreStringNode(nbuf, len, len + 1, str_enc);
                 }
             } else {
                 data = bin.release();
@@ -2103,6 +2108,7 @@ private:
     const QoreEncoding* enc;
     bool to_string;
     bool capture_output;
+    bool track_text_encoding;
     bool done = false;
     const char* active_state;
     const char* done_state;
@@ -2161,8 +2167,8 @@ public:
     DLLLOCAL QoreSocketControllerRecvPollOperation(QoreSocket* sock, const char* pattern, size_t pattern_size,
             bool to_string, const char* active_state, const char* done_state, const char* limit_what = nullptr)
             : QoreSocketControllerDeferredPollOperation(sock, sock->getEncoding(), to_string, true,
-                active_state, done_state), action(Action::RecvUntilBytes), pattern(pattern, pattern_size),
-                limit_what(limit_what) {
+                active_state, done_state, limit_what == nullptr), action(Action::RecvUntilBytes),
+                pattern(pattern, pattern_size), limit_what(limit_what) {
     }
 
 protected:
@@ -6935,6 +6941,83 @@ void my_socket_priv::setHttpFieldsAtTopLevel(bool top_level) const {
 
 bool my_socket_priv::getHttpFieldsAtTopLevel() const {
     return socket->priv->http_fields_at_top_level.load(std::memory_order_relaxed);
+}
+
+const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
+        const QoreEncoding*& resolved_enc, const char* data, size_t len) {
+    if (!target_enc) {
+        return target_enc;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*target_enc);
+    if (ep->iconv_source_code.empty()) {
+        return target_enc;
+    }
+    if (started) {
+        return resolved_enc ? resolved_enc : target_enc;
+    }
+    if (!len) {
+        return target_enc;
+    }
+    size_t bom_len = 0;
+    const QoreEncoding* bom_enc = ep->getBomEncoding(target_enc, data, len, bom_len);
+    started = true;
+    if (bom_enc) {
+        resolved_enc = bom_enc;
+        // First chunk still carries the leading BOM: keep the generic tag so conversion resolves and strips it.
+        return target_enc;
+    }
+    resolved_enc = ep->getFragmentEncoding(target_enc);
+    return resolved_enc;
+}
+
+const QoreEncoding* qore_socket_private::resolveRecvStringEncoding(const QoreEncoding* target_enc, const char* data,
+        size_t len) {
+    if (!target_enc) {
+        return target_enc;
+    }
+    const qore_encoding_private* ep = qore_encoding_private::get(*target_enc);
+    if (ep->iconv_source_code.empty()) {
+        return target_enc;
+    }
+    bool started = false;
+    const QoreEncoding* resolved = nullptr;
+    uint64_t gen = 0;
+    bool stale = false;
+    // Fast path: already started (check under leaf lock)
+    {
+        AutoLocker al(recv_text_enc_m);
+        if (enc.load(std::memory_order_acquire) != target_enc) {
+            stale = true;
+        } else if (recv_text_started) {
+            return recv_text_enc ? recv_text_enc : target_enc;
+        } else if (!len) {
+            return target_enc;
+        } else {
+            started = recv_text_started;
+            resolved = recv_text_enc;
+            gen = recv_text_enc_gen;
+        }
+    }
+    // Resolve BOM / default BE outside recv_text_enc_m via the single free helper
+    // (getBomEncoding/findCreate may take QEM's lock)
+    const QoreEncoding* chunk_enc = qore_socket_resolve_text_encoding(target_enc, started, resolved, data, len);
+    if (stale) {
+        return chunk_enc;
+    }
+    AutoLocker al(recv_text_enc_m);
+    if (recv_text_enc_gen != gen || enc.load(std::memory_order_acquire) != target_enc) {
+        return chunk_enc;
+    }
+    if (recv_text_started) {
+        return recv_text_enc ? recv_text_enc : target_enc;
+    }
+    recv_text_started = started;
+    recv_text_enc = resolved;
+    return chunk_enc;
+}
+
+const QoreEncoding* my_socket_priv::resolveRecvStringEncoding(const char* data, size_t len) const {
+    return socket->priv->resolveRecvStringEncoding(socket->getEncoding(), data, len);
 }
 
 void my_socket_priv::startHttpChunkedBodyRead() const {
@@ -14230,7 +14313,7 @@ const QoreEncoding* QoreSocket::getEncoding() const {
 }
 
 void QoreSocket::setEncoding(const QoreEncoding* id) {
-    priv->enc = id;
+    priv->setEncoding(id);
 }
 
 bool QoreSocket::isOpen() const {
@@ -16824,6 +16907,12 @@ static constexpr int QORE_BIND_RESERVATION_CONNECT_TIMEOUT_MS = 1000;
 static int qore_socket_hold_port_by_connection(int lfd, int family, const struct sockaddr* addr, socklen_t addrlen,
         std::vector<int>& held) {
     if (::listen(lfd, 1) == QORE_SOCKET_ERROR) {
+        return -1;
+    }
+    // non-blocking, as every socket that the library accepts on: without accept4() (macOS) the accept holds the
+    // close-on-exec window, which must never wait for a connection (qore_accept_cloexec_fallback(), qore#8844)
+    int lflags = fcntl(lfd, F_GETFL);
+    if (lflags == -1 || fcntl(lfd, F_SETFL, lflags | O_NONBLOCK) == -1) {
         return -1;
     }
     int cfd = qore_socket_cloexec_internal(family, SOCK_STREAM, 0);
@@ -21618,7 +21707,11 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
                 ok = false;
             } else {
                 nbuf[len] = '\0';
-                b->data = new QoreStringNode(nbuf, len, len + 1, b->sock->getEncoding());
+                const QoreEncoding* str_enc = (dynamic_cast<const SocketRecvHttpLinePollOperation*>(b)
+                        || dynamic_cast<const SocketReadHttpHeaderPollOperation*>(b))
+                    ? b->sock->getEncoding()
+                    : b->sock->priv->resolveRecvStringEncoding(nbuf, len);
+                b->data = new QoreStringNode(nbuf, len, len + 1, str_enc);
             }
         } else {
             b->data = d.release();
@@ -26080,3 +26173,9 @@ int64 qore_socket_private::getUnacknowledgedBytes(int fd) {
     return 0;
 #endif
 }
+
+#ifndef _Q_WINDOWS
+int q_socket_cloexec(int family, int type, int protocol) {
+    return qore_socket_cloexec(family, type, protocol);
+}
+#endif

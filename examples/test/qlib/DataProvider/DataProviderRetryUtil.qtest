@@ -68,6 +68,11 @@ class RetryRecordingProvider inherits AbstractDataProvider {
     }
 }
 
+hashdecl CustomRetryUtilArg {
+    string detail;
+    int code;
+}
+
 public class DataProviderRetryUtilTest inherits QUnit::Test {
     private {
         #! A URL whose name is not a valid name: it has an empty label, which the resolver refuses itself, without a
@@ -90,6 +95,7 @@ public class DataProviderRetryUtilTest inherits QUnit::Test {
         addTestCase("transport retry delay", \transportRetryDelay());
         addTestCase("restricted transport retry delay", \restrictedTransportRetryDelay());
         addTestCase("example record", \exampleRecord());
+        addTestCase("hashdecl exception args do not raise INVALID-MEMBER", \hashdeclArgSafety());
         set_return_value(main());
     }
 
@@ -154,6 +160,53 @@ public class DataProviderRetryUtilTest inherits QUnit::Test {
         assertFalse(DataProviderRetryUtil::isNameResolutionError({"err": 1, "arg": "QOREADDRINFO-GETINFO-ERROR",
             "next": "QOREADDRINFO-GETINFO-ERROR"}));
         assertFalse(DataProviderRetryUtil::isNameResolutionError({"err": "XQOREADDRINFO-GETINFO-ERROR"}));
+    }
+
+    hashdeclArgSafety() {
+        # Direct calls with hashdecl arguments lacking err/status/next must never raise INVALID-MEMBER (qore#8916)
+        hash<CustomRetryUtilArg> custom_arg = <CustomRetryUtilArg>{"detail": "connect failed", "code": 111};
+        assertFalse(DataProviderRetryUtil::isNameResolutionError(<ExceptionInfo>{
+            "err": "SOCKET-CONNECT-ERROR",
+            "desc": "connect failed",
+            "arg": custom_arg,
+        }));
+        assertFalse(DataProviderRetryUtil::isNameResolutionError(<ExceptionInfo>{
+            "err": "QOREADDRINFO-GETINFO-ERROR",
+            "desc": "missing status member",
+            "arg": custom_arg,
+        }));
+        assertFalse(DataProviderRetryUtil::isNameResolutionError(<ExceptionInfo>{
+            "err": "SOCKET-CONNECT-ERROR",
+            "desc": "nested",
+            "arg": <ExceptionInfo>{"err": "OTHER-ERROR", "desc": "inner"},
+        }));
+        assertFalse(DataProviderRetryUtil::isNameResolutionError(custom_arg));
+        assertTrue(DataProviderRetryUtil::isRetriableTransportError(<ExceptionInfo>{
+            "err": "SOCKET-CONNECT-ERROR",
+            "desc": "connect failed",
+            "arg": custom_arg,
+        }, RetrySet));
+        assertFalse(DataProviderRetryUtil::isRetriableTransportError(custom_arg, RetrySet));
+
+        # Positive control: definite QOREADDRINFO-GETINFO-ERROR inside ExceptionInfo is still detected
+        assertTrue(DataProviderRetryUtil::isNameResolutionError(<ExceptionInfo>{
+            "err": "HTTPCLIENT-CONNECT-ERROR",
+            "desc": "dns",
+            "arg": <ExceptionInfo>{
+                "err": "QOREADDRINFO-GETINFO-ERROR",
+                "desc": "not found",
+                "arg": {"status": "ENOTFOUND"},
+            },
+        }));
+        assertFalse(DataProviderRetryUtil::isRetriableTransportError(<ExceptionInfo>{
+            "err": "HTTPCLIENT-CONNECT-ERROR",
+            "desc": "dns",
+            "arg": <ExceptionInfo>{
+                "err": "QOREADDRINFO-GETINFO-ERROR",
+                "desc": "not found",
+                "arg": {"status": "ENOTFOUND"},
+            },
+        }, RetrySet));
     }
 
     realNameResolutionErrors() {

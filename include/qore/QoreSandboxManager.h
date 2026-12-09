@@ -498,10 +498,23 @@ public:
 
         @return false if a connection to @a hostname is denied whatever address it resolves to: the port is not
         allowed for the protocol, or the host name matches no allowed host pattern while no allowed IP range and no
-        default allow policy could allow its addresses; true otherwise
+        default allow policy could allow its addresses; true otherwise.  A numeric IPv4 or IPv6 address (as
+        \c inet_pton() reads it) is also allowed when an active network fixture lease allows a connection to it with
+        @a port and @a proto, as checkConnect() decides; a host name is never allowed by a lease here, as a lease names
+        an address: its resolved addresses are compared with the leases by checkConnect().  The other numeric forms
+        that a resolver accepts (octal or shortened IPv4 forms such as \c "0177.0.0.1" or \c "127.1", a decimal
+        number, an IPv6 zone or brackets) are not numeric addresses here, so a lease never allows them here, which
+        fails closed: the address that they resolve to is still checked by checkConnect()
 
         @note This is a preliminary check. The final check using checkConnect(const char*, const struct sockaddr*,
         socklen_t, int, ExceptionSink*) MUST still be performed on every resolved address.
+
+        @note The host is read up to its first NUL character: a caller that gets the host name from a string that can
+        contain one (a Java or Qore string, for example) must refuse such a host name instead of checking it, as the
+        check would decide for its prefix
+
+        @note A manager that is the composition of other managers (an intersection) is not checked member by member
+        here, unlike by checkConnect(): call this method on each member manager
     */
     DLLEXPORT bool checkHostname(const char* hostname, int port, int proto) const;
 
@@ -519,10 +532,19 @@ public:
     DLLEXPORT QoreNetworkSecurityManager* copy() const;
 
     //! Clears all rules and resets to default state
+    /** Revokes the network fixture leases granted on this manager (also in the copies that share them); the leases of
+        another manager that this one shares as its copy are not revoked, only no longer honored by this manager
+        (unless the change of the rules that drops them cannot be allocated: then they are revoked, so that this
+        manager does not go on honoring them; \c std::bad_alloc is thrown if the change of the rules still cannot be
+        made)
+    */
     DLLEXPORT void reset();
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        Revokes the network fixture leases granted on this manager, as reset() does; this manager then shares the
+        active leases of \a other until they end
 
         @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
         only be set before the manager is shared: call this only on a manager that no other thread uses yet

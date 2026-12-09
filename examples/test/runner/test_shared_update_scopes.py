@@ -231,7 +231,7 @@ class SharedUpdateScopesTest(unittest.TestCase):
         self.assertGreater(len(found), 30, "the scan finds the update scopes of the library and the standard modules")
         for key in (("lib/QC_SandboxManager.qpp", "SandboxManager::updateSharedObject", 1),
                     ("lib/QoreObject.cpp", "qore_update_shared_object", 1),
-                    ("qlib/DataProvider/AbstractDataProviderType.qc", "AbstractDataProviderType::freeze", 1),
+                    ("qlib/DataProvider/AbstractDataProviderType.qc", "AbstractDataProviderType::getPatternRegex", 1),
                     ("qlib/DataProvider/DataProviderSandboxCheck.qc", "DataProviderSandboxCheck::decide", 1),
                     ("qlib/RestSchemaValidator.qm", "AbstractRestSchemaObject::getFieldIntern", 2),
                     ("qlib/Swagger.qm", "SwaggerSchema::getResponseDataType", 1)):

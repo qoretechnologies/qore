@@ -119,15 +119,18 @@ public class DataProviderRetryUtil {
     */
     static bool isNameResolutionError(*hash<auto> ex) {
         while (ex) {
-            if (ex.err == "QOREADDRINFO-GETINFO-ERROR" && ex.arg.typeCode() == NT_HASH
-                    && ex.arg.status.typeCode() == NT_STRING && DefiniteResolverStatuses{ex.arg.status}) {
-                return True;
+            if (ex.hasKey("arg") && ex.arg.typeCode() == NT_HASH) {
+                if (ex.hasKey("err") && ex.err == "QOREADDRINFO-GETINFO-ERROR"
+                        && ex.arg.hasKey("status") && ex.arg.status.typeCode() == NT_STRING
+                        && DefiniteResolverStatuses{ex.arg.status}) {
+                    return True;
+                }
+                if (ex.arg.hasKey("err") && ex.arg.err.typeCode() == NT_STRING
+                        && DataProviderRetryUtil::isNameResolutionError(ex.arg)) {
+                    return True;
+                }
             }
-            if (ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING
-                    && DataProviderRetryUtil::isNameResolutionError(ex.arg)) {
-                return True;
-            }
-            ex = ex.next.typeCode() == NT_HASH ? ex.next : NOTHING;
+            ex = ex.hasKey("next") && ex.next.typeCode() == NT_HASH ? ex.next : NOTHING;
         }
         return False;
     }
@@ -142,7 +145,7 @@ public class DataProviderRetryUtil {
         @since DataProvider 3.11
     */
     static bool isRetriableTransportError(hash<auto> ex, hash<auto> retry_set) {
-        return ex.err.typeCode() == NT_STRING && retry_set{ex.err}
+        return ex.hasKey("err") && ex.err.typeCode() == NT_STRING && retry_set{ex.err}
             && !DataProviderRetryUtil::isNameResolutionError(ex)
             && !DataProviderRetryUtil::retriesSuppressed();
     }

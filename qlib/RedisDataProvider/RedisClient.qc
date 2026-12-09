@@ -213,8 +213,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             if (proto == "rediss") {
                 tls = True;
             } else if (proto != "redis") {
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 throw "REDIS-URL-ERROR", sprintf("invalid Redis URL protocol: %y (expected 'redis' or 'rediss')",
-                    url_info.protocol);
+                    get_masked_url_scheme(url_info.protocol));
             }
         }
 

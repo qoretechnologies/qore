@@ -5,6 +5,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -45,8 +46,11 @@ class DocReproducibilityTest(unittest.TestCase):
         (source / "include/Derived.h").write_text(
             '/** @file */\n#include "Base.h"\n/** Derived class. */\nclass Derived : public Base, public ExternalBase {};\n')
         script = build / "configure.cmake"
-        script.write_text(f'''set(CMAKE_SOURCE_DIR "{source}")
+        script.write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
+set(CMAKE_SOURCE_DIR "{source}")
 set(CMAKE_BINARY_DIR "{build}")
+set(DOXYGEN_EXECUTABLE "{shutil.which(DOXYGEN)}")
+_qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
 configure_file("{ROOT}/doxygen/lib/Doxyfile.in" "{build}/Doxyfile.base" @ONLY)
 ''')
         self.run_tool(CMAKE, "-P", script, cwd=build)
@@ -98,6 +102,11 @@ WARN_LOGFILE = "{build}/warnings-{kind}.log"
         for path, content in payload.items():
             self.assertNotIn(str(source).encode(), content, path)
             self.assertNotIn(str(build).encode(), content, path)
+            # Graphviz before 14.1.5 (graphviz#2827) prefixes the graph id of every graph after the first one that a
+            # dot process renders; Doxygen 1.17 batches graphs in random order and does not normalize the id in
+            # graph_legend.svg, so the prefix makes that file differ between builds (qore#9010)
+            match = re.search(rb'id="page[0-9]+,[0-9]+_[^"]*"', content)
+            self.assertIsNone(match, f"{path}: unexpected graphviz page id {match.group(0)!r}" if match else path)
         return payload
 
     def test_library_html_and_graphs_are_identical_across_roots(self):

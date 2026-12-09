@@ -1,18 +1,21 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - File reads and positioning of regular files in UTF-16 and UTF-32 through iconv
+# test-platform: macos - File reads and positioning of regular files, and reads of pipes, FIFOs and stdin, in
+# UTF-16 and UTF-32 through iconv
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
 #! File::readLine() reads a byte order mark at the start of a file in a Unicode encoding (qore#8689)
 /** The mark is not part of the first line, and in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), it
-    gives the byte order of the lines read, as with File::read() and StreamReader::readLine().
+    gives the byte order of the lines read, as with File::read() and StreamReader::readLine(); the start of a pipe, a
+    FIFO or stdin is the start of its data (qore#8899).
 */
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class ReadLineBomTest
 
@@ -24,6 +27,24 @@ class ReadLineBomTest inherits QUnit::Test {
         const Lines = ("AB", "çd", "€", "z");
         #! the lines of Text with their ends
         const LinesEol = ("AB\n", "çd\r\n", "€\r", "z");
+
+        #! the lines of the data of pipes: a carriage return that does not end the data is followed by a line feed,
+        #! as the character after one, read to look for a line feed, is not given back to a pipe (qore#8914)
+        const PipeText = "AB\nçd\r\n€\r\nz";
+        #! the lines of PipeText without their ends
+        const PipeLines = ("AB", "çd", "€", "z");
+        #! the lines of PipeText with their ends
+        const PipeLinesEol = ("AB\n", "çd\r\n", "€\r\n", "z");
+
+        #! an encoding, and the form of text without a mark in it
+        const NoMarkCases = (
+            ("UTF-16", "UTF-16BE"),
+            ("UTF-16LE", "UTF-16LE"),
+            ("UTF-16BE", "UTF-16BE"),
+            ("UTF-32", "UTF-32BE"),
+            ("UTF-32LE", "UTF-32LE"),
+            ("UTF-32BE", "UTF-32BE"),
+        );
 
         #! the encoding of the file, the byte order mark, the form of the text, and the encoding of the lines read
         const BomCases = (
@@ -53,7 +74,12 @@ class ReadLineBomTest inherits QUnit::Test {
         addTestCase("a mark after the start is a character", \notAtStart());
         addTestCase("files without a mark", \noMark());
         addTestCase("every byte is reported read once", \readEvents());
-        addTestCase("the mark is part of the data of a pipe", \pipeData());
+        addTestCase("a byte order mark at the start of a pipe", \pipeLines());
+        addTestCase("pipes without a mark", \pipeNoMark());
+        addTestCase("pipes without text after the mark", \pipeShort());
+        addTestCase("every byte of a pipe is reported read once", \pipeReadEvents());
+        addTestCase("a byte order mark at the start of a FIFO", \fifoLines());
+        addTestCase("a byte order mark at the start of stdin", \stdinLines());
         set_return_value(main());
     }
 
@@ -275,47 +301,265 @@ class ReadLineBomTest inherits QUnit::Test {
         }
     }
 
-    pipeData() {
-        if (Platform.Windows) {
-            testSkip("no named pipes on Windows");
+    #! returns the read end of a pipe that holds the given bytes, with the given encoding
+    private static ReadOnlyFile pipe(binary data, string enc) {
+        hash<PipeInfo> p = File::getPipe();
+        p.write.write(data);
+        p.write.close();
+        ReadOnlyFile r = p.read;
+        r.setEncoding(enc);
+        return r;
+    }
+
+    pipeLines() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s pipe with a %s mark", c[0], c[2]);
+            foreach bool incl_eol in ((False, True)) {
+                string l = sprintf("%s (include_eol: %y)", label, incl_eol);
+                assertEq(incl_eol ? PipeLinesEol : PipeLines, readLines(pipe(caseData(c, PipeText), c[0]), c[3],
+                    incl_eol, NOTHING, l), l);
+                # a line read with a marker
+                assertEq(incl_eol ? ("AB--", "çd--", "z") : ("AB", "çd", "z"),
+                    readLines(pipe(caseData(c, "AB--çd--z"), c[0]), c[3], incl_eol, "--", l + " (marker --)"),
+                    l + " (marker --)");
+                # the first character is read in place of a mark: it can end the line
+                assertEq(incl_eol ? ("\n", "\r\n", "AB") : ("", "", "AB"),
+                    readLines(pipe(caseData(c, "\n\r\nAB"), c[0]), c[3], incl_eol, NOTHING, l + " (empty lines)"),
+                    l + " (empty lines)");
+                assertEq(incl_eol ? ("-", "AB") : ("", "AB"),
+                    readLines(pipe(caseData(c, "-AB"), c[0]), c[3], incl_eol, "-", l + " (marker - first)"),
+                    l + " (marker - first)");
+            }
+            # a marker in another encoding is converted to the byte order of the mark
+            assertEq(("AB\n", "çd\n", "z"), readLines(pipe(caseData(c, "AB\nçd\nz"), c[0]), c[3], True,
+                convert_encoding("\n", "UTF-16BE"), label + " (marker \\n)"), label + " (marker \\n)");
+            # U+FEFF after the mark is a character of the line
+            assertEq(("﻿AB", "z"), readLines(pipe(caseData(c, "﻿AB\nz"), c[0]), c[3], False, NOTHING,
+                label + " (U+FEFF after the mark)"), label + " (U+FEFF after the mark)");
+            # the same text as File::read()
+            assertEq(PipeText, convert_encoding(pipe(caseData(c, PipeText), c[0]).read(-1), "UTF-8"),
+                label + ": File::read()");
         }
-        string path = tmp.path + DirSep + "pipe";
+    }
+
+    pipeNoMark() {
+        # the byte order of the encoding, and big-endian for the generic encodings; the bytes read to look for a mark
+        # are part of the first line
+        foreach list<auto> c in (NoMarkCases) {
+            binary data = binary(convert_encoding(PipeText, c[1]));
+            foreach bool incl_eol in ((False, True)) {
+                string label = sprintf("%s pipe without a mark (include_eol: %y)", c[0], incl_eol);
+                assertEq(incl_eol ? PipeLinesEol : PipeLines, readLines(pipe(data, c[0]), c[0], incl_eol, NOTHING,
+                    label, c[1]), label);
+                assertEq(incl_eol ? ("AB--", "çd--", "z") : ("AB", "çd", "z"),
+                    readLines(pipe(binary(convert_encoding("AB--çd--z", c[1])), c[0]), c[0], incl_eol, "--",
+                    label + " (marker --)", c[1]), label + " (marker --)");
+                # the first character, read to look for a mark, ends the line
+                assertEq(incl_eol ? ("\n", "AB") : ("", "AB"),
+                    readLines(pipe(binary(convert_encoding("\nAB", c[1])), c[0]), c[0], incl_eol, NOTHING,
+                    label + " (empty first line)", c[1]), label + " (empty first line)");
+            }
+        }
+        # a mark of the other byte order in an encoding with a byte order is read as in a regular file
+        foreach list<auto> c in ((("UTF-16BE", <fffe>), ("UTF-16LE", <feff>), ("UTF-32BE", <fffe0000>),
+                ("UTF-32LE", <0000feff>))) {
+            binary data = c[1] + binary(convert_encoding("AB\nz", c[0]));
+            File f();
+            f.open2(writeFile(data), O_RDONLY, 0, c[0]);
+            # the lines, or the error of a read (U+FFFE0000 is not valid UTF-32)
+            auto file_result = rawLines(f);
+            auto pipe_result = rawLines(pipe(data, c[0]));
+            assertEq(file_result, pipe_result, c[0] + " pipe with a mark of the other byte order");
+            # the U+FFFE of UTF-16 is a character of the first line
+            if (c[0] =~ /^UTF-16/) {
+                assertEq(("\ufffeAB", "z"), pipe_result, c[0] + " pipe with a mark of the other byte order: lines");
+            } else {
+                assertEq("INVALID-ENCODING", pipe_result, c[0] + " pipe with a mark of the other byte order: error");
+            }
+        }
+    }
+
+    #! returns the lines of a file in UTF-8 without their ends, or the error of the read of a line
+    private static auto rawLines(ReadOnlyFile f) {
+        list<string> rv = ();
+        try {
+            while (exists (*string line = f.readLine(False))) {
+                rv += convert_encoding(line, "UTF-8");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return rv;
+    }
+
+    pipeShort() {
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s pipe with a %s mark", c[0], c[2]);
+            # only the mark
+            assertEq(NOTHING, pipe(c[1], c[0]).readLine(), label + ": only the mark");
+            assertEq(NOTHING, pipe(c[1], c[0]).readLine(False, "--"), label + ": only the mark (marker --)");
+            # the mark and one character without an end of line
+            ReadOnlyFile r = pipe(caseData(c, "x"), c[0]);
+            string line = r.readLine();
+            assertEq(c[3], line.encoding(), label + ": one character");
+            assertEq("x", convert_encoding(line, "UTF-8"), label + ": one character");
+            assertEq(NOTHING, r.readLine(), label + ": end after one character");
+            # an empty pipe
+            assertEq(NOTHING, pipe(binary(), c[0]).readLine(), label + ": empty pipe");
+            # a part of a mark is no mark: it is a character cut off by the end of the data
+            for (int i = 1; i < c[1].size(); ++i) {
+                r = pipe(c[1].substr(0, i), c[0]);
+                assertThrows("INVALID-ENCODING", \r.readLine(), NOTHING, sprintf("%s: %d bytes of the mark", label, i));
+                r = pipe(c[1].substr(0, i), c[0]);
+                assertThrows("INVALID-ENCODING", \r.readLine(), (True, "--"),
+                    sprintf("%s: %d bytes of the mark (marker --)", label, i));
+            }
+        }
+    }
+
+    pipeReadEvents() {
+        foreach list<auto> c in (BomCases) {
+            string form = c[0] == "UTF-16" ? "UTF-16BE" : (c[0] == "UTF-32" ? "UTF-32BE" : c[0]);
+            foreach binary data in ((caseData(c, PipeText), binary(convert_encoding(PipeText, form)))) {
+                foreach *string eol in ((NOTHING, "\n")) {
+                    string label = sprintf("%s pipe of %d bytes%s (marker: %y)", c[0], data.size(),
+                        data.substr(0, c[1].size()) == c[1] ? " with a mark" : "", eol);
+                    ReadOnlyFile r = pipe(data, c[0]);
+                    Queue q();
+                    r.setEventQueue(q);
+                    while (exists r.readLine(True, eol)) {
+                    }
+                    r.close();
+                    int bytes = 0;
+                    while (q.size()) {
+                        hash<auto> e = q.get();
+                        if (e.event == EVENT_DATA_READ) {
+                            bytes += e.read;
+                        }
+                    }
+                    assertEq(data.size(), bytes, label + ": bytes reported read");
+                }
+            }
+        }
+    }
+
+    #! reads the lines of a FIFO that holds the given bytes, in the given encoding
+    /** The FIFO is opened for reading without blocking first, so that its writer can open it, write its data and
+        close it before the reader opens it, all in this thread: the data stays in the FIFO while one of its ends is
+        open
+    */
+    private list<string> fifoLines(binary data, string fenc, string enc, bool incl_eol, *string eol, string label,
+            *string later_enc) {
+        string path = tmp.path + DirSep + sprintf("fifo%d", ++n);
         if (mkfifo(path)) {
-            testSkip("mkfifo(): " + strerror());
+            throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror());
         }
-        binary data = <feff> + binary(convert_encoding("AB\nz", "UTF-16BE"));
-        Counter done(1);
-        background sub () {
-            on_exit done.dec();
-            try {
-                File w();
-                w.open2(path, O_WRONLY);
-                w.write(data);
-                w.close();
-            } catch (hash<ExceptionInfo> ex) {
-                # the reader's open waits for a writer: an open for reading and writing is one, and the reader then
-                # reads the end of the pipe, which the assertion below reports
-                File u();
-                u.open2(path, O_RDWR);
-                u.close();
-                rethrow;
-            }
-        }();
-        bool opened;
-        on_exit {
-            # the writer's open waits for a reader, before or after this point: an open for reading and writing is
-            # one, which it finds whenever it opens, and which keeps the data it writes until it ends
-            File u();
-            if (!opened) {
-                u.open2(path, O_RDWR);
-            }
-            done.waitForZero();
+        File hold();
+        hold.open2(path, O_RDONLY | O_NONBLOCK);
+        File w();
+        w.open2(path, O_WRONLY);
+        w.write(data);
+        File r(fenc);
+        r.open2(path, O_RDONLY);
+        w.close();
+        hold.close();
+        return readLines(r, enc, incl_eol, eol, label, later_enc);
+    }
+
+    fifoLines() {
+        if (Platform.Windows) {
+            testSkip("no FIFOs on Windows");
         }
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s FIFO with a %s mark", c[0], c[2]);
+            foreach bool incl_eol in ((False, True)) {
+                string l = sprintf("%s (include_eol: %y)", label, incl_eol);
+                assertEq(incl_eol ? PipeLinesEol : PipeLines, fifoLines(caseData(c, PipeText), c[0], c[3], incl_eol,
+                    NOTHING, l), l);
+                assertEq(incl_eol ? ("AB--", "çd--", "z") : ("AB", "çd", "z"),
+                    fifoLines(caseData(c, "AB--çd--z"), c[0], c[3], incl_eol, "--", l + " (marker --)"),
+                    l + " (marker --)");
+            }
+        }
+        foreach list<auto> c in (NoMarkCases) {
+            string label = sprintf("%s FIFO without a mark", c[0]);
+            assertEq(PipeLines, fifoLines(binary(convert_encoding(PipeText, c[1])), c[0], c[0], False, NOTHING, label,
+                c[1]), label);
+        }
+    }
+
+    #! returns a string quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\"'\"'") + "'";
+    }
+
+    #! reads the lines of the given bytes on the stdin of a child process; returns the encoding and the bytes of each
+    private list<list<auto>> stdinLines(binary data, string enc, bool incl_eol, *string eol) {
+        string script = tmp.path + DirSep + "stdin-lines.q";
+        if (!is_file(script)) {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+            f.write("%modern\n"
+                "stdin.setEncoding(ARGV[0]);\n"
+                "while (exists (*string line = stdin.readLine(ARGV[1] == \"1\", ARGV[2]))) {\n"
+                "    printf(\"%s x%s\\n\", line.encoding(), binary(line).toHex());\n"
+                "}\n");
+            f.close();
+        }
+        string path = tmp.path + DirSep + sprintf("stdin%d", ++n);
         File f();
-        f.open2(path, O_RDONLY, 0, "UTF-16BE");
-        opened = True;
-        list<string> lines = readLines(f, "UTF-16BE", False, NOTHING, "pipe");
-        assertEq(("﻿AB", "z"), lines, "the mark at the start of the data of a pipe is part of the first line");
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+        # the data is written to a pipe on stdin
+        string cmd = sprintf("cat %s | %s %s %s %s%s 2>&1", shellQuote(path),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script), enc, incl_eol ? "1" : "0",
+            eol ? " " + shellQuote(eol) : "");
+        int status;
+        string out = backquote(cmd, \status);
+        assertEq(0, status, cmd + ": " + out);
+        list<list<auto>> rv = ();
+        foreach string ln in (out.split("\n")) {
+            if (ln.empty()) {
+                continue;
+            }
+            list<string> parts = ln.split(" ");
+            assertEq(2, parts.size(), "output line: " + ln);
+            rv += list((parts[0], parse_hex_string(parts[1].substr(1))));
+        }
+        return rv;
+    }
+
+    #! returns the expected output of stdinLines(): the given lines in the given encodings
+    private static list<list<auto>> encodedLines(list<string> lines, string first_enc, *string later_enc) {
+        list<list<auto>> rv = ();
+        foreach string line in (lines) {
+            string enc = $# && later_enc ? later_enc : first_enc;
+            rv += list((enc, binary(convert_encoding(line, enc == "UTF-16" ? "UTF-16BE"
+                : (enc == "UTF-32" ? "UTF-32BE" : enc)))));
+        }
+        return rv;
+    }
+
+    stdinLines() {
+        if (Platform.Windows) {
+            testSkip("no shell pipes on Windows");
+        }
+        foreach list<auto> c in (BomCases) {
+            string label = sprintf("%s stdin with a %s mark", c[0], c[2]);
+            foreach bool incl_eol in ((False, True)) {
+                string l = sprintf("%s (include_eol: %y)", label, incl_eol);
+                assertEq(encodedLines(incl_eol ? PipeLinesEol : PipeLines, c[3]),
+                    stdinLines(caseData(c, PipeText), c[0], incl_eol), l);
+                assertEq(encodedLines(incl_eol ? ("AB--", "çd--", "z") : ("AB", "çd", "z"), c[3]),
+                    stdinLines(caseData(c, "AB--çd--z"), c[0], incl_eol, "--"), l + " (marker --)");
+            }
+        }
+        foreach list<auto> c in (NoMarkCases) {
+            string label = sprintf("%s stdin without a mark", c[0]);
+            assertEq(encodedLines(PipeLines, c[0], c[1]),
+                stdinLines(binary(convert_encoding(PipeText, c[1])), c[0], False), label);
+        }
     }
 
     notAtStart() {

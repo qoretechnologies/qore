@@ -4958,6 +4958,52 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return schema;
     }
 
+    #! Returns @ref True if the given name is this table's own name (see SqlUtil::AbstractTable::isOwnTableName())
+    /** A name is resolved as the constructor resolves it: an unquoted identifier is not folded to lower case, and a
+        quoted one is given without its quotes, so the name must be the table's name in the catalog; as the SQL of a
+        query folds an unquoted identifier to lower case, an unquoted name or schema must also be in lower case; a
+        name with a
+        schema must have the table's schema (\c pg_temp for a temporary table of the connection), and a name without
+        one is resolved as the constructor resolves it: a temporary table of the connection with the name first,
+        else the connection's default schema (see get_pgsql_default_schema()); the queries read only the catalog
+        entries of the table's own name
+
+        @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %PgsqlSqlUtilBase 1.19
+    */
+    private bool isOwnTableNameImpl(string table) {
+        # the table of a recursive query has no schema and is not in the catalog
+        if (recursive_cte) {
+            return AbstractTable::isOwnTableNameImpl(table);
+        }
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
+        string relname = getRelationName();
+        if (on.name != relname) {
+            return False;
+        }
+        # an unquoted identifier is found in the catalog as given, but PostgreSQL folds it to lower case in the SQL
+        # of a query, so only a name in lower case gives a table that a query can access
+        if ((on.sql_name == on.name && on.name != on.name.lwr())
+            || (exists on.schema && on.sql_schema == on.schema && on.schema != on.schema.lwr())) {
+            return False;
+        }
+        if (exists on.schema) {
+            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+        }
+        # a name without a schema: as the table's own name if it was given without one
+        if (name_unqualified) {
+            return True;
+        }
+        *hash<auto> row = ds.selectRow("select n.nspname schemaname from pg_catalog.pg_class c "
+            "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "where c.relname = %v and c.relkind in ('r', 'p') "
+            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", relname);
+        return (row ? row.schemaname : get_pgsql_default_schema(ds)) == schema;
+    }
+
     #! returns the data tablespace name for the table or @ref nothing if none is known
     *string getTablespaceName() {
         return tablespace;

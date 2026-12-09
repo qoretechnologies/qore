@@ -1595,7 +1595,8 @@ bool Dir::removeFile(string filename) [flags=NAMED_ARGS] {
 #endif
    rc = unlink(path.c_str());
    if (rc && errno != ENOENT)
-      return xsink->raiseErrnoException("DIR-REMOVEFILE-FAILURE", errno, "error removing file '%s'", filename->getBuffer());
+      return xsink->raiseErrnoException("DIR-REMOVEFILE-FAILURE", errno, "error removing file '%s'",
+         qore_msg_path(*filename).c_str());
 
    // if an errno was set it must be ENOENT at this point.
    // so we return that no file is removed

@@ -30,7 +30,6 @@
 */
 
 #include <qore/Qore.h>
-// inet_pton(), AF_INET6 and struct in6_addr from the platform's network headers (arpa/inet.h or ws2tcpip.h)
 #include "qore/intern/QoreLibIntern.h"
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreAbstractLoggerInterface.h>
@@ -118,18 +117,25 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
     // to 65535.  User information ("user:pass@") is not supported: the proxy credentials are given separately in
     // Options::proxy_authorization (qore#8674)
     if (!opts_.proxy_url.empty()) {
-        const char* url = opts_.proxy_url.c_str();
-        // a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1); a "://" later in
-        // the URL, as in a URL without a scheme with "://" in its path or query, is no scheme separator, and the
-        // text before it, which can contain the password for the proxy, is no scheme to give in an error
-        // (qore#8674)
-        const char* scheme_end = nullptr;
-        if ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) {
-            size_t scheme_len = strspn(url, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");
-            if (!strncmp(url + scheme_len, "://", 3)) {
-                scheme_end = url + scheme_len;
-            }
+        // the URL is parsed as a C string, which would be cut at a NUL character, so that the text before a NUL
+        // character in the host gave the proxy; a URL with a NUL character is refused, as parse_url() refuses it, and
+        // the message gives no text of the URL, which can contain the password for the proxy (qore#8674)
+        if (q_check_secret_no_nul(opts_.proxy_url.data(), opts_.proxy_url.size(), "proxy URL", "proxy URLs",
+                "HTTPCLIENT-OPTION-ERROR", xsink)) {
+            return;
         }
+        const char* url = opts_.proxy_url.c_str();
+        // the text before the first "://" outside the fragment must be a valid scheme, with the rule of parse_url():
+        // that text can contain the password for the proxy, and the URL is refused with a fixed message that gives no
+        // text of it, as parse_url() refuses it, and not read as a URL without a scheme, which would connect without
+        // TLS to the host after the "://" (qore#8674, qore#8959)
+        if (q_url_has_invalid_scheme(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed: %s",
+                q_url_invalid_scheme_text);
+            return;
+        }
+        size_t scheme_len = q_url_scheme_end(opts_.proxy_url);
+        const char* scheme_end = scheme_len ? url + scheme_len - 3 : nullptr;
         bool ssl = false;
         const char* host_start;
         if (scheme_end) {
@@ -170,6 +176,16 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 "supported; the proxy credentials are given separately");
             return;
         }
+        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 or parse_url() take for
+        // the end of the user information, a user name and a password that looks like a port before it would be read
+        // as the host and the port, where they read another host; such a URL is refused with the rule of parse_url()
+        // and the same fixed message, which gives no text of the URL, so that the parsers cannot read it differently
+        // (qore#8827)
+        if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
+                || q_url_parser_reads_user_info(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
+            return;
+        }
 
         // Split host:port; an IPv6 address literal is given in brackets: "[::1]:3128" (RFC 3986 section 3.2.2), and
         // the host is kept without them (qore#8645)
@@ -187,18 +203,11 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             proxy_host = hostport.substr(1, close - 1);
             // the address must be an IPv6 address; a zone after the first '%' is taken verbatim and kept in the host
             // ("fe80::1%eth0"), as parse_url() and format_url_host() take it, and it must not be empty; the RFC 6874
-            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674)
-            {
-                size_t pct = proxy_host.find('%');
-                std::string addr = proxy_host.substr(0, pct);
-                // the characters of a zone are not checked: it only reaches getaddrinfo(), which fails cleanly
-                bool ok = pct == std::string::npos || pct + 1 < proxy_host.size();
-                struct in6_addr in6;
-                if (!ok || inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
-                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                        "invalid IPv6 address literal in the proxy URL");
-                    return;
-                }
+            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674);
+            // parse_url() makes the same check (qore#8827)
+            if (!q_url_is_ip_literal(proxy_host.data(), proxy_host.size())) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
+                return;
             }
             if (close + 1 < hostport.size()) {
                 port_str = hostport.substr(close + 2);

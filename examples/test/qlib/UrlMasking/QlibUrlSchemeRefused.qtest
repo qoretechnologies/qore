@@ -1,0 +1,594 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The user modules refuse a URL whose text before the first "://" is not a valid URL scheme, as parse_url() refuses
+    it: a connection or a client does not take the rest of the URL for a URL without a scheme, and so connect to its
+    host with a default scheme, or get_file_from_url() read a local file; the error gives no user information
+    (qore#8959)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires ConnectionProvider
+%requires SmtpClient
+%requires Pop3Client
+%requires RedisDataProvider
+%requires MllpUtil
+%requires HttpClientIo
+%requires HttpUtil
+%requires GitLabDataProvider
+%requires JsonLd
+%requires DiscordWebSocketClient
+%requires OpenApi3
+%requires FileLocationHandler
+%requires UrlDownloader
+%requires AwsRestClient
+%requires RestSchemaActions
+
+%exec-class QlibUrlSchemeRefusedTest
+
+#! a JSON-LD document loader that parses the URL with parse_url(), whose error it raises
+class ParsingJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
+    hash<JsonLdRemoteDocument> loadDocument(string url, *hash<JsonLdLoadDocumentOptions> opts) {
+        parse_url(url);
+        throw "TEST-ERROR", "the URL is parsed, but nothing is loaded";
+    }
+}
+
+public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
+    public {
+        #! the scheme separator, given apart so that no string below is a URL as written
+        const Sep = ":" + "//";
+
+        #! the message of parse_url() for such a URL
+        const ParseDesc = "URL cannot be parsed: the text before \"://\" is not a valid URL scheme; a scheme is a "
+            "letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
+    }
+
+    private {
+        #! the placeholder password given in the URLs
+        string secret = "pw" + get_random_string(12);
+        #! the placeholder user name given in the URLs
+        string user = "us" + get_random_string(12);
+        #! the placeholder path given in some URLs
+        string path = "pa" + get_random_string(12);
+        #! a listener at the host after the "://" of the URLs
+        Socket listener();
+        #! the host and port of the listener
+        string host;
+    }
+
+    constructor() : QUnit::Test("user module URL scheme refusal test", "1.0") {
+        addTestCase("HttpConnection", \httpConnectionTest());
+        addTestCase("FtpConnection", \ftpConnectionTest());
+        addTestCase("SmtpConnection", \smtpConnectionTest());
+        addTestCase("Pop3Connection", \pop3ConnectionTest());
+        addTestCase("RedisClient", \redisClientTest());
+        addTestCase("MllpClient", \mllpClientTest());
+        addTestCase("get_file_from_url()", \getFileFromUrlTest());
+        addTestCase("HttpClientConnectionManager", \connectionManagerTest());
+        addTestCase("HttpRedirectFollower::parseOrigin()", \parseOriginTest());
+        addTestCase("InvalidConnection", \invalidConnectionTest());
+        addTestCase("GitLab project URL", \gitLabProjectUrlTest());
+        addTestCase("JSON-LD document loader", \jsonLdLoaderTest());
+        addTestCase("Discord gateway discovery", \discordDiscoveryTest());
+        addTestCase("OpenApi3 schema location", \openApi3LocationTest());
+        addTestCase("FileLocationHandler location options", \fileLocationOptionsTest());
+        addTestCase("get_connection()", \getConnectionTest());
+        addTestCase("HttpClientIoPollOperation::splitUrl()", \splitUrlTest());
+        addTestCase("connection URL with control characters", \connectionControlCharTest());
+        addTestCase("UrlDownloader", \urlDownloaderTest());
+        addTestCase("JSON-LD remote context", \jsonLdContextTest());
+        addTestCase("HttpRedirectFollower location", \redirectLocationTest());
+        addTestCase("AwsRestClient STS endpoint", \awsStsEndpointTest());
+        addTestCase("RestSchemaImporter source", \restSchemaImportSourceTest());
+        addTestCase("HttpClientRequestPollOperation URL", \requestPollOperationTest());
+        addTestCase("HttpClientIoPollOperation::splitUrl() refused port", \splitUrlPortTest());
+        addTestCase("get_file_from_ftp() and get_file_from_sftp()", \getFileFromFtpTest());
+        addTestCase("get_masked_url() of a refused URL", \getMaskedUrlTest());
+
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        host = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+        on_exit listener.close();
+
+        set_return_value(main());
+    }
+
+    #! returns the URLs to refuse, each with user information and the host of the listener; the host is after the
+    #! "://" in some of them and before it in others
+    list<string> getBadUrls() {
+        return (
+            # user information before the "://"
+            user + ":" + secret + "@" + host + "/p?u=x" + Sep + "y",
+            # a character that is not in a scheme, with user information after the "://"
+            "my" + "_x" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a space in the scheme
+            "a" + " b" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a '/' before the "://"
+            host + "/a" + Sep + user + ":" + secret + "@b",
+        );
+    }
+
+    httpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("HttpConnection case %d", $#), sub () {
+                HttpConnection conn({"name": "test", "url": url});
+                conn.get().get("/");
+            });
+        }
+        checkNoConnection();
+    }
+
+    ftpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("FtpConnection case %d", $#), sub () {
+                FtpConnection conn({"name": "test", "url": url});
+                conn.get();
+            });
+        }
+        checkNoConnection();
+    }
+
+    smtpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("SmtpConnection case %d", $#), sub () {
+                SmtpConnection conn({"name": "test", "url": url});
+                conn.get();
+            });
+            checkRefused(sprintf("SmtpClient case %d", $#), sub () {
+                SmtpClient client(url, {});
+                client.connect();
+            });
+        }
+        checkNoConnection();
+    }
+
+    pop3ConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("Pop3Connection case %d", $#), sub () {
+                Pop3Connection conn({"name": "test", "url": url});
+                conn.get();
+            });
+        }
+        checkNoConnection();
+    }
+
+    redisClientTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("RedisClient case %d", $#), sub () {
+                RedisClient client(url, True);
+            });
+        }
+        checkNoConnection();
+    }
+
+    mllpClientTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("MllpClient case %d", $#), sub () {
+                MllpClient client(url, True);
+            });
+        }
+        checkNoConnection();
+    }
+
+    #! the path after the "://" is not read as a local file
+    getFileFromUrlTest() {
+        TmpDir tmp("url-scheme-refused");
+        string path = tmp.path + DirSep + "f";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("file content");
+        f.close();
+
+        foreach string url in (("x" + "_y" + Sep + path, "a" + " b" + Sep + path,
+                user + ":" + secret + "@x" + Sep + path)) {
+            checkRefused(sprintf("get_file_from_url() case %d", $#), \get_file_from_url(), url);
+        }
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("get_file_from_url() URL case %d", $#), \get_file_from_url(), url);
+        }
+        # the file can be read with a file URL (the control of the cases above)
+        assertEq("file content", get_file_from_url("file" + Sep + path));
+        checkNoConnection();
+    }
+
+    #! the request of the connection manager is refused with the message of parse_url() only, which gives no text of
+    #! the URL: also not with its password masked (qore#8959)
+    connectionManagerTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        foreach string url in (getBadUrls()) {
+            checkWrapped(sprintf("HttpClientConnectionManager::request() case %d", $#), "HTTPCLIENT-URL-ERROR",
+                "invalid URL: " + ParseDesc, \mgr.request(), url, "GET", "/");
+        }
+        checkNoConnection();
+    }
+
+    parseOriginTest() {
+        foreach string url in (getBadUrls()) {
+            checkWrapped(sprintf("parseOrigin() case %d", $#), "HTTP-CLIENT-URL-ERROR", "invalid URL: " + ParseDesc,
+                \HttpRedirectFollower::parseOrigin(), url);
+        }
+    }
+
+    #! a connection with a URL that parse_url() refuses gives no text of it, as its safe URL or in its error
+    invalidConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("InvalidConnection case %d", $#);
+            InvalidConnection conn("test", "test", url);
+            assertEq("<masked>", conn.safe_url, label);
+            try {
+                conn.get();
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("INVALID-CONNECTION", ex.err, label);
+                checkNoUserInfo(label, ex);
+            }
+        }
+    }
+
+    gitLabProjectUrlTest() {
+        foreach string url in (getBadUrls()) {
+            checkWrapped(sprintf("getProjectPath() case %d", $#), "GITLAB-PROJECT-URL-ERROR",
+                "cannot parse the project URL: PARSE-URL-ERROR: " + ParseDesc,
+                \GitLabProjectIdByUrlDataProvider::getProjectPath(), url);
+        }
+    }
+
+    #! a URL that is not an http or https URL is refused without its text
+    jsonLdLoaderTest() {
+        HttpJsonLdDocumentLoader loader();
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("JSON-LD loader case %d", $#);
+            try {
+                loader.loadDocument(url);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("^unsupported URL scheme: \"<masked>\"", ex.desc, label);
+                checkNoUserInfo(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the request target of the discovery URL is taken with get_http_request_target(), which refuses it as
+    #! parse_url() does
+    discordDiscoveryTest() {
+        foreach string url in (getBadUrls()) {
+            checkWrapped(sprintf("discoverUrl() case %d", $#), "PARSE-URL-ERROR", ParseDesc,
+                \DiscordWebSocketConnection::discoverUrl(), url);
+        }
+        checkNoConnection();
+    }
+
+    #! the error of a schema location whose text before the "://" is taken for a location scheme but is not a valid
+    #! URL scheme gives no part of the location (a location without such a prefix is a file path)
+    openApi3LocationTest() {
+        foreach string url in (getSchemeLikeUrls()) {
+            string label = sprintf("OpenApi3Loader::fromUrl() case %d", $#);
+            try {
+                OpenApi3Loader::fromUrl(url);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^unknown location scheme .* in location \"<masked>\"", ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of a location option gives no part of a location that parse_url() refuses
+    fileLocationOptionsTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("FileLocationHandler option case %d", $#);
+            try {
+                FileLocationHandler::getTextFileFromLocation(url + "{" + "unknown_opt=1}");
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                # a URL whose text before the "://" is taken for a location scheme has an unknown scheme; the others
+                # are file paths, which do not have the option
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex(" location \"<masked>\"", ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of a connection identifier that parse_url() refuses gives no part of it
+    getConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("get_connection() case %d", $#);
+            try {
+                get_connection(url);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^connection identifier \"<masked>\" could not be matched", ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the request target split of a URL that parse_url() refuses gives no part of it
+    splitUrlTest() {
+        foreach string url in (getBadUrls()) {
+            checkWrapped(sprintf("splitUrl() case %d", $#), "HTTP-CLIENT-URL-ERROR", "URL \"<masked>\" has no host",
+                \HttpClientIoPollOperation::splitUrl(), url);
+        }
+    }
+
+    #! the error of a connection URL with control characters gives no part of a URL that parse_url() refuses
+    connectionControlCharTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("control characters case %d", $#);
+            try {
+                HttpConnection conn({"name": "test", "url": url + "\x01"});
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err, label + ": " + ex.desc);
+                assertEq("Connection url \"<masked>\" is invalid, because it contains control characters", ex.desc,
+                    label);
+                checkNoLocation(label, ex);
+            }
+        }
+    }
+
+    #! neither the message nor the result in the argument of a download of a URL that parse_url() refuses gives
+    #! any part of it
+    urlDownloaderTest() {
+        UrlDownloader dl();
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("UrlDownloader case %d", $#);
+            try {
+                dl.download(url);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DOWNLOAD-URL-ERROR", ex.err, label + ": " + ex.desc);
+                assertEq("<masked>: \"<masked>\" is not a URL, and no connection with this name can be found",
+                    ex.desc, label);
+                checkNoLocation(label, ex);
+                assertEq("<masked>", ex.arg.url, label);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of a remote context or an import whose URL the document loader refuses gives no part of it
+    jsonLdContextTest() {
+        foreach string url in (getSchemeLikeUrls()) {
+            foreach hash<auto> doc in (
+                    {"@context": url, "name": "x"},
+                    {"@context": {"@version": 1.1, "@import": url}, "name": "x"},
+                ) {
+                string label = sprintf("JSON-LD context case %d/%d", $#, doc."@context".typeCode() == NT_HASH);
+                try {
+                    JsonLdProcessor proc(NOTHING, new ParsingJsonLdDocumentLoader());
+                    proc.expand(doc);
+                    fail(label + ": expected an exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("JSON-LD-ERROR", ex.err, label + ": " + ex.desc);
+                    assertEq(sprintf("failed to load %s context \"<masked>\": PARSE-URL-ERROR: %s",
+                        doc."@context".typeCode() == NT_HASH ? "@import" : "remote", ParseDesc), ex.desc, label);
+                    checkNoLocation(label, ex);
+                }
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of a redirect location that parse_url() refuses gives no part of it
+    redirectLocationTest() {
+        # an http location whose port parse_url() refuses
+        string location = "http" + Sep + user + ":" + secret + "@" + host + "x/p";
+        HttpRedirectFollower f("http" + Sep + "127.0.0.1:1", "/x", "GET");
+        try {
+            f.follow(302, "Found", {"location": location});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
+            assertRegex("^redirect location \"<masked>\" from .* has an invalid host", ex.desc);
+            checkNoLocation("redirect", ex);
+        }
+        checkNoConnection();
+    }
+
+    #! the error of an AssumeRole call to an STS endpoint that parse_url() refuses gives no part of the endpoint
+    awsStsEndpointTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("AwsRestClientBase::assumeRole() case %d", $#);
+            try {
+                AwsRestClientBase::assumeRole({
+                    "aws_keyid": "key",
+                    "aws_secret": "secret",
+                    "aws_role_arn": "arn",
+                    "aws_sts_endpoint": url,
+                });
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("AWSRESTCLIENT-STS-ERROR", ex.err, label + ": " + ex.desc);
+                assertEq("AssumeRole call to \"<masked>\" failed: " + ParseDesc, ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of an import from a source that parse_url() refuses gives no part of the source
+    restSchemaImportSourceTest() {
+        foreach string url in (getSchemeLikeUrls()) {
+            string label = sprintf("RestSchemaImporter::import() case %d", $#);
+            try {
+                RestSchemaImporter::import(<RestSchemaImportInfo>{
+                    "name": "test",
+                    "source": url,
+                    "output": "unused.yaml",
+                    "operations": (),
+                }, {"dry_run": True});
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^unknown location scheme .* in location \"<masked>\";.* \\(while importing the test "
+                    "schema from \"<masked>\"\\)$", ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! returns the URLs that parse_url() refuses with the message of each: those of getBadUrls() and URLs with a
+    #! scheme and a port that is not valid, each with user information, the host of the listener and a path
+    hash<string, string> getRefusedUrls() {
+        hash<string, string> rv = map {$1: ParseDesc}, getBadUrls();
+        rv{"http" + Sep + user + ":" + secret + "@" + host + "x/" + path} = "URL has an invalid non-numeric "
+            "character in the port specification";
+        rv{"ftp" + Sep + user + ":" + secret + "@127.0.0.1:99999/" + path} = "URL has an invalid port value; it "
+            "must be between 0 and 65535";
+        return rv;
+    }
+
+    #! the constructor parses the URL before it checks its host and its scheme
+    requestPollOperationTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string label = sprintf("HttpClientRequestPollOperation case %d", $#);
+            checkWrappedNoPath(label, "HTTPCLIENT-URL-ERROR", i.value, sub () {
+                new HttpClientRequestPollOperation(mgr, i.key);
+            });
+        }
+        checkNoConnection();
+    }
+
+    #! a URL with a scheme whose port parse_url() refuses is not given with the unsupported scheme error
+    splitUrlPortTest() {
+        string url = "ftp" + Sep + user + ":" + secret + "@" + host + "9/" + path;
+        checkWrappedNoPath("splitUrl() port", "HTTP-CLIENT-URL-ERROR", "URL \"<masked>\" has unsupported scheme "
+            "\"ftp\"; expecting \"http\" or \"https\"", \HttpClientIoPollOperation::splitUrl(), url);
+    }
+
+    #! the URL is parsed before the file name is checked
+    getFileFromFtpTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            foreach string fpath in (("/", "/" + path + "/x")) {
+                string label = sprintf("get_file_from_ftp() case %d %y", $#, fpath == "/" ? "no file" : "file");
+                checkWrappedNoPath(label, "PARSE-URL-ERROR", i.value, \get_file_from_ftp(), i.key, fpath);
+                label = sprintf("get_file_from_sftp() case %d %y", $#, fpath == "/" ? "no file" : "file");
+                checkWrappedNoPath(label, "PARSE-URL-ERROR", i.value, \get_file_from_sftp(), i.key, fpath);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! get_masked_url() returns "<masked>" for a URL that parse_url() refuses, and masks one that it accepts
+    getMaskedUrlTest() {
+        foreach string url in (keys getRefusedUrls()) {
+            assertEq("<masked>", get_masked_url(url), sprintf("get_masked_url() case %d", $#));
+        }
+        assertEq("http" + Sep + user + ":<masked>@" + host + "/" + path,
+            get_masked_url("http" + Sep + user + ":" + secret + "@" + host + "/" + path));
+    }
+
+    #! Checks that the call raises the error with the message exactly, which gives no user information, host or path
+    private checkWrappedNoPath(string label, string err, string desc, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": " + ex.desc);
+            assertEq(desc, ex.desc, label);
+            checkNoLocation(label, ex);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            assertEq(-1, ex.desc.find(path), label + ": the message gives no path");
+            assertEq(-1, arg.find(path), label + ": the argument gives no path");
+            # the host of the listener without its port, also when it is given in another form
+            assertEq(-1, ex.desc.find("127.0.0.1"), label + ": the message gives no host");
+        }
+    }
+
+    #! returns URLs whose text before the "://" is a word that is not a valid URL scheme
+    list<string> getSchemeLikeUrls() {
+        return (
+            # a character that is not in a scheme
+            "my" + "_x" + Sep + user + ":" + secret + "@" + host + "/p.yaml",
+            # a digit first
+            "1" + "x" + Sep + user + ":" + secret + "@" + host + "/p.yaml",
+        );
+    }
+
+    #! Checks that an exception gives no part of the location after its scheme
+    private checkNoLocation(string label, hash<ExceptionInfo> ex) {
+        checkNoUserInfo(label, ex);
+        assertEq(-1, ex.desc.find(host), label + ": the message gives no host");
+    }
+
+    #! Checks that the call raises the error with the message exactly, which gives no user information
+    private checkWrapped(string label, string err, string desc, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": " + ex.desc);
+            assertEq(desc, ex.desc, label);
+            checkNoUserInfo(label, ex);
+        }
+    }
+
+    #! Checks that an exception gives neither the user name nor the password, in any case
+    private checkNoUserInfo(string label, hash<ExceptionInfo> ex) {
+        string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+        foreach string s in ((secret, user, secret.lwr(), user.lwr())) {
+            assertEq(-1, ex.desc.find(s), label + ": the message gives no user information");
+            assertEq(-1, arg.find(s), label + ": the argument gives no user information");
+        }
+    }
+
+    #! no connection reached the listener at the host after the "://"
+    private checkNoConnection() {
+        assertFalse(listener.isDataAvailable(0), "no connection to the host after the \"://\"");
+    }
+
+    #! Checks that the call is refused by parse_url() with its fixed message, which gives no user information
+    private checkRefused(string label, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err, label + ": " + ex.desc);
+            assertEq(ParseDesc, ex.desc, label);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            foreach string s in ((secret, user, secret.lwr(), user.lwr())) {
+                assertEq(-1, ex.desc.find(s), label + ": the message gives no user information");
+                assertEq(-1, arg.find(s), label + ": the argument gives no user information");
+            }
+        }
+    }
+}

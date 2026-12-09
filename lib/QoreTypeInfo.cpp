@@ -1781,6 +1781,7 @@ static void type_owner_retire_held(QoreTypeOwner* o, std::vector<QoreTypeOwner*>
         return;
     }
     // no allocation from here on: the capacity is reserved
+    o->type_owner_had_uncounted.store(true, std::memory_order_release);
     auto keep = [o] (QoreTypeOwner* n) {
         o->type_owner_retired_held.push_back(n);
         if (std::find(o->type_owner_keeps.begin(), o->type_owner_keeps.end(), n) == o->type_owner_keeps.end()) {
@@ -2532,6 +2533,13 @@ void qore_type_owner_destroying(QoreTypeOwner* owner) {
     // at library cleanup, the groups were dissolved and the retired declarations referenced again what they kept
     // (delete_qore_types()), and the lock may be gone
     if (type_owner_cleanup.load(std::memory_order_acquire)) {
+        assert(owner->type_owner_group_held.empty());
+        assert(owner->type_owner_retired_held.empty());
+        return;
+    }
+    // a declaration that never held another one without a reference has nothing to take again, and none can be
+    // added now (see type_owner_had_uncounted): most are destroyed without the type lock
+    if (!owner->type_owner_had_uncounted.load(std::memory_order_acquire)) {
         assert(owner->type_owner_group_held.empty());
         assert(owner->type_owner_retired_held.empty());
         return;
@@ -3744,6 +3752,19 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             for (QoreTypeOwner* o : owners) {
                 refs.clear();
                 o->getTypeOwnerHeldRefs(refs);
+                // except those that it holds without a reference: as a member of the group of another Program's
+                // survivors (a declaration that the Programs share), or as a retired declaration; they are not in its
+                // target's reference count, as for type_owner_find_cyclic_survivors()
+                for (const std::vector<QoreTypeOwner*>* uncounted
+                        : {&o->type_owner_group_held, &o->type_owner_retired_held}) {
+                    for (QoreTypeOwner* n : *uncounted) {
+                        auto i = std::find(refs.begin(), refs.end(), n);
+                        assert(i != refs.end());
+                        if (i != refs.end()) {
+                            refs.erase(i);
+                        }
+                    }
+                }
                 for (QoreTypeOwner* n : refs) {
                     if (batch.count(n)) {
                         held[o].push_back(n);
@@ -3827,6 +3848,7 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                     }
                     // without memory for the lists, the member keeps the reference, which keeps the group until
                     // library cleanup, as a reference from outside would
+                    o->type_owner_had_uncounted.store(true, std::memory_order_release);
                     try {
                         o->type_owner_group_held.push_back(n);
                     } catch (std::bad_alloc&) {

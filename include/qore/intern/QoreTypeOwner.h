@@ -349,6 +349,13 @@ public:
         references are taken again before it is destroyed (qore_type_owner_destroying())
     */
     std::vector<QoreTypeOwner*> type_owner_retired_held;
+    //! true once type_owner_group_held or type_owner_retired_held got an entry; set under the type lock first
+    /** The lists get entries only while the declaration is referenced (a QoreTypeOwnerBatch references its members,
+        and a declaration is retired before it is freed), so once it is being destroyed, a declaration whose flag is
+        false has no entry and gets none: qore_type_owner_destroying() then does not take the type lock, which every
+        destruction of a class, hashdecl or enum would otherwise take (qore#8817)
+    */
+    std::atomic<bool> type_owner_had_uncounted{false};
     //! true if a retired hashdecl names it: it is retired, not freed, until no such hashdecl is left
     /** see type_owner_kept_by
     */

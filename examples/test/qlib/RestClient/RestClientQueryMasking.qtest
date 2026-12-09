@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServer
+%requires RestClient
+
+%exec-class RestClientQueryMaskingTest
+
+#! Captures every message logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> snapshot() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! Answers "/missing" requests with 404 and the others with a JSON object
+class QueryHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": cx.raw_path =~ /^\/missing/ ? 404 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": "{\"ok\": true}",
+        };
+    }
+}
+
+#! The logs and exceptions of RestClient give request targets with the values of sensitive query parameters masked,
+#! also without a URL path mask
+class RestClientQueryMaskingTest inherits QUnit::Test {
+    public {
+        # obviously fake values
+        const Token = "fake-token-9001";
+        const Key = "fake-key-9001";
+        const Secrets = (Token, Key);
+    }
+
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : QUnit::Test("RestClientQueryMasking", "1.0") {
+        addTestCase("the masking methods mask query values", \methodsMasked());
+        addTestCase("request logs and errors mask query values", \requestsMasked());
+        addTestCase("a failed send masks query values", \sendErrorMasked());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("q", new QueryHandler());
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! The masking methods mask the query values, after the URL path mask
+    methodsMasked() {
+        RestClient rc({"url": url}, True);
+        assertEq("/a?token=<masked>&page=2", rc.maskDiagnosticPath("/a?token=" + Token + "&page=2"));
+        assertEq(url + "/a?api_key=<masked>", rc.maskDiagnosticUrl(url + "/a?api_key=" + Key));
+        assertEq("GET /a?token=<masked>&page=2 HTTP/1.1",
+            rc.maskDiagnosticRequestUri("GET /a?token=" + Token + "&page=2 HTTP/1.1"));
+        rc.setUrlPathMask(string sub (string path) { return regex_subst(path, "^/acct/[^/?]+", "/acct/<id>"); });
+        assertEq("/acct/<id>?token=<masked>", rc.maskDiagnosticPath("/acct/fake-seg?token=" + Token));
+        assertEq("GET /acct/<id>?token=<masked> HTTP/1.1",
+            rc.maskDiagnosticRequestUri("GET /acct/fake-seg?token=" + Token + " HTTP/1.1"));
+    }
+
+    #! The request logs and the error of a failed request give no sensitive query value
+    requestsMasked() {
+        LogCapture log();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        RestClient rc({"url": url, "logger": logger});
+        assertEq(200, rc.get("a?token=" + Token + "&page=2").status_code);
+        string err_text;
+        try {
+            rc.get("missing?api_key=" + Key);
+            fail("a 404 response raises an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            err_text = sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg);
+        }
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages + err_text);
+        assertTrue((select messages, $1 =~ /path: "\/a\?token=<masked>&page=2"/).size() > 0,
+            sprintf("the request is logged with its query masked: %N", messages));
+        assertRegex("/missing\\?api_key=<masked>", err_text);
+    }
+
+    #! The error of a request that cannot be sent gives no sensitive query value
+    sendErrorMasked() {
+        # a port that nothing listens on
+        Socket s();
+        s.bind("127.0.0.1:0", True);
+        int port = s.getSocketInfo().port;
+        s.close();
+        RestClient rc({"url": "http://127.0.0.1:" + port}, True);
+        string desc;
+        try {
+            rc.get("x?api_key=" + Key + "&page=1");
+            fail("the request fails");
+        } catch (hash<ExceptionInfo> ex) {
+            desc = ex.desc;
+        }
+        assertRegex("REST URL \"http://127.0.0.1:[0-9]+/x\\?api_key=<masked>&page=1\"", desc);
+        checkNoSecret((desc,));
+    }
+
+    private checkNoSecret(list<string> texts) {
+        foreach string text in (texts) {
+            foreach string secret in (Secrets) {
+                assertEq(-1, text.find(secret), sprintf("no secret in %y", text));
+            }
+        }
+    }
+}

@@ -43,10 +43,19 @@ conn://<connection-name>/<path>[{<options>}]
       reusing those handlers' blocking, streaming, and polling implementations unchanged; the options of the
       location take precedence over those of the redirect, except for those that the redirect names in its
       \c fixed_opts: a location option with one of these names that sets another value than the connection's raises
-      \c LOCATION-ERROR (an \c ftp or \c ftps connection fixes \c ssl_verify_cert in this way;
-      <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+      \c LOCATION-ERROR, which does not give the value (an FTP connection fixes \c ssl_verify_cert in this way, and an
+      HTTP connection its proxy, client certificate and key, pinned server certificate, TLS verification and response
+      body size limit; <a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>), and a location option named in
+      its \c secret_opts is refused with any value; the location is refused with \c LOCATION-ERROR unless it names
+      the host, port and user information that the connection's locations name, so that its path cannot change the
+      target of the connection
     - the connection provides a native handler object through
       \c ConnectionProvider::AbstractConnection::getFileLocationHandler()
+
+    A read with a \c method option other than \c GET or \c HEAD is allowed only if the connection may be written
+    to, as such a request can change data on the server.
 
     @note Symbols in the \c ConnectionProvider module are referenced above as plain text rather than with
     <tt>\@ref</tt>: this module deliberately does not depend on \c ConnectionProvider (see the class notes on
@@ -111,6 +120,11 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
 
         #! The module providing connection resolution
         const ConnectionProviderModule = "ConnectionProvider";
+
+        #! The path of the redirect that gives the target of a connection's locations (qore#8931)
+        /** It has no character that the location parser could take for the end of user information
+        */
+        const TargetReferencePath = "f";
     }
 
     #! Retrieves a text file from the given location
@@ -280,8 +294,9 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     #! The domains of the local files and locations that the caller names in its options (qore#7806)
     /** The connection's policy decides the location that it resolves to, with the options that it gives
         (FileLocationCallerExemption); an option that the caller adds and that names a local file or a location (such
-        as \c ssl_cert_path, which replaces the connection's own) is the caller's, so it is judged before the
-        connection is resolved, whatever the handler that the location resolves to, also by checkCallerLocation()
+        as \c ssl_cert_path) is the caller's, so it is judged before the connection is resolved, whatever the handler
+        that the location resolves to, also by checkCallerLocation(); a connection that fixes the option refuses
+        another value than its own after that (qore#8931)
     */
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
         return AbstractFileLocationHandler::getOptionCallerDomains(opts);
@@ -307,11 +322,20 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             throw "LOCATION-ERROR", sprintf("connection %y may not be used in file locations", conn_name);
         }
 
+        # a read with a method other than GET or HEAD can change data on the server, so the connection must be
+        # allowed for writing (qore#8931)
+        if (!write && FileLocationHandlerConnection::isWriteMethod(opts.method)
+            && !FileLocationHandler::connectionAllowed(conn_name, True)) {
+            throw "LOCATION-ERROR", sprintf("connection %y may not be used in file locations with a request method "
+                "other than GET or HEAD, as it may not be written to", conn_name);
+        }
+
         object conn = getConnection(conn_name);
 
         # tier 1a: redirect to an existing scheme's handler
         *hash<auto> redirect = conn.getFileLocationRedirect(path, write);
         if (redirect) {
+            checkRedirectTarget(scheme, conn_name, path, conn, redirect, write);
             AbstractFileLocationHandler handler = FileLocationHandler::getHandler(redirect.scheme);
 
             return <ResolvedLocation>{
@@ -319,7 +343,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
                 "scheme": redirect.scheme,
                 "location": redirect.location,
                 "opts": passOptions(scheme, conn_name, path, handler, opts, write, redirect.opts,
-                    redirect.fixed_opts),
+                    redirect.fixed_opts, redirect.secret_opts),
                 "conn_opts": redirect.opts,
             };
         }
@@ -365,6 +389,75 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
                 : "the connection serves no data provider application");
     }
 
+    #! Returns @ref True if the given request method option is a method other than GET or HEAD
+    private static bool isWriteMethod(auto method) {
+        # "\z" and not "$", which also matches before a final newline
+        return exists method && method.toString().upr() !~ /^(GET|HEAD)\z/;
+    }
+
+    #! Refuses a redirect whose location names another target than the connection's (qore#8931)
+    /** The target handler parses \c "<scheme>://<location>" with @ref Qore::parse_url() "parse_url()", which takes a
+        \c ":" followed by a \c "\@" anywhere in the string, also in the path, for user information
+        (<a href="https://github.com/qoretechnologies/qore/issues/3457">issue 3457</a>), so a path could change the
+        host, port or credentials of the location.  The location is parsed in the same way and compared with the
+        location that the connection gives for a plain path; a location that names no host (such as a \c file
+        location) is not checked
+
+        @param scheme the scheme being used
+        @param conn_name the connection name
+        @param path the path within the connection
+        @param conn the connection
+        @param redirect the redirect for \a path
+        @param write @ref True if the location will be written to
+
+        @throw LOCATION-ERROR the location names another host, port, user name or password than the connection's
+
+        @note The error does not give the location, which carries credentials
+    */
+    private static checkRedirectTarget(string scheme, string conn_name, string path, object conn,
+            hash<auto> redirect, bool write) {
+        *hash<auto> ref_redirect = conn.getFileLocationRedirect(TargetReferencePath, write);
+        *hash<auto> want = FileLocationHandlerConnection::getTarget(ref_redirect.scheme, ref_redirect.location);
+        # the locations of a connection that names no host (such as file locations) are not checked; a location
+        # of a connection that cannot be parsed fails in the target handler
+        if (!want.host.val()) {
+            return;
+        }
+        *hash<auto> got = FileLocationHandlerConnection::getTarget(redirect.scheme, redirect.location);
+        bool same = exists got && redirect.scheme == ref_redirect.scheme;
+        if (same) {
+            foreach string key in (keys want) {
+                if (want{key} !== got{key}) {
+                    same = False;
+                    break;
+                }
+            }
+        }
+        if (!same) {
+            throw "LOCATION-ERROR", sprintf("location %y: the path of a location of connection %y cannot change the "
+                "host, port or user information of the connection", sprintf("%s://%s/%s", scheme, conn_name, path),
+                conn_name);
+        }
+    }
+
+    #! Returns the host, port, user name and password of a location as the target handler finds them
+    private static *hash<auto> getTarget(*string scheme, *string location) {
+        if (!scheme.val() || !exists location) {
+            return;
+        }
+        try {
+            hash<UrlInfo> url = parse_url(scheme + "://" + location);
+            return {
+                "host": url.host,
+                "port": url.port,
+                "username": url.username,
+                "password": url.password,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            # a location that cannot be parsed names no target that could be checked
+        }
+    }
+
     #! Validates and returns the options to pass on to a resolved target handler
     /** @param scheme the scheme being used
         @param conn_name the connection name
@@ -376,6 +469,9 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         @param fixed the options of \a add that the location options cannot change: a location option with one of
         these names is accepted only if its converted value is the one in \a add, and is refused if \a add has no
         value for it (qore#8744)
+        @param secret the options of \a fixed whose value is secret: a location option with one of these names and
+        a value is refused whatever its value, so that a location cannot test a guess; one without a value is
+        accepted only if \a add has none either (qore#8931)
 
         @return the options to pass to the target handler
 
@@ -387,7 +483,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private *hash<auto> passOptions(string scheme, string conn_name, string path,
             AbstractFileLocationHandler handler, *hash<auto> opts, bool write, *hash<auto> add,
-            *list<string> fixed) {
+            *list<string> fixed, *list<string> secret) {
         # options declared by this handler are consumed here; everything else is passed through to the target
         hash<auto> pass = (opts ?? {}) - (keys ConnectionLocationOpts);
         # ... except options that this handler and the target both declare, which must be forwarded
@@ -402,6 +498,14 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         # caller wrote the former explicitly, except for the options that the connection fixes
         string loc = sprintf("%s://%s/%s", scheme, conn_name, path);
         *hash<auto> rv = FileLocationHandler::checkOptions(loc, handler, add + pass, !write);
+        # a secret option is refused with any value, with the same error as another value (qore#8931)
+        foreach string key in (secret) {
+            if (pass.hasKey(key) && (exists pass{key} || exists add{key})) {
+                throw "LOCATION-ERROR", sprintf("location %y: connection %y sets the %y option of its locations; "
+                    "the location's %y option cannot set another value; use a connection with that setting instead",
+                    loc, conn_name, key, key);
+            }
+        }
         foreach string key in (fixed) {
             # the converted value of the location's option must be the connection's (qore#8744)
             if (pass.hasKey(key) && rv{key} !== add{key}) {

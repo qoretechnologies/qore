@@ -3398,6 +3398,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
 
         @since DataProvider 3.3
@@ -3415,6 +3417,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3422,8 +3426,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR") {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3440,14 +3445,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
     */
     bool updateSingleRecord(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR") {
+                    && $1.err != "UPDATE-SINGLE-RECORD-ERROR" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3462,6 +3470,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
 
         @since DataProvider 3.3
@@ -3479,6 +3489,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 3.3
     */
@@ -3496,6 +3508,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3503,8 +3517,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED") {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3527,14 +3542,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
     */
     int updateRecords(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         checkUpdate();
         search_options = validateSearchOptions(search_options);
         on_error {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
             if ($1.err != "DUPLICATE-RECORD" && $1.err != "UPDATE-RECORDS-ERROR"
-                    && $1.err != "MAX-RECORDS-EXCEEDED") {
+                    && $1.err != "MAX-RECORDS-EXCEEDED" && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "UPDATE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3553,6 +3571,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
 
         @since DataProvider 3.3
@@ -3570,6 +3590,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 3.3
     */
@@ -3587,6 +3609,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
         @since DataProvider 2.3
     */
@@ -3594,7 +3618,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED") {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -3616,13 +3642,17 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
+        "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
     */
     int deleteRecords(*hash<auto> where_cond, *hash<auto> search_options) {
         checkDelete();
         search_options = validateSearchOptions(search_options);
         on_error {
-            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED") {
+            # a sandbox or security policy denial is raised unchanged (qore#8947)
+            if ($1.err != "DELETE-RECORDS-ERROR" && $1.err != "MAX-RECORDS-EXCEEDED"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "DELETE-RECORDS-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }

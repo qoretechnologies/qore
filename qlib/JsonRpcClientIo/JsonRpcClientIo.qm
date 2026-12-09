@@ -94,7 +94,7 @@ module JsonRpcClientIo {
     URL already has a path. These rules apply after mapping the documented RPC scheme aliases to HTTP(S).
 
     \c getUrl() returns the selected endpoint URL, including the query and without the fragment. It can
-    contain credentials: use \c Qore::get_safe_url() for display. These rules describe the Io clients;
+    contain credentials: use \c Qore::get_masked_url() for display. These rules describe the Io clients;
     the native synchronous RPC clients retain their existing URL behavior.
 
     @subsection jsonrpcclientio_usage Usage Example

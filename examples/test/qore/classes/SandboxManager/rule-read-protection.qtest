@@ -153,6 +153,7 @@ string sub composed(Program governed, string path) {
         addTestCase("the file-system checks", \filesystemTest());
         addTestCase("the network checks", \networkTest());
         addTestCase("the checks of a composed sandbox", \composedTest());
+        addTestCase("the network fixture leases and the checks that they decide", \leaseTest());
         addTestCase("no access outside a read section in the whole run", \wholeRunTest());
         set_return_value(main());
     }
@@ -382,6 +383,39 @@ string sub composed(Program governed, string path) {
         assertProtected("a composed bind check", sub () {
             assertEq("NETWORK-ACCESS-DENIED", caller.callFunction("composed_bind", governed_net_pgm, "localhost", 81));
         });
+    }
+
+    #! the grants of network fixture leases are read in the read section of the check (qore#8854)
+    leaseTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        # 192.0.2.0/24 is denied by the manager
+        SandboxManager sm = getManager();
+        Program p = getProgram(sm);
+        # the grant and the revocation of a lease change the rules, and do not read them
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+            "address": "192.0.2.1",
+            "port": 80,
+            "proto": QSEC_NET_TCP,
+        }, 1h);
+        assertProtected("checkNetworkConnect() to the fixture of a lease in a denied range", sub () {
+            assertEq("allowed", p.callFunction("check_connect", "192.0.2.1", 80));
+        });
+        assertProtected("checkNetworkConnect() to another port of the fixture's address", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check_connect", "192.0.2.1", 81));
+        });
+        assertTrue(lease.revoke());
+        assertProtected("checkNetworkConnect() to the fixture of a revoked lease", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check_connect", "192.0.2.1", 80));
+        });
+        SandboxNetworkLease l2 = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+            "address": "192.0.2.1",
+            "port": 80,
+            "proto": QSEC_NET_TCP,
+        }, 1h);
+        assertProtected("SandboxManager::revokeNetworkLeases()", sub () { assertEq(1, sm.revokeNetworkLeases()); });
+        assertFalse(l2.isActive());
     }
 
     wholeRunTest() {

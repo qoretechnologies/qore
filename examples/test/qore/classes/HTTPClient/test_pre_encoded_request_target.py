@@ -3,8 +3,8 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 RFC 3986 sections 2.2, 2.3 and 3.3 define the URI characters used here.
-Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_BINARY,
-else QORE_TEST_BUILD_DIR, else the build of the source tree; never the qore on PATH).
+Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_TEST_BUILD_DIR,
+else QORE_BINARY, else the build of the source tree; never the qore on PATH).
 """
 from contextlib import contextmanager
 import importlib.util

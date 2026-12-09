@@ -15,6 +15,8 @@ set(dbi_test_module_name "dbitest")
 
 add_library(${dbi_test_module_name} MODULE src/dbi_test-module.cpp)
 add_dependencies(${dbi_test_module_name} libqore)
+# not linked with libqore, so it gets the include directories of libqore's public headers here (qore#8642)
+qore_add_libqore_include_dirs(${dbi_test_module_name})
 
 target_compile_definitions(${dbi_test_module_name} PRIVATE
     PACKAGE_VERSION="${VERSION}"

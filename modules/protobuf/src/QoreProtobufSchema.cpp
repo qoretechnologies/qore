@@ -25,6 +25,7 @@
 */
 
 #include "protobuf-module.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "QoreProtobufSchema.h"
 #include "ProtobufHelper.h"
 #include "ProtobufLibraryGuard.h"
@@ -875,7 +876,8 @@ QoreProtobufSchema::QoreProtobufSchema(const QoreHashNode* schema_def, Exception
 }
 
 // Scalar type names recognized by the programmatic constructor
-static const std::map<std::string, google::protobuf::FieldDescriptorProto::Type> scalar_type_map = {
+static const QoreNeverDestroyed<std::map<std::string, google::protobuf::FieldDescriptorProto::Type>> scalar_type_map_storage(
+    std::initializer_list<std::pair<const std::string, google::protobuf::FieldDescriptorProto::Type>>{
     {"double",   google::protobuf::FieldDescriptorProto::TYPE_DOUBLE},
     {"float",    google::protobuf::FieldDescriptorProto::TYPE_FLOAT},
     {"int64",    google::protobuf::FieldDescriptorProto::TYPE_INT64},
@@ -891,7 +893,9 @@ static const std::map<std::string, google::protobuf::FieldDescriptorProto::Type>
     {"sfixed64", google::protobuf::FieldDescriptorProto::TYPE_SFIXED64},
     {"sint32",   google::protobuf::FieldDescriptorProto::TYPE_SINT32},
     {"sint64",   google::protobuf::FieldDescriptorProto::TYPE_SINT64},
-};
+});
+static const std::map<std::string, google::protobuf::FieldDescriptorProto::Type>& scalar_type_map =
+    scalar_type_map_storage.value;
 
 //! Resolve a field type string to a FieldDescriptorProto::Type
 /** @param type_str the type name string

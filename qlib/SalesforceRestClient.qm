@@ -149,6 +149,8 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
+    - errors and debug messages give the instance URL with any password masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - debug messages give the URL without its password
@@ -1287,11 +1289,13 @@ sfrest.logout();
         RestClient::setOAuth2LoginInfo(h);
         if (h.instance_url != instance_url) {
             instance_url = h.instance_url;
-            debug("SalesforceRestClient: set instance URL to %y from OAuth2 response", h.instance_url);
+            debug("SalesforceRestClient: set instance URL to %y from OAuth2 response",
+                get_masked_url(h.instance_url.toString()));
         }
         if (h.id != id_service_url) {
             id_service_url = h.id;
-            debug("SalesforceRestClient: set ID Service URL to %y from OAuth2 response", h.id);
+            debug("SalesforceRestClient: set ID Service URL to %y from OAuth2 response",
+                get_masked_url(h.id.toString()));
         }
 
         setApi();
@@ -1897,7 +1901,7 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         auto body = restGet("/services/data").body;
         if (body.typeCode() != NT_LIST || !body) {
             throw "SALESFORCE-API-ERROR", sprintf("%y did not return the list of supported REST "
-                "APIs; got %y instead", base + "/services/data", body);
+                "APIs; got %y instead", get_masked_url(base + "/services/data"), body);
         }
 
         hash<auto> ah;

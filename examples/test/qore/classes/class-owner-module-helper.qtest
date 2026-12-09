@@ -11,8 +11,9 @@
 #! The owner that a binary module gives the classes that it creates (QoreClassOwnerModuleHelper, qore#7858)
 /** A class records the module in whose context it is created; a binary module that creates classes on demand for any
     Program (the jni module) sets its own owner with the helper, so that the owner does not depend on the code that
-    used the class first.  The helper nests, restores the previous owner when it goes out of scope, also when an
-    exception unwinds it, and a copy of a class keeps the owner of the class that it copies.  The owner applies only in
+    used the class first.  An enum takes its owner in the same way (qore#8948).  The helper nests, restores the
+    previous owner when it goes out of scope, also when an exception unwinds it, and a copy of a class keeps the owner
+    of the class that it copies.  The owner applies only in
     the module context and Program in which the helper is created: a module loaded, or code of another Program run,
     in its scope creates classes with the module of its own context.  Checked with a debug builtin
     (dbg_class_owner_module_test()), which a release build does not have.
@@ -20,6 +21,7 @@
 class ClassOwnerModuleHelperTest inherits QUnit::Test {
     constructor() : Test("ClassOwnerModuleHelperTest", "1.0") {
         addTestCase("the owner of the classes created under the helper", \ownerTest());
+        addTestCase("the owner of the enums created under the helper", \enumOwnerTest());
         set_return_value(main());
     }
 
@@ -59,5 +61,28 @@ class ClassOwnerModuleHelperTest inherits QUnit::Test {
         assertEq("dbg-outer", h.copy);
         # no owner once every helper is gone
         assertEq("(none)", h.after);
+    }
+
+    #! an enum takes the owner of the helper as a class does (qore#8948)
+    enumOwnerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins");
+        }
+        # debug-builtin-guard: the case is skipped above without library debugging
+        hash<auto> h = call_function("dbg_class_owner_module_test");
+        assertEq("(none)", h.enum_before);
+        # the helper's owner, the innermost one when helpers nest
+        assertEq("dbg-outer", h.enum_outer);
+        assertEq("dbg-inner", h.enum_inner);
+        # a helper with no owner gives the module of the context (none here)
+        assertEq("(none)", h.enum_default);
+        # a module loaded in the scope of a helper creates its enums with its own name
+        assertEq("dbg-module", h.enum_module_load);
+        # code of another Program in the scope of a helper creates its enums with the module of its own context
+        assertEq("(none)", h.enum_other_program);
+        # a copy keeps the owner of the enum that it copies, not the owner of the helper it is made under
+        assertEq("dbg-outer", h.enum_copy);
+        # no owner once every helper is gone
+        assertEq("(none)", h.enum_after);
     }
 }

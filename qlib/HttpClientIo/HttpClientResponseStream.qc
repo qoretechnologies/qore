@@ -325,8 +325,9 @@ public class HttpClientResponseStream {
             ended = True;
             done = True;
             receive_error = {
-                "desc": sprintf("error receiving the response body from %y: %s: %s", effective_url,
-                    d.error.err ?? "ERROR", d.error.desc ?? "unknown error"),
+                "desc": sprintf("error receiving the response body from %y: %s: %s",
+                    http_client_diagnostic_target(effective_url), d.error.err ?? "ERROR",
+                    d.error.desc ?? "unknown error"),
                 "arg": d.error,
             };
             checkErrorIntern();
@@ -336,8 +337,8 @@ public class HttpClientResponseStream {
             checkCancelledIntern();
         }
         if (!exists d) {
-            throw "HTTPCLIENT-TIMEOUT", sprintf("no response data received from %y within %d ms", effective_url,
-                timeout_ms);
+            throw "HTTPCLIENT-TIMEOUT", sprintf("no response data received from %y within %d ms",
+                http_client_diagnostic_target(effective_url), timeout_ms);
         }
         if (d.typeCode() == NT_HASH) {
             if (d.end_stream) {
@@ -358,7 +359,8 @@ public class HttpClientResponseStream {
     */
     private checkCancelledIntern() {
         if (cancelled) {
-            throw "HTTPCLIENT-CANCELLED", sprintf("the response body from %y was cancelled", effective_url);
+            throw "HTTPCLIENT-CANCELLED", sprintf("the response body from %y was cancelled",
+                http_client_diagnostic_target(effective_url));
         }
     }
 

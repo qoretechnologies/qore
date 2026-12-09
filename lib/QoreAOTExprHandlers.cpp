@@ -1472,8 +1472,12 @@ static QoreValue read_expr_runtime_const_ref(AOTExprReadCtx& ctx) {
         return QoreValue();
     }
     bool resolved = false;
-    QoreValue rv = qore_aot_resolve_constant_path_value(ctx.pgm, const_name,
-        true, ctx.reader.wrap_const_ref_in_rcr, &resolved);
+    // the reference is read as a reference to the constant (RuntimeConstantRefNode), also when the constant has its
+    // value already, as when the context is built while the module is loaded: the context of a function built on its
+    // first call held the value itself, which the Program releases with its constants, and a value that refers back to
+    // the code that holds it (a hash of closures of a class constant, for example) then kept the class and the data of
+    // its Program until the process ended (qore#8972)
+    QoreValue rv = qore_aot_resolve_constant_path_value(ctx.pgm, const_name, true, true, &resolved);
     if (!resolved) {
         ctx.error = std::string("cannot resolve runtime constant reference '") + const_name
             + "' in the current program; if this reference came from qcc --stub, "

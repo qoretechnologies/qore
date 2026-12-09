@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 %requires json
 
 %requires yaml
@@ -51,18 +52,8 @@ public class ProviderIndexActionMetadataTest inherits QUnit::Test {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
 
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        }
-
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
         writeIndex();
 
         set_return_value(main());

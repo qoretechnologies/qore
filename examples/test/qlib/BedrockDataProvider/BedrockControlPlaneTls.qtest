@@ -1,0 +1,760 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS certificate pinning and chain and hostname verification of the Bedrock control-plane client
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for, and the mismatch cases assert error 62; the TLS servers listen on both loopback addresses with the same port
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The certificate pinned for the Bedrock Runtime server, with the ssl_pinned_cert option of the runtime client or by
+# its shared connection manager, is not applied to the control-plane endpoint, which is another server: the
+# control-plane client verifies its server with the trust options of the runtime client, and an opt-out given with
+# the pin, which relies on it, is not applied either; the control plane's own connection manager keeps the other
+# settings of the runtime's, is always verified, is created once with the routing client, whose close() closes its
+# idle connections without shutting it down, and logs to the logger of the routing client with its URL path mask
+# (qoretechnologies/qore#8723)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
+# test talks only to its own local TLS servers
+%requires ../../LiveProviderTest.qm
+%requires Mime
+%requires Logger
+%requires json
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires AwsRestClient
+%requires BedrockRestClient
+%requires BedrockDataProvider
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class BedrockControlPlaneTlsTest
+
+#! The code of a sandboxed borrower that the host lends a routing client to
+const BorrowerCode = "%modern
+%requires RestClient
+%requires AwsRestClient
+#! makes a request with the lent client; returns what happened
+string sub req(AwsRestClient::AwsRestClientIo rc, string path) {
+    try {
+        rc.restGet(path);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! makes a request with a copy of the lent client; returns the error and the exception, or \"done\"
+string sub copyReq(AwsRestClient::AwsRestClientIo rc, string path) {
+    RestClient::AbstractRestClient copy = rc.copyWithUrl(rc.getUrl());
+    try {
+        copy.restGet(path);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + sprintf(\"%y\", ex);
+    }
+}
+#! closes the lent client; returns what happened
+string sub closeClient(AwsRestClient::AwsRestClientIo rc) {
+    try {
+        rc.close();
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! Records the messages logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(lck);
+        return messages;
+    }
+}
+
+#! Gives the tests the control-plane client of a routing client
+class BedrockRouterProbe inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
+            : BedrockDataProvider::BedrockEndpointRestClientIo(opts, shared_mgr) {
+    }
+
+    AwsRestClient::AwsRestClientIo controlClient() {
+        return control;
+    }
+
+    #! A copy of the probe is a probe too
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new BedrockRouterProbe(opts, getConnectionManager());
+    }
+}
+
+class BedrockControlPlaneTlsTest inherits QUnit::Test {
+    public {
+        #! AWS credentials of the tests: no request reaches AWS
+        const AwsOpts = {
+            "aws_keyid": "AKIDEXAMPLE",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_imds_disabled": True,
+            "aws_service": "bedrock",
+        };
+
+        #! A control-plane path (ListFoundationModels)
+        const ControlPath = "/foundation-models";
+
+        #! A runtime path (Converse)
+        const RuntimePath = "/model/m/converse";
+    }
+
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+        #! a request for a path with "hold" in it waits for release
+        Queue held();
+        Queue release();
+    }
+
+    constructor() : QUnit::Test("BedrockControlPlaneTls", "1.0", \ARGV) {
+        addTestCase("the runtime client's own pin is not applied to the control plane", \ownPinTest());
+        addTestCase("the pin of a shared connection manager is not applied to the control plane",
+            \sharedManagerPinTest());
+        addTestCase("the control plane is verified when the runtime client is pinned", \pinnedVerificationTest());
+        addTestCase("an unpinned runtime client shares its settings and manager with the control plane",
+            \unpinnedTest());
+        addTestCase("the control plane's manager keeps the settings of a pinned runtime's manager",
+            \managerSettingsTest());
+        addTestCase("close() closes the connections of the control plane", \closeTest());
+        addTestCase("the control-plane options of a connection have no pin", \connectionOptionsTest());
+        addTestCase("the control plane of a pinned runtime is verified under the tolerant mode", \tolerantTest());
+        addTestCase("a lent router keeps the host's control plane", \lentRouterTest());
+        addTestCase("the logger and the URL path mask of the router apply to the control plane", \routerLoggerTest());
+        addTestCase("a copy of the router masks the control plane", \copyMaskTest());
+        addTestCase("close() leaves a busy control-plane connection open", \busyCloseTest());
+        addTestCase("a copy of a lent router made by a borrower masks its control plane", \copyMaskBorrowerTest());
+        addTestCase("the STS exchange of a router with a role is made once, with the runtime's TLS options",
+            \stsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            printf("TLS handshake cases are skipped: %s\n", reason);
+            return;
+        }
+        tmp = new TmpDir("bedrock-control-tls-");
+        pki = new ServiceTlsPki(tmp.path);
+        # the runtime server has the "other" certificate, which the runtime clients pin; the control-plane servers
+        # are other origins (ports) with other certificates
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki);
+        }
+        # a trusted control-plane server that fails the paths with "fail" in them, echoing the path, and holds the
+        # requests for the paths with "hold" in them until the test releases them
+        # STS endpoints that answer AssumeRole with temporary credentials
+        code sts = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {
+                "body": "<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIATEMPKEY</AccessKeyId>"
+                    "<SecretAccessKey>tempsecret</SecretAccessKey><SessionToken>temptoken</SessionToken>"
+                    "<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult>"
+                    "</AssumeRoleResponse>",
+                "hdr": {"Content-Type": "text/xml"},
+            };
+        };
+        ep.sts_trusted = new TlsTestEndpoint("trusted", pki, sts);
+        ep.sts_unknown = new TlsTestEndpoint("unknown", pki, sts);
+        ep.special = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            if (path =~ /hold/) {
+                held.push(True);
+                release.get(20s);
+            }
+            if (path =~ /fail/) {
+                return {"code": 500, "body": make_json({"error": "failed: " + path})};
+            }
+            return {"body": "{}"};
+        });
+    }
+
+    globalTearDown() {
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    ownPinTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> trust in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()}) {
+            string label = sprintf("own pin with %y", keys trust);
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert,
+            } + trust);
+            on_exit rc.close();
+            checkRequests(rc, "trusted", label);
+            # the runtime client is still pinned
+            assertEq(new SSLCertificate(pki.other_cert).getDER(),
+                rc.getConnectionManager().getSslPinnedCertificate().getDER(), label + ": the runtime is pinned");
+        }
+        # a data provider created from options of a pinned client (the "restclient" option)
+        AwsRestClient::AwsRestClientIo given(AwsOpts + {
+            "url": ep.other.url,
+            "bedrock_control_url": ep.trusted.url,
+            "ssl_pinned_cert": pki.other_cert,
+            "ssl_ca_file": pki.ca_file,
+        });
+        on_exit given.close();
+        BedrockDataProvider::BedrockDataProvider dp({"restclient": given});
+        checkRequests(dp.getRestClient(), "trusted", "data provider with a pinned restclient");
+    }
+
+    sharedManagerPinTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # a client without a pin of its own whose shared manager pins the runtime's certificate: its requests are
+        # checked with the manager's pin, which is not that of the control-plane server
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            AwsRestClient::AwsRestClientIo given(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.trusted.url,
+                "ssl_ca_file": pki.ca_file,
+            }, mgr);
+            BedrockDataProvider::BedrockDataProvider dp({"restclient": given});
+            assertTrue(dp.getRestClient().getConnectionManager() == mgr, "the runtime keeps the shared manager");
+            checkRequests(dp.getRestClient(), "trusted", "shared pinned manager");
+            # the same with a client that has the same pin as the manager
+            given = new AwsRestClient::AwsRestClientIo(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            }, mgr);
+            dp = new BedrockDataProvider::BedrockDataProvider({"restclient": given});
+            checkRequests(dp.getRestClient(), "trusted", "shared pinned manager, same pin");
+        }
+        # a shared pinned manager with a trust store, and a client without trust options: the control plane is
+        # verified with the manager's trust store
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_trust_store": pki.trustStore(),
+            });
+            on_exit mgr.closeAll();
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.trusted.url,
+            }, mgr);
+            checkRequests(rc, "trusted", "shared pinned manager with a trust store");
+        }
+    }
+
+    pinnedVerificationTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # a control-plane server of an unknown issuer is refused, also with an opt-out given with the pin, and also
+        # when its certificate is the pinned one: neither applies to the control plane
+        foreach hash<auto> i in ({}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            foreach string pin in (pki.other_cert, TestCertificates::CertPem) {
+                string label = sprintf("pin %s with %y", pin == pki.other_cert ? "of the runtime" : "of the control "
+                    "plane", i);
+                BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                    "url": ep.other.url,
+                    "bedrock_control_url": ep.unknown.url,
+                    "ssl_pinned_cert": pin,
+                    "ssl_ca_file": pki.ca_file,
+                } + i);
+                on_exit rc.close();
+                int before = ep.unknown.getHits();
+                *hash<ExceptionInfo> err = request(rc, ControlPath);
+                assertEq(18, err ? tls_verify_error(err) : NOTHING, label + ": " + (err ? tls_error_text(err) : ""));
+                assertEq(before, ep.unknown.getHits(), label + ": no request is answered");
+            }
+        }
+        # and one whose certificate does not match the host name of the URL
+        BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+            "url": ep.trusted.url,
+            "bedrock_control_url": ep.other.url,
+            "ssl_pinned_cert": pki.localhost_cert,
+            "ssl_ca_file": pki.ca_file,
+        });
+        on_exit rc.close();
+        *hash<ExceptionInfo> err = request(rc, ControlPath);
+        assertEq(TlsVerifyHostMismatch, err ? tls_verify_error(err) : NOTHING, err ? tls_error_text(err) : "");
+        # the runtime is reached with its pin
+        assertEq(NOTHING, request(rc, RuntimePath));
+    }
+
+    unpinnedTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # without a pin, the control plane gets the runtime client's TLS options, also an opt-out
+        {
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.trusted.url,
+                "bedrock_control_url": ep.unknown.url,
+                "ssl_verify_cert": False,
+            });
+            on_exit rc.close();
+            checkRequests(rc, "unknown", "unpinned with an opt-out", "trusted");
+        }
+        {
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.trusted.url,
+                "bedrock_control_url": ep.unknown.url,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit rc.close();
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(18, err ? tls_verify_error(err) : NOTHING, err ? tls_error_text(err) : "");
+        }
+        # an unpinned shared manager is shared with the control plane, which therefore uses its settings
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_trust_store": pki.trustStore(),
+        });
+        on_exit mgr.closeAll();
+        BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+            "url": ep.trusted.url,
+            "bedrock_control_url": ep.trusted.url + "/control",
+        }, mgr);
+        checkRequests(rc, "trusted", "unpinned shared manager", "trusted");
+    }
+
+    managerSettingsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        hash<auto> settings = {
+            "request_timeout": 7s,
+            "connect_timeout": 3s,
+            "proxy_url": "http://u:p@127.0.0.1:1",
+            "max_redirects": 0,
+            "protocol": "h1",
+        };
+        # a client without a pin of its own whose shared manager pins the runtime's certificate
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
+                settings + {"ssl_pinned_cert": pki.other_cert, "ssl_trust_store": pki.trustStore()}));
+            on_exit mgr.closeAll();
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_ca_file": pki.ca_file}, mgr);
+            checkControlManager(rc, mgr, "shared pinned manager");
+            # the trust options of the manager are used, not those of the client
+            hash<auto> tls = rc.controlClient().getConnectionManager().getTlsOptions();
+            assertEq(mgr.getSslTrustStore().getId(), tls.ssl_trust_store.getId(), "the manager's trust store");
+            assertEq(NOTHING, tls.ssl_ca_file, "not the client's CA file");
+        }
+        # a client with a pin and these settings of its own
+        {
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "ssl_verify_cert": False,
+                "timeout": 7000, "connect_timeout": 3000, "proxy": "http://u:p@127.0.0.1:1", "max_redirects": 0,
+                "protocol": "h1"});
+            on_exit rc.close();
+            checkControlManager(rc, rc.getConnectionManager(), "own pin");
+            hash<auto> tls = rc.controlClient().getConnectionManager().getTlsOptions();
+            assertEq(pki.ca_file, tls.ssl_ca_file, "own pin: the client's CA file");
+            assertEq(SSL_VERIFY_PEER, tls.ssl_verify_mode, "own pin: no opt-out; always verified");
+            assertEq(NOTHING, tls.accept_all_certs, "own pin: no opt-out");
+        }
+    }
+
+    #! Checks that the control plane of a pinned runtime has a manager of its own with the settings of the runtime's
+    private checkControlManager(BedrockRouterProbe rc, HttpClientIo::HttpClientConnectionManager mgr, string label) {
+        HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+        assertTrue(cm != mgr, label + ": a manager of its own");
+        assertEq(NOTHING, cm.getSslPinnedCertificate(), label + ": no pin");
+        assertEq(7000, mgr.getRequestTimeout(), label + ": the runtime's request timeout");
+        assertEq(mgr.getRequestTimeout(), cm.getRequestTimeout(), label + ": the request timeout");
+        assertEq(3000, mgr.getConnectTimeout(), label + ": the runtime's connect timeout");
+        assertEq(mgr.getConnectTimeout(), cm.getConnectTimeout(), label + ": the connect timeout");
+        assertEq(0, mgr.getMaxRedirects(), label + ": the runtime's redirect limit");
+        assertEq(mgr.getMaxRedirects(), cm.getMaxRedirects(), label + ": the redirect limit");
+        assertEq("h1", mgr.getStats().protocol, label + ": the runtime's protocol");
+        assertEq(mgr.getStats().protocol, cm.getStats().protocol, label + ": the protocol");
+        assertTrue(exists mgr.getProxyAuthenticator(), label + ": the runtime's proxy credentials");
+        assertTrue(exists cm.getProxyAuthenticator(), label + ": the proxy credentials");
+    }
+
+    closeTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        {
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+            checkClose(rc, "own pin");
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit mgr.closeAll();
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url}, mgr);
+            checkClose(rc, "shared pinned manager");
+        }
+    }
+
+    #! Makes a control-plane request and checks that close() closes its connection
+    private checkClose(BedrockRouterProbe rc, string label) {
+        on_exit rc.close();
+        assertEq(NOTHING, request(rc, ControlPath), label + ": the control plane is reached");
+        HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+        assertTrue(cm != rc.getConnectionManager(), label + ": a manager of its own");
+        assertEq(1, cm.getStats().total_connections, label + ": the control plane's connection");
+        rc.close();
+        assertEq(0, cm.getStats().total_connections, label + ": closed");
+        # the control plane's manager is not shut down: the next control-plane request uses it
+        assertEq(NOTHING, request(rc, ControlPath), label + ": the control plane is reached after close()");
+        assertTrue(rc.controlClient().getConnectionManager() == cm, label + ": the same manager after close()");
+        assertEq(1, cm.getStats().total_connections, label + ": a new connection after close()");
+    }
+
+    tolerantTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        # with the client's own pin, and with a pinned shared manager, the control-plane server of an unknown issuer
+        # is refused: the servers of a pinned runtime are never accepted without a check
+        {
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.unknown.url,
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit rc.close();
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(18, err ? tls_verify_error(err) : NOTHING, "own pin: " + (err ? tls_error_text(err) : ""));
+            assertEq(NOTHING, request(rc, RuntimePath), "own pin: the runtime");
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.unknown.url,
+            }, mgr);
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(18, err ? tls_verify_error(err) : NOTHING, "shared manager: " + (err ? tls_error_text(err) : ""));
+        }
+        # the connection ping's options too
+        assertTrue(BedrockRestClient::BedrockRestConnection::getControlPlaneOptions({"ssl_pinned_cert": pki.other_cert},
+            "https://bedrock-runtime.eu-west-1.amazonaws.com").ssl_verify_cert, "the ping's control-plane options");
+    }
+
+    lentRouterTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # a borrower restricted from the network, which no sandbox governs, and a sandboxed borrower
+        Program no_network(PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS);
+        no_network.parse(BorrowerCode, "no-network-borrower");
+        Program sandboxed(PO_NO_CHILD_PO_RESTRICTIONS);
+        {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            sm.addNetworkAllowedIPRange("::1/128");
+            sm.addNetworkAllowedPort(ep.trusted.port);
+            sm.addNetworkAllowedPort(ep.other.port);
+            sandboxed.setSandboxManager(sm);
+        }
+        sandboxed.parse(BorrowerCode, "sandboxed-borrower");
+
+        hash<string, Program> borrowers = {"restricted from the network": no_network, "sandboxed": sandboxed};
+        foreach hash<auto> bi in (borrowers.pairIterator()) {
+            Program p = bi.value;
+            # the host's router on a shared pinned manager that the host owns, lent to the borrower
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit mgr.closeAll();
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url}, mgr);
+            on_exit rc.close();
+            HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+            assertTrue(cm != mgr, bi.key + ": the host's control plane has its own manager");
+
+            # the host's close(), a request of the borrower, and the host's request
+            assertEq(NOTHING, request(rc, ControlPath), bi.key + ": the host's request");
+            rc.close();
+            p.callFunction("req", rc, ControlPath);
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, bi.key + ": the host's request after the "
+                "host's close() and the borrower's request");
+
+            # the borrower's close(), and the host's request
+            assertEq(1, cm.getStats().total_connections, bi.key + ": the host's connection");
+            assertEq("done", p.callFunction("closeClient", rc), bi.key + ": the borrower's close()");
+            # a sandboxed borrower may not close the connections of the host's control plane; a borrower that no
+            # sandbox governs closes them
+            assertEq(p == sandboxed ? 1 : 0, cm.getStats().total_connections, bi.key + ": the host's connection "
+                "after the borrower's close()");
+            err = request(rc, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, bi.key + ": the host's request after the "
+                "borrower's close()");
+            assertTrue(rc.controlClient().getConnectionManager() == cm, bi.key + ": the host's control plane");
+        }
+    }
+
+    routerLoggerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+            "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+        on_exit rc.close();
+        LogCapture capture();
+        Logger logger("router", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+        rc.setLogger(logger);
+        rc.setUrlPathMask(string sub (string text) {
+            return regex_subst(text, "foundation-models", "<masked>", RE_Global);
+        });
+        foreach string when in (("set after the router was created", "after close()")) {
+            int count = capture.getMessages().size();
+            assertEq(NOTHING, request(rc, ControlPath), when + ": the control plane");
+            list<string> msgs = capture.getMessages()[count..];
+            assertTrue(msgs.size() > 0, when + ": the control plane logs to the router's logger");
+            assertEq((), (select msgs, $1 =~ /foundation-models/), when + ": the router's mask applies");
+            rc.close();
+        }
+    }
+
+    copyMaskTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.special.url,
+            "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+        on_exit rc.close();
+        rc.setUrlPathMask(string sub (string text) {
+            return regex_subst(text, "secret-segment", "<masked>", RE_Global);
+        });
+        BedrockRouterProbe copy = cast<BedrockRouterProbe>(rc.copyWithUrl(ep.other.url));
+        on_exit copy.close();
+        assertTrue(copy.controlClient() != rc.controlClient(), "the copy has a control-plane client of its own");
+        foreach hash<auto> i in ({"router": rc}, {"copy": copy}) {
+            string label = i.firstKey();
+            *hash<ExceptionInfo> err = request(i.firstValue(), "/foundation-models/secret-segment/fail");
+            assertEq("REST-RESPONSE-ERROR", err.err, label + ": the control plane's error");
+            assertEq(500, err.arg.status_code, label + ": the control plane's status");
+            string text = sprintf("%y", err);
+            assertFalse(text =~ /secret-segment/, label + ": the path is masked in the exception");
+            assertRegex("<masked>", text, label + ": the masked path");
+            # the control-plane client itself has the mask
+            assertEq("/foundation-models/<masked>/x", cast<BedrockRouterProbe>(i.firstValue()).controlClient()
+                .maskDiagnosticPath("/foundation-models/secret-segment/x"), label + ": the control-plane client's mask");
+        }
+    }
+
+    copyMaskBorrowerTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the host's masked router on a shared manager that the host owns, whose control plane uses that manager
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_trust_store": pki.trustStore(),
+        });
+        on_exit mgr.closeAll();
+        BedrockRouterProbe rc(AwsOpts + {"url": ep.trusted.url, "bedrock_control_url": ep.special.url}, mgr);
+        on_exit rc.close();
+        rc.setUrlPathMask(string sub (string text) {
+            return regex_subst(text, "secret-segment", "<masked>", RE_Global);
+        });
+        assertTrue(rc.controlClient().getConnectionManager() == mgr, "the control plane uses the host's manager");
+        # a sandboxed borrower copies the lent router: it may not register the mask with the host's manager for the
+        # copy's control-plane client, and the copy's control-plane exceptions are masked by the copy
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedIPRange("::1/128");
+        sm.addNetworkAllowedPort(ep.special.port);
+        sm.addNetworkAllowedPort(ep.trusted.port);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "copying-borrower");
+        string result = p.callFunction("copyReq", rc, "/foundation-models/secret-segment/fail");
+        assertRegex("^REST-RESPONSE-ERROR", result, "the copy is made and its control plane fails the request");
+        assertFalse(result =~ /secret-segment/, "the path is masked in the exception of the copy");
+        assertRegex("<masked>", result, "the masked path");
+    }
+
+    busyCloseTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.special.url,
+            "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+        on_exit rc.close();
+        HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+        Queue result();
+        background sub () {
+            *hash<ExceptionInfo> err = request(rc, "/foundation-models/hold");
+            result.push(err ? tls_error_text(err) : "ok");
+        }();
+        held.get(20s);
+        # the held request is released whatever happens below, once
+        bool released;
+        on_exit {
+            if (!released) {
+                release.push(True);
+            }
+        }
+        # close() closes the idle connections only: the connection of the request in progress stays open
+        rc.close();
+        assertEq(1, cm.getStats().total_connections, "the busy connection is open");
+        released = True;
+        release.push(True);
+        assertEq("ok", result.get(20s), "the request in progress succeeds");
+        rc.close();
+        assertEq(0, cm.getStats().total_connections, "the connection is closed when it is idle");
+        assertEq(NOTHING, request(rc, ControlPath), "the control plane is used after close()");
+    }
+
+    stsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        hash<auto> role = {"aws_role_arn": "arn:aws:iam::123456789012:role/r"};
+        # Strict: a custom STS endpoint of the private CA works with the client's trust options, and the control plane
+        # signs with the runtime's temporary credentials: the role is assumed once (qore#8723)
+        {
+            int before = ep.sts_trusted.getHits();
+            BedrockRouterProbe rc(AwsOpts + role + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "aws_sts_endpoint": ep.sts_trusted.url});
+            on_exit rc.close();
+            assertEq(before + 1, ep.sts_trusted.getHits(), "own pin: the role is assumed once");
+            assertEq(NOTHING, request(rc, ControlPath), "own pin: the control plane");
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit mgr.closeAll();
+            int before = ep.sts_trusted.getHits();
+            BedrockRouterProbe rc(AwsOpts + role + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_ca_file": pki.ca_file, "aws_sts_endpoint": ep.sts_trusted.url}, mgr);
+            on_exit rc.close();
+            assertEq(before + 1, ep.sts_trusted.getHits(), "shared pin: the role is assumed once");
+            assertEq(NOTHING, request(rc, ControlPath), "shared pin: the control plane");
+        }
+        # Tolerant: the STS exchange of a router pinned by itself or by its shared manager is verified, and an
+        # untrusted STS endpoint is refused before it receives a request
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_pinned_cert": pki.other_cert,
+        });
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in ({"label": "own pin", "opts": {"ssl_pinned_cert": pki.other_cert}},
+                {"label": "shared pin", "mgr": mgr}) {
+            int before = ep.sts_unknown.getHits();
+            *hash<ExceptionInfo> err;
+            try {
+                BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + role + {"url": ep.other.url,
+                    "bedrock_control_url": ep.trusted.url, "aws_sts_endpoint": ep.sts_unknown.url} + i.opts, i.mgr);
+                rc.close();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(before, ep.sts_unknown.getHits(), i.label + ": no request reached the untrusted STS endpoint");
+            assertRegex("verify", err ? tls_error_text(err) : "", i.label + ": the STS exchange is refused");
+        }
+    }
+
+    connectionOptionsTest() {
+        string runtime_url = "https://bedrock-runtime.eu-west-1.amazonaws.com";
+        hash<auto> opts = {"aws_region": "eu-west-1", "aws_keyid": "k", "ssl_ca_file": "/test/ca.pem",
+            "timeout": 7000};
+        foreach hash<auto> i in ({}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string label = sprintf("pinned connection with %y", i);
+            hash<auto> c = BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts
+                + {"ssl_pinned_cert": TestCertificates::CertPem} + i, runtime_url);
+            assertEq("https://bedrock.eu-west-1.amazonaws.com", c.url, label + ": the control-plane URL");
+            assertEq(NOTHING, c.ssl_pinned_cert, label + ": no pin");
+            assertEq(True, c.ssl_verify_cert, label + ": no opt-out; always verified");
+            assertEq(NOTHING, c.accept_all_certs, label + ": no opt-out");
+            assertEq(NOTHING, c.ssl_verify_mode, label + ": no opt-out");
+            assertEq("/test/ca.pem", c.ssl_ca_file, label + ": the trust options");
+            assertEq("k", c.aws_keyid, label + ": the other options");
+            assertEq(7000, c.timeout, label + ": the other options");
+        }
+        # a setting that turns verification on is kept
+        assertTrue(BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts
+            + {"ssl_pinned_cert": TestCertificates::CertPem, "ssl_verify_cert": True}, runtime_url).ssl_verify_cert);
+        # without a pin, the TLS options of the connection are kept, also an opt-out
+        hash<auto> c = BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts
+            + {"ssl_verify_cert": False}, runtime_url);
+        assertFalse(c.ssl_verify_cert, "unpinned connection: the opt-out");
+        assertEq("/test/ca.pem", c.ssl_ca_file, "unpinned connection: the trust options");
+    }
+
+    #! Makes a control-plane and a runtime request with the client and checks that each reached its server
+    private checkRequests(AwsRestClient::AwsRestClientIo rc, string control_kind, string label,
+            string runtime_kind = "other") {
+        int before = ep{control_kind}.getHits();
+        *hash<ExceptionInfo> err = request(rc, ControlPath);
+        assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, label + ": the control plane is reached");
+        assertEq(before + 1, ep{control_kind}.getHits(), label + ": the control-plane server answered");
+        before = ep{runtime_kind}.getHits();
+        err = request(rc, RuntimePath);
+        assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, label + ": the runtime is reached");
+        assertEq(before + 1, ep{runtime_kind}.getHits(), label + ": the runtime server answered");
+    }
+
+    #! Makes a request; returns the exception, if any
+    private *hash<ExceptionInfo> request(AwsRestClient::AwsRestClientIo rc, string path) {
+        try {
+            if (path == RuntimePath) {
+                rc.restPost(path, {});
+            } else {
+                rc.restGet(path);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

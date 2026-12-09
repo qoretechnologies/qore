@@ -118,6 +118,8 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 LinkedInRestClient::RestliProtocolVersionHeader:
                     LinkedInRestClient::RestliProtocolVersion,
             },
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 

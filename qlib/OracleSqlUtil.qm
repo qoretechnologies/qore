@@ -77,9 +77,110 @@ module OracleSqlUtil {
 
     @subsection oracle_timestamp_migration Migrating populated timestamp columns
 
-    Oracle refuses changing the time-zone semantics of a populated timestamp with @c ORA-01439. SqlUtil
-    reports the affected column and row count before alignment. Use a staged migration for the native and JDBC
-    drivers. Capture constraints, indexes, defaults, comments, grants, triggers and dependent objects first.
+    Supply @c timestamp_source_zones when aligning a populated timestamp, for example
+    <tt>{"timestamp_source_zones":{"orders":{"placed_at":"America/New_York"}}}</tt>. SqlUtil uses
+    @c SYS.DBMS_REDEFINITION on the native and JDBC Oracle paths. The user running the migration is the
+    datasource's user, not necessarily the table owner. Directly or through enabled roles, it needs:
+    - for a table in its own schema: EXECUTE on @c DBMS_REDEFINITION, CREATE TABLE, CREATE MATERIALIZED VIEW and
+      CREATE TRIGGER (also when the table has no trigger);
+    - for another owner's table: EXECUTE on @c DBMS_REDEFINITION, CREATE ANY TABLE, ALTER ANY TABLE,
+      DROP ANY TABLE, LOCK ANY TABLE, SELECT ANY TABLE, CREATE ANY INDEX, CREATE ANY TRIGGER, the role
+      @c SELECT_CATALOG_ROLE and, if the table has no materialized view log or the table or one of its columns has
+      a comment, COMMENT ANY TABLE (Oracle's documented list is not enough: @c DBMS_METADATA needs the role, and
+      COMMENT ANY TABLE is needed for the interim's comments and for the materialized view log that the operation
+      creates on a table without one, which Oracle comments).
+
+    The module's tests migrate tables with users that hold exactly these privileges, and check that the preflight
+    names each missing one. Where the administrator that the tests use (@c SYSTEM) cannot grant EXECUTE on
+    @c SYS.DBMS_REDEFINITION (ORA-01031), the tests grant the role @c EXECUTE_CATALOG_ROLE instead, so they show that
+    the sets are sufficient, not that this item is minimal.
+
+    The preflight refuses a session that lacks one of the system privileges or the role with
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, naming the missing ones; without EXECUTE on @c DBMS_REDEFINITION the
+    refusal gives Oracle's error. The schema needs space for both copies. Online redefinition is available on
+    Oracle Free and Enterprise Edition.
+    On an unsupported edition such as Standard Edition 2, or when the session or table is ineligible,
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED reports the Oracle reason during preflight.
+    A migration administrator operating across schemas supplies the owner in the table name, for example
+    @c OracleTable(migration_ds,"sales.orders"); the option key is the table's unqualified name, @c orders.
+    The table name must be an ordinary Oracle identifier: Oracle's name check refuses a name that needs quoting
+    in the preflight (ORA-44003).
+    See Oracle's <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/admin/managing-tables.html">online redefinition prerequisites</a>.
+
+    SqlUtil creates the interim table from the original metadata, converts the selected column, copies
+    dependent objects and comments, and asks Oracle to synchronize outstanding writes and switch the tables.
+    Keep concurrent schema and permission changes out of the migration window. Budget extra disk space
+    for the interim table, its indexes, and the materialized view log. Tables without an enabled primary
+    key use Oracle's rowid mode, which can leave a hidden unused column after a successful switch.
+    The preflight refuses, with @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED and the reason, the tables that
+    online redefinition cannot convert; they require manual migration:
+    - an identity column;
+    - a row-level security (Virtual Private Database) policy on the table;
+    - a primary key that includes the converted column;
+    - a unique constraint on a column converted to TIMESTAMP WITH TIME ZONE (Oracle cannot enforce one);
+    - a function-based index or a virtual column that uses the converted column;
+    - a LONG or LONG RAW column;
+    - a nested table column.
+
+    A descending index on a wall timestamp or an expression index on another column can be copied.
+    Oracle represents an index on a TIMESTAMP WITH TIME ZONE as a UTC extraction expression; the same
+    restriction applies when converting that indexed column.
+
+    Oracle resolves regional wall times using its time-zone data. For example, in America/New_York on
+    March 8, 2026, 01:30 is 06:30 UTC and 03:30 is 07:30 UTC. The repeated 01:30 on November 1 resolves
+    to standard time (06:30 UTC) under the default @c ERROR_ON_OVERLAP_TIME=FALSE. If the row represents
+    the earlier occurrence, supply its recorded offset (-04:00); a wall time alone cannot identify it.
+
+    A populated DATE, TIMESTAMP, or TIMESTAMP WITH TIME ZONE cannot be redefined to TIMESTAMP WITH
+    LOCAL TIME ZONE through this mapping. Oracle rejects the interim shape with ORA-42016. SqlUtil raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED before returning a plan. The reverse directions support an
+    explicit zone. An Oracle DATE preserves its time of day to the second.
+
+    @par Recovery after an interruption
+    A conversion error before cutover aborts the operation and removes its own interim table. If the
+    operation created the materialized view log on the original table, it is removed too. A table has at most one
+    log and Oracle's redefinition needs one, so when the table has none, the operation creates the log itself
+    before it starts the redefinition: if another session creates a log at the same moment, the operation's
+    @c CREATE @c MATERIALIZED @c VIEW @c LOG fails with ORA-12000, the operation removes its interim table and the
+    other session's log is kept. The operation only ever drops a log that it created itself, and only if the table's
+    log is still that object (a log that another session replaced is kept), with one exception that it cannot
+    detect: if another session drops the operation's log and creates its own in the moment between the operation's
+    @c CREATE and its reading of the new log's object id, the operation takes that log for its own. A log that the operation created is not
+    copied to the table that replaces the original; it goes away with the old copy.
+    If a failure leaves the log that the operation created and the table is locked until the failed call ends, the
+    plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
+    to run: <tt>DROP MATERIALIZED VIEW LOG ON "OWNER"."TABLE"</tt>. When SqlUtil executes the change
+    itself (for example @ref SqlUtil::AbstractTable::modifyColumn() "modifyColumn()"), it runs that drop as a
+    separate call, if the log is still the object that the operation created when it checks it just before the
+    drop (Oracle cannot make the check and the drop atomic), and raises the ORA-20014 error with a note saying
+    whether the log was dropped; the drop does not wait for other sessions' transactions on the table
+    (ORA-00054), and the note then gives the statement to run later; run the drop yourself after a saved plan fails
+    this way. If the process ends between the failure and that separate call, the log remains on the table and
+    nothing reports it
+    later: check @c ALL_MVIEW_LOGS for the table after such a failure, and drop the log that the operation created
+    before retrying (the same applies when the process or its session ends during the redefinition, before the
+    operation can clean up): a retry takes a log that it finds on the table for one that existed before the
+    operation, keeps it, and copies it to the new table. If the cleanup itself fails, the error
+    (ORA-20005) names the log that the operation created, if any, with the statement to drop it. A log that existed
+    before the operation is kept: after a successful migration, the table has Oracle's copy of it, a new object with
+    the same options, and Oracle requires the next refresh of each materialized view that depends on it to be a
+    complete refresh. If the
+    final synchronization raises an error, SqlUtil checks the live column type before discarding the
+    interim. An uncertain or completed switch leaves the old copy available for inspection.
+    The next alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-RECOVERY if the reserved interim name still
+    exists. This catalog lookup also runs for unrelated column changes and an apparently complete
+    alignment: after an interrupted switch, the target type may already be visible while the old
+    table and its dependencies still need inspection. Check the owner, both tables' definitions, and the operation in @c DBA_REDEFINITION_OBJECTS.
+    If another session is migrating the table, allow it to finish. If an abandoned operation has started
+    but has not switched tables, call @c DBMS_REDEFINITION.ABORT_REDEF_TABLE with the reported owner,
+    original table and interim table. After verifying the original data and identifying the interim
+    table as belonging to this operation, drop the interim and retry. If the switch already completed,
+    verify the new column, values and dependents before dropping the old copy under the interim name.
+    An existing unrelated object with that name requires a different resolution. SqlUtil never assumes
+    an object from an earlier operation is disposable.
+
+    @par Manual conversion when online redefinition is unavailable
+    Capture constraints, indexes, defaults, comments, grants, triggers and dependent objects first.
     Quiesce writes or use an online redefinition procedure that accounts for concurrent writes. Add a nullable
     shadow column of the desired type and precision. For example, to migrate wall-clock values written in
     New York to a @c TIMESTAMP @c WITH @c TIME @c ZONE column:
@@ -100,7 +201,6 @@ UPDATE orders SET placed_at_plain = CAST((placed_at_z AT TIME ZONE 'America/New_
     Verify NULL counts and instants, including daylight-saving boundaries. Swap column names and restore and
     validate the captured dependencies and permissions before resuming writers. Retain the old values until
     verification is complete. Oracle DDL commits implicitly; record each completed step for recovery.
-    Automatic Oracle redefinition is tracked by Qore issue 8685.
 
     @section oraclesqlutil_relnotes Release Notes
 

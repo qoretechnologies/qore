@@ -1503,6 +1503,67 @@ class TokenizerTest inherits QUnit::Test {
         assertEq((0, 3, 4, 0, 8, 9), trailing_pair.input_ids);
         assertEq((1, 0, 0, 1, 0, 0), trailing_pair.special_tokens_mask);
         assertEq((0, 0, 0, 0, 1, 1), trailing_pair.token_type_ids);
+        # HF 0.23.3: offsets [(0,0),(0,2),(3,5),(0,0),(0,2),(3,5)]
+        assertEq(((0, 0), (0, 2), (3, 5), (0, 0), (0, 2), (3, 5)), trailing_pair.offset_mapping);
+        # single input (HF 0.23.3: ids [0,3,4,5], mask [1,0,0,0], types 0, offsets [(0,0),(0,2),(3,5),(6,8)])
+        hash<auto> trailing_single = trailing_bl.encodeAdvanced("w0 w1 w2", {"add_special_tokens": True});
+        assertEq((0, 3, 4, 5), trailing_single.input_ids);
+        assertEq((1, 0, 0, 0), trailing_single.special_tokens_mask);
+        assertEq((0, 0, 0, 0), trailing_single.token_type_ids);
+        assertEq(((0, 0), (0, 2), (3, 5), (6, 8)), trailing_single.offset_mapping);
+
+        # Two TemplateProcessing processors in one Sequence: HF 0.23.3 has no defined result (it counts 2 but adds 3
+        # on single input, and panics on pair input), so the result is Qore's: the first processor gets the input,
+        # the second the first's result as a single sequence A; its tokens keep their type ids and special token
+        # mask, and the count is the first's for the input plus the second's single count
+        hash<auto> tp_tp_cfg = llama3_cfg + {
+            "post_processor": {
+                "type": "Sequence",
+                "processors": (
+                    llama3_cfg.post_processor.processors[1],
+                    llama3_cfg.post_processor.processors[1],
+                ),
+            },
+        };
+        Tokenizer::HFTokenizer tp_tp(tp_tp_cfg);
+        assertEq(2, tp_tp.numAddedTokens(False));
+        assertEq(3, tp_tp.numAddedTokens(True));
+        hash<auto> tp_tp_single = tp_tp.encodeAdvanced("w0 w1", {"add_special_tokens": True});
+        assertEq((0, 0, 3, 4), tp_tp_single.input_ids);
+        assertEq((1, 1, 0, 0), tp_tp_single.special_tokens_mask);
+        assertEq((0, 0, 0, 0), tp_tp_single.token_type_ids);
+        assertEq(((0, 0), (0, 0), (0, 2), (3, 5)), tp_tp_single.offset_mapping);
+        hash<auto> tp_tp_pair = tp_tp.encodeAdvanced("w0 w1", {"text_pair": "w5 w6", "add_special_tokens": True});
+        assertEq((0, 0, 3, 4, 0, 8, 9), tp_tp_pair.input_ids);
+        assertEq((1, 1, 0, 0, 1, 0, 0), tp_tp_pair.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 0, 1, 1), tp_tp_pair.token_type_ids);
+        assertEq(((0, 0), (0, 0), (0, 2), (3, 5), (0, 0), (0, 2), (3, 5)), tp_tp_pair.offset_mapping);
+        assertEq(tp_tp.numAddedTokens(True), (map $1, tp_tp_pair.special_tokens_mask, $1).size(),
+            "the pair count is the number of special tokens added");
+        # truncation reserves what is added, so the output has max_length tokens
+        hash<auto> tp_tp_trunc = tp_tp.encodeAdvanced("w0 w1 w2", {
+            "text_pair": "w5 w6 w7",
+            "max_length": 6,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        # longest_first keeps 1 + 2 tokens, as HF 0.23.3 does for a single TemplateProcessing with 3 content tokens
+        assertEq((0, 0, 3, 0, 8, 9), tp_tp_trunc.input_ids);
+        assertEq((1, 1, 0, 1, 0, 0), tp_tp_trunc.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 1, 1), tp_tp_trunc.token_type_ids);
+        hash<auto> tp_tp_strunc = tp_tp.encodeAdvanced("w0 w1 w2 w3 w4", {
+            "max_length": 5,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((0, 0, 3, 4, 5), tp_tp_strunc.input_ids);
+
+        # a TemplateProcessing without a pair template (HF 0.23.3 rejects the configuration) applies its single
+        # template to pair input, and counts it
+        hash<auto> no_pair_tp = llama3_cfg.post_processor.processors[1] - "pair";
+        Tokenizer::HFTokenizer no_pair(llama3_cfg + {"post_processor": no_pair_tp});
+        assertEq(1, no_pair.numAddedTokens(False));
+        assertEq(1, no_pair.numAddedTokens(True));
 
         # encodeForModel uses the same Sequence numAddedTokens helper
         hash<auto> model_batch = llama3.encodeForModel(doc, {
@@ -1553,6 +1614,52 @@ class TokenizerTest inherits QUnit::Test {
         assertEq((1, 5, 6, 7, 2), bert_enc.overflowing[0].input_ids);
         assertEq((1, 7, 8, 9, 2), bert_enc.overflowing[1].input_ids);
         assertEq((1, 9, 10, 2), bert_enc.overflowing[2].input_ids);
+
+        # RoBERTa (RobertaProcessing): single=2, pair=4 (HF 0.23.3: num_special_tokens_to_add 2 / 4)
+        hash<auto> roberta_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {"<s>": 0, "<pad>": 1, "</s>": 2, "[UNK]": 3, "w0": 4, "w1": 5, "w2": 6, "w5": 7, "w6": 8},
+            },
+            "added_tokens": (
+                {"id": 0, "content": "<s>", "special": True},
+                {"id": 1, "content": "<pad>", "special": True},
+                {"id": 2, "content": "</s>", "special": True},
+            ),
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "RobertaProcessing",
+                "sep": ("</s>", 2),
+                "cls": ("<s>", 0),
+                "trim_offsets": True,
+                "add_prefix_space": False,
+            },
+        };
+        Tokenizer::HFTokenizer roberta(roberta_cfg);
+        assertEq(2, roberta.numAddedTokens(False));
+        assertEq(4, roberta.numAddedTokens(True));
+        # HF 0.23.3: ids [0,4,5,2], mask [1,0,0,1], types 0, offsets [(0,0),(0,2),(3,5),(0,0)]
+        hash<auto> rob_single = roberta.encodeAdvanced("w0 w1", {"add_special_tokens": True});
+        assertEq((0, 4, 5, 2), rob_single.input_ids);
+        assertEq((1, 0, 0, 1), rob_single.special_tokens_mask);
+        assertEq((0, 0, 0, 0), rob_single.token_type_ids);
+        assertEq(((0, 0), (0, 2), (3, 5), (0, 0)), rob_single.offset_mapping);
+        # HF 0.23.3: ids [0,4,5,2,2,7,8,2], mask [1,0,0,1,1,0,0,1], types all 0
+        hash<auto> rob_pair = roberta.encodeAdvanced("w0 w1", {"text_pair": "w5 w6", "add_special_tokens": True});
+        assertEq((0, 4, 5, 2, 2, 7, 8, 2), rob_pair.input_ids);
+        assertEq((1, 0, 0, 1, 1, 0, 0, 1), rob_pair.special_tokens_mask);
+        assertEq((0, 0, 0, 0, 0, 0, 0, 0), rob_pair.token_type_ids);
+        assertEq(((0, 0), (0, 2), (3, 5), (0, 0), (0, 0), (0, 2), (3, 5), (0, 0)), rob_pair.offset_mapping);
+        # HF 0.23.3 (truncation 6): ids [0,4,2,2,7,2]
+        hash<auto> rob_trunc = roberta.encodeAdvanced("w0 w1 w2", {
+            "text_pair": "w5 w6",
+            "max_length": 6,
+            "truncation": "longest_first",
+            "add_special_tokens": True,
+        });
+        assertEq((0, 4, 2, 2, 7, 2), rob_trunc.input_ids);
 
         # 3. Prepend normalizer without added_tokens or post_processor: empty input stays empty (matches HF)
         hash<auto> prepend_cfg = {

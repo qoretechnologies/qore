@@ -30,17 +30,24 @@
 
 #include "qore_logger.h"
 #include "QoreLoggerPattern.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "QoreLoggerLayoutPattern.h"
 #include "QC_LoggerEvent.h"
 
 #include <regex>
 
-QoreRegexInterface QoreLoggerPattern::te(nullptr, TOKEN_EXTRACT_PATTERN, QRE_CASELESS);
-QoreRegexInterface QoreLoggerPattern::t1(nullptr, TOKEN_PATTERN_1, QRE_CASELESS);
-QoreRegexInterface QoreLoggerPattern::t2(nullptr, TOKEN_PATTERN_2, QRE_CASELESS);
-QoreRegexInterface QoreLoggerPattern::t3(nullptr, TOKEN_PATTERN_3, QRE_CASELESS);
-QoreRegexInterface QoreLoggerPattern::t4(nullptr, TOKEN_PATTERN_4, QRE_CASELESS);
-QoreRegexSubstInterface QoreLoggerPattern::t5(nullptr, TOKEN_PATTERN_5, QRE_CASELESS);
+static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_te_storage(nullptr, TOKEN_EXTRACT_PATTERN, QRE_CASELESS);
+QoreRegexInterface& QoreLoggerPattern::te = logger_pattern_te_storage.value;
+static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_t1_storage(nullptr, TOKEN_PATTERN_1, QRE_CASELESS);
+QoreRegexInterface& QoreLoggerPattern::t1 = logger_pattern_t1_storage.value;
+static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_t2_storage(nullptr, TOKEN_PATTERN_2, QRE_CASELESS);
+QoreRegexInterface& QoreLoggerPattern::t2 = logger_pattern_t2_storage.value;
+static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_t3_storage(nullptr, TOKEN_PATTERN_3, QRE_CASELESS);
+QoreRegexInterface& QoreLoggerPattern::t3 = logger_pattern_t3_storage.value;
+static QoreNeverDestroyed<QoreRegexInterface> logger_pattern_t4_storage(nullptr, TOKEN_PATTERN_4, QRE_CASELESS);
+QoreRegexInterface& QoreLoggerPattern::t4 = logger_pattern_t4_storage.value;
+static QoreNeverDestroyed<QoreRegexSubstInterface> logger_pattern_t5_storage(nullptr, TOKEN_PATTERN_5, QRE_CASELESS);
+QoreRegexSubstInterface& QoreLoggerPattern::t5 = logger_pattern_t5_storage.value;
 
 int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* xsink) {
     SimpleRefHolder<QoreStringNode> value(pattern->convertEncoding(QCS_DEFAULT, xsink));

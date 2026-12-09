@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class ParseBooleanStrictTest
 
@@ -54,6 +55,7 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
         addTestCase("false values", \falseValues());
         addTestCase("other values", \otherValues());
         addTestCase("ASCII letters in any case", \caseValues());
+        addTestCase("strings that are not valid in their encoding", \invalidValues());
         set_return_value(main());
     }
 
@@ -96,5 +98,17 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
         assertFalse(parse_boolean(""));
         assertFalse(parse_boolean("verify"));
         assertFalse(parse_boolean(" true"));
+    }
+
+    #! A string that is not valid in its encoding is not a boolean value, and no exception is raised for it, so that
+    #! the caller raises its own error (qore#8875)
+    invalidValues() {
+        foreach string str in (bool_option_invalid_strings()) {
+            assertFalse(str.isEncodingValid(), bool_option_label(str));
+            assertEq(NOTHING, parse_boolean_strict(str), bool_option_label(str));
+        }
+        # a valid string in another encoding is read
+        assertEq(True, parse_boolean_strict(convert_encoding("yes", "UTF-16LE")));
+        assertEq(False, parse_boolean_strict(convert_encoding("off", "UTF-16BE")));
     }
 }

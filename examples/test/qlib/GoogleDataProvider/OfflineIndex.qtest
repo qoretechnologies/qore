@@ -7,6 +7,7 @@
 %requires DataProvider
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ProviderIndexTestHelper.qm
 %requires FsUtil
 %requires ProviderIndex
 %requires ./OfflineIndexFixture.qm
@@ -46,6 +47,8 @@ public class OfflineGoogleIndexTest inherits QUnit::Test {
     recoveryTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         for (int i = 0; i < 2; ++i) {
             hash<auto> result = ProviderIndex::createDataProviderIndex(NOTHING, dir,
                 options(0, ("QoreTestOfflineSchema",)));
@@ -88,6 +91,8 @@ public class OfflineGoogleIndexTest inherits QUnit::Test {
             + "/ProviderIndexEnvironmentMapFixture.qm");
         setenv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", normalize_dir(get_script_dir()) + "/OfflineIndexFixture.qm");
         list<string> apps = ("GoogleCalendar", "Gmail");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir + "/workers", True);
+        on_exit restore_index_dir();
         hash<auto> worker = ProviderIndex::createDataProviderIndex(NOTHING, dir + "/workers", options(2, apps));
         assertTrue(worker.summary.qualification.complete);
         assertEq(1, worker.summary.workers.size());
@@ -129,6 +134,8 @@ public class OfflineGoogleIndexTest inherits QUnit::Test {
         }
         opts.worker_command = (qore, "--enable-debug", script);
         opts.worker_timeout_ms = 1000;
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir + "/index", True);
+        on_exit restore_index_dir();
         try {
             ProviderIndex::createDataProviderIndex(NOTHING, dir + "/index", opts);
             fail("a timed-out worker cannot publish");
