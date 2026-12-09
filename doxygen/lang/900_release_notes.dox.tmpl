@@ -1816,13 +1816,9 @@
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
     @par Cross-Origin Redirects Do Not Forward Credential Headers
-    When @ref Qore::HTTPClient "HTTPClient" and the HTTP clients of the library follow a redirect to another origin,
-    they no longer send the request headers that carry credentials there: besides \c Authorization and \c Cookie,
-    the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", such as \c X-Api-Key, the headers whose
-    names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared
-    with the new \c sensitive_headers options; they are sent again if the redirect chain returns to the original
-    origin.  \c Proxy-Authorization is still sent (see @ref httpclient_redirects;
-    <a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP clients of the library no longer send the request headers that
+    carry credentials to another origin when they follow a redirect; see @ref httpclient_redirects
+    (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
@@ -2773,14 +2769,9 @@
     this metadata (see @ref filelocationhandler_resources).
 
     @par Credential Headers on HTTP Redirects
-    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", @ref Qore::HttpCredentialHeaderPattern
-    "HttpCredentialHeaderPattern", @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()" and
-    @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()" define the request headers that
-    carry credentials, which are sent only to the origin of the original request on redirects and redacted in
-    diagnostics; the \c sensitive_headers option and @ref Qore::HTTPClient::addSensitiveHeaders()
-    "HTTPClient::addSensitiveHeaders()" declare further such headers, as do the \c sensitive_headers options of
-    @ref httpclientiointro "HttpClientIo", the HTTP connection and @ref mcpclientintro "McpClient" (see
-    @ref httpclient_redirects).
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", @ref Qore::HTTPClient::isCredentialHeader()
+    "HTTPClient::isCredentialHeader()" and the \c sensitive_headers options define and extend the request headers
+    that carry credentials; see @ref httpclient_redirects.
 
     @par Fixed HTTP Endpoint URLs
     The new @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" function builds the URL of a fixed HTTP
