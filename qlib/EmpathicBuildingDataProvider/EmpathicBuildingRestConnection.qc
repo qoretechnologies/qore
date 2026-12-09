@@ -146,7 +146,7 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
             url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
-        return RestClient::doRequestIntern("POST", url, login, \info).body;
+        return doHaltianTokenRequest(url, login, \info);
     }
 
     #! Returns the deserialized response body of a Haltian authorization / token request
@@ -163,6 +163,16 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
             url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
+        return doHaltianTokenRequest(url, login, \info);
+    }
+
+    #! Sends a Haltian login or token refresh request and returns the deserialized response body
+    /** The request does not follow redirects, as a redirect would send the credentials or the refresh token in its
+        body again to its target (see @ref restclient_token_redirects)
+    */
+    private hash<auto> doHaltianTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info) {
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         return RestClient::doRequestIntern("POST", url, login, \info).body;
     }
 
@@ -492,7 +502,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             "accept": MimeTypeJson,
         };
         log(LoggerLevel::DEBUG, "Haltian: POST %s%s", get_masked_url(url), path);
-        hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args));
+        # a redirect is not followed, as it would send the credentials in the body again to its target
+        hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args), NOTHING, True,
+            <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
         auto body = raw.body;
         if (body.typeCode() == NT_BINARY) {
             body = body.toString();

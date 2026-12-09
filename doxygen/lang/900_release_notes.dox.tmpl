@@ -1809,11 +1809,11 @@
     server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
-    @par File::read() Removes a Byte Order Mark Only at the Start of the Text
-    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" of a number of characters in UTF-16 (also \c "UTF-16LE"
-    and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
-    from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
-    @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+    @par File::read() and startPollRead() Handle Byte Order Marks at the Start of Text
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" removes a byte order mark only at the start of UTF-16 and
+    UTF-32 text, and @ref Qore::ReadOnlyFile::startPollRead() "startPollRead()" with \a as_string now also strips a
+    leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
+    (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
@@ -1839,10 +1839,16 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
 
     @par HTTPClient Errors Mask Query Values
-    The redirect errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that is not encoded
-    give the URLs and request targets with the value of every query and fragment parameter replaced by
-    \c "<masked>", as a query can carry credentials
+    The redirect and request URL errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that
+    is not encoded give the URLs and request targets with the value of every query and fragment parameter, or a
+    parameter without \c "=" as a whole, replaced by \c "<masked>", as a query can carry credentials
     (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
+
+    @par Token Requests of the REST Clients Do Not Follow Redirects
+    Token requests of @ref restclientintro "RestClient" and its subclasses fail on a redirect (configure a token
+    endpoint's final URL); \c startOAuth2PollSendRecv(), \c startOAuth2PollRefreshToken() and
+    \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
+    thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
@@ -2015,9 +2021,9 @@
     @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
 
     @par Sandboxing Errors Name the Restriction
-    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
-    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
-    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    The errors of a class (also of a call of its static methods), or of a constant, that the sandboxing restrictions
+    refuse name the functional domain and the parse option that refuses it, as those of functions do, for example
+    <tt>functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
     <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
 
     @par Deprecated Classes
@@ -2057,6 +2063,11 @@
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
     functional domain and lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
+
+    @par Waiting in a Poll Operation
+    @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" reports whether the caller
+    runs a poll operation's continuePoll() or an I/O thread of an async I/O controller, where a wait for another
+    operation of the controller cannot complete (<a href="https://github.com/qoretechnologies/qore/issues/8896">issue 8896</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -3939,6 +3950,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
+      @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
+      @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty
+      matches by one code point (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
@@ -3947,6 +3963,14 @@
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
       (<a href="https://github.com/qoretechnologies/qore/issues/9064">issue 9064</a>)
+
+    - the OAuth2 and custom token requests of @ref restclientintro "RestClient" and the clients based on it, and the
+      login requests of @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider", do not follow HTTP
+      redirects, which repeated the request with its credentials to the target (see @ref restclient_token_redirects)
+
+    - the login request of @ref zeyosrestclientintro "ZeyosRestClient" and the token revocation request of
+      @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
+      with its credentials to the target (see @ref restclient_token_redirects)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
@@ -3986,9 +4010,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
-      \c split(), \c join(), \c strmul(), and \c + operands strip the BOM (raising \c ENCODING-CONVERSION-ERROR on
-      invalid generic input), BE-BOM strings compare equal to matching text, and BOM-dropped or U+FEFF-leading results
-      use explicit byte-order tags (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+      \c split(), \c join(), \c strmul(), and \c + operands strip it (raising \c ENCODING-CONVERSION-ERROR for a
+      truncated code unit after a BOM or invalid generic \c + operands), BE-BOM strings compare equal to matching text,
+      and BOM-dropped or U+FEFF-led results use explicit tags (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
 
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
@@ -5856,6 +5880,10 @@
     - @ref restclientintro "RestClient" module
       - fixed non-blocking polling with connections that use basic auth
         (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+      - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+        \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+        \c INVALID-MEMBER; the original error is now raised as it is
+        (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
@@ -6219,8 +6247,8 @@
       information; such a location is now refused, and those errors do not give it (see
       @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
     - the errors of the @ref filelocationhandlerintro "FileLocationHandler" module for an option string that cannot be
-      parsed or is not a hash gave it, and it can hold credentials; they no longer do (see
-      @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()";
+      parsed or is not a hash gave it, and it can hold credentials; they no longer do, and a \c PERMISSION-DENIED one
+      names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions();
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" gave the certificate and
       private key locations with any user information; any password in them is now masked

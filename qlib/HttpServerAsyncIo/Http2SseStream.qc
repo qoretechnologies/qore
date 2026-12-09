@@ -272,12 +272,9 @@ public class Http2SseStream inherits AbstractSseConnection {
     abort() {
         notifyEnded();
         markStreamClosed();
-        # abort() is a teardown path: same rationale as close().
+        # abort() is a teardown path: same rationale as close(); Socket::resetHttp2Stream() wakes the I/O thread itself
         try {
             sock.resetHttp2Stream(stream_id);
-            if (wake_callback) {
-                wake_callback();
-            }
         } catch (hash<ExceptionInfo> ex) {
         }
     }

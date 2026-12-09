@@ -1345,6 +1345,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             if (!can_share) {
                 return;
             }
+        } else if (SandboxManager::isSharedObject(self)) {
+            # a type that is a shared object before it is frozen (one that a publication marked: see
+            # SandboxManager::freezePublishedObjects()) is frozen in its update scope, as its reader can be restricted
+            SandboxManager::updateSharedObject(self, sub () {
+                frozen = True;
+                shared_object = True;
+            });
         } else {
             # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
             # and that is not shared gets no update scope: code that a sandbox governs sets the flags with the checks

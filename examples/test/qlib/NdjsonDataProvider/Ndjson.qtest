@@ -556,9 +556,75 @@ null
         # a message that gives the password a second time, in another form than the path, is masked whole
         foreach string desc in ("cannot open '" + path + "' (usr:" + secret + "@hostx)",
                 "cannot open '" + path + "' in /nodir/usr:" + secret + "@hostx",
-                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/") {
+                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/",
+                # the password alone, in text that is no URL
+                "cannot open '" + path + "': " + secret,
+                secret + ": cannot open '" + path + "'",
+                "cannot open '" + path + "' (" + secret + ")") {
             assertEq("<masked>", NdjsonMaskProbe::maskError(desc, path), sprintf("case %d", $#));
         }
+        # a message with the path that the URL parser would refuse as a whole (the path's '/' before its ':' and its
+        # '@' is an ambiguous authority in it, and so is a ':' without a port) has the path masked in place
+        # (qore#8827)
+        foreach string desc in ("cannot open '" + path + "': No such file or directory (errno: 2)",
+                path + ": x/y:z@w", "a:b/" + path + "?#@") {
+            assertEq(replace(desc, path, "/nodir/usr:<masked>@hostx/f.ndjson"),
+                NdjsonMaskProbe::maskError(desc, path), sprintf("in-place case %d", $#));
+        }
+        # a path that get_masked_url() masks whole, as the URL parser finds an ambiguous authority in it, has no
+        # password that can be found in the rest of the message, so the message is masked whole, also when it gives
+        # the password alone (qore#8827)
+        foreach string upath in ("usr:" + secret + "/x@hostx/f.ndjson", "nodir/usr:" + secret + "?x@hostx/f.ndjson",
+                "http://usr:" + secret + "/x@hostx/f.ndjson", "usr:" + secret + "#x@hostx/f.ndjson") {
+            foreach string desc in ("cannot open '" + upath + "': No such file or directory",
+                    "cannot open '" + upath + "': " + secret,
+                    "cannot open '" + upath + "' (usr:" + secret + "@hostx)") {
+                assertEq("<masked>", NdjsonMaskProbe::maskError(desc, upath), sprintf("ambiguous path case %d", $#));
+            }
+        }
+        # the fail-safe finds the password in another form than the text that the masking hid in the path (qore#9022)
+        string pw = "Pw" + get_random_string(10);
+        string pw2 = "Qx" + get_random_string(10);
+        # (path, text that gives the password in the rest of the message)
+        list<list<string>> forms = (
+            # the parser reads a longer span than the password, up to a '/' or a later '@'
+            ("/nodir/usr:" + pw + "/x@hostx/f.ndjson", pw),
+            ("/nodir/usr:" + pw + "@hostx/qz@vw/f.ndjson", pw),
+            ("/nodir/usr:qz@" + pw + "@hostx/f.ndjson", pw + "@hostx"),
+            # two user information parts
+            ("/a/u1:" + pw + "@h1/b/u2:" + pw2 + "@h2/f.ndjson", pw),
+            ("/a/u1:" + pw + "@h1/b/u2:" + pw2 + "@h2/f.ndjson", pw2),
+            # percent-encoded, in the message or in the path
+            ("/nodir/usr:" + pw + "@hostx/f.ndjson", "%50" + pw.substr(1)),
+            ("/nodir/usr:" + pw + "@hostx/f.ndjson", "usr:%50" + pw.substr(1) + "@hostx"),
+            ("/nodir/usr:%50" + pw.substr(1) + "@hostx/f.ndjson", pw),
+            ("/nodir/usr:qz%2Fvw" + pw + "@hostx/f.ndjson", "qz/vw" + pw),
+            # in another case
+            ("/nodir/usr:" + pw + "@hostx/f.ndjson", pw.upr()),
+            ("/nodir/usr:" + pw + "@hostx/f.ndjson", pw.lwr()),
+            # a character composed (NFC) in the path and decomposed (NFD) in the message, and the reverse
+            ("/nodir/usr:p\u00e4" + pw + "@hostx/f.ndjson", "pa\u0308" + pw),
+            ("/nodir/usr:pa\u0308" + pw + "@hostx/f.ndjson", "p\u00e4" + pw),
+            # escaped
+            ("/nodir/usr:" + pw + "'x@hostx/f.ndjson", pw + "\\'x"),
+            ("/nodir/usr:" + pw + "\"x@hostx/f.ndjson", sprintf("%y", pw + "\"x")),
+        );
+        foreach list<string> f in (forms) {
+            string label = sprintf("form case %d", $#);
+            string desc = "cannot open '" + f[0] + "': No such file or directory";
+            # the path alone is masked in place, so that the message is masked whole only for the other form
+            assertNeq("<masked>", NdjsonMaskProbe::maskError(desc, f[0]), label + ": in place");
+            foreach string d in (desc + " (" + f[1] + ")", f[1] + ": " + desc) {
+                assertEq("<masked>", NdjsonMaskProbe::maskError(d, f[0]), label);
+            }
+        }
+        # an empty password is masked by get_masked_url(), but no text of it can be found: the message is masked
+        # whole
+        assertEq("<masked>", NdjsonMaskProbe::maskError("cannot open '/nodir/usr:@hostx/f.ndjson': x",
+            "/nodir/usr:@hostx/f.ndjson"), "empty password");
+        # a password without letters or digits cannot be compared in other forms: the message is masked whole
+        assertEq("<masked>", NdjsonMaskProbe::maskError("cannot open '/nodir/usr:-.-@hostx/f.ndjson': x",
+            "/nodir/usr:-.-@hostx/f.ndjson"), "password without letters or digits");
         # a message that gives the password in a part of the path only, and not the whole path, is masked whole, as
         # the password cannot be found in it by the path
         foreach string desc in ("cannot open 'usr:" + secret + "@hostx/f.ndjson'",

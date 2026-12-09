@@ -78,10 +78,10 @@ Http1ClientPollOperationPriv::Http1ClientPollOperationPriv(QoreObject* self,
       ssl_required(ssl_required), proxy_tunnel(proxy_tunnel),
       is_proxy_plain(is_proxy_plain), proxy_ssl(proxy_ssl && (proxy_tunnel || is_proxy_plain)),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     credential_connection_id = my_socket_priv::getPriv(*sock)->takeHttpHandshakeCredentials(client_cert, client_pk);
     // sock and connect_op are ref'd by the caller; ownership transferred
-    // connection_priv is a raw (unrefed) pointer to the C++ priv data;
+    // connection_link is a weak link to the C++ priv data (qore#9092): a use takes a reference from it;
     // the strong QoreObject ref (for DGC cycle detection) is held in the
     // Qore-level connection_ref member (private, stored in the data hash)
 }
@@ -94,7 +94,7 @@ Http1ClientPollOperationPriv::Http1ClientPollOperationPriv(QoreObject* self,
       ssl_required(ssl_required), proxy_tunnel(false),
       is_proxy_plain(false),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     // Adopt-socket path: no connect op, socket already connected (and
     // TLS-handshook if ssl_required is true).  h1_state stays at its
     // default CONNECTING value; initAdoptedReady() transitions it to
@@ -113,7 +113,7 @@ void Http1ClientPollOperationPriv::initAdoptedReady(ExceptionSink* xsink) {
 }
 
 Http1ClientPollOperationPriv::~Http1ClientPollOperationPriv() {
-    if (current_op || send_op || sock_obj || error_info) {
+    if (current_op || send_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -207,7 +207,10 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         protocol_switched_listener->deref(xsink);
         protocol_switched_listener = nullptr;
     }
-    connection_priv = nullptr;  // raw pointer - Qore data member (connection_ref) holds the ref
+    if (connection_link) {
+        connection_link->deref();
+        connection_link = nullptr;
+    }
     if (current_op) {
         releaseCurrentOp(xsink);
     }
@@ -1563,7 +1566,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
     if (idle_timeout_us > 0 && idle_deadline_us > 0 && h1_monotonic_us() >= idle_deadline_us) {
         // a request that has reserved the connection's stream and not yet submitted is not closed under: the
         // connection then starts a new idle period (#6184)
-        if (!AbstractHttpPollConnectionPriv::idleCloseAllowed(stream_lock, connection_priv, h1_op_active_streams,
+        if (!qore_http_poll_idle_close_allowed(connection_link, h1_op_active_streams,
             this, xsink)) {
             ASYNC_IO_TRACE("H1 handleIdle: IDLE-TIMEOUT deadline reached with a reserved stream fd=%d\n", fd);
             idle_deadline_us = 0;
@@ -1602,10 +1605,10 @@ int Http1ClientPollOperationPriv::checkConnectDeadline(ExceptionSink* xsink) {
     QoreString desc;
     if (target_port) {
         desc.sprintf("connection to %s:%d was not established within the connect timeout (%lld ms)",
-            target_host.c_str(), target_port, (long long)(connect_timeout_us / 1000));
+            qore_msg_text(target_host.c_str()).c_str(), target_port, (long long)(connect_timeout_us / 1000));
     } else {
         desc.sprintf("connection to UNIX domain socket %s was not established within the connect timeout "
-            "(%lld ms)", target_host.c_str(), (long long)(connect_timeout_us / 1000));
+            "(%lld ms)", qore_msg_path(target_host.c_str()).c_str(), (long long)(connect_timeout_us / 1000));
     }
     setError("HTTP1-CONNECT-TIMEOUT", desc.c_str(), xsink);
     return -1;
@@ -3703,11 +3706,9 @@ void Http1ClientPollOperationPriv::publishError(const char* err, const char* des
 }
 
 void Http1ClientPollOperationPriv::closeConnectionPriv(bool failed, ExceptionSink* xsink) {
-    // the connection is marked closed without holding stream_lock: setClosed() can release the last reference held
-    // by others (the connection manager evicts a closed connection), so the reference released here can be the last
-    // one, and the destructor of the connection takes stream_lock in disarmConnectionPriv()
-    AbstractHttpPollConnectionPriv* conn = AbstractHttpPollConnectionPriv::takeBackPointer(stream_lock,
-        connection_priv);
+    // the connection is taken with a reference of its own, which is released after it is marked closed: setClosed()
+    // can release the last reference held by others (the connection manager evicts a closed connection)
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->takeRef() : nullptr;
     if (!conn) {
         return;
     }
@@ -3722,20 +3723,12 @@ void Http1ClientPollOperationPriv::closeConnectionPriv(bool failed, ExceptionSin
 }
 
 void Http1ClientPollOperationPriv::drainConnectionPriv(ExceptionSink* xsink) {
-    AbstractHttpPollConnectionPriv* conn;
-    {
-        AutoLocker al(stream_lock);
-        conn = connection_priv;
-        // a connection whose last reference is gone is being destroyed; its destructor closes it
-        if (conn && !conn->optRef()) {
-            conn = nullptr;
-        }
-    }
+    // a connection whose last reference is gone is being destroyed; its destructor closes it
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
     if (!conn) {
         return;
     }
     conn->setDraining();
-    // released without holding stream_lock, as in closeConnectionPriv()
     conn->deref(xsink);
 }
 
@@ -3819,13 +3812,13 @@ void Http1ClientPollOperationPriv::fireReadyCallback(ExceptionSink* xsink) {
     // where the connection leads, which a pool checks before it hands the connection to other code
     std::shared_ptr<const QoreConnectionDestinations> destinations
         = sock_obj ? qore_socket_object_private(sock_obj).getConnectedDestinations() : nullptr;
-    // Read connection_priv under stream_lock to race-free disarm against
-    // closeConnection's disarmConnectionPriv - matches the pattern used
-    // by abort() / setError() above and by the H2 / H3 equivalents.
-    AutoLocker al(stream_lock);
-    if (connection_priv) {
-        connection_priv->setDestinations(std::move(destinations));
-        connection_priv->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+    // the connection is used through a reference taken from the link, so a close or the destruction of the
+    // connection that races with this cannot free it under the call
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+    if (conn) {
+        conn->setDestinations(std::move(destinations));
+        conn->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+        conn->deref(xsink);
     }
 }
 
@@ -4270,8 +4263,8 @@ Http1ClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, strin
     connect_ptr->setSelf(self);
 
     // Create the private data - ref sock for private data ownership
-    // Extract the raw C++ priv pointer for direct I/O-thread calls;
-    // the Qore-level connection_ref member holds the only strong QoreObject ref
+    // Extract the C++ priv of the connection; the operation keeps only a weak link to it (getLink()), the
+    // Qore-level connection member holds the strong QoreObject ref
     AbstractHttpPollConnectionPriv* conn_priv = *connection;
     sock_ptr->ref();
     self->setPrivate(CID_HTTP1CLIENTPOLLOPERATIONBASE,
@@ -4351,16 +4344,19 @@ nothing Http1ClientPollOperationBase::abort() {
 
     @param value the header value, for example \c "Basic dXNlcjpwYXNz"
 
-    @throw HTTP-HEADER-ERROR the value contains a CR or LF character
+    @throw HTTP-HEADER-ERROR the value contains a NUL, a NEL or another control character than horizontal tab in
+    any encoding, or is not valid in its encoding; the value is not given in the exception
 
     @since %Qore 3.0
 */
 nothing Http1ClientPollOperationBase::setProxyAuthorization(string value) [flags=NAMED_ARGS] {
-    if (strpbrk(value->c_str(), "\r\n")) {
-        xsink->raiseException("HTTP-HEADER-ERROR", "the Proxy-Authorization value must not contain CR or LF");
+    // the value is written to the Proxy-Authorization line of the request as it is: it is checked as the other header
+    // values are, as bytes and as text (qore#9022), and is not shown, as it holds the credentials for the proxy
+    if (q_check_http_string(*value, "Proxy-Authorization value", "Proxy-Authorization values", "HTTP-HEADER-ERROR",
+            true, xsink)) {
         return QoreValue();
     }
-    priv->setProxyAuthorization(value->c_str());
+    priv->setProxyAuthorization(std::string(value->c_str(), value->size()));
 }
 
 //! Sets the proactive idle timeout for this connection.

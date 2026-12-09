@@ -42,6 +42,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires Logger
 # the gated server of the races
 %requires AsyncRaceTestServer
 
@@ -157,6 +158,108 @@ class BackgroundRaceManager inherits HttpClientConnectionManager {
     bool http3Available() {
         return canUseHttp3();
     }
+
+    #! Waits at most @p timeout_ms for the in-flight calls and work that the current thread is not inside of to end
+    /** @return 0 when they have ended, or \c ETIMEDOUT
+    */
+    int waitForOthers(timeout timeout_ms) {
+        return in_flight.waitForOthers(timeout_ms);
+    }
+
+    #! Returns the names of the locks of the manager that the current thread holds
+    list<string> getHeldLocks() {
+        list<string> rv = ();
+        if (async_race_lock.lockOwner()) {
+            push rv, "races";
+        }
+        if (pool_lock.lockOwner()) {
+            push rv, "pool";
+        }
+        if (create_mutex.lockOwner()) {
+            push rv, "creation";
+        }
+        return rv;
+    }
+}
+
+#! An appender that throws for, or closes the manager at, the first message of a callback worker that matches a pattern
+class BackgroundStepAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        BackgroundRaceManager mgr;
+        int test_tid;
+        string pattern;
+        #! "throw", "close" or "probe"
+        string action;
+        #! gets {"tid": <TID>, "err": <exception of closeAll() or NOTHING>} when the action has been taken, or
+        #! {"tid": <TID>, "others": <waitForOthers() result>, "in_flight": <count>} for "probe"
+        Queue done;
+        bool acted = False;
+        #! the messages for which the appender was called with a lock of the manager held
+        list<string> locked = ();
+        #! every message
+        list<string> messages = ();
+    }
+
+    constructor(BackgroundRaceManager mgr, int test_tid, string pattern, string action, Queue done)
+            : LoggerAppenderWithLayout("background-step", new LoggerLayoutPattern("%m")) {
+        self.mgr = mgr;
+        self.test_tid = test_tid;
+        self.pattern = pattern;
+        self.action = action;
+        self.done = done;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        list<string> held = mgr.getHeldLocks();
+        bool act;
+        {
+            AutoLock al(m);
+            push messages, params;
+            if (held) {
+                push locked, sprintf("%s (%s)", params, held.join(", "));
+            }
+            if (!acted && gettid() != test_tid && regex(params, pattern)) {
+                acted = True;
+                act = True;
+            }
+        }
+        if (!act) {
+            return;
+        }
+        if (action == "throw") {
+            done.push({"tid": gettid()});
+            throw "TEST-APPENDER-ERROR", sprintf("appender error for: %s", params);
+        }
+        if (action == "probe") {
+            # 1 ms: the count does not fall while the server holds the handshake of the HTTP/1.1 candidate
+            done.push({"tid": gettid(), "others": mgr.waitForOthers(1), "in_flight": mgr.getInFlight()});
+            return;
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.closeAll();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        done.push({"tid": gettid(), "err": err});
+    }
+
+    #! Returns the messages for which the appender was called with a lock of the manager held
+    list<string> getLocked() {
+        AutoLock al(m);
+        return locked;
+    }
+
+    #! Returns the messages that contain the given text
+    list<string> getMessages(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0) ?? ();
+    }
 }
 
 class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
@@ -185,6 +288,15 @@ class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
             (2, 2, 0, False));
         addTestCase("the winner of a background race is closed when the open pooled connections reach the limit "
             "beside a closed one", \testPoolLimit(), (1, 1, 1, False));
+        # the logger in the step of the race (qore#8913)
+        addTestCase("an exception of the logger for a message of the step of a background race does not close its "
+            "pooled winner", \testLoggerInStep(), ("throw",));
+        addTestCase("an appender of the manager's logger closes the manager for a message of the step of a "
+            "background race", \testLoggerInStep(), ("close",));
+        addTestCase("an appender of the manager's logger closes the manager for a message of a step of a background "
+            "race that watches the race again", \testLoggerInStep(), ("close-watching",));
+        addTestCase("a step of a background race that watches the race again gives its count back before it passes "
+            "its messages on", \testLoggerInStep(), ("probe-watching",));
         set_return_value(main());
     }
 
@@ -284,6 +396,102 @@ class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
         assertEq("h1", resp.protocol);
         assertEq(made, mgr.getMade().size(), "no other connection was made");
         assertEq(1, server.getRequestCount(), "the request was answered");
+    }
+
+    #! The logger of the manager in the step that pools the winner of a race that went on in the background
+    /** An appender of the manager's logger acts on the message with which the step reports the winner that it pooled,
+        on the callback worker that takes the step (qore#8913):
+        - \c throw: it raises an exception, which is discarded: the winner stays pooled and ready, the race ends and
+          a later request is made on the winner.  Before the fix, the step closed its candidates, the winner that it
+          had pooled among them
+        - \c close: it calls closeAll(), which does not wait for the step that it is called in and closes the
+          manager.  Before the fix, closeAll() waited for the step until the end of its drain
+        - \c close-watching: it calls closeAll() for the message with which the step starts the HTTP/1.1 candidate
+          (the server refused HTTP/2 via ALPN); the step then watches the race again, so the race goes on, and
+          closeAll() waits for the step of that watch, which ends the race and releases its claim and count; the
+          server holds the TLS handshake of the HTTP/1.1 candidate (its second connection) until then, so that no
+          step can pool a winner first
+        - \c probe-watching: for the same message, it waits for the in-flight calls that its thread is not inside of
+          (as closeAll() does) for 1 ms: the step gave the count of the race back before it passed its messages on,
+          as the count is the next watch's, so the wait times out; the race then goes on to pool its winner.  A step
+          that kept the count while it passed its messages on would let a closeAll() in the logger return without
+          waiting for the race
+
+        The appender is never called with a lock of the manager held.
+
+        @param action \c "throw", \c "close", \c "close-watching" or \c "probe-watching"
+    */
+    testLoggerInStep(string action) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        BackgroundRaceManager mgr = newManager(0);
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue done();
+        bool watching = action =~ /-watching$/;
+        string pattern = watching
+            ? "refused HTTP/2 via ALPN; starting HTTP/1.1"
+            : "the winner of the race for .* that went on in the background";
+        BackgroundStepAppender appender(mgr, gettid(), pattern, (action =~ x/^([a-z]+)/)[0], done);
+        Logger logger("background-step", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        mgr.setLogger(logger);
+        # the appender refers to the manager
+        on_exit mgr.setLogger();
+
+        if (watching) {
+            # the HTTP/2 candidate is the first connection to pass the gate, the HTTP/1.1 candidate the second
+            server.holdFrom(2);
+        }
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        server.open();
+        hash<auto> result = done.get(GuardMs);
+        # closeAll() has been called in the step: the HTTP/1.1 candidate (closed by it) may go on
+        server.openLate();
+        assertTrue(result.tid != gettid(), "the appender acts on a callback worker");
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race in the background ends");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
+
+        if (action == "probe-watching") {
+            assertEq(ETIMEDOUT, result.others, "the step gave the count of the race back before its messages");
+            assertEq(1, result.in_flight, "the race is counted once, for the next watch");
+        }
+
+        list<HttpClientConnection> winners = mgr.getMade("h1");
+        assertEq(1, winners.size(), "the race made one HTTP/1.1 candidate");
+        assertEq((), appender.getMessages("timed out"), "closeAll() and the destructor never time out in their drain");
+        if (action == "close-watching") {
+            # the step that closed the manager watched the race again: no step pooled a winner
+            assertEq((), appender.getMessages("pooled"), "the race ended without a winner");
+            assertEq(NOTHING, result.err, sprintf("closeAll() in the step succeeds: %y", result.err));
+            foreach HttpClientConnection conn in (mgr.getMade()) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("closeAll() closed the %s candidate", conn.getProtocol()));
+            }
+            assertEq((), mgr.getPooled(key), "the pool is empty");
+            assertThrows("HTTPCLIENT-SHUTDOWN", sub () { mgr.request(url, "GET", "/"); });
+            return;
+        }
+        HttpClientConnection winner = winners[0];
+        if (action == "throw" || action == "probe-watching") {
+            assertEq(HttpClientConnectionState::Ready, winner.getConnectionState(), "the winner stays ready");
+            assertTrue(inlist_hard(winner, mgr.getPooled(key)), "the winner stays pooled");
+            hash<auto> resp = mgr.request(url, "GET", "/");
+            assertEq(200, resp.status_code, "a later request succeeds");
+            assertEq(1, mgr.getMade("h1").size(), "the later request is made on the winner");
+        } else {
+            assertEq(NOTHING, result.err, sprintf("closeAll() in the step succeeds: %y", result.err));
+            assertEq(HttpClientConnectionState::Closed, winner.getConnectionState(), "closeAll() closed the winner");
+            assertEq((), mgr.getPooled(key), "the pool is empty");
+            assertThrows("HTTPCLIENT-SHUTDOWN", sub () { mgr.request(url, "GET", "/"); });
+        }
     }
 
     #! Returns a manager for automatic protocol selection with HTTP/3 and the given limit of connections per host

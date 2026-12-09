@@ -229,7 +229,7 @@
     |\\v|\c VT|\c 11|\c 013|\c 0B|vertical tab
     |\\$|\c $|\c 36|\c 044|\c 24|a literal dollar sign character
     |\\\\|\c \\|\c 134|\c 092|\c 5C|a literal backslash character
-    |\\[0-7][0-7][0-7]|-|-|-|-|one byte of the result encoding, given in octal (000 through 377)
+    |\\[0-7][0-7][0-7]|-|-|-|-|one byte of the subject's encoding, given in octal (000 through 377); for a generic \c "UTF-16" or \c "UTF-32" subject with a little-endian byte order mark, octal bytes are decoded as little-endian while the returned string is encoded in big-endian
 
     <b>Case Conversion Escape Codes (since %Qore 3.0)</b>
     |!Escape|!Description

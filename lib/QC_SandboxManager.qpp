@@ -549,7 +549,7 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            host);
+            qore_msg_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -2288,11 +2288,12 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     metadata endpoint issued, calls this before it serves a cached value, so that a caller receives only what it could
     have fetched itself (see @ref sandbox_network).
 
-    @param host the host name or IP address of the destination
+    @param host the host name or IP address of the destination; a string in another encoding is converted to the
+    default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, or \a port is not a
-    valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
+    NUL character, or \a port is not a valid port
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
     @note This method is in the \c NETWORK @ref function_domains "functional domain", as it resolves names: code
@@ -2307,7 +2308,17 @@ SandboxManager::checkNetworkConnect("169.254.169.254", 80);
     @since %Qore 3.0
 */
 static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=NETWORK] {
-    qore_sandbox_check_network_connect(host->c_str(), port, xsink);
+    // the host is resolved, checked and named in the default encoding, as the host of an HTTPClient URL (qore#9064)
+    TempEncodingHelper h(host, QCS_DEFAULT, xsink);
+    if (!h) {
+        return QoreValue();
+    }
+    // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
+    // not (qore#9064)
+    if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        return QoreValue();
+    }
+    qore_sandbox_check_network_connect(h->c_str(), port, xsink);
 }
 
 //! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path

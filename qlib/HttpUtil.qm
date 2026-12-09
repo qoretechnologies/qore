@@ -676,7 +676,8 @@ public class HttpRedirectFollower {
     /** @param url the URL of the request; only the scheme, host, and port are used; user information and any path
         are ignored.  A URL without a scheme is an \c https URL, except for a UNIX domain socket (a
         <tt>socket=</tt> host with a URL-encoded absolute path), which is an \c http URL.
-        @param path the request target of the request; percent-encoded if necessary
+        @param path the request target of the request; percent-encoded if necessary, and any fragment is removed (see
+        @ref encodeTarget())
         @param method the request method
         @param headers the request headers
         @param body the request body
@@ -1062,12 +1063,33 @@ public class HttpRedirectFollower {
         return !info.port && info.host =~ /^\//;
     }
 
-    #! Percent-encodes the octets that cannot appear in an HTTP request target
-    /** Control characters, space, octets outside of ASCII (non-ASCII text is encoded in UTF-8), and the characters
-        <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt> are percent-encoded; percent-encoded octets and URI delimiters are
-        kept exactly as given, so an encoded delimiter is never decoded
+    #! Returns a target as it is sent in an HTTP request: without any fragment, and with the octets that cannot appear
+    #! in a request target percent-encoded
+    /** A fragment (the text from the first raw \c "#") is never part of a request target (RFC 9110 section 7.1,
+        RFC 9112 section 3.2), so it is removed, as it is from the path of a parsed URL; an encoded \c "%23" is part of
+        the path or query and is kept (qore#8827).
+
+        Control characters, space, octets outside of ASCII (non-ASCII text is encoded in UTF-8), and the characters
+        <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt> are percent-encoded; percent-encoded octets and the other URI
+        delimiters are kept exactly as given, so an encoded delimiter is never decoded.
+
+        Every request target given separately from the URL of a request is sent as this method returns it, by
+        @ref HttpRedirectFollower, the \c HttpClientIo module (\c HttpClientConnectionManager::request() and
+        \c requestAsync(), the \c path option of \c HttpClientRequestPollOperation) and the handlers of the
+        \c FileLocationHandler module that are bound to a client.  The lower-level request APIs of the
+        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) send a target exactly as it
+        is given; a caller encodes it first, ex: with \c HttpClientIo::encode_http_request_target().
+
+        @param target the request target: a path with any query and fragment
+
+        @return the request target to send
     */
     static string encodeTarget(string target) {
+        # a fragment is never sent to the server (qore#8827)
+        int frag = target.find("#");
+        if (frag >= 0) {
+            target = target.substr(0, frag);
+        }
         if (target !~ /[^\x21-\x7e]|["<>\\^`{|}]/) {
             return target;
         }

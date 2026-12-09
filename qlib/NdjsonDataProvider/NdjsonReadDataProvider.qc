@@ -269,7 +269,9 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
 
         @return the message as given if the path holds no password, the message with the path masked where it
         gives it as is, or \c "<masked>" if it gives the path in another form (for example with a NUL character
-        escaped), as the password cannot be found in it then
+        escaped), as the password cannot be found in it then, if the path is masked whole (as get_masked_url() masks
+        a path that the URL parser refuses), or if the rest of the message gives text that may be the password (see
+        messageGivesSecret())
     */
     private static string maskPathError(string desc, string path) {
         string utf8;
@@ -293,9 +295,85 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
         if (text.find(utf8) < 0) {
             return "<masked>";
         }
-        string rv = replace(text, utf8, masked);
-        # ... and no other text that holds it (a fail-safe)
-        return get_masked_url(rv) == rv ? rv : "<masked>";
+        # a path that is masked whole, as one that the URL parser refuses (ex: one with an ambiguous authority),
+        # has no password that can be found in the rest of the message: the message is masked whole
+        if (masked == "<masked>") {
+            return "<masked>";
+        }
+        # ... and no other text that holds the password (a fail-safe): the text that the masking of the path hides,
+        # between the parts that the path and the masked path have in common at their start and their end
+        int len = min(utf8.length(), masked.length());
+        int pre = 0;
+        while (pre < len && utf8[pre] == masked[pre]) {
+            ++pre;
+        }
+        int suf = 0;
+        while (suf < (len - pre) && utf8[utf8.length() - suf - 1] == masked[masked.length() - suf - 1]) {
+            ++suf;
+        }
+        string hidden = utf8.substr(pre, utf8.length() - pre - suf);
+        # the message is not checked with get_masked_url(), as it is no URL: any text that the URL parser refuses,
+        # such as a message with the path's '/' before its ':' and its '@' (an ambiguous authority) or with a ':'
+        # that is not followed by a port, is "<masked>" for it (qore#8827)
+        if (hidden.empty() || messageGivesSecret(text.split(utf8), hidden)) {
+            return "<masked>";
+        }
+        return replace(text, utf8, masked);
+    }
+
+    #! Returns @ref True if a part of a message outside the path may give the password that the masking hid
+    /** The candidates are the hidden text and each run of it between the delimiters \c ':', \c '@', \c '/',
+        \c '?' and \c '#' (the parser can read a longer span than the password, such as up to a later \c '@'), as
+        given and percent-decoded; a part gives a candidate if it has it as is or in another case, or if the part
+        in its compared form has the candidate in its compared form: percent-decoded, without accents, in lower
+        case and with only the ASCII letters and digits, so that an escaped, percent-encoded, case-changed or
+        differently normalized form is found too.  A candidate without such letters or digits cannot be compared:
+        the message is then taken to give it (correct over pretty)
+
+        @param parts the parts of the message outside the occurrences of the path
+        @param hidden the text that the masking of the path hid; not empty
+
+        @return @ref True if a part may give the password or if it cannot be checked
+    */
+    private static bool messageGivesSecret(list<string> parts, string hidden) {
+        try {
+            list<string> cands = ();
+            foreach string h in ((hidden, decode_url(hidden))) {
+                cands += h;
+                *list<*string> runs = (h =~ x/([^:@\/?#]+)/g);
+                if (runs) {
+                    cands += runs;
+                }
+            }
+            list<hash<auto>> forms = map ("lwr": $1.lwr(), "cmp": getCompareForm($1)), parts;
+            foreach string c in (cands) {
+                if (c.empty()) {
+                    continue;
+                }
+                string cmp = getCompareForm(c);
+                if (cmp.empty()) {
+                    return True;
+                }
+                string lwr = c.lwr();
+                foreach hash<auto> f in (forms) {
+                    if (f.lwr.find(lwr) >= 0 || f.cmp.find(cmp) >= 0) {
+                        return True;
+                    }
+                }
+            }
+            return False;
+        } catch () {
+            # a text that cannot be decoded or compared is taken to give the password
+            return True;
+        }
+    }
+
+    #! Returns the form of a text in which messageGivesSecret() compares it: percent-decoded, without accents, in
+    #! lower case and with only ASCII letters and digits
+    private static string getCompareForm(string str) {
+        string rv = decode_url(str).unaccent().lwr();
+        rv =~ s/[^a-z0-9]//g;
+        return rv;
     }
 
     #! Returns static provider info

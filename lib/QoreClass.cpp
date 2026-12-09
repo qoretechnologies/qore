@@ -7621,7 +7621,7 @@ QoreProgram* QoreClass::getSourceProgram() const {
 }
 
 const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -7635,7 +7635,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
 }
 
 const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& access) const {
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -7647,7 +7647,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme) const {
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -7656,7 +7656,7 @@ const QoreMethod* QoreClass::findMethod(const char* nme) const {
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) const {
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -12601,7 +12601,7 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     if (!initialized) {
         return false;
     }
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
@@ -16970,7 +16970,7 @@ qore_type_result_e qore_class_private::runtimeCheckCompatibleClassIntern(const q
         return QTI_AMBIGUOUS;
     }
 
-    return runtimeCheckPrivateClassAccess() ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
+    return runtimeCheckPrivateClassAccess(runtime_get_class_if_any()) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
 }
 
 QoreValue qore_class_private::setKeyValue(const std::string& key, QoreValue val) {
@@ -17136,7 +17136,7 @@ const QoreTypeInfo* QoreClass::getOrNothingTypeInfo() const {
 }
 
 bool QoreClass::isPublicOrPrivateMember(const char* str, bool& priv_member) const {
-    const qore_class_private* class_ctx = runtime_get_class();
+    const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }

@@ -291,7 +291,7 @@ int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
         if (n <= 0 || (size_t)n >= sizeof(target_str)) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "connect target host:port string too long: host='%s' port=%d",
-                connect_host, connect_port);
+                qore_msg_text(connect_host).c_str(), connect_port);
             return -1;
         }
     }
@@ -960,7 +960,7 @@ void Http1ClientConnection::closeConnection(ExceptionSink* xsink) {
         return;
     }
 
-    // Disarm the raw connection_priv back-pointer BEFORE cancel — same
+    // Cut the poll op's link to this connection BEFORE cancel — same
     // pattern as Http2ClientConnection::closeConnection.
     poll_op_priv->disarmConnectionPriv();
 
@@ -971,11 +971,10 @@ void Http1ClientConnection::closeConnection(ExceptionSink* xsink) {
     // doCancelIntern → callAbort, so we must NOT call abort() again here.
     //
     // NOTE: we must always cancel even if isClosed() is true.  The I/O
-    // thread's setError() calls connection_priv->setClosed() (which sets
-    // the state to CLOSED) before nulling connection_priv.  If we skip
-    // the cancel based on isClosed(), the poll op remains in the I/O
-    // controller's cache with a stale connection_priv pointer — the I/O
-    // thread would access freed memory when it later processes the entry.
+    // thread's setError() marks the connection closed (which sets
+    // the state to CLOSED) through the link.  If we skip the cancel based
+    // on isClosed(), the poll op remains in the I/O controller's cache and
+    // the I/O thread processes it later.
     if (submitted_to_controller && sock_priv) {
         ExceptionSink cancel_xsink;
         ReferenceHolder<QoreObject> ctl_obj_holder(
@@ -1015,7 +1014,7 @@ int Http1ClientConnection::takeSocket(QoreObject*& sock_obj_out,
         return -1;
     }
 
-    // Disarm the poll op's connection_priv back-pointer.
+    // Cut the poll op's link to this connection.
     if (poll_op_priv) {
         poll_op_priv->disarmConnectionPriv();
     }

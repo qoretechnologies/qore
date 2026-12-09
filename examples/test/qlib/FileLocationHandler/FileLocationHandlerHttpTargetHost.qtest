@@ -26,6 +26,9 @@
     bound to (A), with the location as the request target, also when the location has a ':' before an '@' and the
     address of another server (B) after it: the origin and the target are given to the request separately and are
     never joined and parsed again as one URL (qore#8827).
+
+    A fragment of a location is never sent to the server: bound and unbound handlers, also through a proxy, send the
+    target without it (an encoded '#' is part of the path or query and is sent as given) (qore#8827).
 */
 
 %modern
@@ -37,6 +40,7 @@
 %requires HttpServer
 %requires FileLocationHandler
 %requires HttpClientIo
+%requires RestClientIo
 
 %exec-class FileLocationHandlerHttpTargetHostTest
 
@@ -61,27 +65,40 @@ public class FileLocationHandlerHttpTargetHostTest inherits QUnit::Test {
     private {
         HttpServer sa;
         HttpServer sb;
+        HttpServer sp;
         TargetRecorder ha("A");
         TargetRecorder hb("B");
+        # a recording proxy: it answers every request itself
+        TargetRecorder hp("A");
         # host:port of A and B
         string a;
         string b;
+        # host:port of the proxy
+        string p;
         HttpClientConnectionManager mgr;
     }
 
     constructor() : QUnit::Test("FileLocationHandlerHttpTargetHost", "1.0", \ARGV) {
         addTestCase("handler bound to a connection manager", \boundManagerTest());
         addTestCase("handler bound to an HTTPClient", \boundClientTest());
+        addTestCase("fragments: handler bound to a connection manager", \fragmentBoundManagerTest());
+        addTestCase("fragments: handler bound to an HTTPClient", \fragmentBoundClientTest());
+        addTestCase("fragments: handlers bound through a proxy", \fragmentProxyTest());
+        addTestCase("fragments: handler bound to a REST client", \fragmentBoundRestTest());
+        addTestCase("fragments: unbound handler", \fragmentUnboundTest());
         set_return_value(main());
     }
 
     globalSetUp() {
         sa = new HttpServer(<HttpServerOptionInfo>{});
         sb = new HttpServer(<HttpServerOptionInfo>{});
+        sp = new HttpServer(<HttpServerOptionInfo>{});
         sa.setDefaultHandler("a", ha);
         sb.setDefaultHandler("b", hb);
+        sp.setDefaultHandler("p", hp);
         a = sprintf("127.0.0.1:%d", sa.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
         b = sprintf("127.0.0.1:%d", sb.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        p = sprintf("127.0.0.1:%d", sp.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
         mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
     }
 
@@ -91,12 +108,14 @@ public class FileLocationHandlerHttpTargetHostTest inherits QUnit::Test {
         }
         delete sa;
         delete sb;
+        delete sp;
     }
 
     # a case that failed leaves no record to the next one
     setUp() {
         ha.q.clear();
         hb.q.clear();
+        hp.q.clear();
     }
 
     # locations with a ':' before an '@' and B's address after the '@', and the request target that A must receive
@@ -110,44 +129,120 @@ public class FileLocationHandlerHttpTargetHostTest inherits QUnit::Test {
         );
     }
 
-    # checks that A received exactly one request with the given method and target, and that B received nothing
-    private checkA(string method, string target, string msg) {
-        *string rec = ha.q.get(30s);
-        assertEq(sprintf("%s %s %s", method, target, a), rec, msg + ": A gets the exact target");
-        assertEq(0, ha.q.size(), msg + ": A gets no other request");
+    # locations with a fragment or an encoded '#', and the request target that A must receive: never a fragment
+    private list<list<string>> getFragmentCases() {
+        return getPlainFragmentCases() + (
+            # a ':' before an '@' and B's address in the fragment
+            ("?q#f:x@" + b, "/?q"),
+        );
+    }
+
+    # locations with a fragment or an encoded '#' and no '@', and the request target that A must receive
+    private list<list<string>> getPlainFragmentCases() {
+        return (
+            ("/p#frag", "/p"),
+            ("/p?q=1#frag", "/p?q=1"),
+            ("#frag", "/"),
+            ("/p%23x", "/p%23x"),
+            ("/p%23x?q=%23y#frag", "/p%23x?q=%23y"),
+            ("/p#f#g?q=1", "/p"),
+        );
+    }
+
+    # checks that the recorder received exactly one request with the given method, target and Host, and that B
+    # received nothing
+    private checkRecorder(TargetRecorder r, string method, string target, string host, string msg) {
+        *string rec = r.q.get(30s);
+        assertEq(sprintf("%s %s %s", method, target, host), rec, sprintf("%s: %s gets the exact target", msg,
+            r == hp ? "the proxy" : "A"));
+        assertEq(0, r.q.size(), msg + ": no other request is received");
+        assertEq(0, ha.q.size() + hp.q.size(), msg + ": no request is received elsewhere");
         assertEq(0, hb.q.size(), msg + ": B gets nothing");
     }
 
+    # checks that A received exactly one request with the given method and target, and that B received nothing
+    private checkA(string method, string target, string msg) {
+        checkRecorder(ha, method, target, a, msg);
+    }
+
     # runs every request API of the handler for every case
-    private checkHandler(AbstractFileLocationHandler h, string label) {
-        assertTrue(h.isBound(), label + " is bound");
-        foreach list<string> c in (getCases()) {
-            string loc = c[0];
-            string target = c[1];
+    private checkHandler(AbstractFileLocationHandler h, string label, *list<list<string>> cases, bool bound = True,
+            *string loc_prefix, *TargetRecorder r, *string target_prefix) {
+        assertEq(bound, h.isBound(), label + (bound ? " is bound" : " is not bound"));
+        TargetRecorder rec = r ?? ha;
+        foreach list<string> c in (cases ?? getCases()) {
+            string loc = (loc_prefix ?? "") + c[0];
+            string target = (target_prefix ?? "") + c[1];
             string msg = sprintf("%s %y", label, loc);
 
             assertEq("A", h.getTextFile("http", loc), msg + " getTextFile()");
-            checkA("GET", target, msg + " getTextFile()");
+            checkRecorder(rec, "GET", target, a, msg + " getTextFile()");
 
             assertEq(binary("A"), h.getBinaryFile("http", loc), msg + " getBinaryFile()");
-            checkA("GET", target, msg + " getBinaryFile()");
+            checkRecorder(rec, "GET", target, a, msg + " getBinaryFile()");
 
             assertEq(binary("A"), runPoller(h.getIoPollerForLocation("http", loc)),
                 msg + " getIoPollerForLocation()");
-            checkA("GET", target, msg + " getIoPollerForLocation()");
+            checkRecorder(rec, "GET", target, a, msg + " getIoPollerForLocation()");
 
             assertEq(binary("A"), h.getResource("http", loc).data, msg + " getResource()");
-            checkA("GET", target, msg + " getResource()");
+            checkRecorder(rec, "GET", target, a, msg + " getResource()");
 
             assertEq(binary("A"), runPoller(h.getResourcePoller("http", loc)).data, msg + " getResourcePoller()");
-            checkA("GET", target, msg + " getResourcePoller()");
+            checkRecorder(rec, "GET", target, a, msg + " getResourcePoller()");
 
             assertEq(binary("A"), readAll(h.getBinaryStream("http", loc)), msg + " getBinaryStream()");
-            checkA("GET", target, msg + " getBinaryStream()");
+            checkRecorder(rec, "GET", target, a, msg + " getBinaryStream()");
 
             h.writeFile("http", loc, "w");
-            checkA("POST", target, msg + " writeFile()");
+            checkRecorder(rec, "POST", target, a, msg + " writeFile()");
         }
+    }
+
+    fragmentBoundManagerTest() {
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(mgr, "http://" + a + "/ignored"),
+            "manager-bound handler", getFragmentCases());
+    }
+
+    fragmentBoundClientTest() {
+        HTTPClient hc({"url": "http://" + a});
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(hc), "HTTPClient-bound handler",
+            getFragmentCases());
+    }
+
+    # through a proxy, the absolute-form target has no fragment either
+    fragmentProxyTest() {
+        HttpClientConnectionManager pmgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": "http://" + p,
+        });
+        on_exit pmgr.closeAll();
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(pmgr, "http://" + a), "proxied manager-bound handler",
+            getFragmentCases(), True, NOTHING, hp, "http://" + a);
+
+        HTTPClient hc({"url": "http://" + a, "proxy": "http://" + p});
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(hc), "proxied HTTPClient-bound handler",
+            getFragmentCases(), True, NOTHING, hp, "http://" + a);
+    }
+
+    # a handler bound to a REST client gives the location to the client as its path, without the fragment
+    fragmentBoundRestTest() {
+        RestClientIo::RestClientIo rest({"url": "http://" + a});
+        AbstractFileLocationHandler h = FileLocationHandler::getRestHandlerForClient(rest);
+        assertTrue(h.isBound());
+        foreach list<string> c in (getFragmentCases()) {
+            string msg = sprintf("REST-bound handler %y", c[0]);
+            assertEq("A", h.getTextFile("rest", c[0]), msg + " getTextFile()");
+            checkA("GET", c[1], msg + " getTextFile()");
+            assertEq(binary("A"), runPoller(h.getIoPollerForLocation("rest", c[0])), msg + " getIoPollerForLocation()");
+            checkA("GET", c[1], msg + " getIoPollerForLocation()");
+        }
+    }
+
+    # an unbound handler gets the host in the location; '#frag' alone is the root; a location with an '@' after a
+    # raw '#' is refused by parse_url() as ambiguous (qore#8827), so it is not one of the cases
+    fragmentUnboundTest() {
+        checkHandler(FileLocationHandler::getHandler("http"), "unbound handler", getPlainFragmentCases(), False, a);
     }
 
     boundManagerTest() {

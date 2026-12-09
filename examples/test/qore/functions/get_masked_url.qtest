@@ -14,6 +14,11 @@
 class GetMaskedUrlTest inherits QUnit::Test {
     private {
         string secret = "qore-secret-" + get_random_string(12);
+
+        #! the fixed message for a URL with an ambiguous authority, which gives no text of the URL (qore#8827)
+        const AmbiguousMsg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
     }
 
     constructor() : QUnit::Test("get_masked_url", "1.0", \ARGV) {
@@ -82,10 +87,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
         foreach list<string> c in (("SHIFT_JIS", "\u30a1"), ("CP932", "\u30a1"), ("SHIFT_JIS", "\u8868"),
                 ("GB18030", "\u4e02")) {
             string pw = secret + c[1] + "zz" + get_random_string(6);
-            # a '/' after the password ends the authority if it is not read as text; so does a '#' in a URL in which the
-            # parser finds no password (masked by the fail-safe rule)
+            # a '#' in a URL in which the parser finds no password (masked by the fail-safe rule)
             foreach string url in ("http://usr:" + pw + "@hostx/f", "usr:" + pw + "@hostx/nodir/f",
-                    "http://usr:" + pw + "/x@hostx/f", "file:///c:" + pw + "#1/f@x") {
+                    "file:///c:" + pw + "#1/f@x") {
                 string str = convert_encoding(url, c[0]);
                 string masked = get_masked_url(str);
                 string label = sprintf("%s %s: %s", c[0], c[1], get_masked_url(url));
@@ -95,6 +99,26 @@ class GetMaskedUrlTest inherits QUnit::Test {
                     label + ": no part of the password after the character");
                 string safe = get_safe_url(str);
                 assertEq(get_safe_url(url), convert_encoding(safe, "UTF-8"), label + ": get_safe_url()");
+                assertEq(-1, binary(safe).find(binary(convert_encoding(pw.substr(secret.length()), c[0]))),
+                    label + ": get_safe_url(): no part of the password after the character");
+            }
+            # a raw '/', '?' or '#' after the password, before the '@', gives an ambiguous authority (qore#8827): read
+            # as text, the URL is refused in any encoding, so get_masked_url() returns "<masked>" in the encoding of
+            # the argument, and get_safe_url() raises PARSE-URL-ERROR with the fixed message, which gives no text of
+            # the URL, as documented
+            foreach string url in ("http://usr:" + pw + "/x@hostx/f", "http://usr:" + pw + "?x@hostx/f",
+                    "http://usr:" + pw + "#x@hostx/f", "usr:" + pw + "/x@hostx/f") {
+                string str = convert_encoding(url, c[0]);
+                string label = sprintf("%s %s: ambiguous case %d", c[0], c[1], $#);
+                string masked = get_masked_url(str);
+                assertEq(str.encoding(), masked.encoding(), label + ": encoding");
+                assertEq("<masked>", convert_encoding(masked, "UTF-8"), label);
+                assertEq("<masked>", get_masked_url(url), label + ": UTF-8");
+                foreach string u in (str, url) {
+                    *hash<ExceptionInfo> ex = getException(\get_safe_url(), (u,));
+                    assertEq("PARSE-URL-ERROR", ex.err, label + ": get_safe_url()");
+                    assertEq(AmbiguousMsg, ex.desc, label + ": get_safe_url()");
+                }
             }
         }
         # a string that is not valid in its encoding cannot be read as a URL
@@ -300,9 +324,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         }
         # a raw '#' before the '@' in brackets ends the authority before a ']': the authority is checked before the
         # host, and the message says how to give the '#' (qore#8827)
-        string ambiguous = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
-            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
-            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+        string ambiguous = AmbiguousMsg;
         foreach string url in ("http://[#user:" + secret + "@proxy]", "http://[bad#user:" + secret + "@h]x") {
             *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
             assertEq("PARSE-URL-ERROR", ex.err, url);

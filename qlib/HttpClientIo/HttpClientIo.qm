@@ -625,7 +625,14 @@ public namespace HttpClientIo {
         #! The maximum size in bytes of the response body of this request, as received and after its content
         #! encoding is decoded; if not set, the \c max_response_body_size option of the connection manager
         /** 0 means no limit.  A larger body fails the request with \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE as soon as
-            the limit is exceeded.  The request is made with a @ref HttpClientRequestPollOperation.
+            the limit is exceeded: the octets received (before the content encoding is decoded) are counted as they
+            arrive, and the decoded body is limited too.  This limit replaces the \c max_response_body_size option of
+            the connection manager for the request, also when it is larger or 0.  The request is made with a
+            @ref HttpClientRequestPollOperation, except in the continuePoll() of a poll operation (see
+            @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"), where it
+            cannot wait for another poll operation: there its response is received as a stream with the same limits
+            (see @ref HttpClientStreamHandle::requestWithBodyLimit(); qore#8896); the body of an authentication
+            challenge that is answered is limited there too, while the poll operation discards it.
         */
         *int max_response_body_size;
 
@@ -636,6 +643,17 @@ public namespace HttpClientIo {
             @since HttpClientIo 1.0
         */
         *list<string> sensitive_headers;
+
+        #! The maximum number of redirects that this request follows; if not set, the \c max_redirects option of the
+        #! connection manager
+        /** The limit can only lower that of the connection manager: a value above the manager's \c max_redirects
+            option is taken as that option, and a negative value raises \c HTTPCLIENT-OPTION-ERROR (see
+            @ref HttpClientConnectionManager::getRequestMaxRedirects()).  0 means that a redirect is not followed: it
+            fails the request with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, unless the \c redirect_passthru option of
+            the connection manager returns it.  A request that carries credentials in its body, such as an OAuth2 token
+            request, is made with 0, as a redirect would send the body again to its target (qore#9035).
+        */
+        *int max_redirects;
     }
 
     #! Credentials for HTTP authentication
@@ -1186,7 +1204,8 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         }
         hash<string, bool> extra = map {$1: True}, (encode_chars ?? "").split("");
         binary octets = target.toBinary();
-        string rv;
+        # an empty target with characters to encode is returned empty
+        string rv = "";
         for (int i = 0; i < octets.size(); ++i) {
             int c = octets[i];
             bool encode;

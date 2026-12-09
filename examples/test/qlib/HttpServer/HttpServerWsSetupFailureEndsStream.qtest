@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HttpServer failed WebSocket extended CONNECT setup ends/resets H2 and H3 streams (qore#9090)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerWsSetupFailureEndsStreamTest
+
+#! Captures server log messages to verify that the injected handler error was hit after CONNECT 2xx
+class WsLogCaptureAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex lm();
+        list<string> all_lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("ws-9090-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lm);
+            push all_lines, params;
+        }
+    }
+
+    bool hasMessage(string substr) {
+        AutoLock al(lm);
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+#! WebSocketHandler whose getConnectionImpl() throws after the server submits the CONNECT 200 response
+class FailingGetConnWsHandler inherits WebSocketHandler::WebSocketHandler {
+    public {
+        Queue get_conn_hit();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        get_conn_hit.push(cid);
+        throw "WS-GET-CONN-TEST-ERROR", sprintf("simulated WebSocket getConnectionImpl failure for %y", cid);
+    }
+}
+
+#! WebSocketHandler whose handleRequest() returns 204 with Content-Length so
+#! submitHttp2/QuicConnectResponse() throws before any HEADERS frame is sent, causing the
+#! extended-CONNECT catch to reset the stream with no response.
+#! Also provides the first coverage of the server's pre-header extended-CONNECT reset branch.
+class EarlyResetWsHandler inherits WebSocketHandler::WebSocketHandler {
+    public {
+        Queue req_hit();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> rv = WebSocketHandler::handleRequest(cx, hdr, body);
+        req_hit.push(sprintf("%d:%d", cx.id, cx."header-info".stream_id));
+        rv."code" = 204;
+        rv.hdr."Content-Length" = "5";
+        return rv;
+    }
+}
+
+#! HttpServer subclass that allows a finite 200 response on extended CONNECT to test #5668 non-endpoint hints
+class NoRefusalHttpServer inherits HttpServer::HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private bool refuseNonTunnelExtendedConnectResponse(hash<auto> cx, hash<auto> hdr, hash<auto> rv) {
+        return False;
+    }
+}
+
+#! Socket handler that answers extended CONNECT with a finite 200 (ending the stream) to test client reset diagnostic
+class Plain200ConnectHandler inherits HttpServer::AbstractHttpSocketHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "ok",
+            "hdr": {"Content-Type": "text/plain"},
+        };
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return False;
+    }
+}
+
+#! Normal echo WebSocketConnection for non-failing control tests
+class EchoWsConnection inherits WebSocketHandler::WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        send("echo:" + msg);
+    }
+}
+
+#! Normal echo WebSocketHandler for non-failing control tests
+class EchoWsHandler inherits WebSocketHandler::WebSocketHandler {
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoWsConnection(self);
+    }
+}
+
+#! Regression test for qore#9090: failed WebSocket extended CONNECT setup ends/resets HTTP/2 and HTTP/3 streams
+class HttpServerWsSetupFailureEndsStreamTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+    }
+
+    constructor() : QUnit::Test("HttpServerWsSetupFailureEndsStreamTest", "1.0", \ARGV) {
+        addTestCase("HTTP/2 WebSocket getConnectionImpl() failure ends stream immediately (qore#9090)",
+            \testH2WsGetConnectionImplFailure());
+        addTestCase("HTTP/3 WebSocket getConnectionImpl() failure ends stream immediately (qore#9090)",
+            \testH3WsGetConnectionImplFailure());
+        addTestCase("WebSocketClient keeps #5668 non-endpoint hint on finite 200 CONNECT (qore#9090)",
+            \testWsNonEndpointDiagnosticKeepsHint());
+        addTestCase("WebSocketClient reports early stream reset before CONNECT response (qore#9090)",
+            \testWsEarlyResetBeforeResponseDiagnostic());
+        addTestCase("HTTP/1.1 WebSocket getConnectionImpl() failure closes connection control (qore#9090)",
+            \testH1WsGetConnectionImplFailureControl());
+        addTestCase("Normal HTTP/2 and HTTP/3 WebSocket echo control (qore#9090)",
+            \testH2H3WsEchoControl());
+        set_return_value(main());
+    }
+
+    private hash<auto> runFailingWs(string proto) {
+        WsLogCaptureAppender appender();
+        Logger logger("ws-9090-" + proto, LoggerLevel::getLevelError());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        FailingGetConnWsHandler handler(logger);
+        hs.setDefaultHandler("ws", handler);
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (proto != "h1") {
+            lopt.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopt.key = new SSLPrivateKey(TestCertificates::KeyPem);
+            lopt.enable_h3 = (proto == "h3");
+        }
+        int port = hs.addListener(lopt).port;
+        hs.waitForAsyncIo();
+
+        hash<auto!> conn_opts;
+        switch (proto) {
+            case "h1": conn_opts = {"url": "ws://127.0.0.1:" + port}; break;
+            case "h2": conn_opts = {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}; break;
+            case "h3": conn_opts = {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}; break;
+        }
+
+        Queue closed_q();
+        WebSocketClient wsc(sub (*data msg) {
+            if (!exists msg) {
+                closed_q.push("closed");
+            }
+        }, conn_opts + {"ssl_verify_cert": False, "logger": logger});
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        try {
+            wsc.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            closed_q.push(ex);
+        }
+
+        auto ev = closed_q.get(Timeout);
+        string hit_cid = handler.get_conn_hit.get(Timeout);
+        hs.stop();
+        return {
+            "event": ev,
+            "hit_cid": hit_cid,
+            "appender": appender,
+        };
+    }
+
+    #! Verifies the event is either a clean stream close or the exact post-CONNECT stream-closed/reset WEBSOCKET-ERROR
+    private assertWsStreamEndedAfterConnect(string proto, hash<auto> r, string label) {
+        assertTrue(r.hit_cid.val(), label + ": server reached getConnectionImpl() after CONNECT 2xx");
+        assertTrue(r.appender.hasMessage("WS-GET-CONN-TEST-ERROR"),
+            label + ": server logged injected getConnectionImpl() error");
+        if (r.event === "closed") {
+            assertEq("closed", r.event, label + ": client observed stream close");
+        } else {
+            assertEq(NT_HASH, r.event.typeCode(),
+                sprintf("%s: expected 'closed' or ExceptionInfo hash, got %y", label, r.event));
+            assertEq("WEBSOCKET-ERROR", r.event.err,
+                sprintf("%s: exact WebSocket client error code (desc=%y)", label, r.event.desc));
+            # Depending on I/O thread scheduling under load, the client sees either:
+            # 1. CONNECT 2xx followed by stream close/reset before frame state install (site 2), or
+            # 2. stream reset arriving before the 2xx HEADERS frame is flushed
+            assertRegex("(accepted the WebSocket CONNECT request but the stream is closed .*the resource is not a "
+                "WebSocket endpoint, or the server reset the stream after accepting the CONNECT"
+                "|reset or closed the stream before sending a response to our WebSocket CONNECT request)",
+                r.event.desc, label + ": error confirms stream was reset/closed by setup failure");
+            assertFalse(r.event.desc.find("returned status code '0'") >= 0,
+                label + ": misleading status code '0' diagnostic is not emitted");
+        }
+    }
+
+    testH2WsGetConnectionImplFailure() {
+        hash<auto> r = runFailingWs("h2");
+        assertWsStreamEndedAfterConnect("h2", r, "H2 WS");
+    }
+
+    testH3WsGetConnectionImplFailure() {
+        hash<auto> r = runFailingWs("h3");
+        assertWsStreamEndedAfterConnect("h3", r, "H3 WS");
+    }
+
+    testWsNonEndpointDiagnosticKeepsHint() {
+        Logger logger("ws-9090-non-ep", LoggerLevel::getLevelError());
+        NoRefusalHttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        Plain200ConnectHandler handler();
+        hs.setDefaultHandler("ws", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        foreach hash<auto> tc in ((
+            {"proto": "h2", "opts": {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}},
+            {"proto": "h3", "opts": {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}},
+        )) {
+            WebSocketClient wsc(sub (*data msg) {}, tc.opts + {"ssl_verify_cert": False, "logger": logger});
+            on_exit try { wsc.disconnect(); } catch () {}
+            *hash<ExceptionInfo> got_ex;
+            try {
+                wsc.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                got_ex = ex;
+            }
+            assertTrue(exists got_ex, tc.proto + " non-endpoint: connect() raised WEBSOCKET-ERROR");
+            assertEq("WEBSOCKET-ERROR", got_ex.err, tc.proto + " non-endpoint: exact error code");
+            assertTrue(got_ex.desc.find("the resource is not a WebSocket endpoint") >= 0,
+                tc.proto + " non-endpoint: #5668 'not a WebSocket endpoint' hint preserved");
+            if (tc.proto == "h2") {
+                assertTrue(got_ex.desc.find("or the server reset the stream after accepting the CONNECT") >= 0,
+                    "h2 site 2: also names post-CONNECT server reset cause");
+            }
+        }
+    }
+
+    #! Verifies WebSocketClient preserves the stream's reset error when the server resets before sending headers;
+    #! also provides the first coverage of the server's pre-header extended-CONNECT reset branch.
+    testWsEarlyResetBeforeResponseDiagnostic() {
+        foreach hash<auto> tc in ((
+            {"proto": "h2", "err": "HTTP2-ERROR"},
+            {"proto": "h3", "err": "QUIC-HTTP3-ERROR"},
+        )) {
+            WsLogCaptureAppender appender();
+            Logger logger("ws-9090-early-reset-" + tc.proto, LoggerLevel::getLevelError());
+            logger.addAppender(appender);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            on_exit hs.stop();
+            EarlyResetWsHandler handler(logger);
+            hs.setDefaultHandler("ws", handler);
+            int port = hs.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": (tc.proto == "h3"),
+            }).port;
+            hs.waitForAsyncIo();
+
+            hash<auto> opts = tc.proto == "h3"
+                ? {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}
+                : {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"};
+            WebSocketClient wsc(sub (*data msg) {}, opts + {"ssl_verify_cert": False, "logger": logger});
+            on_exit try { wsc.disconnect(); } catch () {}
+            *hash<ExceptionInfo> got_ex;
+            try {
+                wsc.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                got_ex = ex;
+            }
+            string hit_cid = handler.req_hit.get(Timeout);
+            hs.stop();
+            assertRegex("^[0-9]+:[0-9]+$", hit_cid, tc.proto + " early reset: server handled CONNECT stream");
+            assertTrue(appender.hasMessage("content-length of '5'"),
+                tc.proto + " early reset: server log confirms CONNECT response submit threw on Content-Length");
+            assertTrue(appender.hasMessage(tc.err),
+                tc.proto + " early reset: server log confirms exact submit error " + tc.err);
+            assertTrue(exists got_ex, tc.proto + " early reset: connect() raised error");
+            assertEq("WEBSOCKET-ERROR", got_ex.err, tc.proto + " early reset: exact error code");
+            assertRegex("reset or closed the stream before sending a response to our WebSocket CONNECT request "
+                "\\([A-Z0-9_-]+: .+\\)", got_ex.desc,
+                tc.proto + " early reset: diagnostic preserves underlying stream reset error");
+            assertFalse(got_ex.desc.find("returned status code '0'") >= 0,
+                tc.proto + " early reset: misleading status code '0' text absent");
+        }
+    }
+
+    testH1WsGetConnectionImplFailureControl() {
+        hash<auto> r = runFailingWs("h1");
+        assertTrue(r.hit_cid.val(), "H1 WS control: server reached getConnectionImpl()");
+        assertEq("closed", r.event, "H1 WS control: client connection closed immediately");
+    }
+
+    testH2H3WsEchoControl() {
+        Logger logger("ws-9090-ctrl", LoggerLevel::getLevelError());
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        EchoWsHandler handler(logger);
+        hs.setDefaultHandler("ws", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
+
+        foreach hash<auto> tc in ((
+            {"proto": "h2", "opts": {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}},
+            {"proto": "h3", "opts": {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}},
+        )) {
+            Queue recv_q();
+            WebSocketClient wsc(sub (*data msg) {
+                if (exists msg) {
+                    recv_q.push(msg);
+                }
+            }, tc.opts + {"ssl_verify_cert": False, "logger": logger});
+            on_exit try { wsc.disconnect(); } catch () {}
+            wsc.connect();
+            wsc.send("hello-" + tc.proto);
+            assertEq("echo:hello-" + tc.proto, recv_q.get(Timeout),
+                tc.proto + " WS echo control: normal message exchange works");
+            wsc.disconnect();
+        }
+    }
+}

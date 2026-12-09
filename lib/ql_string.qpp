@@ -435,16 +435,12 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     const char* ostr = str;
     const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
     const QoreEncoding* frag_enc = (ep && ep->isGenericUnicode()) ? ep->getFragmentEncoding(enc) : enc;
-    auto piece_enc = [&](const char* s, size_t plen) -> const QoreEncoding* {
-        if (s != ostr && frag_enc != enc && ep->startsWithBom(s, plen)) {
-            return frag_enc;
-        }
-        return enc;
-    };
+    const bool generic = frag_enc != enc;
     const qore_char_boundary align = qore_string_private::get_char_alignment(enc);
     while (const char* p = memstr(str, pattern, pl, sl - (str - ostr), align, str - ostr)) {
         size_t plen = p - str + (with_separator ? pl : 0);
-        split_add_element(l, str, plen, piece_enc(str, plen));
+        const QoreEncoding* pe = (generic && str != ostr && ep->startsWithBom(str, plen)) ? frag_enc : enc;
+        split_add_element(l, str, plen, pe);
         str = p + pl;
     }
     // add the last field if there is data remaining; when keep_trailing_empty is set it is added even when empty,
@@ -452,7 +448,8 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     // and only a trailing separator (or an empty subject) whose empty field would otherwise be dropped
     size_t remaining = sl - (str - ostr);
     if (remaining || keep_trailing_empty) {
-        split_add_element(l, str, remaining, piece_enc(str, remaining));
+        const QoreEncoding* pe = (generic && str != ostr && ep->startsWithBom(str, remaining)) ? frag_enc : enc;
+        split_add_element(l, str, remaining, pe);
     }
 
     return l;
@@ -813,28 +810,18 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
 QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int offset, ExceptionSink* xsink) {
     assert(xsink);
-    size_t sep_bom_len = 0;
-    const QoreEncoding* out_enc = p0->getEncoding();
-    const QoreEncoding* eff_enc = out_enc;
-    if (out_enc != QCS_UTF8) {
-        const qore_encoding_private* ep = qore_encoding_private::get(*out_enc);
-        if (ep->isGenericUnicode()) {
-            if (const QoreEncoding* bom_enc = ep->getBomEncoding(out_enc, p0->c_str(), p0->size(), sep_bom_len)) {
-                eff_enc = bom_enc;
-                out_enc = bom_enc;
-            } else {
-                eff_enc = ep->getFragmentEncoding(out_enc);
-            }
-        }
+    qore_encoding_private::GenericBomResolution bom;
+    if (!qore_encoding_private::resolveGenericBom(p0->getEncoding(), p0->c_str(), p0->size(), bom, true, xsink)) {
+        return nullptr;
     }
-    const char* sep_ptr = p0->c_str() + sep_bom_len;
-    const size_t sep_len = p0->size() - sep_bom_len;
-    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(out_enc));
+    const char* sep_ptr = p0->c_str() + bom.bom_len;
+    const size_t sep_len = p0->size() - bom.bom_len;
+    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(bom.out_enc));
 
     for (unsigned i = offset; i < l->size(); i++) {
         QoreValue p = l->retrieveEntry(i);
         if (!p.isNothing()) {
-            QoreStringValueHelper t(p, eff_enc, xsink);
+            QoreStringValueHelper t(p, bom.eff_enc, xsink);
             if (*xsink) {
                 return nullptr;
             }
@@ -848,9 +835,9 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
         }
     }
 
-    if (out_enc != eff_enc && str->size()
-            && qore_encoding_private::get(*out_enc)->startsWithBom(str->c_str(), str->size())) {
-        qore_string_private::get(*str)->encoding = eff_enc;
+    if (bom.out_enc != bom.eff_enc && str->size()
+            && qore_encoding_private::get(*bom.out_enc)->startsWithBom(str->c_str(), str->size())) {
+        qore_string_private::get(*str)->encoding = bom.eff_enc;
     }
 
     return str.release();
@@ -1817,33 +1804,18 @@ list<string> t = split("/", "a/b/", False, True); # returns ("a", "b", "")
     @since %Qore 3.0 added the \c keep_trailing_empty parameter
  */
 list<string> split(string separator, string str, bool with_separator = False, bool keep_trailing_empty = False) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    size_t bom_len = 0;
-    const QoreEncoding* out_enc = str->getEncoding();
-    const QoreEncoding* eff_enc = out_enc;
-    if (out_enc != QCS_UTF8) {
-        const qore_encoding_private* ep = qore_encoding_private::get(*out_enc);
-        if (ep->isGenericUnicode()) {
-            if (const QoreEncoding* bom_enc = ep->getBomEncoding(out_enc, str->c_str(), str->strlen(), bom_len)) {
-                eff_enc = bom_enc;
-                out_enc = bom_enc;
-            } else {
-                eff_enc = ep->getFragmentEncoding(out_enc);
-            }
-        }
-    }
-    if (bom_len && (str->strlen() - bom_len) % out_enc->getMinCharWidth()) {
-        xsink->raiseException("ENCODING-CONVERSION-ERROR", "invalid truncated %s byte sequence of length %zu after BOM",
-            out_enc->getCode(), str->strlen() - bom_len);
+    qore_encoding_private::GenericBomResolution bom;
+    if (!qore_encoding_private::resolveGenericBom(str->getEncoding(), str->c_str(), str->strlen(), bom, true, xsink)) {
         return QoreValue();
     }
     // convert pattern encoding to string if necessary
-    TempEncodingHelper temp(separator, eff_enc, xsink);
+    TempEncodingHelper temp(separator, bom.eff_enc, xsink);
     if (*xsink) {
         return QoreValue();
     }
 
-    return split_intern(temp->c_str(), temp->strlen(), str->c_str() + bom_len, str->strlen() - bom_len, out_enc,
-        with_separator, keep_trailing_empty, xsink);
+    return split_intern(temp->c_str(), temp->strlen(), str->c_str() + bom.bom_len, str->strlen() - bom.bom_len,
+        bom.out_enc, with_separator, keep_trailing_empty, xsink);
 }
 
 //! Splits a string into a list of components based on a separator string and a quote character
@@ -2362,7 +2334,7 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @param pattern the regular expression to use for matching, elements should be given in parentheses
     @param options regular expression options; see @ref regex_constants for possible values
 
-    @return a list of substrings in a string based on matching patterns defined by a regular expression or @ref nothing if no match was made
+    @return a list of substrings in a string based on matching patterns defined by a regular expression or @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code point after a zero-length match)
 
     @par Example:
     @code{.py}
@@ -2925,6 +2897,8 @@ string ret = strmul("%s,", 3, 1); # returns "%s,%s,%s"
     @throw STRMUL-ERROR \a offset is < 0 or \a count < 0
     @throw INVALID-ENCODING \a offset is given and \a str is not valid in its encoding: its characters cannot be
     found, and no partial result is returned (since %Qore 3.0)
+    @throw ENCODING-CONVERSION-ERROR \a str is in a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated
+    code unit after a leading BOM (since %Qore 3.0)
  */
 string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    if (offset < 0)
@@ -2933,22 +2907,12 @@ string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_O
    if (count < 0)
       return xsink->raiseException("STRMUL-ERROR", "Multiple argument has to be >= 0; value: " QLLD, count);
 
-   size_t bom_len = 0;
-   const QoreEncoding* out_enc = str->getEncoding();
-   if (out_enc != QCS_UTF8) {
-      const qore_encoding_private* ep = qore_encoding_private::get(*out_enc);
-      if (ep->isGenericUnicode()) {
-         if (const QoreEncoding* bom_enc = ep->getBomEncoding(out_enc, str->c_str(), str->size(), bom_len)) {
-            out_enc = bom_enc;
-         }
-      }
+   qore_encoding_private::GenericBomResolution bom;
+   if (!qore_encoding_private::resolveGenericBom(str->getEncoding(), str->c_str(), str->size(), bom, true, xsink)) {
+      return QoreValue();
    }
-   const char* unit_ptr = str->c_str() + bom_len;
-   const size_t unit = str->size() - bom_len;
-   if (bom_len && unit % out_enc->getMinCharWidth()) {
-      return xsink->raiseException("ENCODING-CONVERSION-ERROR",
-         "invalid truncated %s byte sequence of length %zu after BOM", out_enc->getCode(), unit);
-   }
+   const char* unit_ptr = str->c_str() + bom.bom_len;
+   const size_t unit = str->size() - bom.bom_len;
 
    // the result is checked against the sandbox memory limit before it is built
    {
@@ -2960,7 +2924,7 @@ string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_O
    }
 
    // the result is in the encoding of the string; the bytes of the string are repeated
-   QoreStringNodeHolder ret(new QoreStringNode(out_enc));
+   QoreStringNodeHolder ret(new QoreStringNode(bom.out_enc));
    int64 i = 0;
    while (count > 0) {
       if (i && !(i % 100) && qore_check_cancel(xsink, "multiplying string")) {

@@ -910,7 +910,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     if (host->empty() || port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported an invalid destination of a "
             "connection (host '%s', port " QLLD "), which cannot be checked against the sandbox", driver,
-            host->c_str(), port);
+            qore_msg_text(*host).c_str(), port);
         return nullptr;
     }
     QoreString service;
@@ -922,7 +922,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         if (ai.getInfo(&rxsink, host->c_str(), service.c_str(), Q_AF_UNSPEC, 0, Q_SOCK_STREAM) || !ai.getAddrInfo()) {
             rxsink.clear();
             xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection cannot be resolved, so "
-                "the connection cannot be checked against the sandbox", host->c_str(), driver);
+                "the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(), driver);
             return nullptr;
         }
     }
@@ -939,7 +939,8 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         std::string addr = qore_dbi_numeric_address(p->ai_addr, (socklen_t)p->ai_addrlen);
         if (addr.empty()) {
             xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the host '%s' of a %s connection cannot "
-                "be given to the driver, so the connection cannot be checked against the sandbox", host->c_str(),
+                "be given to the driver, so the connection cannot be checked against the sandbox",
+                qore_msg_text(*host).c_str(),
                 driver);
             return nullptr;
         }
@@ -959,7 +960,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     }
     if (addresses->empty()) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection has no IPv4 or IPv6 "
-            "address, so the connection cannot be checked against the sandbox", host->c_str(), driver);
+            "address, so the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(), driver);
         return nullptr;
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);

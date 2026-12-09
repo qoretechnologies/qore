@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the header values of the responses of the HTTP fast routes are checked as the other HTTP header values are, as bytes
+# and as text in any encoding: a NEL or another control character than horizontal tab is refused, and the response
+# that would have it is never sent (qore#9022); each case sends a request on a raw TCP connection and checks the bytes
+# of the response
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+
+%exec-class HttpServerFastRoutesHeaderTextTest
+
+#! answers every request that takes the normal path with "handler"
+class HeaderTextHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "handler",
+            "hdr": {"Content-Type": "text/plain"},
+        };
+    }
+}
+
+#! an HttpServer that keeps its listeners, so that the extra headers of their fast routes can be set
+class HeaderTextServer inherits HttpServer {
+    public {
+        list<HttpListener> captured_listeners = ();
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{}) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        HttpListener l = HttpServer::getListener(server, id, info);
+        captured_listeners += l;
+        return l;
+    }
+}
+
+public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
+    private {
+        HeaderTextServer hs;
+        int port;
+        int n = 0;
+
+        const Timeout = 30s;
+
+        # the text that would start an injected header
+        const Injected = "X-Injected: 1";
+
+        # (description, the bytes of the text before the injected header, their encoding)
+        const Bad = (
+            ("UTF-8 NEL", <61c285>, "UTF-8"),
+            ("UTF-8 VT", <610b>, "UTF-8"),
+            ("UTF-8 FF", <610c>, "UTF-8"),
+            ("UTF-8 DEL", <617f>, "UTF-8"),
+            ("UTF-8 C0", <6101>, "UTF-8"),
+            ("ISO-8859-1 NEL", <6185>, "ISO-8859-1"),
+            ("IBM037 LF", <c125>, "IBM037"),
+            ("IBM037 NEL", <c115>, "IBM037"),
+            ("UTF-7 NEL", binary("a+AIU-"), "UTF-7"),
+            ("UTF-16LE NEL", <61008500>, "UTF-16LE"),
+            ("UTF-8 LF", <610a>, "UTF-8"),
+        );
+    }
+
+    constructor() : Test("HttpServerFastRoutesHeaderTextTest", "1.0") {
+        hs = new HeaderTextServer();
+        hs.setDefaultHandler("handler", new HeaderTextHandler());
+        port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        addTestCase("route header values", \routeHeaderTest());
+        addTestCase("route content types", \contentTypeTest());
+        addTestCase("FastResponseSlot header values", \slotTest());
+        addTestCase("FastResponseSlot default headers", \slotDefaultsTest());
+        addTestCase("listener extra headers", \extraHeadersTest());
+        addTestCase("header values that can be sent", \goodTest());
+
+        on_exit hs.stop();
+        set_return_value(main());
+    }
+
+    #! returns the bad value of the given case: the text with the injected header after it, in its encoding
+    private static string makeBad(list<auto> c) {
+        return c[1].toString(c[2]) + convert_encoding(Injected, c[2]);
+    }
+
+    #! sends a GET request for the path on a new raw connection and returns the bytes of the response
+    private binary get(string path) {
+        Socket c();
+        c.connect("127.0.0.1:" + port, Timeout);
+        on_exit c.close();
+        c.send("GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        binary rv = binary();
+        # the socket is closed when a read sees the end of the connection, possibly with the data that it returns
+        while (c.isOpen()) {
+            binary b = c.recvBinary(-1, Timeout);
+            if (!b.size()) {
+                break;
+            }
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! asserts that the call is refused for the value
+    private assertRefused(code call, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-FAST-ROUTE-ERROR", ex.err, desc);
+            assertRegex("contains (a control character|a NEL character|a NUL character)", ex.desc, desc);
+            # the value is not shown
+            assertEq(-1, ex.desc.find("Injected"), desc + ": no value in the error");
+        }
+    }
+
+    #! asserts that the response to a request for the path has no injected header, and was sent by the handler
+    private assertNotInjected(string path, string desc) {
+        binary resp = get(path);
+        assertEq(-1, resp.find(binary(Injected)), desc + ": no header injected");
+        assertEq(-1, resp.find(<c285>), desc + ": no NEL");
+        assertTrue(resp.substr(resp.size() - 7) == binary("handler"), desc + ": answered by the handler");
+    }
+
+    routeHeaderTest() {
+        foreach list<auto> c in (Bad) {
+            string path = sprintf("/hdr-%d", ++n);
+            string v = makeBad(c);
+            assertRefused(sub () {
+                hs.addFastRoute(path, {"public": True, "response": {"code": 200, "body": "fast",
+                    "content_type": "text/plain", "hdr": {"X-A": v}}});
+            }, c[0]);
+            assertNotInjected(path, c[0]);
+        }
+    }
+
+    contentTypeTest() {
+        foreach list<auto> c in (Bad) {
+            string path = sprintf("/ct-%d", ++n);
+            string v = makeBad(c);
+            assertRefused(sub () {
+                hs.addFastRoute(path, {"public": True, "response": {"code": 200, "body": "fast",
+                    "content_type": "text/plain" + v}});
+            }, c[0]);
+            assertNotInjected(path, c[0]);
+        }
+    }
+
+    slotTest() {
+        foreach list<auto> c in (Bad) {
+            string path = sprintf("/slot-%d", ++n);
+            string v = makeBad(c);
+            FastResponseSlot slot();
+            assertRefused(sub () {
+                slot.set({"code": 200, "body": "fast", "content_type": "text/plain", "hdr": {"X-A": v}});
+            }, c[0]);
+            # a slot without a response is answered by the handler
+            hs.addFastRoute(path, {"public": True, "response": slot});
+            on_exit hs.removeFastRoute(path);
+            assertNotInjected(path, c[0]);
+        }
+    }
+
+    slotDefaultsTest() {
+        foreach list<auto> c in (Bad) {
+            string path = sprintf("/def-%d", ++n);
+            string v = makeBad(c);
+            FastResponseSlot slot();
+            # the defaults are refused: the slot has no response, and the request is answered by the handler
+            hs.addFastRoute(path, {"public": True, "response": slot});
+            on_exit hs.removeFastRoute(path);
+            assertRefused(sub () { slot.setDefaults({"X-A": v}); }, c[0] + " without a response");
+            assertNotInjected(path, c[0] + " without a response");
+            # with a response, the response is kept without the defaults; its route is removed so that the request
+            # is answered by the handler
+            slot.set({"code": 200, "body": "fast", "content_type": "text/plain"});
+            assertRefused(sub () { slot.setDefaults({"X-A": v}); }, c[0] + " with a response");
+            binary resp = get(path);
+            assertEq(-1, resp.find(binary(Injected)), c[0] + " with a response: no header injected");
+            assertTrue(resp.substr(resp.size() - 4) == binary("fast"), c[0] + " with a response: the response kept");
+        }
+    }
+
+    extraHeadersTest() {
+        assertEq(1, hs.captured_listeners.size());
+        HttpListener l = hs.captured_listeners[0];
+        string path = sprintf("/extra-%d", ++n);
+        hs.addFastRoute(path, {"public": True, "response": {"code": 200, "body": "fast",
+            "content_type": "text/plain"}});
+        on_exit hs.removeFastRoute(path);
+        on_exit l.setHttpFastExtraHeaders();
+        foreach list<auto> c in (Bad) {
+            string v = makeBad(c);
+            assertRefused(sub () { l.setHttpFastExtraHeaders({"X-A": v}); }, c[0]);
+            binary resp = get(path);
+            assertEq(-1, resp.find(binary(Injected)), c[0] + ": no header injected");
+            assertEq(-1, resp.find(<c285>), c[0] + ": no NEL");
+            assertTrue(resp.substr(resp.size() - 4) == binary("fast"), c[0] + ": answered by the route");
+        }
+    }
+
+    #! a value with horizontal tab or characters that are not ASCII is sent, in UTF-8 for an extra header
+    goodTest() {
+        string path = sprintf("/good-%d", ++n);
+        hs.addFastRoute(path, {"public": True, "response": {"code": 200, "body": "fast",
+            "content_type": "text/plain", "hdr": {"X-A": "a\tb éą"}}});
+        on_exit hs.removeFastRoute(path);
+        binary resp = get(path);
+        assertNeq(-1, resp.find(binary("\r\nX-A: a\tb éą\r\n")), "route header");
+
+        HttpListener l = hs.captured_listeners[0];
+        on_exit l.setHttpFastExtraHeaders();
+        l.setHttpFastExtraHeaders({"X-B": convert_encoding("vé", "ISO-8859-1")});
+        resp = get(path);
+        assertNeq(-1, resp.find(binary("\r\nX-B: vé\r\n")), "extra header in UTF-8");
+    }
+}

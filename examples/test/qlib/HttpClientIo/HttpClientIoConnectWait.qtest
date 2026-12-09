@@ -209,6 +209,8 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
             \testAbandonedRacePoolsWinner());
         addTestCase("the caller of a race handed over to the background does not release a later creator's claim",
             \testHandedOverClaimOwnership());
+        addTestCase("a waiter for a creation that ends while the waiter passes its messages on does not wait for it",
+            \testCreationEndsInWaiterDelivery());
         set_return_value(main());
     }
 
@@ -864,6 +866,62 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
             "the further request waits for the waiter's creation; got " + describe(err));
         assertEq(2, log.getMatching(race_start).size(), "the caller's race and the waiter's race only");
         assertEq("HTTPCLIENT-TIMEOUT", caller_err.err, "the caller times out; got " + describe(caller_err));
+    }
+
+    #! A creation that ends while its waiter passes its messages on is not waited for
+    /** The waiter for the creation of another request passes the messages that it logged before the wait on with the
+        lock of the creations released (qore#8913); the logger holds it in that message, the creator finishes its
+        connection and releases its claim then, and the waiter is released: it sees that the creation ended, does not
+        wait, and its request is made on the created connection.  A waiter that did not check the creation again
+        after its messages would wait for a wakeup that was already sent, until its connect timeout
+    */
+    testCreationEndsInWaiterDelivery() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("test", new StallHandler());
+        string url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+        }).port);
+        ConnectWaitLog log();
+        # the waiter's wait is bounded by the connect timeout (and its grace), far beyond the waits of the case
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1", "connect_timeout": 60s, "logger": log, "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        string creating = "creating new HTTP/1.1 connection";
+        Counter creator_held = log.holdOn(creating, "creator");
+        Counter creator_done(1);
+        *hash<ExceptionInfo> creator_err;
+        background sub () {
+            on_exit creator_done.dec();
+            creator_err = getError(sub () { mgr.request(url, "GET", "/", NOTHING, NOTHING, 30s); });
+        }();
+        on_exit {
+            log.release();
+            creator_done.waitForZero(10s);
+        }
+        assertEq(0, creator_held.waitForZero(5s), "the first request owns the creation");
+
+        Counter waiter_held = log.holdOn("waiting for the connection that another request is creating", "waiter");
+        Counter waiter_done(1);
+        *hash<ExceptionInfo> waiter_err;
+        background sub () {
+            on_exit waiter_done.dec();
+            waiter_err = getError(sub () { mgr.request(url, "GET", "/", NOTHING, NOTHING, 30s); });
+        }();
+        on_exit {
+            log.release();
+            waiter_done.waitForZero(10s);
+        }
+        assertEq(0, waiter_held.waitForZero(5s), "the waiter passes its message on before it waits");
+
+        log.release("creator");
+        assertEq(0, creator_done.waitForZero(10s), "the creator's request ends");
+        assertEq(NOTHING, creator_err, "the creator's request succeeds");
+        log.release("waiter");
+        assertEq(0, waiter_done.waitForZero(10s), "the waiter does not wait for the creation that has ended");
+        assertEq(NOTHING, waiter_err, "the waiter's request succeeds");
+        assertEq(1, log.getMatching(creating).size(), "the waiter's request is made on the created connection");
     }
 
     #! Zero takes over now, positive takes over after the grace period, and negative respects the request deadline.

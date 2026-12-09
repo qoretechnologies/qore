@@ -1191,7 +1191,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
     #! Returns an exception description with the Messages API error message
     private static string requestErrorDetail(hash<ExceptionInfo> ex) {
-        auto body = ex.arg.typeCode() == NT_HASH ? ex.arg.body : NOTHING;
+        auto body = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("body") ? ex.arg.body : NOTHING;
         if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
             try {
                 body = parse_json(body);

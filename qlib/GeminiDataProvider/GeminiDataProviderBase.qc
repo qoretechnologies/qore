@@ -295,11 +295,13 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         and \c LocalizedMessage.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        if (ex.arg.body.typeCode() != NT_HASH || ex.arg.body.error.typeCode() != NT_HASH) {
+        if (arg.body.typeCode() != NT_HASH || arg.body.error.typeCode() != NT_HASH) {
             return desc;
         }
-        auto err = ex.arg.body.error;
+        auto err = arg.body.error;
         *string message = DataProvider::DataProviderErrorUtil::firstStringAt(err, ("message",));
         *string status = DataProvider::DataProviderErrorUtil::firstStringAt(err, ("status",));
 
@@ -314,7 +316,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!primary.val()) {
             return desc;
         }
-        if (err.code.typeCode() == NT_INT && err.code != ex.arg.status_code) {
+        if (err.code.typeCode() == NT_INT && err.code != arg.status_code) {
             primary = sprintf("%s (code: %d)", primary, err.code);
         }
         desc += ": " + primary;

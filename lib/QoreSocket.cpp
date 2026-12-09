@@ -7450,7 +7450,8 @@ int SSLSocketHelper::applyVerifyMode(ExceptionSink* xsink, const char* mname, in
     if (xsink) {
         if (rc == VERIFY_HOST_ERROR) {
             xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
-                "as the host that the certificate of the peer must be valid for", mname, target.c_str());
+                "as the host that the certificate of the peer must be valid for", mname,
+                qore_msg_text(target.c_str()).c_str());
         } else {
             sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
                 : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
@@ -10521,7 +10522,7 @@ int SocketConnectInetHappyEyeballsPollState::continueProxyTargetCheck(ExceptionS
     const std::vector<SocketResolvedAddrInfo>& via_addrs = resolver->getAddresses();
     if (via_addrs.empty()) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "cannot check proxy destination '%s' against the sandbox: "
-            "the host name has no addresses", via_host.c_str());
+            "the host name has no addresses", qore_msg_text(via_host.c_str()).c_str());
         return -1;
     }
     for (const SocketResolvedAddrInfo& ai : via_addrs) {
@@ -26056,7 +26057,7 @@ int SocketSendToPollOperation::startSendToPollState(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("SOCKET-SENDTO-ERROR", "could not resolve destination address '%s:%s'",
-            host.c_str(), service.c_str());
+            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 

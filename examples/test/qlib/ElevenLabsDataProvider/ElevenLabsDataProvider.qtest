@@ -79,7 +79,9 @@ class FakeConnectionManager inherits HttpClientIo::HttpClientConnectionManager {
         fake_client = client;
     }
 
-    hash<auto> request(string url, string method, string path, *hash<auto> hdr, *data body) {
+    # the full signature, so that every call of the data provider reaches the fake and never the network
+    hash<auto> request(string url, string method, string path, *hash<auto> hdr, *data body, *timeout timeout_ms,
+            bool decode_text = True, *hash<HttpClientIo::HttpClientRequestOptions> options) {
         fake_client.last_method = method;
         fake_client.last_path = path;
         fake_client.last_multipart_body = body;

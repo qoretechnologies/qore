@@ -129,7 +129,7 @@ public class OpenSearchIndexesDataProvider inherits OpenSearchDataProviderBase {
         try {
             return rest.restGet(name).body{name};
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code == 404) {
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404) {
                 return;
             }
             rethrow ex.err, ex.desc, mapRestErrorInfo(ex);
@@ -148,10 +148,12 @@ public class OpenSearchIndexesDataProvider inherits OpenSearchDataProviderBase {
         if (ex.arg.typeCode() != NT_HASH) {
             return {};
         }
+        # a hashdecl instance of another type has none of these members: read a hash copy (qore#9047)
+        hash<auto> arg = {} + ex.arg;
         return {
-            "request-uri": ex.arg.request_path,
-            "response-code": ex.arg.status_code,
-            "response-body": ex.arg.body,
+            "request-uri": arg.request_path,
+            "response-code": arg.status_code,
+            "response-body": arg.body,
         };
     }
 }

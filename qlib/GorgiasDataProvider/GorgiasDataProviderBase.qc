@@ -218,9 +218,11 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
         and a top-level \c message as alternative fields in case of shape variations.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
         *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(
-            ex.arg.body, ("error.msg", "error.message", "message", "error"));
+            arg.body, ("error.msg", "error.message", "message", "error"));
         if (msg.val()) {
             desc += ": " + msg;
         }
