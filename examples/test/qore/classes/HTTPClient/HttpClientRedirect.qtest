@@ -832,9 +832,10 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         list<string> cred = ("Authorization", "COOKIE", "Set-Cookie", "X-Api-Key", "Api-Key", "APIKEY", "X-Auth-Token",
             "X-Amz-Security-Token", "Unstructured-Api-Key", "Ocp-Apim-Subscription-Key", "X-Key", "X-Vendor-Token",
             "X-Client-Secret", "xi-api-key", "X-Goog-Api-Key", "X-My-Password", "Api-Auth-Id", "X-Tableau-Auth",
-            "X-BLToken", "Proxy-Authorization");
+            "X-BLToken", "Proxy-Authorization", "Token", "TOKEN-X", "X-Last-TOKEN", "MYSECRET", "Proxy-Authorization-Id");
         list<string> other = ("Host", "X-Custom", "Accept", "Content-Type", "X-Sfdc-Session", "X-Keys", "X-Api-Ke",
-            "Api_Key", "Cookies-Enabled", "Autorization", "", "X-Pass-Word");
+            "Api_Key", "Cookies-Enabled", "Autorization", "", "X-Pass-Word", "Cooki", "Cookies", "X-Ke", "Hosts", "Hos",
+            "Tok", "Secre");
         foreach string name in (cred) {
             assertTrue(HTTPClient::isCredentialHeader(name), name);
         }
