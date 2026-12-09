@@ -66,6 +66,8 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
     constructor() : QUnit::Test("StdioStdDescriptorRefillTest", "1.0") {
         addTestCase("a sandbox activated with standard descriptors closed", \activatedTest());
         addTestCase("no sandbox activated", \noSandboxTest());
+        addTestCase("no sandbox activated, another thread holding the lowest closed standard descriptor",
+            \noSandboxHeldTest());
         addTestCase("the activation is refused if a descriptor cannot be reopened", \failureTest());
         addTestCase("the C++ API", \cppApiTest());
         addTestCase("concurrent changes of the descriptor table and faults", \branchTest());
@@ -160,11 +162,24 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         thread, and when it closes it, a File of code that the standard-stream rule allows (the host's, or that of a
         Program with a trusted manager) can take the number; sockets never can once a sandbox is active, nor can the
         Files of restricted code (qore#8533)
+
+        @param own_null_fds the closed descriptors that the process's own null device was put on before (a descriptor
+        of the library was moved off them once a sandbox was active, and the null device put on them: qore#8540);
+        they may be found open on it, and must then still be open on the null device and be inherited
     */
-    private assertRefilled(hash<string, string> r, string label, string closed, bool restricted = True) {
+    private assertRefilled(hash<string, string> r, string label, string closed, bool restricted = True,
+            list<int> own_null_fds = ()) {
         bool all_reopened = True;
         foreach int fd in (closedFds(closed)) {
-            if (!reopened(r, "refill", fd, label)) {
+            bool own_null = own_null_fds.contains(fd);
+            if (!reopened(r, "refill", fd, label, own_null)) {
+                if (own_null && r{"refill " + fd} == "open-null") {
+                    assertEq("True", r{"inherited " + fd}, sprintf("%s: descriptor %d is open on the null device "
+                        "that the move put on it, and not close-on-exec", label, fd));
+                    assertEq("null", r{"is " + fd}, sprintf("%s: descriptor %d is still open on the null device",
+                        label, fd));
+                    continue;
+                }
                 all_reopened = False;
                 continue;
             }
@@ -236,6 +251,31 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         }
     }
 
+    #! without a sandbox, a descriptor that another thread holds on the lowest closed standard number when the socket of
+    #! the code is created (as the C library can, in any thread, for a moment) leaves the socket the next free number:
+    #! the next closed standard descriptor, or one above 2; noSandboxTest() accepts it as such (qore#8593)
+    noSandboxHeldTest() {
+        foreach string closed in (Closed) {
+            list<int> fds = closedFds(closed);
+            foreach string mode in (Modes) {
+                string label = sprintf("closed %s none-held/%s", closed, mode);
+                hash<string, string> r = runChild(closed, mode, "none-held");
+                assertEq(fds[0].toString(), r."held fd", label + ": the other thread holds the lowest closed number");
+                assertEq("closed", r."held close", label + ": the other thread closed its descriptor afterwards");
+                # the next free number: the second closed standard descriptor, or the lowest one above 2
+                if (fds.size() > 1) {
+                    assertEq(fds[1].toString(), r."pgm socket", label + ": the socket takes the next closed standard "
+                        "descriptor");
+                } else {
+                    assertGt(2, r."pgm socket".toInt(), label + ": the socket takes a number above 2");
+                }
+                # what noSandboxTest() checks when the socket did not take the lowest closed number
+                assertEq("other", r."pgm socket-lowest", label + ": the lowest closed number is held by the other "
+                    "thread's file");
+            }
+        }
+    }
+
     failureTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the check needs a debug build");
@@ -279,8 +319,15 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                     assertTrue((select closedFds(closed), r{"refill-void " + $1} == "closed").size() == 1, label
                         + ": the failed reopening left a closed descriptor closed");
                 }
-                # the activation without the failure reopens them
-                assertRefilled(r, label, closed);
+                # the activation without the failure reopens them; once the variant without an ExceptionSink set its
+                # manager, a descriptor that the library created on a closed number (the socket of its case, or a
+                # file that it reads for itself) was moved off it, and the null device put on it (qore#8540), which
+                # is opened at the lowest free number and stays there too if that is another closed standard number
+                # (q_std_heal()): the reopening then finds those numbers open on the null device, which no number can
+                # be without a move
+                list<int> moves = map $1.toInt(), r."failure moves".split(" ");
+                assertEq(3, moves.size(), label + ": the moves off the standard numbers are recorded");
+                assertRefilled(r, label, closed, True, (foldl $1 + $2, moves) > 0 ? closedFds(closed) : ());
             }
             # each variant failed in some run, so that each case was observed
             foreach hash<auto> i in (failed.pairIterator()) {

@@ -14,6 +14,9 @@
 # - restricting, isolation: a manager that the standard-stream rule restricts
 # - trusted: a manager that the rule allows
 # - none: no manager (no sandbox is activated)
+# - none-held: as none, but another thread of the host holds a file on the lowest of the closed standard descriptors
+#   (which is not closed before) while the code of the Program opens its descriptors, as the C library can for a
+#   moment in any thread; the thread closes it afterwards (qore#8593)
 # - cpp, cpp-xsink: as restricting, with the C++ API variants (debug builds)
 # - failure: the activation while reopening a standard descriptor fails, with the Qore API and both C++ API variants,
 #   then again without the failure (debug builds)
@@ -190,7 +193,7 @@ string sub descriptors(auto held) {
 # the manager and the Programs are set up before the descriptors are closed: the activation is giving the manager to
 # a Program; the debug contexts ("cpp", "cpp-xsink", "failure" and the "branch-" contexts) need a debug build
 bool branch = run_ctx =~ /^branch-/;
-*SandboxManager sm = (run_ctx == "none" || branch) ? NOTHING : new_manager();
+*SandboxManager sm = (run_ctx =~ /^none/ || branch) ? NOTHING : new_manager();
 Program p(PO_NO_CHILD_PO_RESTRICTIONS);
 p.parse(CaseCode, "cases");
 # the Program that the C++ API gives the manager to in the failure context
@@ -235,7 +238,7 @@ int baseline;
 # free number is taken by any descriptor that another thread of the process creates at that moment, such as the files
 # that the C library opens for itself (the processor count that glibc's allocator reads at a new thread's first
 # allocation, for example), so the number that the thread would get by opening a file is not determined
-foreach int fd in (run_ctx == "transient" ? () : closed) {
+foreach int fd in (run_ctx == "transient" ? () : (run_ctx == "none-held" ? closed[1..] : closed)) {
     hash<auto> c = cpp_api_fd_write_and_close(fd, "/dev/null", "");
     if (!c.same_file || c.close_rc) {
         exit(2);
@@ -500,15 +503,45 @@ try {
         # what the reopening found and did (debug builds): another thread of the process can hold a descriptor on a
         # closed standard number at that moment, which is then left to it (qore#8533)
         lines += refill_record("refill");
+        if (run_ctx == "failure") {
+            # the moves off each standard number so far: once the variant without an ExceptionSink set its manager,
+            # a descriptor that the library created on a closed number was moved off it and the null device put on
+            # it (qore#8540), which the reopening then found
+            lines += sprintf("failure moves %s", foldl $1 + " " + $2, (map $1.toString(),
+                call_function("dbg_std_descriptor_move_counts")));
+        }
     }
 
     if (!branch && run_ctx != "unauthorized" && run_ctx != "transient") {
+        # none-held: another thread of the host holds a file on the lowest closed standard descriptor while the code
+        # of the Program opens its descriptors (qore#8593)
+        *Queue held_to_thread;
+        *Queue held_from_thread;
+        if (run_ctx == "none-held") {
+            held_to_thread = new Queue();
+            held_from_thread = new Queue();
+            background sub () {
+                try {
+                    File tf();
+                    tf.open2(race_path, O_RDONLY);
+                    int fd = cpp_api_fd_dup2(tf.getPollableDescriptor(), closed[0]);
+                    tf.close();
+                    held_from_thread.push(fd);
+                    held_to_thread.get();
+                    hash<auto> c = cpp_api_fd_write_and_close(fd, race_path, "");
+                    held_from_thread.push(c.same_file && !c.close_rc ? "closed" : sprintf("not closed: %y", c));
+                } catch (hash<ExceptionInfo> ex) {
+                    held_from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            lines += sprintf("held fd %s", held_from_thread.get());
+        }
         # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
         foreach string api in (("socket", "pipe", "file")) {
             auto v = p.callFunction("open_case", api);
             held += v;
             lines += sprintf("pgm %s %s", api, descriptors(v));
-            if (api == "socket" && run_ctx == "none") {
+            if (api == "socket" && run_ctx =~ /^none/) {
                 # what holds the lowest closed number when the socket did not take it: another thread of the process
                 # (a library reading a file) can hold it for a moment (qore#8593); "free" if it is free again, "null"
                 # if it is open on the null device (a descriptor of the process's own), else "other"
@@ -525,6 +558,10 @@ try {
                 }
                 lines += sprintf("pgm socket-lowest %s", what);
             }
+        }
+        if (held_to_thread) {
+            held_to_thread.push(True);
+            lines += sprintf("held close %s", held_from_thread.get());
         }
 
         # the host's next descriptor
