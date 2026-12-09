@@ -2917,6 +2917,10 @@ static void q_http_value_label(QoreString& what, const char* name, size_t name_l
         what.sprintf("HTTP header '%.*s' value", static_cast<int>(name_len), name);
         return;
     }
+    if (!name_len) {
+        what.concat("the value of an HTTP header with an empty name");
+        return;
+    }
     what.sprintf("the value of an HTTP header whose name is not an HTTP token (%zu bytes, first byte that is not "
         "allowed at offset %zu)", name_len, end);
 }
@@ -2971,8 +2975,14 @@ int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, c
     // maps characters (ex: "Host " as Host), and one with a character that is not ASCII is not allowed over HTTP/2
     // and HTTP/3 (RFC 9113 section 8.2.1, RFC 9114 section 4.2) and could be folded to another field by a peer (ex:
     // "ho\u017ft" to "HOST"); over HTTP/1.1 too, where servers refuse it (Qore's HttpServer answers 400)
+    // an empty name has no byte that is not allowed, so no offset is given
+    if (!name_len) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is empty (0 bytes); "
+            "a name is an HTTP token"));
+        return -1;
+    }
     size_t end = q_http_token_end(name, name_len);
-    if (!name_len || end != name_len) {
+    if (end != name_len) {
         xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
             "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
         return -1;
@@ -3121,8 +3131,13 @@ static int q_check_http_trailer_name(const char* name, size_t name_len, const ch
     assert(xsink);
     // a name that is not a token (RFC 9110 section 5.6.2) could end the field and start another one, or a message;
     // no character of it is given, as a value or a secret can be in it (a field given as "name: value")
+    if (!name_len) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP trailer field name is empty (0 "
+            "bytes); a name is an HTTP token"));
+        return -1;
+    }
     size_t end = q_http_token_end(name, name_len);
-    if (!name_len || end != name_len) {
+    if (end != name_len) {
         xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP trailer field name is not an HTTP "
             "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
         return -1;

@@ -512,6 +512,10 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                     "not an HTTP token");
             }
         }
+        # an empty name is refused with no offset (it has no byte that is not allowed)
+        foreach list<auto> call in (getBelowClientCalls({"": "SECRET"}, False)) {
+            assertRefusedCall(call[1], call[0] + " empty name", "name is empty \\(0 bytes\\)");
+        }
         # over HTTP/2 and HTTP/3 a name is an ASCII token (RFC 9113 section 8.2.1, RFC 9114 section 4.2): a character
         # that is not ASCII could be folded to another field by a peer (ex: U+017F, "long s", to "S")
         foreach hash<auto> hdr in ({"x-\u00e9": "1"}, {"ho\u017ft": "x"}, {"Tran\u017ffer-Encoding": "chunked"},

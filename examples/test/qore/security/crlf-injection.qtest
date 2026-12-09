@@ -360,9 +360,9 @@ class CrLfInjectionTest inherits QUnit::Test {
         }
         # the 3.0 operations that send an HTTP/1.1 response refuse a header name that is not an ASCII token, as
         # requests and HTTP/2 and HTTP/3 do: "Host " or a name with ':' would be read as another field; no character of
-        # the name is given
+        # the name is given, and an empty name gives no offset
         foreach hash<auto> hdr in ({"X S": "1"}, {"Host ": "x"}, {"X-SECRET: v": "1"}, {"X-\u00e9SECRET": "1"},
-                {":status": "200"}) {
+                {":status": "200"}, {"": "SECRET"}) {
             string label = sprintf("%s name of %d bytes", op_name, (keys hdr)[0].size());
             list<auto> c = (map $1, getResponseOperations(server, hdr), $1[0] == op_name)[0];
             try {
@@ -370,8 +370,9 @@ class CrLfInjectionTest inherits QUnit::Test {
                 fail(label + ": not refused");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq(c[1], ex.err, label);
-                assertRegex("not an HTTP token|pseudo-header field", ex.desc, label);
+                assertRegex("not an HTTP token|pseudo-header field|is empty", ex.desc, label);
                 assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no character of the name");
+                assertEq(-1, ex.desc.find("offset 0)"), label + ": no offset in an empty name");
             }
         }
         assertEq("", readAvailable(client), op_name + ": nothing was sent");
