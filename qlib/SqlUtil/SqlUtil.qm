@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 # requires the Util module
-%requires Util >= 1.0
+%requires Util >= 3.0
 
 # requires the DataProvider module
 %requires(reexport) DataProvider >= 1.0
@@ -6163,7 +6163,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         switch (ex.arg.typeCode()) {
             case NT_HASH: {
                 # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
-                hash<auto> arg = {} + ex.arg;
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
                 return arg.alterr.typeCode() == NT_STRING ? arg.alterr : NOTHING;
             }
             case NT_OBJECT:
@@ -6193,7 +6193,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         switch (ex.arg.typeCode()) {
             case NT_HASH: {
                 # a hashdecl instance without the key has no such member: read it as a hash<auto> (qore#9047)
-                hash<auto> arg = {} + ex.arg;
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
                 return arg.alterr_code.typeCode() == NT_INT ? arg.alterr_code : NOTHING;
             }
             case NT_OBJECT:

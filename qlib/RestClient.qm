@@ -34,6 +34,7 @@
 
 %allow-weak-references
 
+%requires Util >= 3.0
 %requires Mime >= 1.7
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil
@@ -6169,7 +6170,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
                 # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
                 if (decode_errors && ex.arg.typeCode() == NT_HASH) {
-                    hash<auto> arg = {} + ex.arg;
+                    hash<auto> arg = get_exception_arg_hash(ex.arg);
                     if (arg.body) {
                         decodeError(arg, \info);
                         arg.deserialized_body = info."response-body";
@@ -9340,7 +9341,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 } catch (hash<ExceptionInfo> ex) {
                     # the argument can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
                     if (decode_errors && ex.arg.typeCode() == NT_HASH) {
-                        hash<auto> arg = {} + ex.arg;
+                        hash<auto> arg = get_exception_arg_hash(ex.arg);
                         if (arg.body) {
                             RestClient::decodeAsyncError(arg, \info);
                             arg.deserialized_body = info."response-body";

@@ -133,7 +133,7 @@ public class SalesforceRestTablesDataProvider inherits SalesforceRestDataProvide
             return new SalesforceRestObjectDataProvider(rest, name, v);
         } catch (hash<ExceptionInfo> ex) {
             # an unknown sobject is reported as "no such child", not as an error
-            if (ex.arg.status_code == 404) {
+            if (get_exception_arg_hash(ex.arg).status_code == 404) {
                 return;
             }
             rethrow;

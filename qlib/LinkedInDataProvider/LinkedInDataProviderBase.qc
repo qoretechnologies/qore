@@ -471,8 +471,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         \c message is the developer-facing prose and \c code the machine-readable identifier.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         auto body = arg.body;
         # an error from an upload host arrives as raw bytes rather than a parsed hash, because those
         # clients are constructed with allow_any_response so that an empty body survives

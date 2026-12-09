@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleRestClient
+%requires GoogleDataProvider
+%requires GoogleCalendarDataProvider
+%requires GmailDataProvider
+
+%exec-class GoogleProviderExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl GoogleErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the members of a REST error
+hashdecl GoogleErrArgResponse {
+    string request_path;
+    int status_code;
+    string response_body_raw;
+}
+
+class GoogleErrArgObject {
+}
+
+#! the shapes of the argument of an exception: the error that is raised must reach the caller whatever it is
+const ArgShapes = (
+    "hashdecl": <GoogleErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new GoogleErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# a Google REST client whose requests fail with the given argument before anything is sent
+class GoogleThrowingRest inherits GoogleRestClient::GoogleRestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : GoogleRestClient::GoogleRestClientIo(GoogleThrowingRest::getRestOptions()) {
+    }
+
+    static hash<auto!> getRestOptions() {
+        hash<auto!> opts = {
+            "api_profile": "gmail",
+            "url": "https://example.com/client-root",
+            "oauth2_client_id": "test",
+            "oauth2_client_secret": "test",
+            "oauth2_redirect_url": "https://localhost",
+            "token": "test",
+        };
+        return opts;
+    }
+
+    private ensureToken() {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class CalendarsProbe inherits GoogleCalendarDataProvider::GoogleCalendarsDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo rest)
+            : GoogleCalendarDataProvider::GoogleCalendarsDataProvider(rest) {
+    }
+
+    auto probe() {
+        return getAllCalendars();
+    }
+}
+
+class GmailProbe inherits GmailDataProvider::GmailListWithMetadataDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo rest)
+            : GmailDataProvider::GmailListWithMetadataDataProvider(rest) {
+    }
+
+    auto probe() {
+        return restGet("/gmail/v1/users/me/messages");
+    }
+}
+
+class GoogleApiProbe inherits GoogleDataProvider::GoogleApiDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo rest)
+            : GoogleDataProvider::GoogleApiDataProvider(rest, "gmail", "users/messages/get", {"userId": "me"}) {
+    }
+
+    auto probe() {
+        return doRequestImpl({"id": "1"});
+    }
+
+}
+
+# the update of an event reads the event first, to fill the members of the request that are not set
+class GoogleApiUpdateProbe inherits GoogleDataProvider::GoogleApiDataProvider {
+    constructor(GoogleRestClient::GoogleRestClientIo rest)
+            : GoogleDataProvider::GoogleApiDataProvider(rest, "calendar", "events/update",
+                {"calendarId": "primary", "eventId": "1"}) {
+    }
+
+    auto probeBackfill() {
+        return backfillRequestBody({"id": "1"});
+    }
+}
+
+class GoogleProviderExceptionArgReadsTest inherits QUnit::Test {
+    private {
+        # the failures of every shape and provider are collected: a test case stops at its first failed assertion
+        list<string> failures = ();
+    }
+
+    constructor() : Test("GoogleProviderExceptionArgReads", "1.0") {
+        addTestCase("the error of a request is kept", \errorKept());
+        addTestCase("the members of the argument are added", \membersAdded());
+        set_return_value(main());
+    }
+
+    private checkShapes(string what, code<nothing(auto)> run) {
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                run(i.value);
+                failures += sprintf("%s: %s: no error", what, i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "REQUEST-FAILED") {
+                    failures += sprintf("%s: %s: %s: %s", what, i.key, ex.err, ex.desc);
+                } else if (i.key != "hashdecl" && i.key != "hash" && !(ex.arg === i.value)) {
+                    # an argument that is not a hash gets no members: it reaches the caller as it was
+                    failures += sprintf("%s: %s: the argument was changed: %y", what, i.key, ex.arg);
+                }
+            }
+        }
+    }
+
+    errorKept() {
+        failures = ();
+        GoogleThrowingRest rest();
+        CalendarsProbe calendars(rest);
+        checkShapes("calendars", nothing sub (auto arg) { rest.fail_arg = arg; calendars.probe(); });
+        GmailProbe gmail(rest);
+        checkShapes("gmail", nothing sub (auto arg) { rest.fail_arg = arg; gmail.probe(); });
+        GoogleApiProbe api(rest);
+        checkShapes("api request", nothing sub (auto arg) { rest.fail_arg = arg; api.probe(); });
+        GoogleApiUpdateProbe update(rest);
+        checkShapes("api backfill", nothing sub (auto arg) { rest.fail_arg = arg; update.probeBackfill(); });
+        assertEq((), failures);
+    }
+
+    # the legacy members that are added to the argument of a hash and of a hashdecl instance that has the members of
+    # a response, by each of the Google providers that add them
+    membersAdded() {
+        failures = ();
+        GoogleThrowingRest rest();
+        CalendarsProbe calendars(rest);
+        GmailProbe gmail(rest);
+        GoogleApiProbe api(rest);
+        GoogleApiUpdateProbe update(rest);
+        hash<string, code> probes = {
+            "calendars": sub () { calendars.probe(); },
+            "gmail": sub () { gmail.probe(); },
+            "api request": sub () { api.probe(); },
+            "api backfill": sub () { update.probeBackfill(); },
+        };
+        foreach hash<auto> p in (probes.pairIterator()) {
+            foreach auto arg in ({"request_path": "/p", "status_code": 404, "response_body_raw": "nf"},
+                    <GoogleErrArgResponse>{"request_path": "/p", "status_code": 404, "response_body_raw": "nf"}) {
+                rest.fail_arg = arg;
+                try {
+                    p.value();
+                    failures += sprintf("%s: no error", p.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.arg."request-uri" != "/p" || ex.arg."response-code" != 404
+                            || ex.arg."response-body" != "nf") {
+                        failures += sprintf("%s: %s: %y", p.key, arg.fullType(), ex.arg);
+                    }
+                }
+            }
+        }
+        assertEq((), failures);
+    }
+}

@@ -690,7 +690,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 getLister(table.delete_action).doRequest(getScope(search_options, "delete", table.delete_action)
                     + getActionId(table.delete_action, id));
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.arg.status_code == 404) {
+                if (get_exception_arg_hash(ex.arg).status_code == 404) {
                     continue;
                 }
                 rethrow;
@@ -761,7 +761,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                     + getWriteBody(table.update_action, set) + getActionId(table.update_action, id));
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.arg.status_code == 404) {
+            if (get_exception_arg_hash(ex.arg).status_code == 404) {
                 return False;
             }
             rethrow;
@@ -788,7 +788,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             resp = getLister(table.get_action).doRequest(getScope(search_options, "search", table.get_action)
                 + getActionId(table.get_action, id));
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.arg.status_code == 404) {
+            if (get_exception_arg_hash(ex.arg).status_code == 404) {
                 return;
             }
             rethrow;

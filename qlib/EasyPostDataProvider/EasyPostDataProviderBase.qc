@@ -218,8 +218,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Builds a descriptive error message from an EasyPost API exception
     private string buildApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
         *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body,
             ("error.message", "error", "message"));
@@ -237,8 +236,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Builds the exception arg hash for an EasyPost API error
     private hash<auto> buildApiErrorArg(hash<ExceptionInfo> ex, string path) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         hash<auto> rv = {
             "status": arg.status_code,
             "path": arg.request_path ?? path,
