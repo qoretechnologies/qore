@@ -42,6 +42,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -93,6 +94,7 @@ static DBIDriver* DBID_DBITEST_LEGACY_CLOSE = nullptr;
 static DBIDriver* DBID_DBITEST_SENSITIVE_DB = nullptr;
 static DBIDriver* DBID_DBITEST_NET = nullptr;
 static DBIDriver* DBID_DBITEST_OPT_NAMES = nullptr;
+static DBIDriver* DBID_DBITEST_SELECT_ROWS = nullptr;
 
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 
@@ -493,6 +495,53 @@ static QoreValue dbitest_select_rows(Datasource* ds, const QoreString* str, cons
     if (conn->faultIs("select")) {
         xsink->raiseException("DBI-TEST-SELECT-ERROR", "injected select failure");
         return QoreValue();
+    }
+    return dbitest_rows();
+}
+
+//! the list that dbitest_select_rows_by_sql() also keeps a reference to for "dbitest-rows-shared"; created when the
+//! module is initialized, released when it is deleted
+static QoreListNode* dbitest_shared_rows = nullptr;
+
+//! selectRows() of the "dbitestselectrows" driver, which has no native selectRow(): the SQL selects the result
+/** For the tests of the library's selectRow() fallback (qore#9146): "dbitest-rows <n>" returns a list of n rows,
+    "dbitest-rows-shared" a list of one row that the driver also keeps a reference to, "dbitest-rows-hash" a single
+    row as a hash, "dbitest-rows-int" an integer (as a driver that returns the affected row count of a statement
+    without a result set does), "dbitest-rows-nothing" no value, and "dbitest-rows-bad-row" a list whose row is not a
+    hash; any other SQL returns the two canned rows
+*/
+static QoreValue dbitest_select_rows_by_sql(Datasource* ds, const QoreString* str, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    DbiTestConn* conn = get_conn(ds);
+    if (conn->faultIs("select")) {
+        xsink->raiseException("DBI-TEST-SELECT-ERROR", "injected select failure");
+        return QoreValue();
+    }
+    const char* sql = str ? str->c_str() : "";
+    if (!strcmp(sql, "dbitest-rows-shared")) {
+        return dbitest_shared_rows->listRefSelf();
+    }
+    if (!strcmp(sql, "dbitest-rows-hash")) {
+        return dbitest_row(0);
+    }
+    if (!strcmp(sql, "dbitest-rows-int")) {
+        return (int64)3;
+    }
+    if (!strcmp(sql, "dbitest-rows-nothing")) {
+        return QoreValue();
+    }
+    if (!strcmp(sql, "dbitest-rows-bad-row")) {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+        l->push(new QoreStringNode("not a row"), xsink);
+        return l.release();
+    }
+    if (!strncmp(sql, "dbitest-rows ", 13)) {
+        long n = strtol(sql + 13, nullptr, 10);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+        for (long i = 0; i < n; ++i) {
+            l->push(dbitest_row((unsigned)i), xsink);
+        }
+        return l.release();
     }
     return dbitest_rows();
 }
@@ -1053,8 +1102,11 @@ static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* 
     @param bulk_load registers the native bulk-load methods
     @param close_sink registers the close method that reports errors as well as the one that cannot, as a driver
     that also supports earlier %Qore versions does; otherwise only the one that cannot report errors is registered
+    @param select_row registers the native selectRow() method; otherwise selectRows() returns the result that the SQL
+    selects (dbitest_select_rows_by_sql()), and the library's selectRow() fallback is used
 */
-static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, bool close_sink) {
+static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, bool close_sink,
+        bool select_row = true) {
     methods.add(QDBI_METHOD_OPEN, dbitest_open);
     methods.add(QDBI_METHOD_CLOSE, dbitest_close);
 #ifdef QDBI_METHOD_CLOSE_SINK
@@ -1063,8 +1115,12 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     }
 #endif
     methods.add(QDBI_METHOD_SELECT, dbitest_select);
-    methods.add(QDBI_METHOD_SELECT_ROWS, dbitest_select_rows);
-    methods.add(QDBI_METHOD_SELECT_ROW, dbitest_select_row);
+    if (select_row) {
+        methods.add(QDBI_METHOD_SELECT_ROWS, dbitest_select_rows);
+        methods.add(QDBI_METHOD_SELECT_ROW, dbitest_select_row);
+    } else {
+        methods.add(QDBI_METHOD_SELECT_ROWS, dbitest_select_rows_by_sql);
+    }
     methods.add(QDBI_METHOD_DESCRIBE, dbitest_describe_meth);
     methods.add(QDBI_METHOD_EXEC, dbitest_exec);
     methods.add(QDBI_METHOD_EXECRAW, dbitest_execraw);
@@ -1282,6 +1338,14 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     DBID_DBITEST_OPT_NAMES = DBI.registerDriver("dbitestoptnames", opt_names_methods,
         DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW
         | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
+    // A seventh name registers no native selectRow() method, and its selectRows() returns the result that the SQL
+    // selects, so that the library's selectRow() fallback is tested with every kind of result (qore#9146).
+    qore_dbi_method_list select_rows_methods;
+    dbitest_add_methods(select_rows_methods, false, true, false);
+    DBID_DBITEST_SELECT_ROWS = DBI.registerDriver("dbitestselectrows", select_rows_methods,
+        DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_DESCRIBE);
+    dbitest_shared_rows = new QoreListNode(autoTypeInfo);
+    dbitest_shared_rows->push(dbitest_row(0), nullptr);
 }
 
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
@@ -1289,6 +1353,11 @@ static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Excep
 }
 
 static void dbitest_module_delete() {
+    if (dbitest_shared_rows) {
+        ExceptionSink xsink;
+        dbitest_shared_rows->deref(&xsink);
+        dbitest_shared_rows = nullptr;
+    }
     if (dbitest_report_fd < 0) {
         return;
     }

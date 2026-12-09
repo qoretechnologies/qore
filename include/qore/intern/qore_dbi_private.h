@@ -335,22 +335,46 @@ struct qore_dbi_private {
             return f.selectRow(ds, sql, *dargs, xsink);
         }
 
+        // the driver has no native selectRow(): its selectRows() runs the statement, and the result is checked as
+        // the drivers' native selectRow() methods check theirs; the result depends on the SQL and on the driver, so
+        // it is never asserted (qore#9146)
         ValueHolder res(f.selectRows(ds, sql, *dargs, xsink), xsink);
-        if (!res) {
+        if (*xsink || !res) {
             return nullptr;
         }
 
-        if (res->getType() != NT_HASH) {
-            assert(res->getType() == NT_LIST);
-            assert(res->getInternalNode()->reference_count() == 1);
-            QoreListNode* l = res->get<QoreListNode>();
-            assert(l->size() <= 1);
-            QoreValue n = l->shift();
-            assert(n.isNothing() || n.getType() == NT_HASH);
-            return n.get<QoreHashNode>();
+        qore_type_t t = res->getType();
+        // a hash is a single row
+        if (t == NT_HASH) {
+            return res.releaseAs<QoreHashNode>();
+        }
+        if (t != NT_LIST) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "the %s driver returned a value of type \"%s\" for the SQL "
+                "passed to selectRow(); expecting a list of rows", name, res->getFullTypeName());
+            return nullptr;
         }
 
-        return res.releaseAs<QoreHashNode>();
+        // the list is not changed: the driver can keep a reference to it
+        const QoreListNode* l = res->get<const QoreListNode>();
+        size_t size = l->size();
+        if (!size) {
+            return nullptr;
+        }
+        if (size > 1) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "SQL passed to selectRow() returned more than 1 row (%zu rows "
+                "in result set)", size);
+            return nullptr;
+        }
+        QoreValue row = l->retrieveEntry(0);
+        if (row.isNothing()) {
+            return nullptr;
+        }
+        if (row.getType() != NT_HASH) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "the %s driver returned a row of type \"%s\" for the SQL "
+                "passed to selectRow(); expecting a hash", name, row.getFullTypeName());
+            return nullptr;
+        }
+        return row.get<const QoreHashNode>()->hashRefSelf();
     }
 
     DLLLOCAL QoreValue execSQL(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) const {

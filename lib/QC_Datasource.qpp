@@ -1600,7 +1600,9 @@ ColumnarResult Datasource::selectColumnar(string sql, ...) {
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
-    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
@@ -1782,6 +1784,9 @@ ColumnarResult Datasource::vselectColumnar(string sql, *softlist<auto> arguments
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 

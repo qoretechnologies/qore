@@ -1013,7 +1013,9 @@ ColumnarResult DatasourcePool::selectColumnar(string sql, ...) {
 *hash<auto> h = db.selectRow("select * from example_table where id = 1");
     @endcode
 
-    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
  */
@@ -1171,6 +1173,10 @@ ColumnarResult DatasourcePool::vselectColumnar(string sql, *softlist<auto> argum
     @code{.py}
 *hash<auto> h = db.vselectRow("select * from example_table where id = %v and type = %v", arg_list);
     @endcode
+
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 
