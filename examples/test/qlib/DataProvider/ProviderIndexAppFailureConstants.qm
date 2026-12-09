@@ -1,0 +1,34 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexAppFailureConstants.qm defines shared constants for ProviderIndexAppFailures tests without init side effects
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module ProviderIndexAppFailureConstants {
+    version = "1.0";
+    desc = "Shared constants for ProviderIndex app and action failure tests";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Shared constants for ProviderIndexAppFailureFixture and ProviderIndexAppFailures.qtest
+public namespace ProviderIndexAppFailureConstants {
+#! An app whose initialization fails
+public const FailingApp = "QoreTestIndexFailingApp";
+#! The failure description of FailingApp
+public const FailingAppDescription = "the failing test app cannot be initialized";
+#! An app with one action that fails
+public const PartialApp = "QoreTestIndexPartialApp";
+#! The failure description of PartialApp's broken action
+public const BrokenActionDescription = "the broken test action cannot be initialized";
+#! An app that registers its info and then fails
+public const SchemaApp = "QoreTestIndexSchemaApp";
+#! The description of the schema app's failure; longer than the part of it named in the warning of an index build
+public const SchemaDescription = "the test app's action schemas are not available:\n" + strmul("schema ", 30);
+#! An app without failures
+public const HealthyApp = "QoreTestIndexHealthyApp";
+#! All apps of the fixture
+public const Apps = (FailingApp, PartialApp, SchemaApp, HealthyApp);
+}

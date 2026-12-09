@@ -570,7 +570,10 @@ public class OneRecordClient {
     }
 
     #! Refreshes the OAuth 2.0 access token via client credentials grant
-    /** @note Must be called with \c lck held. The lock is released during the HTTP call
+    /** The token request does not follow HTTP redirects, as a redirect would send the client secret again to its
+        target (see @ref restclient_token_redirects).
+
+        @note Must be called with \c lck held. The lock is released during the HTTP call
         to avoid blocking other threads, then re-acquired to store the result.
     */
     private refreshAccessTokenIntern() {
@@ -585,8 +588,11 @@ public class OneRecordClient {
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": MimeTypeJson,
         };
+        # the token request, with the client secret, does not follow redirects, which would send it again to the
+        # target of the redirect
         hash<auto> resp = mgr.request(token_endpoint, "POST",
-            parse_url(token_endpoint).path ?? "/", auth_headers, auth_body, timeout);
+            parse_url(token_endpoint).path ?? "/", auth_headers, auth_body, timeout, True,
+            <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
 
         if (resp.status_code < 200 || resp.status_code >= 300) {
             lck.lock();

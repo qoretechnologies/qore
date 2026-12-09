@@ -391,21 +391,30 @@ printf(\"%s\\n\", make_json({
     \"registered\": inlist(factory, DataProvider::listFactories()),
     \"indexed\": ProviderIndexUtil::getIndexedFactories(),
     \"index_error\": ProviderIndexUtil::getIndexReadError(),
+    \"exec_mode\": int((new Program(get_parse_options())).getExecMode()),
 }));
 ");
         # the reader's result is its standard output; its standard error, where the module loader warns of an AOT
         # module that is loaded from its source because it is out of date, is only reported with an error
         TmpFile err("provider-index-reader-", ".err", tmp_root);
-        string cmd = sprintf("env QORE_MODULE_DIR=%s %s=%s QORE_DATA_PROVIDERS= %s %s %s %s 2>%s",
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s=%s QORE_DATA_PROVIDERS= %s %s %s %s %s 2>%s",
             quote(module_dir + PathSep + qlib_dir + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
-            ProviderIndexEnvVar, quote(index_dir), quote(qore_bin), quote(script), quote(factory), quote(mod),
+            ProviderIndexEnvVar, quote(index_dir), quote(qore_bin),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            quote(script), quote(factory), quote(mod),
             quote(err.path));
         string out = backquote(cmd);
+        hash<auto> result;
         try {
-            return parse_json(out);
+            result = parse_json(out);
         } catch (hash<ExceptionInfo> ex) {
             throw "READER-ERROR", out + (ReadOnlyFile::readTextFile(err.path) ?? "");
         }
+        int expected_mode = TestInterpreter::expected_exec_mode(get_script_path());
+        assertEq(expected_mode, result.exec_mode,
+            sprintf("reader child exec mode must match requested mode (expected=%d actual=%y)",
+                expected_mode, result.exec_mode));
+        return result;
     }
 
     #! Returns a quoted shell argument

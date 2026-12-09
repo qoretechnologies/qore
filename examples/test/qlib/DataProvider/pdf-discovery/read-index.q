@@ -13,4 +13,10 @@ foreach string name in (("list-form-fields", "get-form-data", "fill-form", "rend
         actions{name} = action{"app", "action", "cls", "cls_mod", "path", "desc"};
     }
 }
+if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+    File f();
+    f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    f.write(string(int((new Program(get_parse_options())).getExecMode())));
+    f.close();
+}
 printf("%s", make_json(actions));

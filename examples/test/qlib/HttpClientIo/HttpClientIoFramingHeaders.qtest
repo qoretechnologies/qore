@@ -85,6 +85,20 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
             ({"Proxy-Connection": "upgrade"}, NOTHING),
             ({"proxy-connection": Marker}, NOTHING),
+            # a field that Connection names is removed by a proxy as hop-by-hop: only Upgrade and TE can be named
+            ({"Connection": "Content-Length", "Content-Length": "3"}, "abc"),
+            ({"Connection": "close, Proxy-Connection", "Proxy-Connection": "close"}, NOTHING),
+            # a variant that a server mapping "_" (or other characters) to "-" reads as the field
+            ({"Transfer_Encoding": "chunked"}, "abc"),
+            ({"content_length": "3"}, "abc"),
+            ({"Content.Length": "3"}, "abc"),
+            ({"Keep_Alive": "timeout=5"}, NOTHING),
+            ({"proxy_connection": "close"}, NOTHING),
+            # a value that is not sent as text, which would be an empty field
+            ({"X-H": {"a": Marker}}, NOTHING),
+            ({"X-H": binary(Marker)}, NOTHING),
+            ({"X-H": ("ok", {"a": Marker})}, NOTHING),
+            ({"X-H": ("ok", ("a", Marker))}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -96,6 +110,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("a name that is not a token is not given", \testNotToken());
         addTestCase("streamed bodies", \testStreaming());
         addTestCase("fields that say what the client does are sent", \testAllowed());
+        addTestCase("control characters in values", \testControlCharacters());
         set_return_value(main());
     }
 
@@ -229,6 +244,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a streamed body has no length that the caller can give
             assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "3"}, True); },
                 "Content-Length", protocol + " streamed Content-Length");
+            # nor a length of 0, which matches no body: over HTTP/1.1 it would be sent with the chunked coding of the
+            # streamed body (CL.TE)
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "0"}, True); },
+                "Content-Length", protocol + " streamed Content-Length: 0");
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"content-length": 0}, True); },
+                "content-length", protocol + " streamed int Content-Length 0");
             # the chunked coding with which HTTP/1.1 streams a body is the client's own; HTTP/2 and HTTP/3 stream it in
             # frames, and the field is left out
             HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/",
@@ -282,6 +303,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 protocol + " TE: trailers");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
                 protocol + " end-to-end fields");
+            # a name with "_" that is not a variant of a field that frames the message
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X_Request_Id": "1",
+                "Content_Type_X": "1"}).body, protocol + " other names with _");
+            # values that are sent as text
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X-I": 1, "X-F": 1.5, "X-N": 2n,
+                "X-B": True, "X-D": 2026-01-01, "X-L": ("a", 1), "X-E": NOTHING}).body, protocol + " scalar values");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
                 "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {
@@ -291,6 +318,35 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 assertEq("cl=- te=trailers body=0", mgr.request(url, "GET", "/", {"TE": "trailers",
                     "Connection": "TE"}).body, "h1 Connection: TE");
             }
+        }
+    }
+
+    testControlCharacters() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            # a CR or LF would end the field in an HTTP/1.1 message, also one written by an intermediary from an
+            # HTTP/2 or HTTP/3 request
+            foreach hash<auto> hdr in ({"X-Foo": "a\r\nX-Zqv: " + Marker}, {"X-Foo": Marker + "\n"},
+                    {"X-Foo": ("ok", Marker + "\r")}, {"X-Foo": Marker + chr(1)}) {
+                string label = sprintf("%s %y", protocol, hdr);
+                foreach code call in ((sub () { mgr.request(url, "POST", "/", hdr, "abc"); },
+                        sub () { mgr.acquireAndStartStreaming(url, "POST", "/", hdr, True).cancel(); })) {
+                    int before = handler.count.getCount();
+                    try {
+                        call();
+                        fail(label + ": not refused");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-HEADER-ERROR", ex.err, label);
+                        assertRegex("control character", ex.desc, label);
+                        assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
+                    }
+                    assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+                }
+            }
+            # the connection is still usable after the refusals
+            assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", {"X-Foo": "a\tb"}, "abc").body, protocol);
         }
     }
 }

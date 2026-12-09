@@ -446,7 +446,9 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        # ex.arg is of any type: only a hash is read (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        auto body = arg.body;
         if (body.typeCode() == NT_HASH && body.error.typeCode() == NT_HASH) {
             auto err = body.error;
             *string message = DataProvider::DataProviderErrorUtil::firstStringAt(err, ("message",));
@@ -497,7 +499,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 }
             }
         }
-        return sprintf("%s (request path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (request path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried
@@ -516,13 +518,14 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
             return True;
         }
         # retry on rate limit (429)
-        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        if (ex.err == "REST-RESPONSE-ERROR" && arg.status_code == 429) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
             # use retry-after header if available
-            *string retry_after = ex.arg.headers."retry-after";
+            *string retry_after = arg.headers."retry-after";
             int wait_secs = retry_after.val() ? retry_after.toInt() : (1 << retries);
             warn("Rate limited (429); waiting %d second(s) before retry %d", wait_secs, retries);
             sleep(wait_secs);

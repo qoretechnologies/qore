@@ -119,7 +119,8 @@ public namespace EdifactUtil {
                 if (msg) {
                     msgs{msg.type} = msg;
                 } else if (strict) {
-                    throw "EDIFACT-EDMD-ERROR", sprintf("invalid EDMD message file: %y", path);
+                    # the path is given with any password masked (qore#9022)
+                    throw "EDIFACT-EDMD-ERROR", sprintf("invalid EDMD message file: %y", get_masked_url(path));
                 }
             }
             return msgs;

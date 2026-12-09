@@ -69,12 +69,24 @@ that no sandbox governs sets, and one set with the C++ API, governs alone, excep
 uncontrolled-API walk (`qore_thread_sandbox_allows_uncontrolled_apis()`, `past_trusting`) goes on past an own manager
 that allows uncontrolled APIs, so code that a trusted manager governs and that runs for restricted code is restricted
 (qore#8947), and the owner checks (`qore_sandbox_current_code_created()`) then compare the restricting managers of the
-callers in place of the trusted ones. A context that such code captures (for a thread that it starts, or for a
-closure, call reference or object that it creates) records only the trusted manager, as its walk found it, with
-`QoreSandboxContext::restricted` set; the uncontrolled-API walk also refuses when a context or provenance frame that it
-reaches has the flag (`qore_thread_reached_context_restricted()`), so the work that the code continues for restricted
-code is restricted whenever it runs: also when the host runs it later, and in a policy barrier, which ends the walk of
-the callers but not the provenance frames. A policy lookup counts a context only if the policy lookup of the capturing
+callers in place of the trusted ones. Only callers count: the thread's frames are put in the order in which they were
+entered (`qore_get_program_switches()`, with the provenance frames applied while each Program's code ran), the trusted
+code is entered at the outermost frame of the trusted managers of the innermost trusted frame, and only the restricting
+managers of the frames below that entry are kept (`qore_sandbox_owner_keep_trusted_callers()`). A provenance frame that
+the trusted code applied itself (the receiver of a method of another tenant's object that it calls, such as
+`serializeToData()`, or a method of such an object that calls its code back) restricts it but gives it none of that
+tenant's objects. If a restricting manager that is not also a caller's governs a frame between the innermost trusted
+frame and the entry (code that the trusted code called and that called it back, such as another tenant's method that
+runs a closure or call reference of the trusted code with an argument of its choice), the code acts for no restricted
+code there (`acting` is cleared): that code would otherwise use the trusted code with the callers' authority. The code
+of another Program that runs in the current one, whose place is not tracked, is never a caller, and a restricting
+manager of it that is not also a caller's counts as one of such a frame; a broken nesting keeps no manager. A context
+that such code captures (for a thread that it starts, or for a closure, call reference or object that it creates)
+records only the trusted manager, as its walk found it, with `QoreSandboxContext::restricted` set; the uncontrolled-API
+walk also refuses when a context or provenance frame that it reaches has the flag
+(`qore_thread_reached_context_restricted()`), so the work that the code continues for restricted code is restricted
+whenever it runs: also when the host runs it later, and in a policy barrier, which ends the walk of the callers but not
+the provenance frames. A policy lookup counts a context only if the policy lookup of the capturing
 code refused it uncontrolled APIs (`QoreSandboxContext::policy_restricted`): `restricted` is decided through a policy
 barrier and a system-policy capability, but the policy lookup of code that runs in one finds no manager of the callers
 outside, so a context that such code captures (an object that the host's code creates in a barrier for a sandboxed

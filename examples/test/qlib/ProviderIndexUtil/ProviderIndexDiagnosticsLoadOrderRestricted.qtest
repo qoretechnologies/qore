@@ -53,23 +53,20 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
             "ProviderIndex must not be loaded before the test case");
 
         # code restricted by its parse options loads the module first, by path, so that the module's Program
-        # gets the restrictions of the loader; the load fails when a module that it needs is loaded from source
-        # under those restrictions, and succeeds when it comes from an AOT binary module: in either case a build
-        # by the host that follows gets its diagnostics
-        Program restricted(PO_NEW_STYLE | PO_NO_NETWORK);
+        # gets the restrictions of the loader; terminal I/O is a domain that the module and the modules that it
+        # needs do not use, so the load succeeds whether they are loaded from source or from AOT binary modules
+        Program restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         restricted.parse("sub load(string path) { load_module(path); }", "first-load");
         string path = normalize_dir(get_script_dir() + "/../../../../qlib/ProviderIndex/ProviderIndex.qm");
-        try {
-            restricted.callFunction("load", path);
-        } catch (hash<ExceptionInfo> ex) {
-            # the module's code needs the network domain that the loader is restricted from
-            assertRegex("PO_NO_NETWORK", ex.desc, "restricted first load: " + ex.err);
-        }
+        restricted.callFunction("load", path);
+        assertEq(True, (select get_module_hash().keys(), $1 == "ProviderIndex").size() > 0,
+            "the restricted first load succeeded");
 
         # the fixture registers its apps, and a discovery source that cannot be loaded fails the build
         string fixture_dir = normalize_dir(get_script_dir()) + "/index-diagnostics";
         string missing = "ProviderIndexDiagMissingSource_" + get_random_string(8);
         hash<string, *string> saved = {
+            # live-provider-optin: saves, sets and restores QORE_DATA_PROVIDERS and the fixture module variable of the test
             "QORE_DATA_PROVIDERS": ENV.QORE_DATA_PROVIDERS,
             "QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE": ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE,
         };
@@ -86,10 +83,12 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
             }
             ProviderIndexUtil::setEnvironmentVariable(saved_index_dir ?? "");
         }
-        setenv("QORE_DATA_PROVIDERS", fixture_dir + "/ProviderIndexDiagnosticsMapFixture.qm" + PathSep + missing);
-        ENV.QORE_DATA_PROVIDERS = getenv("QORE_DATA_PROVIDERS");
-        setenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_dir + "/ProviderIndexDiagnosticsFixture.qm");
-        ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE = getenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE");
+        string providers = fixture_dir + "/ProviderIndexDiagnosticsMapFixture.qm" + PathSep + missing;
+        setenv("QORE_DATA_PROVIDERS", providers);
+        ENV.QORE_DATA_PROVIDERS = providers;
+        string fixture_module = fixture_dir + "/ProviderIndexDiagnosticsFixture.qm";
+        setenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_module);
+        ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE = fixture_module;
         TmpDir tmp("provider-index-load-order-");
 
         # the host's build in an inspection gets the records of the build

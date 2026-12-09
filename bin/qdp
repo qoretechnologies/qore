@@ -2148,20 +2148,44 @@ class QdpCmd {
     }
 
     private showActions(string app) {
-        *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app);
-        if (!actions && !ProviderIndexUtil::hasConfiguredIndexDir()) {
-            DataProvider::registerKnownFactories();
-            actions = DataProviderActionCatalog::getActionHash(app);
+        *list<string> action_names;
+        bool indexed_app = False;
+        bool have_index = ProviderIndexUtil::hasConfiguredIndexDir();
+        if (have_index) {
+            if (*list<hash<auto>> summaries = ProviderIndexUtil::tryGetActionSummariesForApp(app)) {
+                action_names = map $1.action, summaries;
+                indexed_app = True;
+            } else if (ProviderIndexUtil::tryGetAppInfo(app)) {
+                action_names = ();
+                indexed_app = True;
+            }
         }
-        if (!actions) {
-            error("Application %y is unknown; known applications: %y", app, (map $1.name,
-                DataProviderActionCatalog::getAllApps()));
+        if (!indexed_app) {
+            *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app);
+            if (!actions && !have_index) {
+                DataProvider::registerKnownFactories();
+                actions = DataProviderActionCatalog::getActionHash(app);
+            }
+            if (actions) {
+                action_names = keys actions;
+            }
+        }
+        if (!exists action_names) {
+            *list<string> known_apps;
+            if (have_index) {
+                known_apps = map $1.name, ProviderIndexUtil::getCachedApps();
+            }
+            if (!known_apps) {
+                known_apps = map $1.name, DataProviderActionCatalog::getAllApps();
+            }
+            error("Application %y is unknown; known applications: %y", app, known_apps);
         }
         printf("Application %y:\n", app);
-        printf("- actions: %y\n", keys actions);
+        printf("- actions: %y\n", action_names);
         if (opts.verbose) {
             hash<DataProviderAppInfo> info = DataProviderActionCatalog::getAppEx(app);
             if (info.scheme) {
+                # connection scheme metadata is not stored in the provider index
                 hash<ConnectionSchemeInfo> sinfo = ConnectionSchemeCache::getSchemeEx(info.scheme);
                 printf("- schemes: %y\n", keys sinfo.schemes);
                 *hash<auto> opts = map {$1.key: $1.value.default_value}, sinfo.options.pairIterator(),
@@ -2394,47 +2418,71 @@ class QdpCmd {
         return new Mapper(mapv);
     }
 
+    static string formatCreateIndexOutput(hash<auto> info) {
+        string out = sprintf("Created index %y: %d bytes in %y (%s)\n",
+            ProviderIndex::formatLoggedText(info.path), info.size, info.delta,
+            ProviderIndex::formatLoggedText(sprintf("%y", info.summary)));
+        # apps and actions that could not be initialized are recorded in the index as unavailable
+        if (info.summary.failed_apps || info.summary.failed_actions) {
+            list<hash<auto>> failures = info.summary.qualification.unavailable;
+            out += sprintf("%d app(s) and %d action(s) could not be initialized and are unavailable in the index:\n",
+                info.summary.failed_apps, info.summary.failed_actions);
+            map out += sprintf(" - %s\n", ProviderIndex::formatFailureSummaryEntry($1)), failures[0..19];
+            if (failures.size() > 20) {
+                out += sprintf(" - and %d more\n", failures.size() - 20);
+            }
+        }
+        return out;
+    }
+
     static createIndex() {
         *hash<auto> index = QdpCmd::getHash("index");
         try {
             hash<auto> info = ProviderIndex::createDataProviderIndex(
                 index ? cast<hash<DataProviderIndexInfo>>(index) : NOTHING
             );
-            printf("Created index %y: %d bytes in %y (%y)\n", info.path, info.size, info.delta, info.summary);
-            # apps and actions that could not be initialized are recorded in the index as unavailable
-            if (info.summary.failed_apps || info.summary.failed_actions) {
-                list<hash<auto>> failures = info.summary.qualification.unavailable;
-                printf("%d app(s) and %d action(s) could not be initialized and are unavailable in the index:\n",
-                    info.summary.failed_apps, info.summary.failed_actions);
-                map printf(" - %s%s: %s: %s\n", $1.app, $1.action ? "/" + $1.action : "", $1.error,
-                    $1.description), failures[0..19];
-                if (failures.size() > 20) {
-                    printf(" - and %d more\n", failures.size() - 20);
-                }
-            }
+            print(formatCreateIndexOutput(info));
             QdpCmd::exitProgram(0);
         } catch (hash<ExceptionInfo> ex) {
-            error("%s: %s", ex.err, ex.desc);
+            string err_str = ProviderIndex::formatLoggedText(
+                ex.err.typeCode() == NT_STRING ? ex.err : sprintf("%s", ex.err));
+            string desc_str = ProviderIndex::formatLoggedText(
+                ex.desc.typeCode() == NT_STRING ? ex.desc : sprintf("%s", ex.desc));
+            error("%s: %s", err_str, desc_str);
         }
     }
 
     static listApps() {
-        DataProvider::registerKnownFactories();
-        *list<hash<DataProviderAppInfo>> l = DataProviderActionCatalog::getAllApps();
+        bool use_index = False;
+        *list<hash<auto>> l;
+        if (ProviderIndexUtil::hasConfiguredIndexDir()) {
+            l = ProviderIndexUtil::getCachedApps();
+            if (l) {
+                use_index = True;
+            }
+        }
+        if (!use_index) {
+            DataProvider::registerKnownFactories();
+            l = DataProviderActionCatalog::getAllApps();
+        }
 
         if (opts.json || opts.yaml) {
             list<hash<auto>> result = ();
-            foreach hash<DataProviderAppInfo> app in (l) {
-                *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app.name);
+            foreach hash<auto> app in (l) {
+                *list<hash<auto>> actions = use_index
+                    ? ProviderIndexUtil::tryGetActionMetadataForApp(app.name)
+                    : DataProviderActionCatalog::getActions(app.name);
                 push result, app + {"actions": actions};
             }
             output(result);
             QdpCmd::exitProgram(0);
         }
 
-        foreach hash<DataProviderAppInfo> app in (l) {
+        foreach hash<auto> app in (l) {
             # get actions for app
-            *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app.name);
+            *list<hash<auto>> actions = use_index
+                ? ProviderIndexUtil::tryGetActionSummariesForApp(app.name)
+                : DataProviderActionCatalog::getActions(app.name);
             printf("%s: scheme %y, %d action%s: %s\n", color.bold(app.name), app.scheme, actions.size(),
                 actions.size() == 1 ? "" : "s", app.desc);
             if (opts.verbose) {
@@ -2469,15 +2517,33 @@ class QdpCmd {
     }
 
     static listFactories() {
-        # load known data provider factories
-        DataProvider::registerKnownFactories();
-        # load providers from environment
-        DataProvider::loadProvidersFromEnvironment();
-        *list<string> flist = DataProvider::listFactories();
+        bool use_index = False;
+        *list<string> flist;
+        if (ProviderIndexUtil::hasConfiguredIndexDir()
+                && (opts.verbose ? ProviderIndexUtil::hasIndexedFactoryInfo()
+                    : exists ProviderIndexUtil::getIndexedFactories())) {
+            use_index = True;
+            flist = DataProvider::listKnownFactories();
+        } else {
+            # load known data provider factories
+            DataProvider::registerKnownFactories();
+            # load providers from environment
+            DataProvider::loadProvidersFromEnvironment();
+            flist = DataProvider::listFactories();
+        }
 
         if (opts.json || opts.yaml) {
             if (opts.verbose) {
-                hash<auto> result = map {$1: DataProvider::getFactory($1).getInfoAsData()}, flist;
+                hash<auto> result = {};
+                if (use_index) {
+                    foreach string f in (flist) {
+                        if (*hash<auto> info = DataProvider::tryGetFactoryInfoAsData(f)) {
+                            result{f} = info;
+                        }
+                    }
+                } else {
+                    result = map {$1: DataProvider::getFactory($1).getInfoAsData()}, flist;
+                }
                 output(result);
             } else {
                 output(flist);
@@ -2487,8 +2553,14 @@ class QdpCmd {
 
         if (opts.verbose) {
             foreach string f in (flist) {
+                *hash<auto> info = use_index
+                    ? DataProvider::tryGetFactoryInfoAsData(f)
+                    : DataProvider::getFactory(f).getInfoAsData();
+                if (!info) {
+                    continue;
+                }
                 printf("%s: ", color.bold(f));
-                output(DataProvider::getFactory(f).getInfoAsData());
+                output(info);
             }
         } else {
             output(flist);

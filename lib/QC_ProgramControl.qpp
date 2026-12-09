@@ -797,7 +797,7 @@ int ProgramControl::findStatementId(string file, int line) [flags=NAMED_ARGS] {
                 " where the program can pause", (int64)line);
         }
         return xsink->raiseException("PROGRAM-STATEMENT-ERROR", "there is no statement on line " QLLD " of \"%s\" "
-            "where the program can pause", (int64)line, file->c_str());
+            "where the program can pause", (int64)line, qore_msg_text(*file).c_str());
     }
     return p->getStatementId(s);
 }

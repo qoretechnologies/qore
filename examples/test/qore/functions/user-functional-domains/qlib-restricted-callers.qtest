@@ -354,8 +354,13 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
                 string label = sprintf("file-api: %s, sandbox: %y", mode, sandbox);
                 assertEq(ExpectedFileApi, out, label + (out != ExpectedFileApi ? "; stderr: " + err.substr(0, 4000)
                     : ""));
-                # the error of the failed module load is reported, not one of its rollback
-                assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                if (sandbox) {
+                    # sandboxed callers do not load factory modules on demand (qore#9062)
+                    assertEq(-1, err.find("RcFileApiFail"), label);
+                } else {
+                    # the error of the failed module load is reported, not one of its rollback
+                    assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                }
                 assertEq(-1, err.find("INVALID-FUNCTION-ACCESS"), label);
             }
         }
@@ -437,8 +442,13 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
                 string label = sprintf("transaction: %s, sandbox: %y", mode, sandbox);
                 assertEq(ExpectedTransaction, out, label + (out != ExpectedTransaction
                     ? "; stderr: " + err.substr(0, 4000) : ""));
-                # the error of the failed module load that the lookup made is reported
-                assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                if (sandbox) {
+                    # sandboxed callers do not load factory modules on demand (qore#9062)
+                    assertEq(-1, err.find("RcFileApiFail"), label);
+                } else {
+                    # the error of the failed module load that the lookup made is reported
+                    assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                }
             }
         }
     }

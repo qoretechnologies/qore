@@ -481,7 +481,7 @@ hash<SerializationInfo> h = Serializable::deserializeToData(stream);
     does not know (see @ref Qore::QDF_REGISTER_ENCODINGS "QDF_REGISTER_ENCODINGS")
  */
 static hash<SerializationInfo> Serializable::deserializeToData(InputStream[InputStream] input_stream,
-        *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        *int flags) [flags=NAMED_ARGS] {
     return QoreSerializable::deserializeToData(xsink, **input_stream, flags);
 }
 
@@ -501,7 +501,7 @@ hash<SerializationInfo> h = Serializable::deserializeToData(b);
     does not know (see @ref Qore::QDF_REGISTER_ENCODINGS "QDF_REGISTER_ENCODINGS")
  */
 static hash<SerializationInfo> Serializable::deserializeToData(binary binary_data,
-        *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        *int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<BinaryInputStream> stream(new BinaryInputStream(binary_data), xsink);
     return QoreSerializable::deserializeToData(xsink, **stream, flags);
 }
@@ -525,7 +525,7 @@ auto val = Serializable::deserialize(stream);
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
  */
 static auto Serializable::deserialize(InputStream[InputStream] input_stream,
-        *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        *int flags) [flags=NAMED_ARGS] {
     return QoreSerializable::deserialize(xsink, **input_stream, flags);
 }
 
@@ -546,7 +546,7 @@ auto val = Serializable::deserialize(bin);    @endcode
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
  */
-static auto Serializable::deserialize(binary binary_data, *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+static auto Serializable::deserialize(binary binary_data, *int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<BinaryInputStream> stream(new BinaryInputStream(binary_data), xsink);
     return QoreSerializable::deserialize(xsink, **stream, flags);
 }
@@ -571,7 +571,7 @@ auto val = Serializable::deserialize(bin);
 
     @since %Qore 0.9.2
  */
-static auto Serializable::deserialize(string string_data, *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+static auto Serializable::deserialize(string string_data, *int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<StringInputStream> stream(new StringInputStream(string_data), xsink);
     return QoreSerializable::deserialize(xsink, **stream, flags);
 }
@@ -593,7 +593,7 @@ auto val = Serializable::deserialize(h);
     name of a @ref Qore::ColumnarResult "ColumnarResult", has a NUL character
  */
 static auto Serializable::deserialize(hash<SerializationInfo> serialization_info,
-        *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        *int flags) [flags=NAMED_ARGS] {
     return QoreSerializable::deserialize(xsink, *serialization_info, flags);
 }
 

@@ -2841,12 +2841,28 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab (see q_check_http_text()); a value is not shown in the exception, as a header can carry credentials
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the exception, as a header can carry credentials
     (ex: \c Authorization or \c Cookie)
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
+
+//! checks a field of an HTTP trailer section to be sent
+/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message or is
+    specific to the connection (RFC 9110 section 6.5.1); the value cannot contain NUL or other control characters
+    than horizontal tab (see q_check_http_text()).  Neither a name that is not a token nor a value is given in the
+    exception.
+
+    @return 0 if the field can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        const char* err, ExceptionSink* xsink);
+
+//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written
+/** @see q_check_http_trailer_field()
+*/
+DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err, ExceptionSink* xsink);
 
 //! checks the method, request target and headers of an HTTP request to be sent
 /** The method and header names and values cannot contain NUL or other control characters than horizontal tab (see
@@ -2876,6 +2892,23 @@ DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* pa
 */
 DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink);
+
+//! checks a string written to a line or field of an HTTP message as text, in any encoding
+/** The text of the string in UTF-8 is checked as by q_check_http_text(), and it cannot contain a NEL character
+    (U+0085), which some parsers read as a line end either: in an encoding whose bytes are not those of its characters
+    in UTF-8 (EBCDIC, UTF-7), a CR, LF or NEL character is another byte, and the string is converted before it is
+    sent (qore#9022).  A string that cannot be converted to UTF-8 is refused without its text.
+
+    @param secret if true, the string is not shown in the exception, and neither is the position of the character
+    @param check_bytes if true, the bytes of a string in another encoding than UTF-8 are checked as by
+    q_check_http_text() too, for a string that can be written as it is (so that a string in UTF-16, which has NUL
+    bytes, is refused); false for a string that is always converted to UTF-8 or the default encoding before it is
+    used, such as a URL
+
+    @return 0 if the string can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
+        const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
 
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the
@@ -3570,6 +3603,55 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 //! as is; this is also what get_masked_url() returns
 DLLLOCAL std::string q_url_message_text(const std::string& url);
 
+//! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
+/** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
+    byte as in UTF-8 and in which no byte of another character is an ASCII byte; otherwise (ex: UTF-16, UTF-32,
+    EBCDIC, UTF-7, ISO-2022-JP), and for any string other than UTF-8 with a character other than ASCII (ex: the trail
+    bytes of Shift_JIS can be ASCII delimiters), the string is converted to UTF-8.
+
+    @param url the URL string
+    @param utf8 set to the text of the URL in UTF-8
+    @param converted set to true if the string was converted
+
+    @return false if the string cannot be converted to UTF-8 (it is not valid in its encoding); \a utf8 is then not
+    set
+*/
+DLLLOCAL bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted);
+
+//! Returns the text of a URL that a client parses and sends: its bytes, or its text in UTF-8 for an encoding whose
+//! ASCII characters are other bytes
+/** A string in an encoding in which every ASCII character is the same byte as in ASCII and no other character
+    has an ASCII byte except as a trail byte (UTF-8, the ISO-8859 encodings, Shift_JIS, GB18030 and the like; see
+    qore_encoding_private::isAsciiIdentical()) is given as is, so that the user name, password and path are sent
+    with the bytes of the URL, as before (the delimiters of the URL are the same bytes in it); a string in any other
+    encoding (EBCDIC, UTF-16, UTF-32, UTF-7, a stateful encoding) is converted to UTF-8, as its bytes would be read
+    as a host name holding the user information (qore#9022).  Unlike q_url_utf8_text(), which converts a string
+    with characters other than ASCII in any encoding but UTF-8 to find a password reliably for masking, the bytes
+    sent are kept for the encodings that clients parsed as bytes in release 2.2.1.
+
+    @param url the URL string
+    @param text set to the text of the URL to parse, if it is converted
+    @param converted set to true if the string was converted; \a text is then set, otherwise the string is used as
+    given
+    @param xsink an exception other than a conversion error (ex: the cancellation of the thread during the
+    conversion) is raised here as it is
+
+    @return false if the string cannot be converted to UTF-8: if \a xsink has no exception, the string is not valid
+    in its encoding, and the caller raises its own error, which does not give the string
+*/
+DLLLOCAL bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink);
+
+//! Returns a URL string with any password masked, in the encoding of the argument: what get_masked_url() returns
+/** The text of the URL in UTF-8 (see q_url_utf8_text()) is masked as q_url_message_text() masks it; a string that
+    was converted to UTF-8 is returned as given if nothing is masked, otherwise the result is converted back to its
+    encoding; \c "<masked>" is returned for a string that cannot be converted to UTF-8 (qore#9022); never fails
+*/
+DLLLOCAL QoreStringNode* q_get_masked_url(const QoreStringNode* url);
+
+//! Returns the text of a URL in UTF-8, as q_mask_url_password() or q_url_message_text() gives it, in the given
+//! encoding, or \c "<masked>" in UTF-8 if it cannot be converted to it (qore#9022); never fails
+DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc);
+
 //! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
 /** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
     character gives false.  q_mask_url_password() masks the password that release 2.2.1 read too.
@@ -3597,10 +3679,10 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
 DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
 
 //! Returns true if parse_url() reads a user name or a password in a URL, also in one that it then refuses
-/** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
-    than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
-    with a '/'), so that URL is ambiguous for it too; a URL that parse_url() refuses for its host or port after it
-    has read the user information is ambiguous as well (qore#8827).
+/** parse_url() ends the authority, with its user information, at the first '/', '?' or '#', as the proxy URL parser
+    does, and refuses a URL in which release 2.2.1 read user information that ends after it; a URL that parse_url()
+    refuses for its host or port after it has read the user information is ambiguous for such a parser as well, as
+    its user name and password would be taken for the host and the port (qore#8827).
 
     @param url the URL as given, without a NUL character
 */
@@ -3654,6 +3736,18 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
+
+//! Raises an exception for a URL that the URL parser refused, with the parser's message
+/** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after
+    \a prefix ("proxy " for a proxy URL); without one, the message is "URL cannot be parsed" (qore#8827, qore#8959).
+
+    @param xsink the exception is raised here
+    @param err the error code of the exception
+    @param prefix the text before the parser's message, which starts with "URL"
+    @param parse_sink the ExceptionSink given to the parser; it is cleared
+*/
+DLLLOCAL void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* prefix,
+        ExceptionSink& parse_sink);
 
 DLLLOCAL extern QoreString& YamlNullString;
 
@@ -3755,6 +3849,8 @@ DLLLOCAL const char* q_find_last_path_sep(const char* path);
 // find the byte offset of the last path separator in the whole string, including any part after a NUL character, or
 // (size_t)-1 if there is none
 DLLLOCAL size_t q_find_last_path_sep(const QoreString& path);
+//! Finds the byte offset of the last Windows path separator ('/' or '\\'), walking character boundaries for DBCS
+DLLLOCAL size_t q_find_last_path_sep_windows(const QoreString& path);
 
 // reutrns the given file's mode or 0 if the stat() call fails
 DLLLOCAL int q_get_mode(const QoreString& path);

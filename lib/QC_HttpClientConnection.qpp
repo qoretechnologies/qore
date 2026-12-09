@@ -88,7 +88,7 @@ qclass Http1Connection [
 Http1Connection::constructor(string target_host, int target_port, bool ssl_required = False) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character, and sent in the Host
     // header, where a CR or LF would start another header
-    if (q_check_http_text(target_host->c_str(), target_host->size(), "hostname", "hostnames",
+    if (q_check_http_string(*target_host, "hostname", "hostnames",
             "HTTPCLIENT-CONNECT-ERROR", false, xsink)) {
         return;
     }

@@ -36,7 +36,15 @@ class UrlBracketHostTest inherits QUnit::Test {
             "only enclose an IPv6 address (ex: \"http://[::1]:8080\"), and one in a user name or a password must be "
             "given as \"%5B\" or \"%5D\"";
 
-        #! URLs with a password before a raw '#' in brackets, which release 2.2.1 read as the password
+        #! the message of the error for an authority that ends at a raw '#', '?' or '/' before the '@' that release
+        #! 2.2.1 took for the end of the user information
+        const AmbiguousMsg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+
+        #! URLs with a password before a raw '#' in brackets, which release 2.2.1 read as the password; the authority
+        #! ends at the raw '#', before the '@', so they are refused with the message for an ambiguous authority, which
+        #! is checked before the host in brackets (qore#8827)
         const SecretUrls = (
             "http://[u:SECRET]#x@proxy:3128",
             "http://[u:SECRET]#x@proxy",
@@ -50,13 +58,15 @@ class UrlBracketHostTest inherits QUnit::Test {
             # in a host list
             "http://a,[u:SECRET]:1#x@proxy",
             "http://a,[::1%u:SECRET]#x@proxy",
+            # release 2.2.1 read a password with an '@', a ']' and a raw '#', and the host after the last '@' here
+            "http://[u:S@CRET]#x@proxy",
+            "http://[u:S@CRET]#x@proxy:3128",
+            # release 2.2.1 read a user name in brackets with a raw '#' and no password here
+            "http://[user]#x@proxy",
         );
 
         #! URLs with a password whose rest would be a host with a '[' or ']' that is not in brackets
         const OutsideUrls = (
-            # release 2.2.1 read a password with an '@', a ']' and a raw '#', and the host after the last '@' here
-            "http://[u:S@CRET]#x@proxy",
-            "http://[u:S@CRET]#x@proxy:3128",
             # release 2.2.1 read a password up to the first '@' and the rest of it with the ']' as the host here
             "http://[u:S@CRET]/x",
             "http://[u:S@CRET]",
@@ -80,8 +90,11 @@ class UrlBracketHostTest inherits QUnit::Test {
         #! URLs with a password in a host of a list that starts with '[', which are refused for their form, and the
         #! start of the message, which gives no text of the URL (qore#8959)
         const SecretFormUrls = {
-            "http://a,[u:SECRET#x@proxy:1": "URL has an IPv6 address without a closing ']'",
-            "http://a,[::1]SECRET:1#x@proxy": "URL has invalid characters after the IPv6 address",
+            "http://a,[u:SECRET:1/x": "URL has an IPv6 address without a closing ']'",
+            "http://a,[::1]SECRET:1/x": "URL has invalid characters after the IPv6 address",
+            # with a raw '#' before an '@', the authority is checked first (qore#8827)
+            "http://a,[u:SECRET#x@proxy:1": AmbiguousMsg,
+            "http://a,[::1]SECRET:1#x@proxy": AmbiguousMsg,
         };
 
         #! other hosts in brackets that are not IPv6 addresses
@@ -97,8 +110,6 @@ class UrlBracketHostTest inherits QUnit::Test {
             "http://[1:2:3:4:5:6:7:8:9]",
             "http://[v7.fe80::a+en1]/x",
             "http://[a[b]",
-            # release 2.2.1 read a user name in brackets with a raw '#' and no password here
-            "http://[user]#x@proxy",
             "mongodb://h1:1,[]:2/db",
             "mongodb://h1:1,[h2]:2/db",
             # a zone cannot have a ':', which no interface name or index has
@@ -157,7 +168,7 @@ class UrlBracketHostTest inherits QUnit::Test {
     private hash<string, string> secretCases() {
         hash<string, string> rv;
         map rv{$1} = OutsideMsg, OutsideUrls;
-        map rv{$1} = Msg, SecretUrls;
+        map rv{$1} = AmbiguousMsg, SecretUrls;
         return rv;
     }
 

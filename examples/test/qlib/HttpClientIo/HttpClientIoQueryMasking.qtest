@@ -66,6 +66,29 @@ class QueryHandler inherits AbstractHttpRequestHandler {
                     "code": 302,
                     "hdr": {"Location": "ftp://127.0.0.1/x?sig=" + HttpClientIoQueryMaskingTest::Sig},
                 };
+            case "/twoloc":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": ("/a?sig=" + HttpClientIoQueryMaskingTest::Sig,
+                        "/b?sig=" + HttpClientIoQueryMaskingTest::Sig)},
+                };
+            case "/noloc":
+                return <HttpResponseInfo>{"code": 302};
+            case "/nohost":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": "http:///x?sig=" + HttpClientIoQueryMaskingTest::Sig},
+                };
+            case "/badhost":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": "http://a b/x?sig=" + HttpClientIoQueryMaskingTest::Sig},
+                };
+            case "/unixloc":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": "http://socket=%2Ftmp%2Fx/y?sig=" + HttpClientIoQueryMaskingTest::Sig},
+                };
             case "/sse":
                 return <HttpResponseInfo>{
                     "code": 200,
@@ -238,6 +261,24 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
         assertRegex("ftp://127.0.0.1/x\\?token=<masked>&page=2", ex.desc);
         checkNoSecret((ex.desc,));
+
+        # a URL without a host, given to a request and to a stream
+        ex = getException(sub () { mgr.request("http:///?token=" + Token + "&page=2", "GET", "/x"); });
+        assertEq("HTTPCLIENT-URL-ERROR", ex.err);
+        assertRegex("missing host", ex.desc);
+        assertRegex("\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
+        ex = getException(sub () { mgr.openStream("http://:80?token=" + Token); });
+        assertEq("HTTPCLIENT-URL-ERROR", ex.err);
+        assertRegex("missing host", ex.desc);
+        assertRegex("\\?token=<masked>", ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # a request target that is not encoded, where it must be
+        ex = getException(sub () { encode_http_request_target("/a b?token=" + Token + "&page=2", True); });
+        assertEq("URL-ENCODING-ERROR", ex.err);
+        assertRegex("\"/a b\\?token=<masked>&page=2\"", ex.desc);
+        checkNoSecret((ex.desc,));
     }
 
     #! The errors of a redirect that cannot be followed give no sensitive query value of the request or of the
@@ -269,6 +310,35 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         });
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
         checkNoSecret((ex.desc,));
+
+        # every other redirect that cannot be followed: the path, the message and whether the location is given
+        list<list<auto>> cases = (
+            ("/twoloc", "has 2 Location headers", False),
+            ("/noloc", "no redirect location given", False),
+            ("/nohost", "has no host", True),
+            ("/badhost", "has an invalid host", True),
+            ("/unixloc", "names a UNIX domain socket", True),
+        );
+        foreach list<auto> c in (cases) {
+            string target = c[0] + "?token=" + Token + "&page=2";
+            list<hash<ExceptionInfo>> errs = (
+                getException(sub () { mgr.request(urls.h1, "GET", target); }),
+                getException(sub () {
+                    HttpClientIoQueryMaskingTest::runPoller(new HttpClientRequestPollOperation(mgr,
+                        urls.h1 + target));
+                }),
+            );
+            foreach hash<ExceptionInfo> e in (errs) {
+                string label = sprintf("%s (%s)", c[0], $# ? "poll operation" : "request");
+                assertEq("HTTP-CLIENT-REDIRECT-ERROR", e.err, label);
+                assertRegex(c[1], e.desc, label);
+                assertRegex(c[0] + "\\?token=<masked>&page=2", e.desc, label);
+                if (c[2]) {
+                    assertRegex("sig=<masked>", e.desc, label);
+                }
+                checkNoSecret((e.desc,));
+            }
+        }
     }
 
     #! The timeouts of the requests give no sensitive query value
@@ -298,6 +368,19 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         assertEq("HTTPCLIENT-TIMEOUT", ex.err);
         assertRegex(masked, ex.desc);
         checkNoSecret((ex.desc,));
+
+        # the timeout that the async I/O controller reports for a started operation, which is its backstop for the
+        # deadline of the operation: it is reported as the controller reports it after the deadline
+        {
+            HttpClientRequestPollOperation op(mgr, urls.h1 + target, "GET", NOTHING, NOTHING,
+                <HttpClientRequestPollOptions>{"timeout": 60000});
+            HttpCancellableFuture f = op.startAsync();
+            op.onComplete(<SocketPollResultInfo>{"sock": new Socket(), "spop": op});
+            ex = getException(sub () { f.get(30s); });
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+            assertRegex("no response received for GET .*" + masked + " within the timeout", ex.desc);
+            checkNoSecret((ex.desc,));
+        }
 
         # the inactivity timeout of a poll operation
         HttpClientConnectionManager iomgr(<HttpClientConnectionManagerOptions>{

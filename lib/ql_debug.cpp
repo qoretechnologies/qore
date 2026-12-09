@@ -51,6 +51,7 @@
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/ql_file.h"
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/HttpClientDrainDebug.h"
@@ -3287,12 +3288,31 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "QoreFile event queue setup succeeds");
 
     char byte = 0;
-    int64 start_us = q_get_monotonic_us();
-    size_t rc = file.read(&byte, 0, 500, &xsink);
-    int64 elapsed_us = q_get_monotonic_us() - start_us;
+    // Premise: a non-zero timed read on this empty blocking pipe enters readData() and raises
+    // FILE-READ-TIMEOUT-ERROR (without emitting a data event), so a zero-length timed read that
+    // failed to return early before polling would deterministically raise FILE-READ-TIMEOUT-ERROR
+    // as well, avoiding any wall-clock upper bound that valgrind or host load can break.
+    size_t rc = file.read(&byte, 1, 0, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a timed QoreFile read on an empty pipe returns zero on timeout");
+    UT_ASSERT(c, xsink.isException(), "a timed QoreFile read on an empty pipe raises an exception");
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        UT_ASSERT(c, err && !strcmp(err->c_str(), "FILE-READ-TIMEOUT-ERROR"),
+            "a timed QoreFile read on an empty pipe raises FILE-READ-TIMEOUT-ERROR");
+        xsink.clear();
+    }
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a timed-out QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 0, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a zero-length zero-timeout QoreFile read returns zero");
+    UT_ASSERT(c, !xsink, "a zero-length zero-timeout QoreFile read bypasses polling without timeout");
+    xsink.clear();
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length zero-timeout QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 500, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a zero-length timed QoreFile read returns zero");
-    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read raises no exception");
-    UT_ASSERT(c, elapsed_us < 250000, "a zero-length timed QoreFile read returns immediately");
+    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read bypasses polling without timeout");
+    xsink.clear();
     UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length QoreFile read emits no data event");
 
     const char input = 'x';
@@ -3301,14 +3321,19 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     rc = file.read(&byte, 1, 1000, &xsink);
     UT_ASSERT_EQ(c, 1, rc, "a timed QoreFile read returns one byte");
     UT_ASSERT(c, !xsink, "a successful timed QoreFile read raises no exception");
+    xsink.clear();
     UT_ASSERT_EQ(c, 'x', byte, "a timed QoreFile read returns the expected byte");
     UT_ASSERT_EQ(c, 1, event_queue->size(), "a successful timed QoreFile read emits one data event");
 
-    QoreValue event = event_queue->shift(&xsink);
-    const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
-    UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
-        "the timed QoreFile read emits EVENT_DATA_READ");
-    event.discard(&xsink);
+    if (event_queue->size() > 0) {
+        QoreValue event = event_queue->shift(&xsink);
+        const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
+        UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
+            "the timed QoreFile read emits EVENT_DATA_READ");
+        event.discard(&xsink);
+    } else {
+        UT_ASSERT(c, false, "the timed QoreFile read emits EVENT_DATA_READ");
+    }
 
     qore_file_ops(file).cleanup(&xsink);
     ::close(fds[0]);
@@ -24292,7 +24317,7 @@ static void ut_asyncio_wait_for_processing_empty(UnitTestCounters& c) {
 
 #ifdef DEBUG
 namespace {
-//! State for ut_future_get_blocking_resolved(); see there
+//! State shared by ut_future_get_blocking_resolved() and ut_promise_action_execute_then_get()
 struct FutureWaitTest {
     QoreThreadLock lck;
     QoreCondition cond;
@@ -24315,6 +24340,32 @@ void future_wait_hook() {
     t->waiting = true;
     t->cond.broadcast();
 }
+
+//! Installs future_wait_hook for the lifetime of a test
+struct FutureWaitHookGuard {
+    explicit FutureWaitHookGuard(FutureWaitTest* t) {
+        future_wait_test = t;
+        qore_cond_wait_window_hook = future_wait_hook;
+    }
+    ~FutureWaitHookGuard() {
+        qore_cond_wait_window_hook = nullptr;
+        future_wait_test = nullptr;
+    }
+};
+
+//! Waits until the waiter thread enters the Future's wait (or the hang-guard budget expires)
+bool wait_for_future_waiter(FutureWaitTest& t, int64 budget_us = 30000000) {
+    AutoLocker al(t.lck);
+    int64 deadline_us = q_get_monotonic_us() + budget_us;
+    while (!t.waiting) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            break;
+        }
+        t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
+    }
+    return t.waiting;
+}
 }
 #endif
 
@@ -24336,34 +24387,13 @@ static void ut_future_get_blocking_resolved(UnitTestCounters& c) {
 #ifdef DEBUG
     FutureWaitTest t;
     t.waiter_tid = q_gettid();
-    // installs the hook for the lifetime of the test; the resolver has finished when the test returns
-    struct HookHelper {
-        HookHelper(FutureWaitTest* t) {
-            future_wait_test = t;
-            qore_cond_wait_window_hook = future_wait_hook;
-        }
-        ~HookHelper() {
-            qore_cond_wait_window_hook = nullptr;
-            future_wait_test = nullptr;
-        }
-    } hook_helper(&t);
+    FutureWaitHookGuard hook_helper(&t);
     bool waiter_blocked = false;
 #endif
 
     std::thread resolver([&]() {
 #ifdef DEBUG
-        {
-            AutoLocker al(t.lck);
-            int64 deadline_us = q_get_monotonic_us() + 30000000;
-            while (!t.waiting) {
-                int64 remaining_us = deadline_us - q_get_monotonic_us();
-                if (remaining_us <= 0) {
-                    break;
-                }
-                t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
-            }
-            waiter_blocked = t.waiting;
-        }
+        waiter_blocked = wait_for_future_waiter(t);
 #endif
         ExceptionSink tx;
         promise->set(QoreValue((int64)42), &tx);
@@ -24544,7 +24574,7 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
     // poll op would do the same — submitRequest() stores the action
     // and invokes execute()/executeError() from continuePoll() on the
     // I/O thread.  Here we simulate that by calling execute() from a
-    // background thread after a short delay.
+    // background thread once the waiter is blocked in the Future's wait.
     QorePromise* promise_raw = promise_holder.release();  // action now owns it
     AbstractAsyncAction* action = new PromiseAction(promise_raw);
     promise_raw->deref(&xsink);  // action took its own ref in its ctor
@@ -24552,7 +24582,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
 
     // Simulate an I/O-thread completion from a background thread.
     // The action holds a ref to the Promise; we pass a copy of the
-    // result value through its execute() entry point.
+    // result value through its execute() entry point once the waiter is
+    // blocked in the Future's wait (same deterministic hook as
+    // ut_future_get_blocking_resolved(), avoiding wall-clock races under
+    // valgrind or heavy host load).
     QoreHashNode* result_hash = new QoreHashNode(autoTypeInfo);
     {
         ExceptionSink setup_xsink;
@@ -24560,8 +24593,16 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         result_hash->setKeyValue("body", new QoreStringNode("hello"), &setup_xsink);
         setup_xsink.clear();
     }
-    std::thread completer([action, result_hash]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#ifdef DEBUG
+    FutureWaitTest t;
+    t.waiter_tid = q_gettid();
+    FutureWaitHookGuard hook_helper(&t);
+    bool waiter_blocked = false;
+#endif
+    std::thread completer([&]() {
+#ifdef DEBUG
+        waiter_blocked = wait_for_future_waiter(t);
+#endif
         ExceptionSink tx;
         action->execute(QoreValue(result_hash), &tx);
         action->cleanup(&tx);
@@ -24569,15 +24610,9 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         delete action;
     });
 
-    // Sync caller awaits the Future with a 5s budget — should return
-    // the result within ~50ms.
-    int us_tick;
-    int64 start_s = q_epoch_us(us_tick);
-    int64 start_us = start_s * 1000000LL + us_tick;
-    QoreValue result = q_future_get_blocking(future_obj, 5000, &xsink);
-    int end_us_tick;
-    int64 end_s = q_epoch_us(end_us_tick);
-    int64 elapsed_us = (end_s * 1000000LL + end_us_tick) - start_us;
+    // Sync caller awaits the Future; the 60s budget only guards against a hang
+    // (matching ut_future_get_blocking_resolved()).
+    QoreValue result = q_future_get_blocking(future_obj, 60000, &xsink);
 
     completer.join();
     UT_ASSERT(c, !xsink, "q_future_get_blocking succeeds");
@@ -24595,8 +24630,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
                 "result body is 'hello'");
         }
     }
-    UT_ASSERT(c, elapsed_us >= 40000 && elapsed_us < 500000,
-        "await elapsed ~50ms (before background completion)");
+#ifdef DEBUG
+    UT_ASSERT(c, waiter_blocked,
+        "q_future_get_blocking waits until PromiseAction completion");
+#endif
 
     result.discard(&xsink);
     future_obj->deref(&xsink);
@@ -29851,114 +29888,147 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // information is ambiguous: a user name and a password that looks like a port before it were read as the proxy
     // host and port, and an '@' in the text after it would make that text user information followed by another host;
     // the URL is refused with the rule and the fixed message of parse_url(), so that the two parsers cannot read it
-    // differently; the message gives no text of the URL (qore#8827)
+    // differently; the message gives no text of the URL (qore#8827); a URL in which release 2.2.1 read no user
+    // information, as it ended the authority at the same '?' or '/' before the '@', is read as RFC 3986 reads it by
+    // both parsers, with the same host and port; parse_url() applies the rule before it reads the host and the port,
+    // so that it gives the same message also when the text before the '/', '?' or '#' is not a valid host and port
     {
         const std::string ambiguous = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
         const std::string url_ambiguous = std::string("URL ") + q_url_ambiguous_authority_text;
+        //! how the proxy URL parser and parse_url() read a URL
+        enum UtAuthorityKind {
+            //! both refuse the URL with the fixed message for an ambiguous authority
+            UAK_AMBIGUOUS,
+            //! release 2.2.1 read no user information: both refuse the URL for its port, which is not a number
+            UAK_PORT,
+            //! release 2.2.1 read no user information: both read the URL with the host and the port before the '?',
+            //! as RFC 3986 and release 2.2.1 read it, and parse_url() reads no user information
+            UAK_HOST,
+        };
         // the cases are named by their index, as a URL can hold a password
         struct {
             const char* url;
-            //! 0: parse_url() refuses the URL with the same message; 1: parse_url() reads it as release 2.2.1 did,
-            //! with user information up to the '@', as it does not end the authority at a '/' or '?' that the proxy
-            //! parser ends it at (a password with a raw '?' that both read up to the '@', or a path that release 2.2.1
-            //! ended at a later '/'); 2: parse_url() refuses it before the rule, for its port
-            int parse_url;
+            UtAuthorityKind kind;
+            //! the host and the port of a UAK_HOST case
+            const char* host;
+            int port;
         } ambiguous_cases[] = {
             // a password of digits before a raw '#', '?' or '/'
-            {"http://user:12#pw@proxy.example.com", 0},
-            {"http://user:1234#secret@proxy.example.com:8080", 0},
-            {"HTTP://user:12#pw@proxy.example.com", 0},
-            {"https://user:1234?secret@proxy.example.com", 1},
-            {"http://user:1234?secret@proxy.example.com/p", 1},
-            {"http://user:1234/x#y@proxy.example.com:1", 0},
-            {"http://user:70000/x@proxy.example.com:3128", 1},
-            {"http://12:34#secret@proxy.example.com", 0},
-            {"http://user:12:34#secret@proxy.example.com:8080", 2},
+            {"http://user:12#pw@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234#secret@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
+            {"HTTP://user:12#pw@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            // release 2.2.1 ended the authority at the '?' as well (it looked for a '?' from the start of the
+            // authority when no '/' followed the '@'), so the host is "user" and the port 1234
+            {"https://user:1234?secret@proxy.example.com", UAK_HOST, "user", 1234},
+            {"http://user:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234/x#y@proxy.example.com:1", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:70000/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://12:34#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:12:34#secret@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
             // a user name of digits before a raw '#' or '?'
-            {"http://1234#x@proxy.example.com", 0},
-            {"http://1234#x:5678@proxy.example.com:8080", 0},
-            {"http://1234?x@proxy.example.com/p", 0},
+            {"http://1234#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://1234#x:5678@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://1234?x@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
             // an empty user name before a password of digits
-            {"http://:1234?secret@proxy.example.com/p", 0},
-            {"http://:1234#secret@proxy.example.com", 0},
+            {"http://:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // an IPv6 address in brackets before a password of digits
-            {"http://[::1]:1234#secret@proxy.example.com", 0},
+            {"http://[::1]:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // no scheme: release 2.2.1 took the text up to the first "://" for the scheme
-            {"user:1234#://x@proxy.example.com", 0},
+            {"user:1234#://x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // a password that is not a port
-            {"http://user:secret/x@proxy.example.com:3128", 1},
-            {"http://user:secret?x@proxy.example.com", 1},
-            {"http://user:secret#x@proxy.example.com", 2},
-            // a password of digits before a raw '?', and a host or a port after the '@' that parse_url() refuses after
-            // it has read the user information
-            {"http://user:1234?secret@proxy.example.com:70000", 2},
-            {"http://user:1234?secret@proxy.example.com]", 2},
-            {"http://user:1234?secret@[zz]:8080", 2},
+            {"http://user:secret/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:secret?x@proxy.example.com", UAK_PORT, nullptr, 0},
+            {"http://user:secret#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            // a password of digits before a raw '?', and an invalid host or port after the '@'
+            {"http://user:1234?secret@proxy.example.com:70000", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://user:1234?secret@proxy.example.com]", UAK_HOST, "user", 1234},
+            {"http://user:1234?secret@[zz]:8080", UAK_AMBIGUOUS, nullptr, 0},
             // an '@' in a fragment, or in a query after a path, that release 2.2.1 took for the end of the user
             // information
-            {"http://proxy.example.com:3128#@other.example.com:80", 0},
-            {"http://proxy.example.com:3128#a@b", 0},
-            {"https://proxy.example.com#x@other.example.com", 0},
-            {"http://proxy.example.com/p?x=a@b:1", 1},
-            // an '@' in a query that parse_url() takes for the end of a password with a raw '?'
-            {"http://proxy.example.com:3128?u=a@b", 1},
-            {"http://[::1]?a=b@c", 1},
+            {"http://proxy.example.com:3128#@other.example.com:80", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://proxy.example.com:3128#a@b", UAK_AMBIGUOUS, nullptr, 0},
+            {"https://proxy.example.com#x@other.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            {"http://proxy.example.com/p?x=a@b:1", UAK_AMBIGUOUS, nullptr, 0},
+            // an '@' in a query, which release 2.2.1 did not take for the end of user information
+            {"http://proxy.example.com:3128?u=a@b", UAK_HOST, "proxy.example.com", 3128},
+            {"http://[::1]?a=b@c", UAK_HOST, "::1", 80},
         };
+        const char* port_msg = "the proxy URL has an invalid port; a port is a decimal number from 1 to 65535";
         int i = 0;
         for (auto& tc : ambiguous_cases) {
             ++i;
             const char* url = tc.url;
-            std::string label = "ambiguous proxy URL authority case " + std::to_string(i) + ": ";
+            std::string label = "proxy URL authority case " + std::to_string(i) + ": ";
             HttpClientConnectionManagerBase::Options opts;
             opts.proxy_url = url;
             ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
-            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
-            if (xsink) {
-                QoreStringValueHelper err(xsink.getExceptionErr());
-                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
-                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
-                QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, ambiguous == desc->c_str(),
-                    (label + "the message is exactly the fixed one for an ambiguous authority").c_str());
-                UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "example"),
-                    (label + "the message gives no text of the URL").c_str());
-            } else if (mgr->hasProxy()) {
-                // only the port is printed, which is the start of the user information; the case is named by its
-                // index
-                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+            if (tc.kind == UAK_HOST) {
+                UT_ASSERT(c, !xsink, (label + "the proxy URL is accepted").c_str());
+                UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyHost() == tc.host,
+                    (label + "the proxy host is: " + tc.host).c_str());
+                UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyPort() == tc.port,
+                    (label + "the proxy port is: " + std::to_string(tc.port)).c_str());
+            } else {
+                UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+                if (xsink) {
+                    QoreStringValueHelper err(xsink.getExceptionErr());
+                    UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                        (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                    QoreStringValueHelper desc(xsink.getExceptionDesc());
+                    if (tc.kind == UAK_PORT) {
+                        UT_ASSERT(c, !strcmp(desc->c_str(), port_msg),
+                            (label + "the message is exactly the one for an invalid port").c_str());
+                    } else {
+                        UT_ASSERT(c, ambiguous == desc->c_str(),
+                            (label + "the message is exactly the fixed one for an ambiguous authority").c_str());
+                    }
+                    UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "example"),
+                        (label + "the message gives no text of the URL").c_str());
+                } else if (mgr->hasProxy()) {
+                    // only the port is printed, which is the start of the user information; the case is named by
+                    // its index
+                    printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+                }
             }
             xsink.clear();
 
             QoreURL qurl(&xsink, url, 0);
-            if (tc.parse_url == 2) {
-                // the message of parse_url() for an invalid port masks the password and gives no port text
-                UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
-                if (xsink) {
-                    QoreStringValueHelper desc(xsink.getExceptionDesc());
-                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
-                        (label + "parse_url() does not give the password").c_str());
-                }
-                xsink.clear();
-                continue;
-            }
-            if (tc.parse_url == 1) {
-                // parse_url() reads the user information up to the '@' as release 2.2.1 did, which the proxy URL
-                // cannot have: it is refused rather than read with the authority up to the '/' or '?'
-                UT_ASSERT(c, !xsink, (label + "parse_url() reads the URL as release 2.2.1 did").c_str());
-                UT_ASSERT(c, !xsink && qurl.getUserName() && !qurl.getUserName()->empty(),
-                    (label + "parse_url() reads user information in the URL").c_str());
-                xsink.clear();
-                continue;
-            }
-            // parse_url() refuses it with the same rule and the same message
-            UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
-            if (xsink) {
-                QoreStringValueHelper err(xsink.getExceptionErr());
-                UT_ASSERT(c, !strcmp(err->c_str(), "PARSE-URL-ERROR"),
-                    (label + "parse_url() raises PARSE-URL-ERROR").c_str());
-                QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, url_ambiguous == desc->c_str(),
-                    (label + "parse_url() gives the same fixed message").c_str());
+            switch (tc.kind) {
+                case UAK_HOST:
+                    // parse_url() reads the same host and port, and no user information; a URL without a port gives
+                    // port 0 in parse_url() and the default port in the proxy URL parser
+                    UT_ASSERT(c, !xsink, (label + "parse_url() accepts the URL").c_str());
+                    UT_ASSERT(c, !xsink && qurl.getHost() && !strcmp(qurl.getHost()->c_str(), tc.host),
+                        (label + "parse_url() gives the host: " + tc.host).c_str());
+                    UT_ASSERT(c, !xsink && qurl.getPort() == (tc.port == 80 ? 0 : tc.port),
+                        (label + "parse_url() gives the same port").c_str());
+                    UT_ASSERT(c, !xsink && !qurl.getUserName() && !qurl.getPassword(),
+                        (label + "parse_url() reads no user information").c_str());
+                    break;
+                case UAK_PORT:
+                    // the message of parse_url() for an invalid port gives no port text, which is the start of the
+                    // password
+                    UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+                    if (xsink) {
+                        QoreStringValueHelper desc(xsink.getExceptionDesc());
+                        UT_ASSERT(c, !strcmp(desc->c_str(),
+                            "URL has an invalid non-numeric character in the port specification"),
+                            (label + "parse_url() gives the message for an invalid port").c_str());
+                    }
+                    break;
+                case UAK_AMBIGUOUS:
+                    // parse_url() refuses it with the same rule and the same message
+                    UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+                    if (xsink) {
+                        QoreStringValueHelper err(xsink.getExceptionErr());
+                        UT_ASSERT(c, !strcmp(err->c_str(), "PARSE-URL-ERROR"),
+                            (label + "parse_url() raises PARSE-URL-ERROR").c_str());
+                        QoreStringValueHelper desc(xsink.getExceptionDesc());
+                        UT_ASSERT(c, url_ambiguous == desc->c_str(),
+                            (label + "parse_url() gives the same fixed message").c_str());
+                    }
+                    break;
             }
             xsink.clear();
         }
@@ -54767,6 +54837,19 @@ static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeC
 }
 #endif
 
+#ifdef DEBUG
+//! Debug-only: returns the byte offset of the last Windows path separator ('/' or '\\') using the DBCS boundary walk
+/** Returns -1 if no separator is found (qore#9026).
+*/
+static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    // the path can be an inline short string (issue #7038), for which get<const QoreStringNode>() returns nullptr;
+    // QoreStringValueHelper reads either representation and keeps the encoding that the DBCS walk depends on
+    QoreStringValueHelper path(get_param_value(params, 0));
+    size_t pos = q_find_last_path_sep_windows(**path);
+    return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -56703,6 +56786,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QoreValue(true), "preverify_ok");
     qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
 #endif
 }
 

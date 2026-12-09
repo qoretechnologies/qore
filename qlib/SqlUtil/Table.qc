@@ -120,14 +120,18 @@ Table table("pgsql:user/pass@db%host", "table");
 
         @throw OPTION-ERROR invalid or unsupported option passed
         @throw DESCRIPTION-ERROR invalid or unsupported description hash value passed
+        @note The calling code gives the datasource, so the table caches of the foreign constraints of the table get
+        their target tables also for code without access of its own to the application's data, which reaches every
+        table of the connection by its name with the datasource (see @ref sqlutil_sandbox_table_names)
     */
     constructor(AbstractDatasource ds, hash<auto> desc, string name, *hash<auto> opts) {
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
-        # which it shares through the template cache (issue #5584)
+        # which it shares through the template cache (issue #5584); it is created with the datasource that the
+        # calling code gave (qore#8947)
         if (!opts.table_cache) {
             opts.table_cache = new Tables();
         }
-        t = AbstractTable::getTable(ds, name, {"template": opts.table_cache});
+        t = AbstractTable::getTable(ds, name, {"template": opts.table_cache, "caller_datasource": True});
         t.setupTable(desc, opts);
     }
 

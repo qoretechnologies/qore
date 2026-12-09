@@ -179,7 +179,7 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
         } catch (hash<ExceptionInfo> ex) {
             # If record doesn't exist (404), try to create it; the exception argument of an error response
             # includes the response
-            if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code == 404) {
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404) {
                 rec{record_info.key} = id_value;
                 createRecordImpl(rec);
                 return UpsertResultInserted;

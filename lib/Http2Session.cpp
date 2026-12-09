@@ -4225,6 +4225,15 @@ int Http2Session::submitTrailers(int32_t stream_id,
     }
     printd(5, "submitTrailers() stream_id=%d trailer_count=%zu\n", stream_id, trailers.size());
 
+    // a trailer section with a field that cannot be in one is refused before anything is sent: an intermediary that
+    // writes it to an HTTP/1.1 message would write a CR or LF in a value, or a name that is not a token, as given
+    for (const auto& t : trailers) {
+        if (q_check_http_trailer_field(t.first.c_str(), t.first.size(), t.second.c_str(), t.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
+
     // Validate that the stream exists — the stream may have been moved to completed_streams
     // after markStreamComplete(), but the data provider should still be active for response
     // streaming.  Check both streams and pending_data_providers (same pattern as sendStreamData).

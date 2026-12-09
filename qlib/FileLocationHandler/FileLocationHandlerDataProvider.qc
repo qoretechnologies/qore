@@ -47,7 +47,7 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
         #! The connection serving the application
         object conn;
 
-        #! The connection name; used in error messages
+        #! The connection name with any password masked; used only in error messages
         string conn_name;
 
         #! The application name
@@ -59,13 +59,15 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
 
     #! Creates the object
     /** @param conn the connection serving the application
-        @param conn_name the connection name, used in error messages
+        @param conn_name the connection name, used in error messages; as it is the text of the location before its
+        path, which can hold user information, it is kept with any password masked
         @param app the application name
         @param file_api the \c DataProviderFileApiInfo hash declared by the application
     */
     constructor(object conn, string conn_name, string app, hash<auto> file_api) {
         self.conn = conn;
-        self.conn_name = conn_name;
+        # the name is given as for display in every message, with any password masked (qore#9022)
+        self.conn_name = get_masked_url(conn_name);
         self.app = app;
         self.file_api = file_api;
     }
@@ -74,8 +76,12 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
         data rv = read(location, opts);
         string str = rv.typeCode() == NT_STRING ? rv : rv.toString(opts.encoding ?? "UTF-8");
+        # the location is given with any password masked: the connection name is kept masked, and the path is
+        # masked on its own, as masking the whole location would take everything up to the last "@" in the path as
+        # user information (qore#9022)
         return AbstractFileLocationHandler::checkTextEncoding(AbstractFileLocationHandler::forceEncoding(str,
-            opts.encoding), opts.encoding_errors, sprintf("%s://%s/%s", scheme, conn_name, location));
+            opts.encoding), opts.encoding_errors, sprintf("%s://%s/%s", scheme, conn_name,
+            get_masked_url(location)));
     }
 
     #! Retrieves a binary file from the given location

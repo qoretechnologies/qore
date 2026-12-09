@@ -283,6 +283,18 @@
           "source": "The Kerberos HTTP service principal",
           "message": "Le principal de service HTTP Kerberos"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "Une liste de noms d'en-têtes supplémentaires contenant des identifiants, comparés sans tenir compte de la casse ; comme `Authorization`, `Cookie` et les en-têtes dont le nom contient `token`, `secret`, `api-key`, `apikey`, `password` ou `auth`, ils sont supprimés lors des redirections vers une autre origine (cross-origin) et masqués dans les informations de connexion et les diagnostics"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "En-têtes sensibles"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "Noms d'en-têtes supplémentaires contenant des identifiants"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Les données du certificat X.509 au format PEM (chaîne) ou au format DER (binaire) ; si cette option est définie, `ssl_cert_path` est ignorée"

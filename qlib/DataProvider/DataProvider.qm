@@ -1895,6 +1895,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       into an action registered again meanwhile; the options built for code that a sandbox governs are no longer
       published
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
+    - fixed the option errors of a data provider that give the refused value, such as the constructor errors of
+      \c HttpClientDataProvider, to raise their own error for a string that is not valid in its encoding, which they
+      describe without its value (see
+      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

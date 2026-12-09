@@ -2596,8 +2596,9 @@ class NoView inherits AbstractHttpRequestHandler {
         }
         assertEq(0, sse.results.size(), "nothing else was recorded");
 
-        # a socket handler that cannot set up a stream without the connection's socket gets no stream: the
-        # connection is closed after the server's header, and the handler's own setup is not called
+        # a socket handler that cannot set up a stream without the connection's socket gets no stream: checked
+        # before sending the 200 stream header so the client gets 500 instead of 200 followed by EOF (qore#8908),
+        # and the handler's own setup with a socket is not called
         object raw = p.callFunction("get_raw_sse_handler");
         srv.setHandler("raw", "^raw", NOTHING, cast<AbstractHttpRequestHandler>(raw));
         {
@@ -2606,8 +2607,7 @@ class NoView inherits AbstractHttpRequestHandler {
             on_exit c.close();
             c.send("GET /raw HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
             hash<auto> h = c.readHTTPHeader(HangGuard);
-            assertEq(200, h.status_code, "the server's header of the stream");
-            assertEq("", readToClose(c), "the connection is closed with no stream and no other response");
+            assertEq(500, h.status_code, "unsupported handler fails with 500 before sending 200 stream header");
             assertEq(0, raw.results.size(), "the handler's own setup with a socket is not called");
         }
 

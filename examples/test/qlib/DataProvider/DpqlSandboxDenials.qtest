@@ -1094,9 +1094,9 @@ printf(\"%%s\\n\", make_json({
 
     sandboxedMissDoesNotLoadFactoryModulesTest() {
         # qore#9002: without a startup provider index, a sandboxed caller's lookup miss must not trigger
-        # DataProviderModuleLoader bulk discovery of FactoryModuleList; registered apps still resolve and
-        # a startup-configured provider index still resolves indexed apps on demand without scanning
-        # FactoryModuleList.
+        # DataProviderModuleLoader bulk discovery of FactoryModuleList; registered apps still resolve, and
+        # a startup-configured provider index answers the lookup of an indexed app without loading its module or
+        # scanning FactoryModuleList (qore#9062: the provider of an unloaded app is refused to the sandbox).
         string probe_src = "
 %requires DataProvider
 hash<auto> sub probe(string spec) {
@@ -1301,8 +1301,8 @@ printf(\"%%s\\n\", make_json({
             assertFalse(d.fdp_final, "FileDataProvider must never be loaded by sandboxed misses");
         }
 
-        # 2. Startup provider index configured: sandboxed caller resolves indexed app on demand (loading only its
-        #    indexed module) and a miss loads zero additional modules
+        # 2. Startup provider index configured: sandboxed caller finds the indexed app's action in the index, loads
+        #    no module and is refused its provider (qore#9062); a miss loads zero additional modules
         {
             TmpDir idx("dpql-sbx-idx-");
             string prev = getenv(ProviderIndexEnvVar) ?? "";
@@ -1421,11 +1421,14 @@ printf(\"%%s\\n\", make_json({
             assertEq("CONTEXT-ERROR", d.miss_first.err);
             assertEq("Application \"NoSuchIndexedSbxApp\" is unknown", d.miss_first.desc);
             assertEq(d.mods_before, d.mods_after_miss1, "sandboxed miss with startup index loads zero modules");
-            assertTrue(d.hit.ok, "sandboxed hit resolves indexed app from startup index: " + sprintf("%y", d.hit));
-            assertEq("@DpqlSbxIndexedApp/ping", d.hit.provider);
-            assertTrue(d.idx_mod_loaded, "indexed app module loaded on demand");
-            assertEq(sort(d.mods_before + ("DpqlSbxIndexedMod",)), d.mods_after_hit,
-                "indexed hit loads only the indexed module and no other modules");
+            # the action is found in the startup index, but sandboxed code does not load the indexed app's module, so
+            # its provider is refused; the host loads the apps that its sandboxes use (qore#9062)
+            assertFalse(d.hit.ok, "sandboxed hit of an unloaded indexed app: " + sprintf("%y", d.hit));
+            assertEq("CONTEXT-ERROR", d.hit.err);
+            assertEq("error acquiring data provider for app \"DpqlSbxIndexedApp\" action: \"ping\": PROVIDER-ERROR: "
+                "application \"DpqlSbxIndexedApp\" is not loaded and cannot be loaded from a sandbox", d.hit.desc);
+            assertFalse(d.idx_mod_loaded, "indexed app module not loaded for the sandbox");
+            assertEq(d.mods_before, d.mods_after_hit, "sandboxed indexed hit loads zero modules");
             assertFalse(d.miss_second.ok);
             assertEq("CONTEXT-ERROR", d.miss_second.err);
             assertEq("Application \"AnotherUnknownSbxApp\" is unknown", d.miss_second.desc);

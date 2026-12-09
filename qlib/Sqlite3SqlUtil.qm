@@ -2296,7 +2296,8 @@ string sql = pk.getTableConstraintSql();
         private bool isDuplicateRowErrorImpl(hash<ExceptionInfo> ex) {
             # the sqlite3 driver reports SQLite's extended result code: a primary key or unique constraint
             # violation is a duplicate row
-            if (ex.arg.typeCode() == NT_HASH && exists ex.arg.extended_code) {
+            # ex.arg is of any type: only a hash has the key (a hashdecl instance without it raises INVALID-MEMBER)
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("extended_code") && exists ex.arg.extended_code) {
                 return inlist(ex.arg.extended_code, (SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_UNIQUE));
             }
             # drivers that predate the result codes report only SQLite's own (engine-defined) message

@@ -428,10 +428,14 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING to clear
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, or the request body is not streamed
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field frames or routes the
+        message or is specific to the connection, or a value contains a control character other than horizontal tab
+        (see @ref httpclientio_request_headers); the trailers set before are kept
 
         @since HttpClientIo 1.0
     */
     setTrailers(*hash<string, string> trailers) {
+        check_http_request_trailers(trailers);
         AutoLock al(lock);
         if (!streaming) {
             throw "HTTPCLIENT-STATE-ERROR", "not in streaming mode";

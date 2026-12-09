@@ -76,6 +76,16 @@ DLLLOCAL void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client
 DLLLOCAL void qore_httpclient_set_connection_path(QoreHttpClientObject& client, const char* path, ExceptionSink* xsink);
 DLLLOCAL void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, ExceptionSink* xsink);
 
+//! The case-insensitive regular expression matching the names of HTTP headers that carry credentials
+DLLLOCAL extern const char* QORE_HTTP_CREDENTIAL_HEADER_PATTERN;
+//! Returns true if the HTTP header carries credentials (see Qore::HTTPClient::isCredentialHeader())
+DLLLOCAL bool qore_http_is_credential_header(const char* name, size_t len);
+//! Returns true if the HTTP request header is bound to the origin of the request
+//! (see Qore::HTTPClient::isOriginBoundHeader())
+DLLLOCAL bool qore_http_is_origin_bound_header(const char* name, size_t len);
+//! Returns a new hash of the lower-case names of the HTTP headers that always carry credentials
+DLLLOCAL QoreHashNode* qore_http_get_credential_headers();
+
 struct con_info {
     int port;
     std::string host,

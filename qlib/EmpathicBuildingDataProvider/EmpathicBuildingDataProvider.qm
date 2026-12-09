@@ -190,6 +190,7 @@ module EmpathicBuildingDataProvider {
     @section empathicbuildingdataprovider_relnotes Release Notes
 
     @subsection empathicbuildingdataprovider_v1_2 EmpathicBuildingDataProvider v1.2
+    - login and token refresh requests do not follow HTTP redirects (see @ref restclient_token_redirects)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - fixed \c EmpathicBuildingSensorDataProvider::getSensorData() and sensor requests to accept a sensor record

@@ -41,7 +41,7 @@ const TenantCode = "
     return info ? info.cls.getName() : NOTHING;
 }
 
-# a type that the module loads for the tenant on demand, and an unknown type
+# a type of a type module that the host loaded, and an unknown type
 string sub lazy_type() {
     *AbstractDataProviderType t = DataProvider::getType(\"qore/ftp/event\");
     return sprintf(\"%y, unknown: %y\", t ? t.getName() : NOTHING, DataProvider::getType(\"test-7679/unknown\"));
@@ -109,6 +109,9 @@ printf("type cache registration: %s\n", check("type_lookup_with_waiting_loader",
 printf("scheme registry: %s\n", check("scheme_lookup_with_waiting_loader", string sub () {
     return ConnectionSchemeCache::getScheme("http").cls.getName();
 }));
-printf("a type that the module loads for the tenant: %s\n", tenant.callFunction("lazy_type"));
+# sandboxed code loads no type module on demand (qore#9062): the host loads the module of the type that the tenant
+# uses
+load_module("FtpPollerUtil");
+printf("a type of a type module that the host loaded: %s\n", tenant.callFunction("lazy_type"));
 printf("the tenant's own loader result: %y, the cache: %y\n", tenant.callFunction("own_loader_result"),
     DataProvider::getType("test-7679/own"));

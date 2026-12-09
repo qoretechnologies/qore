@@ -91,6 +91,7 @@ printf("Response body: %Y\n", response.body);
     @section Zeyosrestclientrelnotes Release Notes
 
     @subsection Zeyosrestclientv1_2 ZeyosRestClient v1.2
+    - the login request does not follow HTTP redirects (see @ref restclient_token_redirects)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - fixed the login: \c loginIntern() overrides the method of \c RestClient, so a login that
@@ -260,6 +261,10 @@ ZeyosRestClient zeyos(
     #! logs in an sets the token for further communication
     #! @return the login response, as RestClient::loginIntern(), which this overrides
     private hash<auto> loginIntern(*reference<hash<auto>> info) {
+        # the login request, with the password and the app secret, does not follow redirects (see
+        # @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         hash<auto> result = RestClient::doValidatedRequest("POST", "/" + instance + AuthPath, make_json({
             "name": username,
             "password": password,

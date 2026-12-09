@@ -18,6 +18,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class PathNulTest
 
@@ -56,6 +57,9 @@ class PathNulTest inherits QUnit::Test {
         addTestCase("FtpClient local paths", \testFtpClient());
         addTestCase("SandboxManager path rules", \testSandboxManager());
         addTestCase("the NUL check comes before the sandbox check", \testSandboxOrder());
+        addTestCase("only a path's description is masked for restricted and sandboxed code", \testRestrictedForm());
+        addTestCase("a library module initialized for restricted code gets the masked description",
+            \testRestrictedModuleInit());
         set_return_value(main());
     }
 
@@ -590,13 +594,157 @@ class PathNulTest inherits QUnit::Test {
 
         assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("read", real),
             "the sandbox denies the file without the NUL character");
-        assertNul("FILE-OPEN2-ERROR", nulpath, sub () { p.callFunction("read", nulpath); },
-            "sandboxed ReadOnlyFile::readTextFile()");
+        {
+            bool threw = False;
+            try {
+                p.callFunction("read", nulpath);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("FILE-OPEN2-ERROR", ex.err, "sandboxed ReadOnlyFile::readTextFile() error code");
+                assertEq(EINVAL, ex.arg, "sandboxed ReadOnlyFile::readTextFile() EINVAL arg");
+                assertEq("path contains a NUL character; paths cannot contain NUL characters", ex.desc,
+                    "sandboxed ReadOnlyFile::readTextFile() does not echo full host path");
+            }
+            assertTrue(threw, "sandboxed ReadOnlyFile::readTextFile() must throw FILE-OPEN2-ERROR");
+        }
         assertEq({"rv": False, "errno": EINVAL}, p.callFunction("query", nulpath), "sandboxed is_file()");
         assertEq({"rv": -1, "errno": EINVAL}, p.callFunction("del", nulpath), "sandboxed unlink()");
         assertTrue(is_file(real), "sandboxed unlink(): the file is not deleted");
         assertEq({"rv": -1, "errno": EINVAL}, p.callFunction("fopen", nulpath), "sandboxed File::open()");
-        assertNul("DIR-CHDIR-ERROR", dir + "\x00.txt", sub () { p.callFunction("chdir_obj", dir + "\x00.txt"); },
-            "sandboxed Dir::chdir()");
+        {
+            bool threw = False;
+            try {
+                p.callFunction("chdir_obj", dir + "\x00.txt");
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("DIR-CHDIR-ERROR", ex.err, "sandboxed Dir::chdir() error code");
+                assertEq(EINVAL, ex.arg, "sandboxed Dir::chdir() EINVAL arg");
+                assertEq("path contains a NUL character; paths cannot contain NUL characters", ex.desc,
+                    "sandboxed Dir::chdir() does not echo full host path");
+            }
+            assertTrue(threw, "sandboxed Dir::chdir() must throw DIR-CHDIR-ERROR");
+        }
+    }
+
+    #! the description of a path is masked for code restricted from external information and for sandboxed code;
+    #! the other strings that are checked for NUL characters (here a function name) are shown to all code
+    testRestrictedForm() {
+        string code = "
+            string sub read(string path) {
+                try {
+                    ReadOnlyFile::readTextFile(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    return sprintf(\"%s %d %s\", ex.err, ex.arg, ex.desc);
+                }
+                return \"OK\";
+            }
+            string sub call(string name) {
+                try {
+                    call_function(name);
+                } catch (hash<ExceptionInfo> ex) {
+                    return sprintf(\"%s %d %s\", ex.err, ex.arg, ex.desc);
+                }
+                return \"OK\";
+            }
+        ";
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        restricted.parse(code, "path-nul-restricted");
+        Program sandboxed(PO_NEW_STYLE);
+        {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            sandboxed.setSandboxManager(sm);
+        }
+        sandboxed.parse(code, "path-nul-sandboxed-form");
+        Program plain(PO_NEW_STYLE);
+        plain.parse(code, "path-nul-plain");
+
+        string masked = sprintf("FILE-OPEN2-ERROR %d path contains a NUL character; paths cannot contain NUL "
+            "characters", EINVAL);
+        string func_desc = sprintf("NO-FUNCTION %d function name \"no_such\\x00func\" contains a NUL character at "
+            "byte offset 7; function names cannot contain NUL characters", EINVAL);
+        foreach hash<auto> h in ({"pgm": restricted, "label": "PO_NO_EXTERNAL_INFO"},
+                {"pgm": sandboxed, "label": "sandboxed"}) {
+            Program p = h.pgm;
+            assertEq(masked, p.callFunction("read", nulpath), h.label + ": a path is masked");
+            assertEq(func_desc, p.callFunction("call", "no_such\x00func"),
+                h.label + ": a function name is shown with the offset of its NUL character");
+        }
+        # unrestricted code gets the path and the offset
+        assertEq(sprintf("FILE-OPEN2-ERROR %d %s", EINVAL, nulDesc(nulpath)), plain.callFunction("read", nulpath),
+            "unrestricted: the path is shown");
+        assertEq(func_desc, plain.callFunction("call", "no_such\x00func"), "unrestricted: the function name is shown");
+    }
+
+    #! the messages of a module load made for code restricted from external information are restricted: a library
+    #! module, which has its own options and so is not restricted itself, gets the masked description of a path while
+    #! it is initialized for such code, and the full description when it is loaded for code that is not restricted
+    /** The module must be found in the process-wide module path to be library code, so the loads are made in a child
+        process with the module's directory in QORE_MODULE_DIR
+    */
+    testRestrictedModuleInit() {
+        string mod_dir = dir + "/modules";
+        mkdir(mod_dir);
+        on_exit remove_tree(mod_dir);
+        # the module's initialization raises an exception with the descriptions of two errors for a path with a NUL
+        # character, from APIs of no functional domain that code restricted from external information may call
+        File f();
+        f.open2(mod_dir + "/PathNulInit.qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%new-style
+module PathNulInit {
+    version = \"1.0\";
+    desc = \"path NUL test\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    init = sub () {
+        string r;
+        try {
+            Program p();
+            p.setScriptPath(\"/host-dir\\x00/script.q\");
+        } catch (hash<ExceptionInfo> ex) {
+            r += ex.err + \": \" + ex.desc + \"|\";
+        }
+        try {
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(\"/host-dir\\x00/allowed\", QSEC_READ);
+        } catch (hash<ExceptionInfo> ex) {
+            r += ex.err + \": \" + ex.desc;
+        }
+        throw \"PATH-NUL-INIT\", r;
+    };
+}
+");
+        f.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string script = mod_dir + "/load.q";
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%new-style
+int po = PO_NEW_STYLE;
+if (ARGV[0] == \"restricted\") {
+    po |= PO_NO_EXTERNAL_INFO;
+}
+Program p(po);
+try {
+    p.parse(\"%requires PathNulInit\\n\", \"path-nul-load\");
+    print(\"no exception\");
+} catch (hash<ExceptionInfo> ex) {
+    print(ex.desc);
+}
+");
+        f.close();
+        string masked = "path contains a NUL character; paths cannot contain NUL characters";
+        hash<string, string> expected = {
+            "restricted": sprintf("PROGRAM-ERROR: %s|SANDBOX-PATH-ERROR: %s", masked, masked),
+            "plain": sprintf("PROGRAM-ERROR: %s|SANDBOX-PATH-ERROR: %s", nulDesc("/host-dir\x00/script.q"),
+                nulDesc("/host-dir\x00/allowed")),
+        };
+        foreach hash<auto> h in (expected.pairIterator()) {
+            string cmd = sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b %s %s 2>&1",
+                mod_dir, libqore_dir, libqore_dir, qore_bin, script, h.key);
+            string out = backquote(cmd);
+            # the description of the module's exception is given as the description of the load's error
+            assertTrue(out.find(h.value) >= 0, sprintf("%s: output %y must contain %y", h.key, out, h.value));
+        }
     }
 }

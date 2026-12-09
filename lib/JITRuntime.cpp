@@ -13818,7 +13818,7 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     }
 
     if (first.isNothing()) {
-        // the start
+        // the start (QoreIRLowering only lowers MethodJoin for QCS_DEFAULT constant separators)
         QoreStringValueHelper separator(separator_value);
         const qore_string_private* sp = qore_string_private::get(**separator);
         const QoreEncoding* eff_enc = sp->getEffectiveEncoding();

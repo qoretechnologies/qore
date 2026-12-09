@@ -35,12 +35,25 @@ class GetMaskedUrlSchemeTest inherits QUnit::Test {
         # the string is returned as given: its encoding too
         string s = convert_encoding("ftp", "ISO-8859-1");
         assertEq("ISO-8859-1", get_masked_url_scheme(s).encoding());
+        # a scheme in an encoding whose bytes are not those of its characters in UTF-8 is read as text and returned as
+        # given (qore#9022)
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            string e = convert_encoding("http", enc);
+            string rv = get_masked_url_scheme(e);
+            assertEq(binary(e), binary(rv), enc);
+            assertEq(enc, rv.encoding(), enc);
+        }
     }
 
     invalidTest() {
         map assertEq("<masked>", get_masked_url_scheme($1), sprintf("%y", $1)), Invalid;
-        # bytes that are not ASCII letters in another encoding are not a scheme
-        assertEq("<masked>", get_masked_url_scheme(convert_encoding("http", "UTF-16LE")));
+        # a string in another encoding is read as text (qore#9022): one whose text is not a scheme gives "<masked>"
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            string pw = "pw-" + get_random_string();
+            string rv = get_masked_url_scheme(convert_encoding("usr:" + pw, enc));
+            assertEq(binary("<masked>"), binary(convert_encoding(rv, "UTF-8")), enc);
+            assertEq(-1, binary(rv).find(binary(convert_encoding(pw, enc))), enc + ": no password");
+        }
     }
 
     noSchemeTest() {
