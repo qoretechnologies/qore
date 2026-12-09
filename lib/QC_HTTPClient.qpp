@@ -457,6 +457,15 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     followed.  These URLs never contain user information or a fragment.  Resolve relative references in a
     response body against \c effective-url (RFC 3986 section 5.1.3).
 
+    The request headers that carry credentials are defined by @ref Qore::HttpCredentialHeaders
+    "HttpCredentialHeaders", @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern" and
+    @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()", and
+    @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()" tells which headers are sent
+    only to the origin of the original request; they are redacted in diagnostics.  Further headers are declared
+    with the \c sensitive_headers option and @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()",
+    and with the \c sensitive_headers options of @ref httpclientiointro "HttpClientIo", the HTTP connection and
+    @ref mcpclientintro "McpClient".
+
     @par Example
     @code{.py}
 hash<auto> info;
