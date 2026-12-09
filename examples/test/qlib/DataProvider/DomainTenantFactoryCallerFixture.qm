@@ -1,0 +1,29 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# a fixture of DomainTenantTypes.qtest (qore#8966): a module that a domain tenant's Program loads by its path after
+# its sandbox is set, so that its code is the restricted code of a module that is not library code, and that calls the
+# static factories of AbstractDataProviderType for itself
+
+%modern
+%requires DataProvider
+
+module DomainTenantFactoryCallerFixture {
+    version = "1.0";
+    desc = "a fixture: module code in a domain tenant's Program that calls the static data type factories";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace DomainTenantFactoryCallerFixture {
+#! returns a type that the static factory creates for the code of this module
+public AbstractDataProviderType sub module_factory_type() {
+    return AbstractDataProviderType::get(StringType);
+}
+
+#! returns the immediate caller of this module's code, as the factory sees it
+public *hash<ImmediateCallerInfo> sub module_caller() {
+    return SandboxManager::getImmediateCaller();
+}
+}

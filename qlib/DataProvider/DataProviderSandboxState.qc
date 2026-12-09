@@ -290,9 +290,8 @@ class DataProviderSandboxState {
         # code serving the tenant created was called, such as the build or the update of a shared cache that the
         # schema modules create while they serve the tenant; it is not checked for such closures, as the frames
         # passed below are not (the walk checks that only the schema modules lie between the code and the frame of
-        # the build)
-        if (!caller.library || caller.frame <= scope.build_frame || !exists caller.module
-            || !TenantBuildModules{caller.module}) {
+        # the build, so a caller at or below the frame of the build, which the walk does not pass, is refused there)
+        if (!caller.library || !exists caller.module || !TenantBuildModules{caller.module}) {
             return False;
         }
         # only the schema modules lie between the code that creates the object and the frame of runTenantTypeBuild()
