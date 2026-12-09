@@ -2563,6 +2563,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL if a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
+        @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when its
+        connection would have to be waited for (see the note below)
+
+        @note In the continuePoll() of a poll operation, a request is made on a connection of the pool or on one that
+        can be created without a wait: a request for an \c https origin with the \c "auto" protocol and no pooled
+        connection (which needs the happy-eyeballs race of HTTP/3 and TLS), or one that would wait for a connection
+        that another request is creating, fails at once with \c HTTPCLIENT-NOT-READY instead of waiting until its
+        timeout, as the wait could not end before the continuePoll() returns (qore#8896); acquire a connection with
+        @ref acquireConnectionAsync() and return to the controller, or make the request with @ref requestAsync() and
+        take its result once the continuePoll() has returned
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -2575,7 +2586,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
-        # with its timeout, it is made as the other requests, and its body is checked once it is received (qore#8896)
+        # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
+        # octets received, as they arrive, without the limit of the connection, which applies to a body received
+        # whole (qore#8896)
         if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
@@ -2599,10 +2612,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             options.max_redirects);
         *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
+        # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
+        *code discarded = exists options.max_response_body_size
+            ? bool sub (hash<auto> response) { return rf.isFollowed(response.status_code ?? 0); }
+            : NOTHING;
         while (True) {
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
-                options.max_response_body_size);
+                options.max_response_body_size, discarded);
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
@@ -2618,17 +2635,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 logRedirect(rf, resp.status_code, resp.headers);
                 rf.follow(resp.status_code, resp.status_message, resp.headers);
                 continue;
-            }
-
-            # a request with a limit of its own made in a poll operation (see above): the stream limits the decoding of
-            # the body, and the body as decoded is checked here, as it was not limited as it arrived (qore#8896)
-            if (options.max_response_body_size > 0 && exists resp.body) {
-                int size = binary(resp.body).size();
-                if (size > options.max_response_body_size) {
-                    throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the "
-                        "maximum response body size of %d bytes", http_client_diagnostic_target(request_url),
-                        options.max_response_body_size);
-                }
             }
 
             # Expose the effective (post-redirect) URL that produced this response, without user information,
@@ -3262,11 +3268,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Performs a single HTTP request with connection retry (no redirect following)
-    /** @param max_body the maximum size of the response body of this request, if given; the \c max_response_body_size
-        option otherwise
+    /** @param max_body the maximum size of the response body of this request, if given: the response is then received
+        as a stream, and its body is limited as it arrives (see @ref HttpClientStreamHandle::requestWithBodyLimit());
+        otherwise the \c max_response_body_size option limits it
+        @param discarded with \a max_body: a closure that returns @ref True for a response whose body the caller
+        discards (see @ref HttpClientStreamHandle::requestWithBodyLimit())
     */
     private hash<auto> requestIntern(string url, string method, string path,
-            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body) {
+            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
+            *code discarded) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
@@ -3297,10 +3307,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     method, http_client_diagnostic_target(path), stream.wasConnectionReused(), timeout_retried,
                     request_deadline ? (request_deadline - clock_get_monotonic_us()) / 1000 : -1);
                 stream.setDecodeText(decode_text);
-                if (exists max_body) {
-                    stream.setMaxResponseBodySize(max_body);
-                }
-                hash<auto> resp = stream.request(method, path, headers, body, timeout_ms);
+                # a request with a limit of its own receives its body as a poll operation does: limited as it arrives,
+                # without the limit of the connection, which applies to a body received whole (qore#8896)
+                hash<auto> resp = exists max_body
+                    ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
+                    : stream.request(method, path, headers, body, timeout_ms);
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
