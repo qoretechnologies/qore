@@ -1466,11 +1466,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns @ref True if a type build of a schema module that runs now builds the types of the tenant of the calling code
-    /** It does if runTenantTypeBuild() would run a build in a tenant build scope: the calling code has a tenant (see
-        createsTenantTypes()), and the tenant's own code called the code of the schema modules (RestSchemaValidator,
-        OpenApi3, Swagger, RestSchemaActions) alone, which then calls this method.  Trusted code that calls a method of
-        an object of the tenant's, such as a schema that the tenant's code constructed, acts for the tenant, and has
-        its tenant, but the types that the schema modules build for it are not the tenant's (fail closed; qore#8966)
+    /** It does if the calling code has a tenant (see createsTenantTypes()), and either the tenant's own code called
+        the code of the schema modules (RestSchemaValidator, OpenApi3, Swagger, RestSchemaActions) alone, which then
+        calls this method, or that code runs a build that the tenant's own code started in a tenant build scope (see
+        runTenantTypeBuild()).  Trusted code that calls a method of an object of the tenant's, such as a schema that
+        the tenant's code constructed, acts for the tenant, and has its tenant, but the types that the schema modules
+        build for it are not the tenant's; nor are those that they build for the code of another module that the
+        tenant's code calls in its build (fail closed; qore#8966)
 
         @return @ref True if a type build of a schema module that runs now builds the types of the tenant of the calling
         code

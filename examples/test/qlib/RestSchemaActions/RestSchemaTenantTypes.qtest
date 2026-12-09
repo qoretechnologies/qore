@@ -316,7 +316,8 @@ string sub try_probe_type(object schema, hash<RestSchemaActions::RestSchemaActio
 # a type of the tenant whose methods that the build calls call other library code, which builds for itself in the
 # tenant's build scope: it relays the build of another operation ('build'), creates an operation, whose types the
 # schema modules build for it ('create'), or runs a type build of its own, nested in the tenant's build of the same
-# schema ('nested'); the result is what that code gets
+# schema ('nested'), or calls a method of an object with arguments ('call', such as a lookup in a schema that trusted
+# code shares); the result is what that code gets.  With 'direct', the tenant's own code calls the method itself
 class RelayProbeType inherits DataProvider::QoreIntDataType {
     public {
         static *hash<auto> relay;
@@ -342,6 +343,10 @@ class RelayProbeType inherits DataProvider::QoreIntDataType {
             # direct calls of the library code: no closure or call reference of the tenant
             if (r.mode == 'build') {
                 got = RestSchemaBuildRelay::call_method(r.target, 'getResponseType');
+            } else if (r.mode == 'call') {
+                got = RestSchemaBuildRelay::call_method_args(r.target, r.method, r.args);
+            } else if (r.mode == 'direct') {
+                got = call_object_method_args(r.target, r.method, r.args);
             } else if (r.mode == 'nested') {
                 got = RestSchemaBuildRelay::NestedBuild::getType(r.schema, '/nested-probe', 'integer');
             } else {
@@ -1064,6 +1069,43 @@ string sub read_cache_member(object so, string name) {
         assertFalse(tenant_owned(hwt), "the host's wrapper type is no tenant's");
         checkSharedCallerObjects(hwt.getFields().thing, "the field of the shared property in the host's type");
         assertFalse(hwt.getFields().thing === tf, "the host's wrapper field is not the tenant's");
+
+        # in another build of the tenant, a type of the tenant's that the build calls back calls the code of another
+        # module, which looks up the shared schema object for itself: that code is not the code that the tenant's
+        # build scope builds for, so it gets the frozen objects of no tenant, never the tenant's from the keys of the
+        # tenant (before the fix, it got the tenant's field, which the tenant can change)
+        foreach hash<auto> call in (
+                {"label": "field", "target": hso, "method": "getField", "args": ("thing", NOTHING, False)},
+                {"label": "required field", "target": hso, "method": "getField", "args": ("thing",)},
+                {"label": "scalar type", "target": h, "method": "getType",
+                    "args": ("/", "string", NOTHING, NOTHING, True)},
+            ) {
+            object s = pgms.d.callFunction("new_schema", doc());
+            object op = pgms.d.callFunction("make_relay_op", s, Info, call + {"mode": "call"});
+            AbstractDataProviderType t = pgms.d.callFunction("call_method", op, "getResponseType");
+            assertTrue(tenant_owned(t), call.label + ": the tenant's own build is the tenant's");
+            auto got = pgms.d.callFunction("relay_got");
+            assertTrue(got instanceof AbstractDataField || got instanceof AbstractDataProviderType,
+                call.label + ": the other module's lookup: " + got);
+            if (got instanceof AbstractDataField) {
+                assertFalse(got === tf, call.label + ": the other module does not get the tenant's field");
+                checkSharedCallerObjects(got, call.label + ": the other module's field in the tenant's build");
+            } else {
+                assertFalse(tenant_owned(got), call.label + ": the other module's type is no tenant's");
+                assertTrue(type_frozen(got), call.label + ": the other module's type is frozen");
+            }
+        }
+        # the tenant's own callback that asks the shared schema object itself in the build gets what it gets outside
+        # of a build: the tenant's field, kept for the tenant
+        {
+            object s = pgms.d.callFunction("new_schema", doc());
+            object op = pgms.d.callFunction("make_relay_op", s, Info, {"mode": "direct", "target": hso,
+                "method": "getField", "args": ("thing", NOTHING, False)});
+            AbstractDataProviderType t = pgms.d.callFunction("call_method", op, "getResponseType");
+            assertTrue(tenant_owned(t), "direct: the tenant's own build is the tenant's");
+            auto got = pgms.d.callFunction("relay_got");
+            assertTrue(got === tf, "direct: the tenant's callback gets the tenant's field: " + got);
+        }
 
         # the tenant changes its field: what the host gets is unchanged
         auto host_default = hf.getDefaultValue();

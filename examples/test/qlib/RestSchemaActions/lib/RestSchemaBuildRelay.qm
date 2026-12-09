@@ -24,6 +24,11 @@ public auto sub call_method(object o, string m) {
     return call_object_method(o, m);
 }
 
+#! calls a method of an object with arguments for the caller, as library code that uses a schema does
+public auto sub call_method_args(object o, string m, *list<auto> args) {
+    return call_object_method_args(o, m, args);
+}
+
 #! creates an object of a class for the caller, as library code that builds schema objects does
 public object sub new_object(string cls, *list<auto> args) {
     return create_object_args(cls, args);

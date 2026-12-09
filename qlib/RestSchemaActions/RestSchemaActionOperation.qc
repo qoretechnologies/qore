@@ -207,7 +207,10 @@ public class RestSchemaActionOperation {
         # that tenant, which only it changes (qore#8966): the tenant creates shared objects, but the mark guards only
         # the operation's own members, as an object that a shared object holds is shared only if it is marked itself;
         # the tenant's types are not marked, are refused by freeze() and by the process-wide registries, and refuse
-        # a change by any other caller, so that code that the tenant hands the operation to reads them only
+        # a change by any other caller, so that code that the tenant hands the operation to reads them only.  Such an
+        # operation is a shared object (SandboxManager::isSharedObject()) whose types are not: that the operation is
+        # shared does not make what it gives safe to keep for every caller; code that keeps its types process-wide
+        # freezes them (freeze() fails for the tenant's types) or checks them with isSharedObject() itself
         if (SandboxManager::createsSharedObjects()) {
             if (request_type) {
                 request_type.freezeForCaller();

@@ -4019,9 +4019,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             the enforcement level of tenant isolation, and the tenant's own code called the schema modules alone (see
             @ref DataProvider::AbstractDataProviderType::buildsForCallerTenant() "AbstractDataProviderType::buildsForCallerTenant()":
             not trusted code that calls a method of this schema, which acts for the tenant that constructed it; in a
-            tenant build scope that is open in the calling thread, the scope decides, so that the tenant's nested builds,
-            in which no caller is found, and code that the build calls back, which acts for the tenant in its build,
-            build the tenant's types)
+            tenant build scope that is open in the calling thread, the code that runs the tenant's build, also its
+            nested builds, in which no caller is found, builds the tenant's types, as does the tenant's own code that
+            the build calls back when it calls the schema modules itself, but not the code of another module that
+            such code calls)
             and the code owns this schema (by the owner rule of
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
             that its own code constructs).  The caches of the schema, which every caller of the schema reads, never

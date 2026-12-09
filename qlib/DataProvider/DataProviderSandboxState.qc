@@ -406,14 +406,24 @@ class DataProviderSandboxState {
     }
 
     #! Returns @ref True if a type build that the schema modules run now builds the types of the tenant of the calling code
-    /** In a tenant build scope that is open on the current thread, whose build the tenant's own code started (see
-        runTenantTypeBuild()), it does if the calling code has a tenant (see callerHasTenant()), as the walk of the
-        callers ends at the start of the build; outside of one, if the tenant's own code called the code of the schema
-        modules alone (see getTenantBuildCaller()); called by the code of the schema modules (qore#8966)
+    /** It does if the calling code has a tenant (see callerHasTenant()) and either:
+        - the code of the schema modules that calls this is the code that a tenant build scope that is open on the
+          current thread builds for (see isInTenantBuild()): the code that runs the build that the tenant's own code
+          started (see runTenantTypeBuild()), also where the walk of the callers ends at the start of a build nested
+          in it, or
+        - the tenant's own code called the code of the schema modules alone (see getTenantBuildCaller()), in a scope
+          or not, as a callback of the tenant's that a build calls does when it calls the schema modules itself.
+
+        The code of another module or %Program that the tenant's code calls in its build (such as a module that keeps
+        what it gets from a schema that trusted code shares) is neither, nor is the code of the schema modules that
+        such code calls: it gets the frozen types and fields of no tenant, never what is kept for the tenant.  Called
+        by the code of the schema modules (qore#8966)
     */
     static bool buildsForCallerTenant() {
-        if (inTenantBuildScope()) {
-            return callerHasTenant();
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        if (scope) {
+            return callerHasTenant() && (DataProviderSandboxState::isInTenantBuild(scope)
+                || exists getTenantBuildCaller());
         }
         return exists getTenantBuildCaller();
     }
