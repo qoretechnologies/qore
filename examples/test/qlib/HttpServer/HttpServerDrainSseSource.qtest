@@ -184,6 +184,13 @@ class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
                     "hdr": {"Content-Type": "text/plain"},
                     "sse_source": src,
                 };
+            case "/sse-source-bad-ct":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "bad-ct",
+                    "hdr": {"Content-Type": "text/event-streamx"},
+                    "sse_source": src,
+                };
         }
         return <HttpResponseInfo>{"code": 404, "body": "unknown", "hdr": {"Content-Type": "text/plain"}};
     }
@@ -274,6 +281,11 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
                 return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeSse}};
             case "/sock-sse-params":
                 return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream; charset=utf-8"}};
+            case "/sock-sse-dup-keys":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse, "content-type": "text/plain"},
+                };
         }
         return <HttpResponseInfo>{"code": 404, "body": "unknown", "hdr": {"Content-Type": "text/plain"}};
     }
@@ -373,6 +385,23 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         assertEq(0, src.stopped.waitForZero(Timeout), "control: sse_source stopped on stream end");
         assertEq(1, src.getStarts(), "control: sse_source started once");
         assertEq(1, src.getStops(), "control: sse_source stopped once");
+
+        # Negative routing control: text/event-streamx prefix match must NOT start an SSE stream
+        {
+            Socket c2();
+            c2.connect("127.0.0.1:" + port);
+            on_exit c2.close();
+            c2.send("GET /sse-source-bad-ct HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h2 = c2.readHTTPHeader(Timeout);
+            assertEq(200, h2.status_code, "control: GET /sse-source-bad-ct returns 200");
+            int len2 = (h2."content-length" ?? 0).toInt();
+            assertEq("bad-ct", c2.recvBinary(len2, Timeout).toString("utf8"),
+                "control: GET /sse-source-bad-ct returns finite body instead of streaming");
+            TrackedSseSource src2 = handler.getLastSource();
+            assertEq(0, src2.stopped.waitForZero(Timeout), "control: unused sse_source stopped");
+            assertEq(0, src2.getStarts(), "control: text/event-streamx sse_source never started");
+            assertEq(1, src2.getStops(), "control: text/event-streamx sse_source stopped once");
+        }
     }
 
     testNonDrainingSocketControl() {
@@ -499,6 +528,7 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             {"method": "GET",  "path": "/sse-source-204",         "code": 204, "has_src": True},
             {"method": "GET",  "path": "/sse-source-404",         "code": 404, "has_src": True},
             {"method": "GET",  "path": "/sse-source-non-sse",     "code": 200, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-bad-ct",      "code": 200, "has_src": True},
             {"method": "GET",  "path": "/sse-source-bad",         "code": 500, "has_src": False,
                 "expect_log": "expecting HttpServerAsyncIo::AbstractSseEventSource",
                 "forbid_log": "METHOD-DOES-NOT-EXIST"},
@@ -598,6 +628,7 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             {"method": "GET",  "path": "/sock-sse-204",         "code": 204, "dereg": 0},
             {"method": "GET",  "path": "/sock-sse-404",         "code": 404, "dereg": 0},
             {"method": "GET",  "path": "/sock-sse-params",      "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-dup-keys",    "code": 204, "dereg": 0},
         );
         foreach hash<auto> tc in (cases) {
             string label = sprintf("%s %s", tc.method, tc.path);
