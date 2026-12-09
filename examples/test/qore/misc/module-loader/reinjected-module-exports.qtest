@@ -50,10 +50,10 @@ public namespace ReinjectedNoOriginFunctionNs {
 
 #! A module loaded into a Program that inherited its declarations from its parent exports them (qore#8948)
 /** A Program created by code that has loaded a module inherits the module's public classes, constants, enums and
-    typedefs from its parent (qore#8975 for typedefs).  When the module is reinjected into it with Program::loadApplyToUserModule(), the module's source
-    declares them again: the Program keeps the inherited declarations, and must export them as the module's own, or
-    the module exports none of them, and every module that requires the reinjected module afterwards cannot find its
-    classes and constants.
+    typedefs from its parent (qore#8975 for typedefs).  When the module is reinjected into it with
+    Program::loadApplyToUserModule(), the module's source declares them again: the Program keeps the inherited
+    declarations, and must export them as the module's own, or the module exports none of them, and every module that
+    requires the reinjected module afterwards cannot find its classes and constants.
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
     adds no export.  A Program does not export the classes, constants, enums, hashdecls, typedefs and functions that
@@ -180,6 +180,8 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
                 "typedef 'Origin' has already been defined");
         });
         addTestCase("code outside a module that declares inherited declarations is refused", \nonModuleDuplicate());
+        addTestCase("a typedef that the Program's own source declared in an inherited namespace is a duplicate",
+            \ownTypedefDuplicate());
         set_return_value(main());
     }
 
@@ -378,6 +380,23 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         Program container = inheritingProgram();
         assertThrows("PARSE-EXCEPTION", "has already been defined", \container.parse(),
             ("%new-style\n" + apiDeclarations(api), "redeclaration"));
+        # the module's typedef alone, so that the error is the typedef's (qore#8975)
+        assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s'", api),
+            \container.parse(), (sprintf("%%new-style\npublic namespace %s {\n    public typedef Names = "
+                "list<string>;\n}\n", api), "typedef-redeclaration"));
+    }
+
+    #! A typedef that a Program's own source declared is a duplicate when its source declares it again (qore#8975)
+    /** The namespace is inherited, so its typedefs are kept on a redeclaration only when they were copied into the
+        Program (inherited from its parent or imported with a module); a typedef of the Program's own earlier parse is
+        not, and its redeclaration is an error
+    */
+    ownTypedefDuplicate() {
+        Program pgm = inheritingProgram();
+        string decl = "public namespace ReinjectedNoOriginTypedefNs {\n    public typedef Own = list<int>;\n}\n";
+        pgm.parse(decl, "first");
+        assertThrows("PARSE-EXCEPTION", "typedef 'Own' has already been defined in '::ReinjectedNoOriginTypedefNs'",
+            \pgm.parse(), (decl, "second"));
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
