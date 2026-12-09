@@ -803,7 +803,10 @@ public class HttpRedirectFollower {
         \c "\@" and took the text after it for the host.  A location is chosen by the server and has none of the user
         information of a URL configured for %Qore 2, and the origin-bound headers of the request are not sent to
         another origin (see @ref isOriginBoundHeader()), so no credentials can be sent to a host that the location
-        does not name as RFC 3986 reads it.
+        does not name as RFC 3986 reads it.  Only the \c Authorization, \c Cookie, and \c Host headers are bound to the
+        origin: another header that carries credentials, such as an \c X-Api-Key header or the header named by the
+        \c token_api_key_header option of the RestClient and RestClientIo modules, is still sent to the origin of the
+        location (qore#9054).
 
         @param status_code the status code of the redirect response
         @param status_message the status message of the redirect response
@@ -935,7 +938,8 @@ public class HttpRedirectFollower {
 
     #! Returns @ref True if the given request header is bound to the origin of the request
     /** \c Authorization, \c Cookie, and \c Host name or authenticate the origin of a request; when a redirect leads
-        to another origin, they are not sent there
+        to another origin, they are not sent there; other headers, also ones that carry credentials such as an
+        \c X-Api-Key header, are sent there (qore#9054)
 
         @param name the header name, compared case-insensitively
     */
