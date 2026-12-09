@@ -208,8 +208,9 @@ class CrLfInjectionTest inherits QUnit::Test {
                 "control characters other than horizontal tab", ex.desc);
             assertEq(Err::EINVAL, ex.arg);
         }
-        assertThrows("SOCKET-SEND-ERROR", "HTTP header name \"X-A\\\\x0d\\\\x0aInjected\" contains a control "
-            "character", \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
+        # no character of a name is given, as a value or a secret can be in it (a field given as "name: value")
+        assertThrows("SOCKET-SEND-ERROR", "^HTTP header name contains a control character",
+            \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
         # another control character than horizontal tab

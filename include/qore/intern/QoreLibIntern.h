@@ -2841,8 +2841,10 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the exception, as a header can carry credentials
-    (ex: \c Authorization or \c Cookie)
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); neither a value nor a name is
+    shown in the exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and so can a name
+    given as <tt>"name: value"</tt>: the error of a value names the field only if its name is an HTTP token, and
+    otherwise gives only the length of the name and the offset of its first byte that is not allowed
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
@@ -2850,9 +2852,10 @@ DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char*
 
 //! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
 /** Neither can contain NUL, NEL or other control characters than horizontal tab, by the text rule of
-    q_check_http_string() for a string in UTF-8; neither is
-    shown in the exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and so can a name
-    given as <tt>"name: value"</tt>
+    q_check_http_string() for a string in UTF-8; neither is shown in the exception, as a header can carry credentials
+    (ex: \c Authorization or \c Cookie), and so can a name given as <tt>"name: value"</tt>: the error of a value
+    names the field only if its name is an HTTP token (or ":" and a token), and otherwise gives only the length of the
+    name and the offset of its first byte that is not allowed
 
     @return 0 if the field can be sent, -1 if not and an exception was raised
 */

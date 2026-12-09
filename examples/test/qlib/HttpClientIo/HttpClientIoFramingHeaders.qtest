@@ -121,6 +121,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("fields that say what the client does are sent", \testAllowed());
         addTestCase("control characters in values", \testControlCharacters());
         addTestCase("control characters through the Socket API of HTTP/2 and HTTP/3", \testSocketControlCharacters());
+        addTestCase("a name with a secret is not given by the C++ checks", \testSecretNames());
         set_return_value(main());
     }
 
@@ -436,5 +437,66 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             }
             assertEq("cl=3 te=- body=3", mgr.request(urls.h3, "POST", "/", NOTHING, "abc").body, "h3");
         }
+    }
+
+    #! asserts that header fields are refused below the client on each protocol, without a character of the name
+    /** Through Socket::sendHTTPMessage() and the HTTP/1.1 poll operation, Socket::submitHttp2Request() and
+        Socket::submitQuicRequest(); nothing reaches the server
+    */
+    private assertRefusedBelowClient(list<hash<auto>> rows, string label) {
+        foreach hash<auto> hdr in (rows) {
+            hash<string, code> calls;
+            # HTTP/1.1: the raw Socket API and the poll operation of the client's connection
+            {
+                Socket s();
+                s.connect(urls.h1.substr(7), 30s);
+                calls."h1 Socket::sendHTTPMessage()" = sub () {
+                    on_exit s.close();
+                    s.sendHTTPMessage("GET", "/", "1.1", hdr, "");
+                };
+            }
+            HttpClientConnectionManager mgr1 = getManager("h1");
+            on_exit mgr1.closeAll();
+            HttpClientConnection conn = mgr1.acquireStream(urls.h1).getConnection();
+            assertTrue(conn.waitForReady(30s), "the HTTP/1.1 connection is ready");
+            object op = conn.getPollOperation();
+            calls."h1 poll operation" = sub () { op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1); };
+            *HttpClientConnectionManager mgr2;
+            on_exit if (mgr2) { mgr2.closeAll(); }
+            if (urls.h2) {
+                mgr2 = getManager("h2");
+                Socket s2 = getSocket(mgr2, urls.h2);
+                calls."h2 Socket::submitHttp2Request()" = sub () {
+                    s2.submitHttp2Request({":method": "GET", ":scheme": "https", ":authority": "127.0.0.1",
+                        ":path": "/"} + hdr);
+                };
+            }
+            *HttpClientConnectionManager mgr3;
+            on_exit if (mgr3) { mgr3.closeAll(); }
+            if (urls.h3) {
+                mgr3 = getManager("h3");
+                Socket s3 = getSocket(mgr3, urls.h3);
+                calls."h3 Socket::submitQuicRequest()" = sub () { s3.submitQuicRequest("GET", "/", hdr); };
+            }
+            foreach hash<auto> i in (calls.pairIterator()) {
+                string what = sprintf("%s %s: %s", label, i.key, (keys hdr)[0].length());
+                int before = handler.count.getCount();
+                try {
+                    i.value();
+                    fail(what + ": not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("^(SOCKET-SEND-ERROR|HTTP-HEADER-ERROR)$", ex.err, what);
+                    assertEq(-1, get_exception_string(ex).find("SECRET"), what + ": no character of the name");
+                }
+                assertEq(before, handler.count.getCount(), what + ": nothing reaches the server");
+            }
+        }
+    }
+
+    testSecretNames() {
+        # a value with a control character in a field whose name carries a secret (a field given as "name: value"):
+        # the error names the field only if its name is a token
+        assertRefusedBelowClient(({"X-S: SECRETzz": "a\r\nb"}, {"X-S: SECRETzz": Marker + chr(1)},
+            {"X-S SECRETzz": "a\nb"}), "value");
     }
 }

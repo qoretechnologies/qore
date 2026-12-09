@@ -2890,6 +2890,35 @@ static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* e
     return true;
 }
 
+// true for a character of an HTTP token (RFC 9110 section 5.6.2), which a field name is
+static bool q_http_tchar(char ch) {
+    unsigned char c = static_cast<unsigned char>(ch);
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c && strchr("!#$%&'*+-.^_`|~", c));
+}
+
+// returns the offset of the first byte of a field name that is not a character of an HTTP token, or its length if it
+// is a token
+static size_t q_http_token_end(const char* name, size_t len) {
+    assert(name || !len);
+    return std::find_if_not(name, name + len, q_http_tchar) - name;
+}
+
+// makes the label of a header field value for an error: the field is named only if its name is an HTTP token (or a
+// pseudo-header field name: ":" and a token), as a name that is not one can carry a value or a secret (a field given
+// as "name: value"); then only its length and the offset of its first byte that is not allowed are given
+static void q_http_value_label(QoreString& what, const char* name, size_t name_len) {
+    assert(name || !name_len);
+    size_t start = name_len && name[0] == ':' ? 1 : 0;
+    size_t end = start + q_http_token_end(name + start, name_len - start);
+    if (name_len > start && end == name_len) {
+        what.sprintf("HTTP header '%.*s' value", static_cast<int>(name_len), name);
+        return;
+    }
+    what.sprintf("the value of an HTTP header whose name is not an HTTP token (%zu bytes, first byte that is not "
+        "allowed at offset %zu)", name_len, end);
+}
+
 // checks a string of an HTTP/2 or HTTP/3 header block or trailer section, which is sent as UTF-8 text (see
 // qore_get_http_header_pairs()), by the text rule of q_check_http_string(), which the single pass applies to most
 // strings without a copy
@@ -2917,8 +2946,8 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     if (q_http_text_clean(value, value_len, QCS_UTF8)) {
         return 0;
     }
-    // the name has no NUL character now, so it is given whole
-    QoreStringMaker what("HTTP header '%s' value", name);
+    QoreString what;
+    q_http_value_label(what, name, name_len);
     return q_check_http_utf8(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
 }
 
@@ -2939,17 +2968,19 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         if (q_http_text_clean(str->c_str(), str->size(), str->getEncoding())) {
             return 0;
         }
-        QoreStringMaker what("HTTP header '%s' value", name);
+        QoreString what;
+        q_http_value_label(what, name, strlen(name));
         return q_check_http_string(**str, what.c_str(), "HTTP header values", err, true, xsink);
     };
     ConstHashIterator hi(headers);
     while (hi.next()) {
         // the name is a hash key, which has no NUL character; a CR or LF in it would start another header; it is a
-        // string in the default encoding only for a name that the single pass does not accept
+        // string in the default encoding only for a name that the single pass does not accept; no character of it is
+        // given, as a value or a secret can be in it (a field given as "name: value")
         const char* key = hi.getKey();
         if (!q_http_text_clean(key, strlen(key), QCS_DEFAULT)) {
             QoreString name(key, QCS_DEFAULT);
-            if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, false, xsink)) {
+            if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, true, xsink)) {
                 return -1;
             }
         }
@@ -3015,17 +3046,10 @@ static int q_check_http_trailer_name(const char* name, size_t name_len, const ch
     assert(xsink);
     // a name that is not a token (RFC 9110 section 5.6.2) could end the field and start another one, or a message;
     // no character of it is given, as a value or a secret can be in it (a field given as "name: value")
-    auto is_tchar = [](char ch) -> bool {
-        unsigned char c = static_cast<unsigned char>(ch);
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c && strchr("!#$%&'*+-.^_`|~", c));
-    };
-    const char* end = name + name_len;
-    const char* p = std::find_if_not(name, end, is_tchar);
-    if (!name_len || p != end) {
+    size_t end = q_http_token_end(name, name_len);
+    if (!name_len || end != name_len) {
         xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP trailer field name is not an HTTP "
-            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len,
-            static_cast<size_t>(p - name)));
+            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
         return -1;
     }
     for (const char* field : q_http_trailer_refused_fields) {
