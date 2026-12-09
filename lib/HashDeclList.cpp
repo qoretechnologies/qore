@@ -99,7 +99,13 @@ HashDeclList::HashDeclList(const HashDeclList& old, const QoreParseOptions& po, 
 
         //printd(5, "HashDeclList::HashDeclList() this: %p copying '%s' %p to target\n", this, i.second->getName(), i.second);
         TypedHashDecl* hd = new TypedHashDecl(*i.second);
-        typed_hash_decl_private::get(*hd)->setNamespace(ns);
+        typed_hash_decl_private* p = typed_hash_decl_private::get(*hd);
+        p->setNamespace(ns);
+        // the Program that the namespace is copied into does not export the public user hashdecls that it inherited,
+        // as it does not export the classes that it inherited (qore#9051); the copy is the list's own
+        if (p->isUserPublic()) {
+            p->setInherited();
+        }
         addInternal(hd);
     }
     // Update local parent pointers to point to hashdecls in this list (not the source list)

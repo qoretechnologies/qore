@@ -57,6 +57,18 @@ std::vector<FunctionEntry*> FunctionList::getEntriesInDeclarationOrder() const {
 FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const QoreParseOptions& po) {
     bool no_user = static_cast<bool>(po & PO_NO_INHERIT_USER_FUNC_VARIANTS);
     bool no_builtin = static_cast<bool>(po & PO_NO_SYSTEM_FUNC_VARIANTS);
+    // adds an entry copied from \a old; the Program that the namespace is copied into does not export the public user
+    // functions that it inherited, as it does not export the classes that it inherited (qore#9051): the entry is the
+    // list's own.  The entry is released if it cannot be added
+    auto add_inherited = [this](FunctionEntry* fe, const QoreFunction* f) {
+        fe->inherited = f->hasUserPublic();
+        try {
+            insert(std::make_pair(fe->getName(), fe));
+        } catch (...) {
+            fe->deref();
+            throw;
+        }
+    };
     for (fl_map_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
         QoreFunction* f = i->second->getFunction();
         // all user functions with all of their variants are shared for a debugger
@@ -71,7 +83,7 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
             fe->setSharesFunction();
             i->second->setSharesFunction();
             fe->setDeclSeq(i->second->getDeclSeq());
-            insert(std::make_pair(fe->getName(), fe));
+            add_inherited(fe, f);
             continue;
         }
         if (f->allPrivate()) {
@@ -102,7 +114,7 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
             fe = new FunctionEntry(i->first, new QoreFunction(*f, po.getLo()), ns);
         }
         fe->setDeclSeq(i->second->getDeclSeq());
-        insert(std::make_pair(fe->getName(), fe));
+        add_inherited(fe, f);
     }
 }
 

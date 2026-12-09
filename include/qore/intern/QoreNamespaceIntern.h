@@ -68,10 +68,10 @@ class qore_ns_private;
 
 //! How a public declaration that a parse makes again relates to the one that an imported namespace inherited
 /** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
-    constants and enums from its parent (qore#5331).  When a parse in it declares one of them again as public:
+    constants, enums, hashdecls, typedefs and functions from its parent (qore#5331), and does not export them
+    (qore#8994, qore#9051).  When a parse in it declares an inherited class, constant or enum again as public:
     - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
-      and the parsed one dropped, and the redeclaration adds no export (#5331): the Program does not export the
-      classes, constants and enums that it inherited (qore#8994);
+      and the parsed one dropped, and the redeclaration adds no export (#5331);
     - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
       into the Program, also a module of the same name loaded again from another source): the inherited one is kept
       and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
@@ -135,6 +135,9 @@ struct TypedefEntry {
     QoreTypeRefSlot typeInfo;
     bool pub = false;                            //!< is this typedef public?
     bool mod_imported = false;                   //!< copied in by importing a module; never exported again
+    //! copied into a Program from its parent, which does not export it (qore#9051); not copied: set by the namespace
+    //! copy that makes the copy
+    bool inherited = false;
     std::string from_module;                     //!< module that defined this typedef
     //! the namespace that declares the typedef while the Program that declares it is parsed, in which its type is
     //! resolved; not copied: a copy imported into another Program has the resolved type
@@ -163,11 +166,11 @@ struct TypedefEntry {
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
-    /** A public typedef the Program received by importing another module is not: a module exports only its own
-        declarations and the modules it reexports.
+    /** A public typedef the Program received by importing another module or inherited from its parent is not: a
+        module exports only its own declarations and the modules it reexports (qore#9051)
     */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !mod_imported;
+        return pub && !mod_imported && !inherited;
     }
 
     DLLLOCAL ~TypedefEntry() {
@@ -406,7 +409,13 @@ public:
         if (!(po & PO_NO_TYPEDEF)) {
             for (const auto& i : old.typedefMap) {
                 if (i.second->pub || q_inherit_all_user_code) {
-                    typedefMap[i.first] = new TypedefEntry(*i.second);
+                    std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
+                    // the Program that the namespace is copied into does not export the public typedefs that it
+                    // inherited, as it does not export the classes that it inherited (qore#9051)
+                    td->inherited = td->pub;
+                    TypedefEntry*& slot = typedefMap[i.first];
+                    assert(!slot);
+                    slot = td.release();
                 }
             }
         }
