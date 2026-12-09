@@ -13,6 +13,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires Util
+%requires ../../../EncodingCapability.qm
 
 %exec-class HttpClientUrlEncodingTest
 
@@ -124,7 +125,13 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         # a URL long enough that its conversion checks for cancellation where the platform validates the encoding
         # while it converts it (ex: UCS-4 with glibc); the conversion of the URL alone in the same state gives the
         # expected result on each platform
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in ("UCS-4", "UCS-4LE", "UTF-16LE", "UTF-32LE", "IBM037") {
+            if (cannot(enc, "http://usr:pw@127.0.0.1:1/x", \skipped)) {
+                continue;
+            }
             string url = convert_encoding("http://usr:pw@127.0.0.1:1/" + strmul("x", 200000), enc);
             string expected = runCancelled(sub () { string utf8 = convert_encoding(url, "UTF-8"); remove utf8; });
             if (expected != "ok") {
@@ -139,6 +146,26 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
                 assertEq(expected, rv == "ok" ? rv : rv.split(":")[0], enc + " " + c[0] + ": " + rv);
             }
         }
+        skipUnusable(skipped);
+    }
+
+    #! returns True if the iconv library of the platform cannot convert the text to and from the encoding
+    /** the reason is then added to \a skipped as a key
+    */
+    private static bool cannot(string enc, string text, reference<hash<string, bool>> skipped) {
+        *string reason = encoding_cannot_convert(enc, text);
+        if (reason) {
+            skipped{reason} = True;
+            return True;
+        }
+        return False;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
     }
 
     #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too
@@ -150,6 +177,10 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
     private bool hasSecret(string text, string secret) {
         binary b = binary(text);
         foreach string enc in (("UTF-8",) + Encodings) {
+            # no text of the test is in an encoding that the platform cannot convert the password to
+            if (encoding_cannot_encode(enc, secret)) {
+                continue;
+            }
             if (b.find(binary(convert_encoding(secret, enc))) >= 0) {
                 return True;
             }
@@ -161,7 +192,13 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         # a fake password
         string secret = "pw" + get_random_string(12);
         string expected = "http://usr:<masked>@127.0.0.1:8081/dir";
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in (Encodings) {
+            if (cannot(enc, "http://usr:pw@127.0.0.1:2121/dir", \skipped)) {
+                continue;
+            }
             string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:8081/dir", enc);
             string label = enc;
 
@@ -178,6 +215,7 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
             s.setProxyURL(url);
             assertText(expected, s.getSafeProxyURL(), label + " setProxyURL()");
         }
+        skipUnusable(skipped);
     }
 
     invalidTest() {
@@ -204,7 +242,13 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
     lineTest() {
         # a fake password
         string secret = "pw" + get_random_string(12);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in ("IBM037", "IBM500", "CP1026", "UTF-16LE") {
+            if (cannot(enc, "http://usr:pw\r\nX@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
             foreach string c in ("\r", "\n", chr(0)) {
                 string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:1/a" + c + "X-Test: 1", enc);
                 string label = sprintf("%s %y", enc, c);
@@ -227,6 +271,7 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
                 }
             }
         }
+        skipUnusable(skipped);
     }
 
     #! returns \a str as an inline short string (a debug build only; issue #7038)
@@ -272,7 +317,13 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
             ("IBM037", <7573c3a9723a7077c3a958>),
             ("UTF-16LE", <7573c3a9723a7077c3a958>),
         );
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach list<auto> c in (cases) {
+            if (cannot(c[0], "http://us\u00e9r:pw\u00e9X@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
             RawHttpServer server();
             string url = convert_encoding(sprintf("http://us\u00e9r:pw\u00e9X@127.0.0.1:%d/", server.getPort()),
                 c[0]);
@@ -283,5 +334,6 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
             assertEq(1, reqs.size(), c[0]);
             assertEq(c[1], getBasicCredentials(reqs[0]), c[0]);
         }
+        skipUnusable(skipped);
     }
 }
