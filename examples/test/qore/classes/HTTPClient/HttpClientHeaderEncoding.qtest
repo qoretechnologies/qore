@@ -192,6 +192,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         addTestCase("strings at the edges of the single pass", \edgeTest());
         addTestCase("error descriptions escape C1 controls", \escapeTest());
         addTestCase("Proxy-Authorization values of the poll operations", \proxyAuthorizationTest());
+        addTestCase("strings that are not valid in their encoding", \invalidTextTest());
         set_return_value(main());
     }
 
@@ -470,5 +471,59 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
                 assertNeq(-1, got.find(binary("\r\nProxy-Authorization: " + v + "\r\n")), cls + " " + v + ": sent");
             }
         }
+    }
+
+    #! a string that is not valid in its encoding, and so cannot be converted to UTF-8 to be checked as text, is
+    #! refused, though its bytes have no control character; it is not sent
+    invalidTextTest() {
+        # (description, the bytes of the string, its encoding): a lead byte without its trail byte, or a byte that is
+        # not a character of the encoding
+        list<list<auto>> invalid = (
+            ("Shift_JIS lead byte at the end", <6182>, "SHIFT_JIS"),
+            ("Shift_JIS 0xff", <61ff62>, "SHIFT_JIS"),
+            ("GB18030 lead byte at the end", <6181>, "GB18030"),
+            ("ISO-2022-JP 0xff", <61ff62>, "ISO-2022-JP"),
+        );
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        Socket s();
+        s.connect("127.0.0.1:" + server.getPort());
+        on_exit s.close();
+        code check = sub (string err, code call, string desc) {
+            try {
+                call();
+                assertTrue(False, desc + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err, desc);
+                assertRegex("is not valid in its encoding", ex.desc, desc);
+            }
+        };
+        foreach list<auto> c in (invalid) {
+            string v = c[1].toString(c[2]);
+            # the bytes have no control character, and the string cannot be converted
+            assertEq(-1, c[1].find(<0a>), c[0]);
+            assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (v, "UTF-8"), c[0]);
+            check("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Invalid": v}); }, c[0] + " HTTPClient value");
+            check("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X-Invalid": v}); },
+                c[0] + " default header");
+            check("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, convert_encoding("GET", c[2]) + v, "/"); },
+                c[0] + " method");
+            check("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Invalid": v}); },
+                c[0] + " Socket value");
+            check("SOCKET-SEND-ERROR", sub () {
+                s.sendHTTPResponse(200, convert_encoding("OK", c[2]) + v, "1.1", {}, binary());
+            }, c[0] + " Socket status message");
+            # the connection object is kept while the operation exists: the operation does not hold it
+            AbstractHttpPollConnection conn();
+            Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:1", "target.example", 443, True, True, False,
+                conn);
+            check("HTTP-HEADER-ERROR", sub () { op.setProxyAuthorization(v); }, c[0] + " Proxy-Authorization");
+        }
+        # the client still works, and nothing refused was sent
+        h.get("/");
+        assertEq(-1, server.getReceived().find(binary("X-Invalid")), "no refused header sent");
+        assertEq(-1, server.getReceived().find(binary("OKa")), "no refused status line sent");
     }
 }
