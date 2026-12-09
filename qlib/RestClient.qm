@@ -220,6 +220,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     token request when the client returns redirect responses with \c redirect_passthru); the token endpoint is
     configured with its final URL.  The other requests of the client follow redirects as its options set.
 
+    A synchronous @ref RestClient::RestClient "RestClient" makes its token request with its own HTTP connection, and
+    changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
+    requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
+    overlap and always restore the client's own settings.  The other requests of a synchronous client are not
+    serialized with its token requests: a client that is used by several threads at once can be given a
+    @ref RestClient::RestClientPool "RestClientPool", or be replaced by @ref restclientiointro "RestClientIo", whose
+    token requests change no state of the client (they take a redirect limit of their own for each request).
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -245,7 +253,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
-    - OAuth2 and custom token requests do not follow HTTP redirects (see @ref restclient_token_redirects)
+    - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
+      are serialized (see @ref restclient_token_redirects)
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -2523,6 +2532,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Global monotonic sequence for fresh-copy verification (qore#8630)
         static Sequence copy_seq(1);
+
+        #! Serializes the token and credential requests of the client (see @ref enterTokenRequest())
+        transient Gate token_request_gate();
     }
 
     private {
@@ -4390,9 +4402,8 @@ hash<auto> ans = rest.del("/orders/1");
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
         # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
         # operation starts
-        int max_redirects = getMaxRedirects();
-        setMaxRedirects(0);
-        on_exit setMaxRedirects(max_redirects);
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 
@@ -4708,9 +4719,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private hash<auto> customGetTokenIntern(*reference<hash<auto>> info, *bool refresh) {
         # the request does not follow redirects (see @ref restclient_token_redirects)
-        int max_redirects = getMaxRedirects();
-        setMaxRedirects(0);
-        on_exit setMaxRedirects(max_redirects);
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         hash<auto> auth_hdr;
         *hash<auto> body = setupCustomGetToken(\auth_hdr);
         hash<auto> resp;
@@ -5459,6 +5469,34 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return oauth2Auth(getOAuth2LoginInfo(oauth2_grant_type), \info);
     }
 
+    #! Enters a token or credential request of the client and returns the redirect limit to restore
+    /** The request does not follow redirects: the client's limit is set to 0 until @ref exitTokenRequest(), which
+        gets the returned limit.  The token and credential requests of the client, which change its URL, credentials,
+        serialization, validator and redirect limit while they run, are serialized by a recursive lock, so that two of
+        them cannot overlap, and a request never restores the limit or the state that another one changed: the limit
+        that is restored is always the client's own (see @ref restclient_token_redirects; qore#9035).
+
+        @return the redirect limit of the client, to pass to @ref exitTokenRequest()
+
+        @since %RestClient 2.7
+    */
+    private int enterTokenRequest() {
+        token_request_gate.enter();
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        return max_redirects;
+    }
+
+    #! Leaves a token or credential request of the client: restores its redirect limit and releases the lock
+    /** @param max_redirects the limit returned by @ref enterTokenRequest()
+
+        @since %RestClient 2.7
+    */
+    private exitTokenRequest(int max_redirects) {
+        setMaxRedirects(max_redirects);
+        token_request_gate.exit();
+    }
+
     #! Starts a non-blocking I/O operation to authenticate with an OAuth2 server and acquire an auth token
     /** @since %RestClient 2.0
     */
@@ -5467,6 +5505,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return sealed_creds.startPollRequestToken(login, getProxyURL());
         }
+        # the request does not follow redirects, and the changes of the client's state below are serialized with the
+        # other token requests (see @ref restclient_token_redirects); the limit is taken when the operation starts
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
@@ -5505,11 +5547,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "hdr": auth_hdr,
             });
         }
-        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
-        # operation starts
-        int max_redirects = getMaxRedirects();
-        setMaxRedirects(0);
-        on_exit setMaxRedirects(max_redirects);
         return startPollSendRecv("POST", path, request_body, auth_hdr);
     }
 
@@ -5521,6 +5558,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sealed_creds) {
             return gotOAuth2LoginInfo(sealed_creds.requestToken(login, getProxyURL()), refresh);
         }
+        # the token request does not follow redirects, and the changes of the client's state are serialized with the
+        # other token requests (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         # do not send a basic auth header in the request
         clearUserPassword();
         # restore the username and password on exit
@@ -5535,10 +5576,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
-        # the token request does not follow redirects (see @ref restclient_token_redirects)
-        int max_redirects = getMaxRedirects();
-        setMaxRedirects(0);
-        on_exit setMaxRedirects(max_redirects);
+        # the token request does not follow redirects, and the changes of the client's state are serialized with the
+        # other token requests (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
 
         # clear connection path for login call
         *string path = getConnectionPath();

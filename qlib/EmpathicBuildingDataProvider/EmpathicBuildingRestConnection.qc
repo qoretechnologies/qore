@@ -171,9 +171,8 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         body again to its target (see @ref restclient_token_redirects)
     */
     private hash<auto> doHaltianTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info) {
-        int max_redirects = getMaxRedirects();
-        setMaxRedirects(0);
-        on_exit setMaxRedirects(max_redirects);
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         return RestClient::doRequestIntern("POST", url, login, \info).body;
     }
 
