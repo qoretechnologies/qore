@@ -2025,8 +2025,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
         checkRequestBody(method, headers, body);
         hash<UrlInfo> url_info = parseRequestUrl(url);
-        HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info)
-            + (path =~ /^\// ? path : "/" + path), method, headers, body, <HttpClientRequestPollOptions>{
+        # the origin and the request target are given separately: a target joined to the origin and parsed with it
+        # could have a ':' and an '@' read as user information and the text after the '@' as the host (qore#8827)
+        HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers, body,
+                <HttpClientRequestPollOptions>{
+            "path": path,
             "goal": sprintf("%s %s", method, http_client_diagnostic_target(path)),
             "decode_text": decode_text,
             "credentials": options.credentials ?? getUrlCredentials(url),
@@ -2108,8 +2111,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives
         if (exists options.max_response_body_size) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
-            HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info)
-                + (path =~ /^\// ? path : "/" + path), method, headers, body, <HttpClientRequestPollOptions>{
+            # the origin and the request target are given separately, as in requestAsync() (qore#8827)
+            HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
+                    body, <HttpClientRequestPollOptions>{
+                "path": path,
                 "goal": sprintf("%s %s", method, http_client_diagnostic_target(path)),
                 "timeout": timeout_ms ?? 0,
                 "decode_text": decode_text,

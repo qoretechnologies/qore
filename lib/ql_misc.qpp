@@ -1769,8 +1769,9 @@ hash<UrlInfo> h = parse_url(url_string, True);
     text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
     and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
     user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
-    fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
-    in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
+    fragment that %Qore 2 took for the end of the user information as \c "%40", also in a URL without user information
+    (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>, in which %Qore 2 read the user information
+    <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com", or <tt>http://host?x\@b.com/p</tt>), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
@@ -1860,8 +1861,9 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
     and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
     user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
-    fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
-    in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
+    fragment that %Qore 2 took for the end of the user information as \c "%40", also in a URL without user information
+    (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>, in which %Qore 2 read the user information
+    <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com", or <tt>http://host?x\@b.com/p</tt>), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
