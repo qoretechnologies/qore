@@ -174,7 +174,7 @@ Http3ClientPollOperationPriv::~Http3ClientPollOperationPriv() {
     // cleanup() should have been called before destructor via QPP destructor.
     // In program shutdown paths the QPP destructor may not run; clean up
     // defensively to avoid leaks.
-    if (inner_op || sock_obj || error_info) {
+    if (inner_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }

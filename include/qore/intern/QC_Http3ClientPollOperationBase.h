@@ -422,7 +422,6 @@ public:
     */
     DLLLOCAL int waitForMigration(int64_t id, int64_t timeout_ms, ExceptionSink* xsink);
 
-    //! Returns the raw connection priv pointer (for I/O-thread calls)
     //! Get the socket object (returns a referenced QoreObject*)
     DLLLOCAL QoreObject* getReferencedSocket() const {
         if (self) {

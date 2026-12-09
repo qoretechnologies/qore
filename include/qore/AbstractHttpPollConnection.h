@@ -88,7 +88,12 @@ public:
     DLLEXPORT ~AbstractHttpPollConnectionPriv();
 
     //! Returns the link of the connection, with a reference of its own that the caller must release
-    /** Created at the first call.  @return the link
+    /** Created at the first call.  The link belongs to the connection: an operation that cuts it (the close of the
+        connection through the operation's disarmConnectionPriv(), or the connection's destruction) cuts it for every
+        operation that holds it, so an operation that shares the connection with another finds no connection after
+        that and closes only itself.  Internal connections have one operation each.
+
+        @return the link
 
         @since %Qore 3.0
     */

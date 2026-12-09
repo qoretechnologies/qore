@@ -124,7 +124,7 @@ void Http2ClientPollOperationPriv::initAdoptedMultiplex(ExceptionSink* xsink) {
 }
 
 Http2ClientPollOperationPriv::~Http2ClientPollOperationPriv() {
-    if (current_op || sock_obj || error_info) {
+    if (current_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -1486,9 +1486,8 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     qore_dbg_h2_client_release_drain_read();
 #endif
     clearStreamQueues(xsink);
-    // Read connection_priv under stream_lock to race-free disarm against
-    // closeConnection's disarmConnectionPriv (which nulls it before
-    // cancel sends the Cancel command that triggers this abort).  Close before
+    // The connection is reached through the link, which closeConnection's disarmConnectionPriv cuts before
+    // cancel sends the Cancel command that triggers this abort.  Close before
     // notifying, so a caller woken by notifyPendingStreams() cannot check out
     // this connection again — see setError() for the full rationale.
     closeConnectionPriv(xsink);
