@@ -802,11 +802,9 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         }
 
         # the async acquisition does not wait for the creation: it starts a race
-        Counter started(1);
         background sub () {
             on_exit acquired.dec();
             acq_tid = gettid();
-            started.dec();
             try {
                 acq_notifier = mgr.acquireConnectionAsync(url, \conn);
             } catch (hash<ExceptionInfo> ex) {
