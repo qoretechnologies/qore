@@ -452,6 +452,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     |UNIX domain sockets|a request can only be redirected to a UNIX domain socket (\c http://socket=...) if it is itself on a UNIX domain socket; a redirect from a network server to a socket raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Sandbox|the connection for a redirected request is subject to the @ref Qore::SandboxManager "sandbox" that governed the start of the request, also when a poll operation is driven by the async I/O controller
     |Client URL|a redirect never changes the URL of the client; it only applies to the current request
+    |Error messages|the URLs and request targets in error messages are given with any password masked and with the value of every query and fragment parameter replaced by \c "<masked>" (a parameter without \c "=" is replaced as a whole), as a query can carry credentials; the request information hash gives the URLs without masking
 
     The request information hash returned by the blocking methods and by the poll operations reports the redirects
     followed: \c effective-url gives the URL of the last request, which is the URL that produced the response, and
@@ -510,6 +511,7 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     |Transport|the target decides its own transport: a plaintext target never uses HTTP/3 or ALPN, so a client configured for TLS sends to it with HTTP/1; see @ref httpclient_http3
     |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; see @ref httpclient_redirects
     |Client|the client's URL and configuration are never changed
+    |Error messages|the URL is given in error messages with its password and its query and fragment values masked, as for redirects (see @ref httpclient_redirects)
 
     @par Example
     @code{.py}
