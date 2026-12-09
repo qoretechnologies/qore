@@ -119,7 +119,22 @@ class InterleavedTokenClient inherits RestClient::RestClient {
     }
 
     private *hash<auto> getOAuth2AuthHeaders() {
+        hold();
+        return RestClient::getOAuth2AuthHeaders();
+    }
+
+    #! holds a custom token request as an OAuth2 one
+    private *hash<auto> setupCustomGetToken(reference<hash<auto>> auth_hdr) {
+        hold();
+        return RestClient::setupCustomGetToken(\auth_hdr);
+    }
+
+    #! records the redirect limit of the token request of a thread with a role, reports the event and waits
+    private hold() {
         *string role = getRole();
+        if (!role) {
+            return;
+        }
         {
             AutoLock al(m);
             limits += getMaxRedirects();
@@ -131,7 +146,6 @@ class InterleavedTokenClient inherits RestClient::RestClient {
             events.push("B in");
             release_b.get();
         }
-        return RestClient::getOAuth2AuthHeaders();
     }
 }
 
@@ -473,10 +487,8 @@ class TokenRequestRedirectTest inherits QUnit::Test {
             auto sub () { return runPoll(rc.startOAuth2PollSendRecv()); });
         assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
 
-        # the same for a custom token request: thread A holds the lock in its OAuth2 token request on a client that
-        # also has custom token options
-        InterleavedTokenClient both(oauth2Options() + customTokenOptions() + {"oauth2_grant_type": "client_credentials",
-            "url": redirect.url});
+        # the same for a custom token request: thread A holds the lock in its custom token request
+        InterleavedTokenClient both(customTokenOptions());
         startTokenThread(both, "A", done_a);
         assertEq("A in", both.events.get(EventTimeout));
         string custom = tryStart(sub () { both.startPollCustomGetToken(); });
