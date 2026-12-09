@@ -3872,14 +3872,27 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         host_str = qore_url_authority(target_host, target_port);
     }
 
+    // the Host field says where the request goes and is given once (RFC 9112 section 3.2): servers and proxies that
+    // take the first or the last of two would send the request to different hosts; a field without a value (NOTHING)
+    // is not sent, so the client sends its own then
     bool has_host_header = false;
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
-            if (!strcasecmp(hi.getKey(), "host") && !hi.get().isNothing()) {
-                has_host_header = true;
-                break;
+            if (strcasecmp(hi.getKey(), "host")) {
+                continue;
             }
+            const QoreValue v = hi.get();
+            if (v.isNothing()) {
+                continue;
+            }
+            if (has_host_header || (v.getType() == NT_LIST && v.get<const QoreListNode>()->size() != 1)) {
+                action->deref(xsink);
+                xsink->raiseException("HTTP-HEADER-ERROR", "the Host request header field must be given once, "
+                    "not more than once (in another case) or as a list that does not have exactly one value");
+                return -1;
+            }
+            has_host_header = true;
         }
     }
 
@@ -3933,6 +3946,10 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                 continue;
             }
             QoreValue v = hi.get();
+            // a field without a value is not sent, as by the HTTP/2 and HTTP/3 clients
+            if (v.isNothing()) {
+                continue;
+            }
             // Handle list values by emitting multiple header lines
             if (v.getType() == NT_LIST) {
                 const QoreListNode* l = v.get<const QoreListNode>();
@@ -4516,7 +4533,7 @@ int Http1ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
     @return the stream ID assigned to this request
 
     @throw HTTP1-ERROR the method or path contains a NUL or another control character than horizontal tab
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception, or the \c Host field is given more than once (in another case) or as a list that does not have exactly one value
 */
 int Http1ClientPollOperationBase::submitRequest(string method, string path,
         *hash<auto> headers, *data body, Promise[QorePromise] promise, int max_streams) [flags=NAMED_ARGS] {
@@ -4577,7 +4594,7 @@ int Http1ClientPollOperationBase::submitRequest(string method, string path,
     @since %Qore 3.0
 
     @throw HTTP1-ERROR the method or path contains a NUL or another control character than horizontal tab
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception, or the \c Host field is given more than once (in another case) or as a list that does not have exactly one value
 */
 int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, string path,
         *hash<auto> headers, *data body, Promise[QorePromise] promise,
@@ -4653,7 +4670,7 @@ int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, strin
     @since %Qore 3.0
 
     @throw HTTP1-ERROR the method or path contains a NUL or another control character than horizontal tab
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception, or the \c Host field is given more than once (in another case) or as a list that does not have exactly one value
 */
 int Http1ClientPollOperationBase::submitRequestStreaming(string method, string path,
         *hash<auto> headers, *data body, object channel, int max_streams,
@@ -4804,7 +4821,7 @@ nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers
     @since %Qore 3.0
 
     @throw HTTP1-ERROR the method or path contains a NUL or another control character than horizontal tab
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL or another control character than horizontal tab; the value is not shown in the exception, or the \c Host field is given more than once (in another case) or as a list that does not have exactly one value
 */
 int Http1ClientPollOperationBase::submitRequestSse(string method, string path,
         *hash<auto> headers, *data body, Queue[Queue] queue, int max_streams,

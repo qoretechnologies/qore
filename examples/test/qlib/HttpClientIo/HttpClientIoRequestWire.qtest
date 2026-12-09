@@ -130,6 +130,7 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
     constructor() : Test("HttpClientIoRequestWireTest", "1.0") {
         url = sprintf("http://127.0.0.1:%d", server.port);
         addTestCase("Host is sent once", \testHost());
+        addTestCase("Host is sent once by the poll operation, HTTPClient and Socket", \testHostBelowClient());
         addTestCase("trailers cannot start another request", \testTrailers());
         set_return_value(main());
     }
@@ -196,11 +197,59 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
             assertEq(1, countField(req, "host"), sprintf("%y: %y", hdr, req));
             assertRegex("\r\nhost: a\\.example\r\n", req.lwr(), sprintf("%y", hdr));
         }
-        # without a Host field, the client sends its own
-        assertEq("ok", mgr.request(url, "GET", "/").body);
+        # without a Host field, or with one without a value, the client sends its own
+        foreach *hash<auto> hdr in ((NOTHING, {"Host": NOTHING}, {"host": NOTHING, "X-A": NOTHING})) {
+            assertEq("ok", mgr.request(url, "GET", "/", hdr).body, sprintf("%y", hdr));
+            string req = nextCapture();
+            assertEq(1, countField(req, "host"), sprintf("%y: %y", hdr, req));
+            # no field without a value is sent
+            assertEq(0, countField(req, "x-a"), sprintf("%y: %y", hdr, req));
+            assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr(), sprintf("%y", hdr));
+        }
+    }
+
+    testHostBelowClient() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # the poll operation, which the client and the C++ connections submit requests to, refuses a Host field given
+        # more than once itself (RFC 9112 section 3.2)
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        object op = sh.getConnection().getPollOperation();
+        foreach hash<auto> hdr in ({"Host": "zqva.example", "host": "zqvb.example"},
+                {"HOST": "zqva.example", "Host": "zqvb.example", "hOST": NOTHING},
+                {"Host": ("zqva.example", "zqvb.example")}, {"host": ()}) {
+            string label = sprintf("poll operation %y", hdr);
+            try {
+                op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1);
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-HEADER-ERROR", ex.err, label);
+                assertRegex("Host", ex.desc, label);
+                assertEq(-1, ex.desc.find("zqv"), label + ": no value is given");
+            }
+            assertEq(0, server.captures.size(), label + ": nothing reaches the server");
+        }
+        # the connection takes a request after the refusals; a Host field without a value is not sent
+        assertEq("ok", sh.request("GET", "/", {"Host": NOTHING}).body);
         string req = nextCapture();
         assertEq(1, countField(req, "host"), req);
         assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr());
+
+        # HTTPClient sends one Host field for a field without a value and for one given in two cases
+        foreach hash<auto> hdr in ({"Host": NOTHING}, {"Host": "a.example", "host": "b.example"}) {
+            HTTPClient hc({"url": url});
+            hc.send(NOTHING, "GET", "/", hdr);
+            req = nextCapture();
+            assertEq(1, countField(req, "host"), sprintf("HTTPClient %y: %y", hdr, req));
+        }
+
+        # Socket sends no Host field of its own, and a field without a value is not sent
+        Socket s();
+        s.connect("127.0.0.1:" + server.port, 30s);
+        on_exit s.close();
+        s.sendHTTPMessage("GET", "/", "1.1", {"Host": NOTHING});
+        req = nextCapture();
+        assertEq(0, countField(req, "host"), sprintf("Socket: %y", req));
     }
 
     #! returns the response body of a stream
