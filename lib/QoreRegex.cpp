@@ -173,6 +173,9 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
     const size_t subject_len = t->size();
     const QoreEncoding* subject_encoding = t.is_temp() ? target->getEncoding() : QCS_UTF8;
 
+    uint32_t capture_count = 0;
+    pcre2_pattern_info(p, PCRE2_INFO_CAPTURECOUNT, &capture_count);
+
     ReferenceHolder<QoreListNode> l(xsink);
 
     PCRE2_SIZE offset = 0;
@@ -213,13 +216,10 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
 
         PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
 
-        // issue #2083: pcre2 can return a match with a zero length, in which case we must ignore it
-        // otherwise there will be an infinite loop
-        if (rc > 1 && (rc != 2 || ovector[2] != ovector[3])) {
-            int x = 0;
-            while (++x < rc) {
+        if (rc > 1) {
+            for (int x = 1; x < rc; ++x) {
                 int pos = x * 2;
-                if (ovector[pos] == -1) {
+                if (ovector[pos] == PCRE2_UNSET) {
                     if (!l) {
                         l = new QoreListNode(stringOrNothingTypeInfo);
                     }
@@ -238,17 +238,18 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
                 //    ovector[pos + 1] - ovector[pos], tstr->c_str(), (int)tstr->size());
                 l->push(tstr, xsink);
             }
+        }
 
-            offset = ovector[(x - 1) * 2 + 1];
-            //printd(5, "QoreRegex::extractSubstrings() offset: %d size: %d ovector[%d]: %d\n", offset, t->strlen(),
-            //    (x - 1) * 2 + 1, ovector[(x - 1) * 2 + 1]);
-        } else {
+        if (!global || !capture_count) {
             break;
         }
 
-        if (!global) {
-            break;
-        }
+        // Advance from the end of the whole match (ovector[1]), not the last capture; on a zero-length whole match
+        // (ovector[0] == ovector[1]), step past one UTF-8 code point so global matching cannot loop (qore#2083, #8957).
+        offset = ovector[0] != ovector[1]
+            ? ovector[1]
+            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
+
         // Subject is verified UTF-8 after the first successful match; skip rescan.
         match_options = PCRE2_NO_UTF_CHECK;
     }
@@ -386,15 +387,10 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
 
         PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
 
-        // advance past this match; handle zero-length matches
-        if (ovector[0] == ovector[1]) {
-            ++offset;
-            if (offset > t->size()) {
-                break;
-            }
-        } else {
-            offset = ovector[1];
-        }
+        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
+        offset = ovector[0] != ovector[1]
+            ? ovector[1]
+            : qore_regex_after_empty_match(t->c_str(), t->size(), ovector[1]);
         match_options = PCRE2_NO_UTF_CHECK;
     }
 
@@ -485,15 +481,10 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
             return QoreValue();
         }
 
-        // advance past this match; handle zero-length matches
-        if (ovector[0] == ovector[1]) {
-            ++offset;
-            if (offset > subject_len) {
-                break;
-            }
-        } else {
-            offset = ovector[1];
-        }
+        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
+        offset = ovector[0] != ovector[1]
+            ? ovector[1]
+            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
         match_options = PCRE2_NO_UTF_CHECK;
     }
 
@@ -616,15 +607,10 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
             return nullptr;
         }
 
-        // advance past this match; handle zero-length matches
-        if (ovector[0] == ovector[1]) {
-            ++offset;
-            if (offset > subject_len) {
-                break;
-            }
-        } else {
-            offset = ovector[1];
-        }
+        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
+        offset = ovector[0] != ovector[1]
+            ? ovector[1]
+            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
 
         if (!global) {
             break;
