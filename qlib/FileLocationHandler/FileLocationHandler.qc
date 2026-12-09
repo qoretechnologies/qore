@@ -152,6 +152,14 @@ public hashdecl FileResourceResult {
     class can neither read nor create it (a class that other code declares with the same name and signature has static
     members of its own), as with HttpClientIo's caller exemption
 */
+#! The value of the option that an option string that is not a hash of options gives: its text taken as an option name
+/** The option is named in no error, as the text can hold credentials; checkOptions() sets it to @ref True if it is a
+    supported option of the handler, and refuses it as \c "<masked>" if not (qore#8827)
+*/
+hashdecl FileLocationWordOption {
+    bool word = True;
+}
+
 class FileLocationCallerExemption {
     private:internal {
         #! the token of this exemption; the exemption of the thread while it is held
@@ -1800,10 +1808,12 @@ getHandlerNames
         @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
         @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
-        The error for unsupported options names each of them that has the form of an option name (a letter or
-        \c "_" followed by letters, digits, \c "_" and \c "-") and gives \c "<masked>" for any other, as an option
-        string that is not a hash is taken as the name of an option and can hold credentials; no error gives an
-        option value or an option string that cannot be parsed
+        The error for unsupported options names an option given as a key of a hash of options if it has the form of
+        an option name (a letter or \c "_" followed by letters, digits, \c "_" and \c "-"), and gives \c "<masked>"
+        for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
+        as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
+        \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
+        that cannot be parsed
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -1820,11 +1830,21 @@ getHandlerNames
             ? handler.getReadOptions()
             : handler.getWriteOptions();
 
+        # the option that an option string that is not a hash gives is a flag if the handler supports it; if not, it
+        # stays marked, so that it is named in no error, also when it is passed on to a target handler that checks
+        # the options itself (qore#8827)
+        foreach string key in (keys opts) {
+            if (handler_opts{key} && opts{key} instanceof hash<FileLocationWordOption>) {
+                opts{key} = True;
+            }
+        }
+
         # check for unknown options
         if (validate_unknown && opts && (*hash<auto> erropts = opts - (keys handler_opts))) {
-            # an option string that is not a hash is taken as the name of an option, which can be text that holds
-            # credentials: a name that is not of the form of an option name is not given (qore#8827)
-            list<string> names = map $1 =~ /^[A-Za-z_][A-Za-z0-9_-]*$/ ? $1 : "<masked>", keys erropts;
+            # an option from an option string that is not a hash can be text that holds credentials, and so can a
+            # key that is not of the form of an option name: neither is named (qore#8827)
+            list<string> names = map (erropts{$1} instanceof hash<FileLocationWordOption>
+                || $1 !~ /^[A-Za-z_][A-Za-z0-9_-]*$/) ? "<masked>" : $1, keys erropts;
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
                 "options: %y", get_masked_url(location), read ? "read" : "write", names, keys handler_opts);
         }
@@ -2067,7 +2087,8 @@ getHandlerNames
                 throw "LOCATION-ERROR", sprintf("the option string of file location %y cannot be parsed",
                     get_masked_url(location.substr(0, location.length() - opt_str.length())));
             }
-            v = {v: True};
+            # the text is taken as the name of a flag, which is named in no error (qore#8827)
+            v = {v: <FileLocationWordOption>{}};
         }
         # strip types before returning
         return {} + v;

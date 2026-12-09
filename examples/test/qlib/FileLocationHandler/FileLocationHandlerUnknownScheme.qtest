@@ -510,6 +510,10 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
                 # text that is taken as the name of an option, but is not of its form
                 "{" + secret + "(}",
                 "{[\"" + secret + "\" x]}",
+                # a single word, bare, quoted or with '-' and '_', which is taken as the name of a flag
+                "{" + secret + "}",
+                "{\"" + secret + "\"}",
+                "{" + secret + "-x_y}",
             ) {
             foreach string base in ("file://" + tmp.path + "/f.txt", tmp.path + "/f.txt",
                     "file://" + tmp.path + "/d/" + user + ":" + secret + "@" + host + "/f.txt") {
@@ -548,6 +552,16 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");
         assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"<masked>\"\\]",
             \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{" + secret + "(}");
+        # a single word is named in no error, but is a flag if the handler supports it
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such_flag}");
+        assertThrows("LOCATION-ERROR", "unsupported write option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::writeFileToLocation(), ("file:///nodir/f.txt{\"" + secret + "\"}", "x"));
+        string path = tmp.path + "/flag.txt";
+        FileLocationHandler::writeFileToLocation(path, "a");
+        FileLocationHandler::writeFileToLocation(path + "{append}", "b");
+        FileLocationHandler::writeFileToLocation("file://" + path + "{\"append\"}", "c");
+        assertEq("abc", FileLocationHandler::getTextFileFromLocation(path), "a supported flag is set");
     }
 
     #! Returns the calls of every entry point of the module with the location
