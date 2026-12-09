@@ -232,6 +232,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
                 }
             }
         }
+        if (bom_len && (str.size() - bom_len) % out_enc->getMinCharWidth()) {
+            xsink->raiseException("ENCODING-CONVERSION-ERROR",
+                "invalid truncated %s byte sequence of length %zu after BOM", out_enc->getCode(), str.size() - bom_len);
+            return QoreValue();
+        }
         if (separator.getEncoding() == eff_enc) {
             return split_intern(separator.c_str(), separator.size(), str.c_str() + bom_len, str.size() - bom_len,
                 out_enc, false, false, xsink);

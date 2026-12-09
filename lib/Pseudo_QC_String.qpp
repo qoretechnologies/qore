@@ -554,6 +554,11 @@ list<string> <string>::split(string separator, bool with_separator = False, bool
             }
         }
     }
+    if (bom_len && (str->strlen() - bom_len) % out_enc->getMinCharWidth()) {
+        xsink->raiseException("ENCODING-CONVERSION-ERROR", "invalid truncated %s byte sequence of length %zu after BOM",
+            out_enc->getCode(), str->strlen() - bom_len);
+        return QoreValue();
+    }
     // convert pattern encoding to string if necessary
     TempEncodingHelper temp(separator, eff_enc, xsink);
     if (*xsink)

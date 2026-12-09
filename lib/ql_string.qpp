@@ -1831,6 +1831,11 @@ list<string> split(string separator, string str, bool with_separator = False, bo
             }
         }
     }
+    if (bom_len && (str->strlen() - bom_len) % out_enc->getMinCharWidth()) {
+        xsink->raiseException("ENCODING-CONVERSION-ERROR", "invalid truncated %s byte sequence of length %zu after BOM",
+            out_enc->getCode(), str->strlen() - bom_len);
+        return QoreValue();
+    }
     // convert pattern encoding to string if necessary
     TempEncodingHelper temp(separator, eff_enc, xsink);
     if (*xsink) {
@@ -2940,6 +2945,10 @@ string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_O
    }
    const char* unit_ptr = str->c_str() + bom_len;
    const size_t unit = str->size() - bom_len;
+   if (bom_len && unit % out_enc->getMinCharWidth()) {
+      return xsink->raiseException("ENCODING-CONVERSION-ERROR",
+         "invalid truncated %s byte sequence of length %zu after BOM", out_enc->getCode(), unit);
+   }
 
    // the result is checked against the sandbox memory limit before it is built
    {
