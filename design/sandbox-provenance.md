@@ -80,7 +80,11 @@ frame and the entry (code that the trusted code called and that called it back, 
 runs a closure or call reference of the trusted code with an argument of its choice), the code acts for no restricted
 code there (`acting` is cleared): that code would otherwise use the trusted code with the callers' authority. The code
 of another Program that runs in the current one, whose place is not tracked, is never a caller, and a restricting
-manager of it that is not also a caller's counts as one of such a frame; a broken nesting keeps no manager. A context
+manager of it that is not also a caller's counts as one of such a frame; a broken nesting keeps no manager, and neither
+does a manager that the walks found and that no frame was placed for (a frame that a scope of work or a lifted module
+initialization barrier hides, or the code that `call_program_context` runs): its place is not known, and dropping it
+would widen what the code owns, so `acting` is cleared. The managers that are dropped are those of the code that the
+trusted code applied itself. A context
 that such code captures (for a thread that it starts, or for a closure, call reference or object that it creates)
 records only the trusted manager, as its walk found it, with `QoreSandboxContext::restricted` set; the uncontrolled-API
 walk also refuses when a context or provenance frame that it reaches has the flag

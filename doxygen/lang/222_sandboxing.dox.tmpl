@@ -3719,7 +3719,9 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     that serializes its receiver) restricts the code but gives it none of that tenant's objects.  Where such a method
     calls the code back (a closure or a call reference of the code that the method is given, which it runs with
     arguments of its choice), the code acts for no restricted code: in the callback it owns only what its own sandbox
-    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it.
+    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it
+    (where the method's sandbox also governs a caller, the code acts for all of the callers, and the objects of the
+    callers that did not create the object are refused).
     A method of an object of the restricted code that called it is that code's own, so the code still acts for it in
     a callback of such a method.  The same holds for the work that it continues for restricted code: a thread that it
     starts, and a closure, call reference or object that it creates while it runs for restricted code, are restricted
