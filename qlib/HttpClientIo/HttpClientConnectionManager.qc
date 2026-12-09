@@ -2620,6 +2620,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 continue;
             }
 
+            # a request with a limit of its own made in a poll operation (see above): the stream limits the decoding of
+            # the body, and the body as decoded is checked here, as it was not limited as it arrived (qore#8896)
+            if (options.max_response_body_size > 0 && exists resp.body) {
+                int size = binary(resp.body).size();
+                if (size > options.max_response_body_size) {
+                    throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the "
+                        "maximum response body size of %d bytes", http_client_diagnostic_target(request_url),
+                        options.max_response_body_size);
+                }
+            }
+
             # Expose the effective (post-redirect) URL that produced this response, without user information,
             # so callers can resolve relative references against the final location like a browser
             resp.effective_url = request_url;
