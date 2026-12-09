@@ -845,7 +845,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         HttpClientConnection second = mgr.leaseConnection(plain_url);
         assertTrue(first.waitForReady(60s), "the first connection is ready");
         assertTrue(second.waitForReady(60s), "the second connection is ready");
-        assertNe(first.getConnectionId(), second.getConnectionId(), "two connections");
+        assertNeq(first.getConnectionId(), second.getConnectionId(), "two connections");
         mgr.releaseConnection(first);
         mgr.releaseConnection(second);
         second.close();
