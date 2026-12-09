@@ -183,9 +183,41 @@ is that `libqore` uses its own copies of the C++ standard library template insta
 supply. That change is the linker's, so it comes from `-Bsymbolic-functions`; the compiler could already inline the
 instantiations, which have vague linkage.
 
+## Binary modules (qore#9078)
+
+Every binary module built with `QORE_BINARY_MODULE_INTERN2` in `cmake/QoreMacros.cmake` (the in-tree modules, and
+external modules built with the installed macros) is linked with `-Wl,-Bsymbolic-functions` on Linux with GCC or
+Clang, checked with `check_cxx_source_compiles()` (cached as `QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS`).
+
+A module defines and exports the instances of the C++ standard library templates that it uses, such as those of
+`std::regex`: the libstdc++ headers give the `std` namespace default visibility, so `-fvisibility=hidden` does not hide
+them. A module is loaded after the libraries that `qore` depends on, which come first in the global lookup scope, so
+without the option the module's calls of those instances are bound at load time to the first definition there. libLLVM,
+which `libqore` links for the JIT, is built with `-fno-exceptions` and has instances of `std::regex` whose errors call
+`abort()` instead of throwing. jsoncons in the json module compiles the `pattern` of a schema with `std::regex`, so an
+invalid pattern ended the process instead of raising `JSON-SCHEMA-ERROR`
+(`examples/test/modules/json/JsonSchemaInvalidPattern.qtest`).
+
+`-Bsymbolic-functions` binds calls only: a module's references to data, among them the virtual tables through which
+its virtual calls go, can still resolve to another object's copy (the new json module's `std::regex` objects use
+libLLVM's virtual table of `std::_Sp_counted_ptr_inplace` for their automaton). The virtual functions that this
+reaches in libLLVM today do not throw; a virtual function that throws, of a template class instance that libLLVM also
+has, would still end the process there.
+
+The bug was latent while `libqore` itself used `std::regex` (in `lib/QoreURL.cpp`): its instances, built with
+exceptions, came before libLLVM's in the lookup order and served the modules' calls. Removing that use exposed it.
+
+The other objects do not need the option:
+- `libqore` is linked with `-Bsymbolic-functions` (above); where it is not (musl with jemalloc, or
+  `QORE_DISABLE_SYMBOLIC_FUNCTIONS=ON`) its own definitions are
+  still found before those of the libraries that it depends on, which are later in the lookup order.
+- The `qore` executable binds its calls of its own functions when it is linked.
+- AOT modules built by `qcc` are linked with a version script that exports only their entry points, so their other
+  symbols are local, and they contain no instances of C++ templates.
+
 ## Platforms
 
-ELF on Linux only (glibc and musl, but not with jemalloc).
+ELF on Linux only (glibc and musl; `libqore` not with jemalloc, the binary modules also with it).
 - On Mach-O, the static linker binds a dynamic library's references to its own symbols when the library is linked,
   unless it is linked with `-interposable`.
 - The Windows DLL model exports differently.
