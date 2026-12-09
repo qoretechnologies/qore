@@ -124,6 +124,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
         addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
         addTestCase("a refused client certificate fails at once with the QUIC close error", \clientCertRefusalTest());
+        addTestCase("an HTTP/3 connection refused for its client certificate gives the TLS alert", \h3RefusalTest());
         addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
         addTestCase("the connection limit applies to a poll operation", \connectionLimitTest());
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
@@ -187,8 +188,12 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq("application error 0x110 (H3_VERSION_FALLBACK)", describe(1, 0x110));
         assertEq("application error 0x111", describe(1, 0x111));
         assertEq("application error 0xff", describe(1, 0xff));
-        # another type of close
-        assertEq("close type 3, error code 0x0", describe(3, 0));
+        # the types of a close without a CONNECTION_CLOSE frame, and an unknown type
+        assertEq("version negotiation (error code 0x0)", describe(2, 0));
+        assertEq("idle close (error code 0x0)", describe(3, 0));
+        assertEq("connection dropped (error code 0x0)", describe(4, 0));
+        assertEq("retry (error code 0x0)", describe(5, 0));
+        assertEq("close type 9, error code 0x1", describe(9, 1));
         # the reason phrase is quoted; characters that are not printable ASCII, quotes and backslashes are replaced
         assertEq("application error 0x102 (H3_INTERNAL_ERROR), reason \"going away\"",
             describe(1, 0x102, binary("going away")));
@@ -292,10 +297,13 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(200, creator_resp.status_code);
     }
 
-    #! A server that refuses connections without a client certificate is reported at once, with the QUIC close error
+    #! A server that refuses connections without a client certificate is reported at once
     /** With HTTP/3 and HTTP/2 raced, the HTTP/3 connection can complete its handshake before the server refuses it;
-        the operation then acquires a connection again, which the server refuses too, and the error gives the TLS
-        alert that the server sent over QUIC
+        the operation then acquires a connection again, which the server refuses too.  Which error ends the request
+        depends on where each attempt meets the server's close (a request submitted on a connection that has just
+        closed is refused with a state error, which gives no close error), so this case checks only that the request
+        does not wait for its deadline; the close error of the refused HTTP/3 connection is checked by
+        h3RefusalTest()
     */
     clientCertRefusalTest() {
         if (!checkPrerequisites()) {
@@ -316,8 +324,43 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 string what = sprintf("attempt %d: %s: %s", i, ex.err, ex.desc);
                 assertNeq("HTTPCLIENT-TIMEOUT", ex.err, what);
-                assertRegex("TLS alert 116: certificate required", ex.desc, what);
             }
+        }
+    }
+
+    #! An HTTP/3 connection that the server refuses for its missing client certificate gives the TLS alert
+    /** The connection's own error is read once it is closed, whether the server closed it in its handshake
+        (\c QUIC-HANDSHAKE-ERROR), after the handshake before HTTP/3 was set up (\c HTTP3-CONNECT-ERROR) or once it
+        was ready (\c HTTP3-PEER-CLOSE): each gives the close error that the server sent
+    */
+    h3RefusalTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_ca_file": pki.ca_file,
+            "protocol": "h3",
+            "connect_timeout": 20s,
+        });
+        on_exit mgr.closeAll();
+        for (int i = 0; i < 3; ++i) {
+            HttpClientConnection conn = mgr.leaseConnection(mtls_url);
+            on_exit mgr.releaseConnection(conn, True);
+            # the state changes are waited for, with no timing assumption: the connect timeout closes a connection
+            # that the server never answers
+            int state = conn.getConnectionState();
+            while (state != HttpClientConnectionState::Closed) {
+                int new_state = conn.waitForStateChange(state, 120s);
+                if (new_state == state) {
+                    fail(sprintf("attempt %d: the connection stayed in state %d", i, state));
+                    return;
+                }
+                state = new_state;
+            }
+            *hash<auto> err = conn.getPollOperation().getError();
+            string what = sprintf("attempt %d: %y", i, err);
+            assertTrue(inlist(err.err, ("QUIC-HANDSHAKE-ERROR", "HTTP3-CONNECT-ERROR", "HTTP3-PEER-CLOSE")), what);
+            assertRegex("TLS alert 116: certificate required", err.desc, what);
         }
     }
 
