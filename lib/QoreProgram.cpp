@@ -6694,7 +6694,8 @@ void qore_program_private_base::describeModernSetConflict(const QoreParseOptions
 
 void qore_program_private_base::describeModernSourceDefaultConflict(const char* filename,
         const QoreParseOptions& conflict, QoreString& desc) {
-    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ", filename);
+    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ",
+        qore_msg_path(filename).c_str());
     describeParseOptions(conflict, desc);
     desc.concat(" is in effect");
     desc.concat(qore_modern_conflict_reason);

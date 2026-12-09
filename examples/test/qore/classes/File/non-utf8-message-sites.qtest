@@ -18,6 +18,7 @@
 %requires Util
 %requires QUnit
 %requires FsUtil
+%requires ../../../TestInterpreter.qm
 
 %try-module sqlite3
 %define NoSqlite3
@@ -56,6 +57,10 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("SSLTrustStore: a file without a certificate", \sslFileTest());
         addTestCase("SSLTrustStore: a directory without a certificate", \sslDirTest());
         addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
+        addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
+        addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
+        addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
+        addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
         addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
         addTestCase("Datasource: an SQLite file in a missing directory", \sqliteMissingDirTest());
         addTestCase("FtpClient: a local file that cannot be written", \ftpLocalFileTest());
@@ -366,6 +371,74 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         p.setSandboxManager(sm);
         p.parse("sub o(string n) { Datasource ds(\"sqlite3\", \"\", \"\", n); ds.open(); }", "sqlite");
         return p;
+    }
+
+    #! sandboxed Socket::setSslCaLocations() with an empty CA directory
+    sslCaLocationsTest() {
+        string cadir = bad(dir + "/ca-dir-caf");
+        mkdir(cadir);
+        on_exit rmdir(cadir);
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub s(string d) { Socket s(); s.setSslCaLocations(NOTHING, d); }", "ssl-ca");
+        hash<ExceptionInfo> ex = assertValid("SSLTRUSTSTORE-ERROR", "ca-dir-caf\\xe9",
+            sub () { p.callFunction("s", cadir); }, "Socket::setSslCaLocations()");
+        assertEq("the CA locations (file: '', path: '" + dir + "/ca-dir-caf\\xe9') have no PEM certificate", ex.desc);
+    }
+
+    #! a host name that the resolver refuses (it is not a valid domain name)
+    hostNameTest() {
+        assertValid("QOREADDRINFO-GETINFO-ERROR", "node: 'nohost-caf\\xe9.invalid'",
+            sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
+    }
+
+    #! a parse command for a user module, which supports none, names the module and its file
+    moduleCmdTest() {
+        string mdir = bad(dir + "/mods-caf");
+        mkdir(mdir);
+        on_exit rmdir(mdir);
+        string path = mdir + "/NonUtf8MsgMod9064.qm";
+        createFile(path, "%new-style\nmodule NonUtf8MsgMod9064 { version = \"1.0\"; desc = \"test\"; "
+            "author = \"test\"; url = \"https://qore.org\"; }\n");
+        on_exit unlink(path);
+        load_module(path);
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = assertValid("PARSE-COMMAND-ERROR", "mods-caf\\xe9/NonUtf8MsgMod9064.qm",
+            sub () { p.parse("%module-cmd(NonUtf8MsgMod9064) test\n", "module-cmd"); }, "%module-cmd");
+        assertEq("module 'NonUtf8MsgMod9064' loaded from '" + dir + "/mods-caf\\xe9/NonUtf8MsgMod9064.qm' is a user "
+            "module; only builtin modules can support parse commands", ex.desc);
+    }
+
+    #! the error of a module that cannot be found lists the module path and a module built for another module API
+    moduleSearchPathTest() {
+        string mdir = bad(dir + "/api-caf");
+        mkdir(mdir);
+        on_exit rmdir(mdir);
+        string mod = mdir + "/NonUtf8Api9064-api-0.1.qmod";
+        createFile(mod, "not a module");
+        on_exit unlink(mod);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the child gets the directory in QORE_MODULE_DIR (the shell's printf gives the byte 0xe9) and prints whether
+        # the description is valid, followed by the description
+        string script = "try { load_module(\"NonUtf8Api9064\"); } catch (hash<ExceptionInfo> ex) { "
+            "printf(\"%s %s\", ex.desc.isEncodingValid() ? \"valid\" : \"invalid\", "
+            "ex.desc.isEncodingValid() ? ex.desc : \"\"); }";
+        assertEq(-1, (dir + script).find("'"), "premise: the script and directory can be quoted with single quotes");
+        string cmd = sprintf("env QORE_MODULE_DIR=\"$(printf '%s\\351')\" LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "%s -b -e '%s' 2>&1", dir + "/api-caf", libqore_dir, libqore_dir, qore_bin, script);
+        string out = backquote(cmd);
+        assertTrue(out.isEncodingValid(), sprintf("child output %y is valid", binary(out)));
+        if (!out.isEncodingValid()) {
+            return;
+        }
+        assertTrue(out =~ /^valid /, sprintf("the description is valid: %y", out));
+        assertTrue(out.find("could be found in the module path: " + dir + "/api-caf\\xe9") >= 0, out);
+        assertTrue(out.find("found '" + dir + "/api-caf\\xe9/NonUtf8Api9064-api-0.1.qmod' built for module API 0.1")
+            >= 0, out);
     }
 
     sqliteDirTest() {

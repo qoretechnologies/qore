@@ -1831,7 +1831,8 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
             xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
-                sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
+                qore_msg_path(sock_->ssl_ca_file.c_str()).c_str(), qore_msg_path(sock_->ssl_ca_path.c_str()).c_str(),
+                buf);
             return -1;
         }
     } else {

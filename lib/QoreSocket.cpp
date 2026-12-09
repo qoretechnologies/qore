@@ -8458,7 +8458,8 @@ int QoreCaresAddrInfoResolver::restart(ExceptionSink* xsink) {
         done = true;
         xsink->raiseException("QOREADDRINFO-GETINFO-ERROR", "ares_getaddrinfo(node: '%s', service: '%s', "
             "address_family: %d='%s') error: the resolver lost the lookup's query %u times",
-            has_host ? host.c_str() : "", has_service ? service.c_str() : "", family, q_af_to_str(family),
+            has_host ? qore_msg_text(host.c_str()).c_str() : "",
+            has_service ? qore_msg_text(service.c_str()).c_str() : "", family, q_af_to_str(family),
             QORE_CARES_MAX_LOST_QUERY_RESTARTS);
         return -1;
     }
@@ -9038,8 +9039,8 @@ int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
     // exist) from a failure that might not happen again (such as ETIMEOUT or ESERVFAIL)
     xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(status),
         "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') error: %s",
-        has_host ? host.c_str() : "", has_service ? service.c_str() : "", family, q_af_to_str(family),
-        ares_strerror(status));
+        has_host ? qore_msg_text(host.c_str()).c_str() : "", has_service ? qore_msg_text(service.c_str()).c_str() : "",
+        family, q_af_to_str(family), ares_strerror(status));
     return -1;
 }
 
@@ -10481,7 +10482,8 @@ int SocketConnectInetHappyEyeballsPollState::finishResolve(ExceptionSink* xsink)
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
             "ares_getaddrinfo(node: '%s', service: '%s', address_family: %d='%s') returned no addresses",
-            host.c_str(), service.c_str(), family, q_af_to_str(family));
+            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str(), family,
+            q_af_to_str(family));
         return -1;
     }
 
@@ -10887,7 +10889,8 @@ SocketConnectUnixPollState::SocketConnectUnixPollState(ExceptionSink* xsink, qor
 
     int fd = create_nonblocking_socket(AF_UNIX, sock_type, protocol);
     if (fd == QORE_SOCKET_ERROR) {
-        xsink->raiseErrnoException("SOCKET-CONNECT-ERROR", errno, "error connecting to UNIX socket: '%s'", name);
+        xsink->raiseErrnoException("SOCKET-CONNECT-ERROR", errno, "error connecting to UNIX socket: '%s'",
+            qore_msg_path(name).c_str());
         return;
     }
 #ifdef DEBUG
@@ -17112,8 +17115,8 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
     if (addrs.empty()) {
         // the name has no address: a definite answer, as for ARES_ENODATA
         xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(ARES_ENODATA),
-            "ares_getaddrinfo(node: '%s', service: '%s') returned no addresses", name ? name : "",
-            service ? service : "");
+            "ares_getaddrinfo(node: '%s', service: '%s') returned no addresses",
+            name ? qore_msg_text(name).c_str() : "", service ? qore_msg_text(service).c_str() : "");
         qore_socket_set_bind_no_address_error();
         return -1;
     }
