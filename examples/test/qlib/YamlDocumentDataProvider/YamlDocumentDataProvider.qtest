@@ -801,8 +801,26 @@ scalar value";
         # a message that gives the password a second time, in another form than the path, is masked whole
         foreach string desc in ("cannot open '" + path + "' (usr:" + secret + "@hostx)",
                 "cannot open '" + path + "' in /nodir/usr:" + secret + "@hostx",
-                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/") {
+                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/",
+                # the password alone, in text that is no URL
+                "cannot open '" + path + "': " + secret,
+                secret + ": cannot open '" + path + "'",
+                "cannot open '" + path + "' (" + secret + ")") {
             assertEq("<masked>", YamlMaskProbe::maskError(desc, path), sprintf("case %d", $#));
+        }
+        # a message with the path that the URL parser would refuse as a whole (the path's '/' before its ':' and its
+        # '@' is an ambiguous authority in it, and so is a ':' without a port) has the path masked in place
+        # (qore#8827)
+        foreach string desc in ("cannot open '" + path + "': No such file or directory (errno: 2)",
+                path + ": x/y:z@w", "a:b/" + path + "?#@") {
+            assertEq(replace(desc, path, "/nodir/usr:<masked>@hostx/f.yaml"),
+                YamlMaskProbe::maskError(desc, path), sprintf("in-place case %d", $#));
+        }
+        # a path in which the URL parser finds an ambiguous authority is masked whole in the message
+        foreach string upath in ("usr:" + secret + "/x@hostx/f.yaml", "nodir/usr:" + secret + "?x@hostx/f.yaml") {
+            assertEq("cannot open '<masked>': No such file or directory",
+                YamlMaskProbe::maskError("cannot open '" + upath + "': No such file or directory", upath),
+                sprintf("ambiguous path case %d", $#));
         }
         # a message that gives the password in a part of the path only, and not the whole path, is masked whole, as
         # the password cannot be found in it by the path

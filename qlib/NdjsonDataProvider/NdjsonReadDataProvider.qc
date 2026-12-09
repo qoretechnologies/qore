@@ -269,7 +269,8 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
 
         @return the message as given if the path holds no password, the message with the path masked where it
         gives it as is, or \c "<masked>" if it gives the path in another form (for example with a NUL character
-        escaped), as the password cannot be found in it then
+        escaped), as the password cannot be found in it then, or if the rest of the message gives the text that
+        is masked in the path
     */
     private static string maskPathError(string desc, string path) {
         string utf8;
@@ -293,9 +294,30 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
         if (text.find(utf8) < 0) {
             return "<masked>";
         }
-        string rv = replace(text, utf8, masked);
-        # ... and no other text that holds it (a fail-safe)
-        return get_masked_url(rv) == rv ? rv : "<masked>";
+        # ... and no other text that holds it (a fail-safe): the text that the masking of the path hides, between
+        # the parts that the path and the masked path have in common at their start and their end, must not appear
+        # in the rest of the message; the message is not checked with get_masked_url(), as it is no URL: any text
+        # that the URL parser refuses, such as a message with the path's '/' before its ':' and its '@' (an ambiguous
+        # authority) or with a ':' that is not followed by a port, is "<masked>" for it (qore#8827)
+        int len = min(utf8.length(), masked.length());
+        int pre = 0;
+        while (pre < len && utf8[pre] == masked[pre]) {
+            ++pre;
+        }
+        int suf = 0;
+        while (suf < (len - pre) && utf8[utf8.length() - suf - 1] == masked[masked.length() - suf - 1]) {
+            ++suf;
+        }
+        string hidden = utf8.substr(pre, utf8.length() - pre - suf);
+        if (hidden.empty()) {
+            return "<masked>";
+        }
+        foreach string part in (text.split(utf8)) {
+            if (part.find(hidden) >= 0) {
+                return "<masked>";
+            }
+        }
+        return replace(text, utf8, masked);
     }
 
     #! Returns static provider info
