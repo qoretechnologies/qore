@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - time zone files and UNIX domain socket paths named in errors
+# test-platform: macos - time zone files, UNIX domain socket paths, SQLite files and FTP local files named in errors
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -12,10 +12,16 @@
 %modern
 %allow-debugger
 
+%include ../FtpServer.qc
+
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires Util
 %requires QUnit
 %requires FsUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
 
 %exec-class NonUtf8MessageSitesTest
 
@@ -26,6 +32,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     }
 
     constructor() : Test("NonUtf8MessageSitesTest", "1.0") {
+        addTestCase("TimeZone: a missing file", \tzMissingTest());
         addTestCase("TimeZone: a directory", \tzDirectoryTest());
         addTestCase("TimeZone: a file that is not a TZif file", \tzGarbageTest());
         addTestCase("TimeZone: a truncated TZif file", \tzTruncatedTest());
@@ -39,7 +46,12 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("Socket: a UNIX socket denied by the network policy", \socketNetworkDeniedTest());
         addTestCase("Program: a class or hashdecl to import that does not exist", \programImportTest());
         addTestCase("ProgramControl: a source label without the line", \programControlTest());
+        addTestCase("SSLTrustStore: a file without a certificate", \sslFileTest());
+        addTestCase("SSLTrustStore: a directory without a certificate", \sslDirTest());
         addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
+        addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
+        addTestCase("Datasource: an SQLite file in a missing directory", \sqliteMissingDirTest());
+        addTestCase("FtpClient: a local file that cannot be written", \ftpLocalFileTest());
         set_return_value(main());
     }
 
@@ -88,6 +100,11 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         }
         p.parse("sub t(string n) { TimeZone z(n); }", "tz");
         return p;
+    }
+
+    tzMissingTest() {
+        assertValid("FILE-OPEN2-ERROR", "tz-missing-caf\\xe9", sub () { TimeZone t(bad(dir + "/tz-missing-caf")); },
+            "TimeZone(missing)");
     }
 
     tzDirectoryTest() {
@@ -226,6 +243,22 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             "ProgramControl::findStatementId()");
     }
 
+    sslFileTest() {
+        string path = bad(dir + "/no-cert-caf", ".pem");
+        createFile(path, "no certificate\n");
+        on_exit unlink(path);
+        assertValid("SSLTRUSTSTORE-ERROR", "no-cert-caf\\xe9.pem", sub () { SSLTrustStore::fromFile(path); },
+            "SSLTrustStore::fromFile(no certificate)");
+    }
+
+    sslDirTest() {
+        string path = bad(dir + "/no-certs-caf");
+        mkdir(path);
+        on_exit rmdir(path);
+        assertValid("SSLTRUSTSTORE-ERROR", "no-certs-caf\\xe9", sub () { SSLTrustStore::fromDirectory(path); },
+            "SSLTrustStore::fromDirectory(empty)");
+    }
+
     #! the default locations are read from the environment at the time of the call
     sslDefaultTest() {
         string file_path = bad(dir + "/default-file-caf");
@@ -250,5 +283,53 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         setenv("SSL_CERT_DIR", dir_path);
         assertValid("SSLTRUSTSTORE-ERROR", "default-dir-caf\\xe9", sub () { SSLTrustStore::getDefault(); },
             "SSLTrustStore::getDefault()");
+    }
+
+    #! returns a sandboxed Program that opens an SQLite database file in \a o(), in the test directory
+    private Program getSqliteProgram() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setRawDatasourcePolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("sub o(string n) { Datasource ds(\"sqlite3\", \"\", \"\", n); ds.open(); }", "sqlite");
+        return p;
+    }
+
+    sqliteDirTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Program p = getSqliteProgram();
+        assertValid("DATASOURCE-PATH-ERROR", "db-dir-caf\\xe9/",
+            sub () { p.callFunction("o", bad(dir + "/db-dir-caf", "/")); }, "sqlite3 database file '.../'");
+    }
+
+    sqliteMissingDirTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Program p = getSqliteProgram();
+        assertValid("DATASOURCE-PATH-ERROR", "db-missing-caf\\xe9/db",
+            sub () { p.callFunction("o", bad(dir + "/db-missing-caf", "/db")); },
+            "sqlite3 database file in a missing dir");
+    }
+
+    #! the file downloaded is written to the local path after the transfer: a directory cannot be written
+    ftpLocalFileTest() {
+        FtpServer serv(0, m_options.verbose, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        string src = dir + "/ftp-src.txt";
+        createFile(src, "data");
+        FtpClient fc(url: "ftp://user:pass@127.0.0.1:" + serv.getPort());
+        fc.connect();
+        on_exit fc.disconnect();
+        fc.put(src, "remote.txt");
+        string local = bad(dir + "/ftp-local-caf");
+        mkdir(local);
+        on_exit rmdir(local);
+        assertValid("FTP-FILE-OPEN-ERROR", "ftp-local-caf\\xe9", sub () { fc.get("remote.txt", local); },
+            "FtpClient::get(to a directory)");
     }
 }
