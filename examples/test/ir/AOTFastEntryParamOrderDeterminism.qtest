@@ -24,10 +24,13 @@
     function, and the slots of the cleanup frame of top-level code that stores closures in its locals.  The same source
     compiled by the same qcc then gave different objects whenever the compiler's heap was laid out otherwise: from a
     source directory of another length (even with --file-prefix-map, which removes the directory from the object), or
-    with other settings of the allocator.
+    with other settings of the allocator.  The fast entries of the functions were also added to the LLVM module in the
+    order of a container keyed by the addresses of their variants (refreshAOTBatchFastEntryDeclarations()): the
+    objects sort their functions, but the LLVM IR that \c QORE_DUMP_LLVM_IR writes did not.
 
     The test compiles one source that has all of these with the heap of qcc laid out in several ways, and requires the
-    executables and the objects to be the same bytes, and the executables to give the output of the interpreter.  It
+    executables and the objects to be the same bytes, the LLVM IR of the executables' compiles to be the same text
+    once the paths of the compile are mapped out, and the executables to give the output of the interpreter.  It
     compiles without optimization, which keeps the order of the allocas of the entry block that optimization can hide
     (the capture caches are promoted to registers then).  GLIBC_TUNABLES changes the layout with glibc only; with
     another C library (macOS, musl), those compiles are compiles of the first kind again, and the source directories of
@@ -151,6 +154,7 @@ class AOTFastEntryParamOrderDeterminismTest inherits QUnit::Test {
         assertRegex("^[0-9]+ [0-9]+\n$", expected, "the interpreter's output");
 
         *binary first_exe;
+        *string first_ir;
         hash<string, binary> first_objects;
         # the compiles whose executable or objects differ from those of the first one
         list<string> differ = ();
@@ -159,15 +163,33 @@ class AOTFastEntryParamOrderDeterminismTest inherits QUnit::Test {
             string what = sprintf("the %s directory%s", layout[0], layout[1] ? " with " + layout[1] : "");
             string out = sprintf("%s/out%d", tmp.path, $#);
             mkdir(out);
-            # the directory is removed from the code, so a compile in another directory gives the same bytes
-            run((qcc, "-O0", "--file-prefix-map=" + dir + "=/src", "-o", out + "/order", dir + "/order.q"),
-                layout[1]);
+            # the directory is removed from the code, so a compile in another directory gives the same bytes; the
+            # compile writes its LLVM IR before the emission of the objects on stderr
+            hash<ExecModeHarness::ModeRunResult> r = run((qcc, "-O0", "--file-prefix-map=" + dir + "=/src", "-o",
+                out + "/order", dir + "/order.q"), "QORE_DUMP_LLVM_IR=1" + (layout[1] ? " " + layout[1] : ""));
             binary exe = ReadOnlyFile::readBinaryFile(out + "/order");
             assertEq(expected, output((out + "/order",)), "the output of the executable compiled from " + what);
+            # the paths of the compile are mapped out of the IR, which names its output
+            string ir = replace(replace(r.stderr, dir, "<dir>"), out, "<out>");
+            assertRegex("\ndefine ", ir, "the LLVM IR of the compile from " + what);
             if (!exists first_exe) {
                 first_exe = exe;
-            } else if (exe != first_exe) {
-                differ += "the executable compiled from " + what;
+                first_ir = ir;
+            } else {
+                if (exe != first_exe) {
+                    differ += "the executable compiled from " + what;
+                }
+                if (ir != first_ir) {
+                    # the first line that differs
+                    list<string> a = first_ir.split("\n");
+                    list<string> b = ir.split("\n");
+                    int i = 0;
+                    while (a[i] == b[i]) {
+                        ++i;
+                    }
+                    differ += sprintf("the LLVM IR of the compile from %s (line %d: %y, first: %y)", what, i + 1,
+                        b[i], a[i]);
+                }
             }
             # the objects of a compile of a script: its source path cannot be mapped, so only those from the short
             # directory are compared

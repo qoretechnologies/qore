@@ -462,6 +462,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       for inbound responses
     - fixed non-blocking polling with connections that use basic auth
       (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+    - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+      \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+      \c INVALID-MEMBER; the original error is now raised as it is
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
     - added the @ref RestClient::RestClientPool "RestClientPool" class, a thread-safe connection pool for
       @ref RestClient::RestClient "RestClient" objects based on
       @ref Qore::Thread::AbstractConnectionPool "AbstractConnectionPool"
@@ -6156,10 +6160,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     hdr.Authorization = headers.Authorization;
                     continue;
                 }
-                if (ex.arg) {
-                    if (decode_errors && ex.arg.body) {
-                        decodeError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
+                # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                    hash<auto> arg = {} + ex.arg;
+                    if (arg.body) {
+                        decodeError(arg, \info);
+                        arg.deserialized_body = info."response-body";
+                        rethrow ex.err, ex.desc, arg;
                     }
                 }
                 rethrow ex.err, ex.desc, ex.arg;
@@ -9324,9 +9332,14 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 try {
                     output = rc.processAsyncResponse(h, method, path, \info, decode_errors);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (decode_errors && ex.arg.body) {
-                        RestClient::decodeAsyncError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                    # the argument can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                    if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                        hash<auto> arg = {} + ex.arg;
+                        if (arg.body) {
+                            RestClient::decodeAsyncError(arg, \info);
+                            arg.deserialized_body = info."response-body";
+                            rethrow ex.err, ex.desc, arg;
+                        }
                     }
                     rethrow ex.err, ex.desc, ex.arg;
                 }

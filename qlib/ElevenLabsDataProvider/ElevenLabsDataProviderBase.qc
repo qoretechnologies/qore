@@ -416,8 +416,10 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
           on 422 validation failures
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        *string detail = formatApiDetail(ex.arg.body);
+        *string detail = formatApiDetail(arg.body);
         if (detail.val()) {
             desc += ": " + detail;
         }

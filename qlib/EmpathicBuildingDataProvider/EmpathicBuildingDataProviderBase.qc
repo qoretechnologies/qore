@@ -172,10 +172,12 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (ex.arg.typeCode() != NT_HASH) {
             return {};
         }
+        # a hashdecl instance of another type has none of these members: read a hash copy (qore#9047)
+        hash<auto> arg = {} + ex.arg;
         return {
-            "request-uri": ex.arg.request_path,
-            "response-code": ex.arg.status_code,
-            "response-body": ex.arg.body,
+            "request-uri": arg.request_path,
+            "response-code": arg.status_code,
+            "response-body": arg.body,
         };
     }
 }
