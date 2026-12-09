@@ -1602,10 +1602,10 @@ int Http1ClientPollOperationPriv::checkConnectDeadline(ExceptionSink* xsink) {
     QoreString desc;
     if (target_port) {
         desc.sprintf("connection to %s:%d was not established within the connect timeout (%lld ms)",
-            target_host.c_str(), target_port, (long long)(connect_timeout_us / 1000));
+            qore_msg_text(target_host.c_str()).c_str(), target_port, (long long)(connect_timeout_us / 1000));
     } else {
         desc.sprintf("connection to UNIX domain socket %s was not established within the connect timeout "
-            "(%lld ms)", target_host.c_str(), (long long)(connect_timeout_us / 1000));
+            "(%lld ms)", qore_msg_path(target_host.c_str()).c_str(), (long long)(connect_timeout_us / 1000));
     }
     setError("HTTP1-CONNECT-TIMEOUT", desc.c_str(), xsink);
     return -1;

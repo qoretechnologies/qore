@@ -291,7 +291,7 @@ int Http1ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
         if (n <= 0 || (size_t)n >= sizeof(target_str)) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "connect target host:port string too long: host='%s' port=%d",
-                connect_host, connect_port);
+                qore_msg_text(connect_host).c_str(), connect_port);
             return -1;
         }
     }

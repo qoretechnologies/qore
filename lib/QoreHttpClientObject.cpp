@@ -660,11 +660,12 @@ static bool is_followed_redirect_status(int code) {
 // replaced by "<masked>": a parameter value ends at the next '&', ';' or '#', an empty value is kept, and a
 // parameter without a '=' is replaced as a whole; the query can carry credentials (an access token, an OAuth code,
 // the signature of a presigned URL), and the library has no list of the parameter names that are sensitive, so every
-// value is masked (qore#9001)
+// value is masked (qore#9001); the result is valid in the default encoding as qore_msg_text() gives it, as a URL
+// (a redirect location) can have bytes that are not (qore#9064)
 static std::string mask_url_query_values(const std::string& url) {
     size_t pos = url.find_first_of("?#");
     if (pos == std::string::npos) {
-        return url;
+        return qore_msg_text(url.c_str());
     }
     std::string rv(url, 0, pos);
     while (pos < url.size()) {
@@ -687,7 +688,7 @@ static std::string mask_url_query_values(const std::string& url) {
         }
         pos = end;
     }
-    return rv;
+    return qore_msg_text(rv.c_str());
 }
 
 // returns true if both connections address the same origin (RFC 6454: scheme, host, and port)

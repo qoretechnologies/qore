@@ -60,6 +60,9 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
         addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
         addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
+        addTestCase("SandboxManager: a host with a port that is not valid", \sandboxHostTest());
+        addTestCase("HTTPClient: a redirect location", \httpRedirectTest());
+        addTestCase("HTTPClient: a cleartext target with HTTP/3 required", \httpVersion3TargetTest());
         addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
         addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
         addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
@@ -411,6 +414,55 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
     hostNameTest() {
         assertValid("QOREADDRINFO-GETINFO-ERROR", "node: 'nohost-caf\\xe9.invalid'",
             sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
+    }
+
+    sandboxHostTest() {
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "host 'nohost-caf\\xe9.invalid'",
+            sub () { SandboxManager::checkNetworkConnect(bad("nohost-caf", ".invalid"), 0); },
+            "SandboxManager::checkNetworkConnect()");
+        assertEq("port 0 of host 'nohost-caf\\xe9.invalid' is not a valid TCP port", ex.desc);
+    }
+
+    #! the location of a redirect that is not followed is named in the error
+    httpRedirectTest() {
+        Socket ls();
+        ls.bindINET("127.0.0.1", 0, True);
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getSocketInfo().port;
+        # the server answers one request with a redirect to a location with the byte 0xe9
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            *Socket s = ls.accept(30s);
+            if (!s) {
+                return;
+            }
+            on_exit s.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += s.recv(-1, 30s);
+            }
+            s.send(binary("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" + port + "/redir-caf") + <e9>
+                + binary("?k=v\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        }();
+        on_exit done.waitForZero();
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "max_redirects": 0});
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "/redir-caf\\xe9?k=<masked>",
+            sub () { hc.get("/x"); }, "HTTPClient::get(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to 'http://127.0.0.1:" + port
+            + "/redir-caf\\xe9?k=<masked>' ignored (message: 'Found')", ex.desc);
+    }
+
+    #! a cleartext target cannot take HTTP/3; the error names the target
+    httpVersion3TargetTest() {
+        hash<ExceptionInfo> ex = assertValid("HTTPCLIENT-HTTP3-SSL-REQUIRED", "'http://nohost-caf\\xe9.invalid:80'",
+            sub () {
+                HTTPClient hc({"url": bad("http://nohost-caf", ".invalid:80"), "http_version": "3"});
+                hc.get("/x");
+            }, "HTTPClient(HTTP/3)");
+        assertEq("HTTP/3 was required for this client, but it runs over QUIC, which requires TLS, and the request "
+            "target 'http://nohost-caf\\xe9.invalid:80' is not a TLS target", ex.desc);
     }
 
     #! a parse command for a user module, which supports none, names the module and its file
