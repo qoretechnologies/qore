@@ -250,6 +250,13 @@ public:
     */
     DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const = 0;
 
+    //! Returns the ID of the Program that owns the namespace of the declaration, or 0 if it has none (anymore) or one
+    //! that no Program owns
+    /** An ID is not reused, unlike the address of a deleted Program: a thread unknown to Qore, which cannot keep the
+        Program from being freed, compares IDs (qore_type_owner_take_runtime_refs(), qore#8866)
+    */
+    DLLLOCAL virtual qore_program_id_t getTypeOwnerProgramId() const = 0;
+
     //! Adds the declarations that this one holds a reference to beyond the names (type_owner_refs): the base classes
     //! of a class, the source of an imported class, the parent and the source of a hashdecl
     /** Every reference is added (once per reference held), so that the references that only declarations of a cycle
@@ -318,7 +325,9 @@ public:
         a binary module added to a Program, the import copy of a builtin class, an instance of such a generic hashdecl;
         qore_type_owner_take_runtime_refs()): the other Program can be deleted first, and its declarations are freed
         with it unless something references them.  The declarations of its own Program are left to its
-        QoreTypeOwnerBatch, which decides them together
+        QoreTypeOwnerBatch, which decides them together; an instance of a generic hashdecl made on a thread unknown to
+        Qore tells them by the ID of the Program (qore#8866).  Once its Program has been deleted, a declaration
+        references what it names
     */
     std::vector<QoreTypeOwner*> type_owner_xrefs;
     //! true if the references of qore_type_owner_take_runtime_refs() could not be taken (an allocation failed) and are
@@ -420,6 +429,28 @@ const QoreProgram* qore_type_owner_program(const T* owner) {
 //! Returns the Program that owns the namespace of a class, which is not dereferenced (qore#8155)
 DLLLOCAL const QoreProgram* qore_type_owner_program(const qore_class_private* owner);
 
+//! Returns the ID of the Program that owns the namespace \a ns, or 0 (see QoreTypeOwner::getTypeOwnerProgramId())
+/** Called under the lock of the namespace of a declaration, which the Program that owns the namespace takes to clear it
+    before the Program is freed (qore#8866)
+*/
+DLLLOCAL qore_program_id_t qore_type_owner_ns_program_id(const qore_ns_private* ns);
+
+//! Returns the ID of the Program that owns the namespace of a hashdecl or an enum (see
+//! QoreTypeOwner::getTypeOwnerProgramId())
+/** Read under the lock of the declaration's namespace, as qore_type_owner_program() (qore#8866)
+*/
+template <class T>
+qore_program_id_t qore_type_owner_program_id(const T* owner) {
+    qore_program_id_t id = 0;
+    owner->withNamespaceLocked([&id](const qore_ns_private& n) {
+        id = qore_type_owner_ns_program_id(&n);
+    });
+    return id;
+}
+
+//! Returns the ID of the Program that owns the namespace of a class, which is not dereferenced (qore#8866)
+DLLLOCAL qore_program_id_t qore_type_owner_program_id(const qore_class_private* owner);
+
 template <class T>
 class QoreTypeOwnerOf : public QoreTypeOwner {
 public:
@@ -480,6 +511,10 @@ public:
 
     DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const {
         return qore_type_owner_program(owner);
+    }
+
+    DLLLOCAL virtual qore_program_id_t getTypeOwnerProgramId() const {
+        return qore_type_owner_program_id(owner);
     }
 
     DLLLOCAL virtual void getTypeOwnerCachedDecls(std::vector<QoreTypeOwner*>& owners) const {
@@ -553,10 +588,16 @@ DLLLOCAL void qore_upgrade_program_local_derived_types(const type_vec_t& marked_
     be complete when it becomes mortal: a method or member added to it later is not walked for them.  Called under the
     runtime namespace write lock of \a root, if any; takes the type lock
 
+    @param owners the declarations
+    @param root the root namespace of the declarations, whose declarations are not referenced, or nullptr
+    @param own_pgm_id with no \a root, the ID of the Program whose declarations are not referenced, or 0: the Program
+    that owns the namespace of an instance of a generic hashdecl made on a thread unknown to Qore, which cannot enter
+    the namespace to read its root (qore#8866)
+
     @return true if the references were taken (or nothing was to be taken), false if an allocation failed
 */
 DLLLOCAL bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners,
-        const qore_root_ns_private* root);
+        const qore_root_ns_private* root, qore_program_id_t own_pgm_id = 0);
 
 //! Flags the declarations of \a owners whose references of qore_type_owner_take_runtime_refs() are not taken as
 //! pending (QoreTypeOwner::type_owner_refs_pending) and returns the number flagged now; takes the type lock, does not
@@ -578,6 +619,10 @@ DLLLOCAL void qore_dbg_fail_next_runtime_refs(int count);
     cycle is unexpected
 */
 DLLLOCAL size_t qore_dbg_cross_program_cycle_count();
+
+//! Returns the number of declarations of other Programs that \a o references (QoreTypeOwner::type_owner_xrefs); takes
+//! the type lock (debug builds, qore#8866)
+DLLLOCAL size_t qore_dbg_type_owner_xrefs(const QoreTypeOwner* o);
 
 //! Returns the number of builtin declarations added at run time to a namespace that no Program owns (a module's or
 //! the static system namespace) that name a mortal declaration of a Program (debug builds, qore#7680)

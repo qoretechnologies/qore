@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - an instance of a generic hashdecl made on a native thread that is not registered with Qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+
+%exec-class DeclOwnerForeignThreadTest
+
+#! An instance of a generic hashdecl that a binary module added to a Program at run time, made on a native thread
+#! that Qore does not know (qore#8866)
+/** The instance references the declarations of other Programs that its members name (QoreTypeOwner::type_owner_xrefs),
+    but not those of its own Program, which the Program's teardown decides together.  A thread that Qore does not know
+    cannot enter the namespace of the generic hashdecl, but it reads the ID of the Program that owns it, so the
+    instance takes no reference to a declaration of its own Program there either; once the Program has been deleted,
+    the instance references what it names.
+
+    The generic hashdecl \c DbgRtFtGen<T> of dbg_add_runtime_namespace() variant 7 has members of the types of the
+    class \c DbgRtFtClass, the hashdecl \c DbgRtFtHash and the enum \c DbgRtFtEnum of the same namespace; the
+    instances are made by debug functions of the library, so the test needs a library with debugging.
+*/
+public class DeclOwnerForeignThreadTest inherits QUnit::Test {
+    constructor() : QUnit::Test("declaration owner of an instance made on a foreign thread", "1.0") {
+        addTestCase("an instance made on a thread unknown to Qore", \foreignThreadTest());
+        addTestCase("an instance made on a thread unknown to Qore after the Program is deleted",
+            \deletedProgramTest());
+        addTestCase("the declarations named by an instance made on a thread unknown to Qore survive the Program",
+            \survivorTest());
+        set_return_value(main());
+    }
+
+    private skipIfNoDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_generic_instance_refs")) {
+            testSkip("the library has no debugging");
+        }
+    }
+
+    #! the declarations that the members of an instance of the generic hashdecl name
+    const Members = {"c": "DbgRtFtClass", "h": "DbgRtFtHash", "e": "DbgRtFtEnum"};
+
+    #! returns a Program with the namespace \a name of dbg_add_runtime_namespace() variant 7, whose generic hashdecl
+    #! is held by the library (dbg_generic_instance_hold()), and its class if \a hold_class
+    private static Program getProgram(string name, bool hold_class = True) {
+        Program p(PO_NEW_STYLE);
+        call_function("dbg_add_runtime_namespace", name, 7, p);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        call_function("dbg_generic_instance_hold", p, name + "::DbgRtFtGen", name + "::DbgRtFtClass", hold_class);
+        return p;
+    }
+
+    #! makes an instance of the held generic hashdecl with the type argument \a arg; returns the references taken
+    private static hash<auto> instance(string arg, bool native) {
+        hash<auto> h = call_function("dbg_generic_instance_refs", arg, native);
+        if (exists h.class_refs_before) {
+            h.class_refs_taken = h.class_refs_after - h.class_refs_before;
+        }
+        return h;
+    }
+
+    foreignThreadTest() {
+        skipIfNoDebugging();
+        int cycles = call_function("dbg_cross_program_cycles");
+        {
+            Program p = getProgram("DbgFtA");
+            on_exit call_function("dbg_generic_instance_release");
+
+            # on a thread of the Program's process that Qore knows: nothing of its own Program is referenced
+            assertEq({"xrefs": 0, "class_refs_taken": 0}, instance("string", False){"xrefs", "class_refs_taken"},
+                "Qore thread");
+            # on a native thread that Qore does not know: the same
+            assertEq({"xrefs": 0, "class_refs_taken": 0}, instance("float", True){"xrefs", "class_refs_taken"},
+                "native thread");
+            # an instance made already is returned from the cache: nothing is taken
+            assertEq({"xrefs": 0, "class_refs_taken": 0}, instance("string", True){"xrefs", "class_refs_taken"},
+                "native thread, cached instance");
+            assertEq({"xrefs": 0, "class_refs_taken": 0}, instance("int", True){"xrefs", "class_refs_taken"},
+                "native thread, second instance");
+            delete p;
+        }
+        # no cycle of survivors that hold references to declarations of other Programs is left
+        assertEq(cycles, call_function("dbg_cross_program_cycles"));
+    }
+
+    deletedProgramTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgFtD");
+        on_exit call_function("dbg_generic_instance_release");
+        assertEq({"xrefs": 0, "class_refs_taken": 0}, instance("string", True){"xrefs", "class_refs_taken"},
+            "native thread, Program alive");
+        delete p;
+        # the generic hashdecl and the class survive the Program, held by the library: an instance made now references
+        # the class, the hashdecl and the enum, as no Program decides them any more
+        assertEq({"xrefs": 3, "class_refs_taken": 1}, instance("bool", True){"xrefs", "class_refs_taken"},
+            "native thread, Program deleted");
+        assertEq({"xrefs": 3, "class_refs_taken": 1}, instance("date", False){"xrefs", "class_refs_taken"},
+            "Qore thread, Program deleted");
+    }
+
+    #! only the generic hashdecl is held: the declarations that its instances name without references (made on a native
+    #! thread while the Program was alive) are kept after the Program is deleted by what the generic hashdecl names; they
+    #! are read through the member types of the instances (an invalid read under valgrind if one was freed)
+    survivorTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgFtS", False);
+        on_exit call_function("dbg_generic_instance_release");
+        hash<auto> h = instance("string", True);
+        assertEq(0, h.xrefs, "native thread, Program alive");
+        assertEq(Members, h.members, "native thread, Program alive");
+        h = instance("float", False);
+        assertEq(0, h.xrefs, "Qore thread, Program alive");
+        delete p;
+        # the instances made while the Program was alive, returned from the cache of the generic hashdecl
+        h = instance("string", True);
+        assertEq(0, h.xrefs, "native thread instance, Program deleted");
+        assertEq(Members, h.members, "native thread instance, Program deleted");
+        h = instance("float", False);
+        assertEq(Members, h.members, "Qore thread instance, Program deleted");
+        # a new instance references them
+        h = instance("int", True);
+        assertEq(3, h.xrefs, "new native thread instance, Program deleted");
+        assertEq(Members, h.members, "new native thread instance, Program deleted");
+    }
+}

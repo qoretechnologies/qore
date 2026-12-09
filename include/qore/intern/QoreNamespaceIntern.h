@@ -4632,7 +4632,9 @@ public:
         of the thread, which does not destroy its namespaces while the thread is in it; otherwise the runtime namespace
         lock of the root namespace is referenced under \a m, which the root namespace takes to clear the namespace
         before it is destroyed (qore_root_ns_private::clearClassNamespaces()), and its read lock is taken then.  A
-        thread unknown to Qore gets nullptr for a namespace that a Program owns.
+        thread unknown to Qore gets nullptr for a namespace that a Program owns: it can neither take the read lock nor
+        keep the Program from being deleted; it can read the ID of the Program that owns the namespace under \a m
+        instead (typed_hash_decl_private::getNamespaceProgramId(), qore#8866).
 
         @param m the lock of the declaration's namespace, which namespaceDeleted() takes
         @param decl_ns the namespace of the declaration

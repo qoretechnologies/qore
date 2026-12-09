@@ -157,9 +157,12 @@ friend class TypedHashDecl;
 friend class QoreTombstoneBuilder;
 public:
     //! creates a hashdecl declared in the current Program, which is its source Program
+    /** A thread unknown to Qore, on which a binary module can make an instance of a generic hashdecl (which then sets
+        its source Program itself), has none (qore#8866)
+    */
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc) : loc(loc), orig(this) {
         assignModule();
-        setSourceProgram(getProgram());
+        setSourceProgram(qore_thread_current_program_if_any());
     }
 
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc, const char* n, const char* p,
@@ -854,6 +857,12 @@ public:
     //! Returns true if the hashdecl has a namespace; the namespace is not dereferenced
     DLLLOCAL bool hasNamespace() const {
         return ns_cell->ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns the ID of the Program that owns the namespace of the hashdecl, read under the lock that
+    //! namespaceDeleted() takes, or 0 if it has none or one that no Program owns (qore#8866)
+    DLLLOCAL qore_program_id_t getNamespaceProgramId() const {
+        return qore_type_owner_program_id(this);
     }
 
     //! Calls \a f with the namespace of the hashdecl, if any, under the lock that namespaceDeleted() takes before the

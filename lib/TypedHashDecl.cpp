@@ -494,7 +494,11 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
                 qore_decl_path_test_hook(name.c_str(), 14);
             }
 #endif
-            if (!qore_type_owner_take_runtime_refs(owners, gns ? gns->getRoot() : nullptr)) {
+            // a thread unknown to Qore cannot enter the namespace: the ID of the Program that owns it, read under the
+            // lock of the namespace, tells the declarations of that Program, which the instance does not reference
+            // either (qore#8866)
+            qore_program_id_t own_pgm_id = !gns && !is_valid_qore_thread() ? getNamespaceProgramId() : 0;
+            if (!qore_type_owner_take_runtime_refs(owners, gns ? gns->getRoot() : nullptr, own_pgm_id)) {
                 throw std::bad_alloc();
             }
         } catch (...) {
@@ -569,7 +573,12 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         QoreNamespaceEntry ns_entry;
         qore_ns_private* gns = enterNamespace(ns_entry);
         qore_root_ns_private* rns = gns ? gns->getRoot() : nullptr;
-        if (!qore_type_owner_take_runtime_refs(late_owners, rns) && rns) {
+        // as above (qore#8866)
+        qore_program_id_t own_pgm_id = !gns && !is_valid_qore_thread() ? getNamespaceProgramId() : 0;
+        // without the root namespace (the Program has been deleted, or the thread is unknown to Qore), a failed take is
+        // not recorded for a retry: the instance then references neither the module declarations nor the declarations
+        // of other Programs that it names (after an allocation failure only)
+        if (!qore_type_owner_take_runtime_refs(late_owners, rns, own_pgm_id) && rns) {
             rns->addPendingRuntimeRefs(late_owners);
         }
     }
