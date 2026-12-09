@@ -222,9 +222,14 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   `HTTPCLIENT-NOT-READY` instead of making either wait (`AsyncIoController::onIoExecutionPath()`), and the
   operation acquires again with `acquireConnectionAsync()`, counting the closed connection as a failed attempt
   (qore#8896).  A poll operation therefore does not wait for a connection that a synchronous request is creating:
-  it starts its own, which can mean one more handshake.  `acquireConnectionAsync()` gives no connection that
-  `acquireStream()` would not use (one leased for a session, unless pinned, or one without a free stream), and its
-  creations count against `max_connections_per_host` as `getConnection()`'s do (`HTTPCLIENT-CAPACITY-ERROR`).
+  it starts its own, which can mean one more handshake.  `getConnection()` and `acquireConnectionAsync()` choose
+  a pooled connection with one picker (`pickPooledConnectionLocked()`, which reserves a stream for the former and
+  only tests for a free one for the latter), so an async caller is never given a connection that `acquireStream()`
+  refuses, which a poll operation would otherwise be given again on every step until its deadline; and
+  `acquireConnectionAsync()` checks `max_connections_per_host` before it creates a connection, also before a race
+  (`findAsyncReusableLocked() ?? takeAtLimitForAsyncLocked()`), as `getConnection()` does.  A `request()` with its
+  own `max_response_body_size`, which is made with a poll operation, is made as a plain request in a
+  `continuePoll()`, with the body checked once it is received.
 
 `RestClientIoAsyncConnector` in `RestClientIo.qm` implements this for the request and SSE startup
 operations.
