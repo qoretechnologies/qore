@@ -8047,9 +8047,11 @@ printf("%d connection(s) migrated\n", migrated);
         @param err the error code raised by the failed attempt
         @param err_arg the exception argument, carrying the underlying
         poll-operation error hash for @c HTTPCLIENT-CONNECT-ERROR (see
-        @ref HttpClientConnection::waitForReady())
+        @ref HttpClientConnection::waitForReady()); the argument of another
+        error can have any type (ex: the \c errno of a request refused before
+        it was sent), and it is then not used
     */
-    private handleProtocolFallback(string url, string err, *hash<auto> err_arg) {
+    private handleProtocolFallback(string url, string err, auto err_arg) {
         # Skip during shutdown — see evictDeadConnections() for rationale.
         if (shutdown) {
             return;
@@ -8089,7 +8091,8 @@ printf("%d connection(s) migrated\n", migrated);
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
-            } else if (opts.protocol == "auto" && isDefinitiveH2AlpnRefusal(err_arg)) {
+            } else if (opts.protocol == "auto" && err_arg.typeCode() == NT_HASH
+                    && isDefinitiveH2AlpnRefusal(err_arg)) {
                 # HTTPS: the endpoint completed the TLS handshake but refused
                 # HTTP/2 via ALPN.  This is only reached on the non-race paths
                 # (a cached "h2" after an H3 fallback, or an H2 connection made

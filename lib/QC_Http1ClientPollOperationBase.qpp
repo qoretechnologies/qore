@@ -4598,7 +4598,7 @@ int Http1ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
     @param max_streams maximum concurrent streams (should be 1 for HTTP/1.1)
     @return the stream ID assigned to this request
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequest(string method, string path,
@@ -4659,7 +4659,7 @@ int Http1ClientPollOperationBase::submitRequest(string method, string path,
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, string path,
@@ -4735,7 +4735,7 @@ int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, strin
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestStreaming(string method, string path,
@@ -4887,7 +4887,7 @@ nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestSse(string method, string path,

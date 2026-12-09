@@ -2123,9 +2123,10 @@ struct qore_httpclient_priv {
 
     method_map_t additional_methods_map;
 
-    // characters that must be encoded when pre_encoded_urls is enabled - all control chars plus {}|\\^[]`
+    // characters that must be encoded when pre_encoded_urls is enabled - all control chars, the space (which would
+    // end the request target in the request line, qore#9089) plus {}|\\^[]`
     static constexpr const char* must_encode_chars = "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e"
-        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f{}|\\^[]`";
+        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f {}|\\^[]`";
 
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
@@ -3370,7 +3371,7 @@ struct qore_httpclient_priv {
 
     // called locked
     DLLLOCAL const char* getMsgPath(ExceptionSink* xsink, const con_info& connection, const char* mpath,
-            QoreString& pstr, bool already_encoded = false, bool include_proxy_prefix = true) {
+            QoreString& pstr, bool already_encoded = false) {
         pstr.clear();
 
         // use default path if no path is set
@@ -3378,23 +3379,6 @@ struct qore_httpclient_priv {
             mpath = connection.path.empty()
                 ? (default_path.empty() ? "/" : (const char*)default_path.c_str())
                 : (const char*)connection.path.c_str();
-        }
-
-        if (include_proxy_prefix && proxy_connection.has_url() && !proxy_connected) {
-            // create URL string for path for proxy
-            pstr.concat("http");
-            if (connection.ssl) {
-                pstr.concat('s');
-            }
-            pstr.concat("://");
-            // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-            pstr.concat(qore_url_host(connection.host).c_str());
-            if (connection.port && connection.port != 80) {
-                pstr.sprintf(":%d", connection.port);
-            }
-            if (mpath[0] != '/') {
-                pstr.concat('/');
-            }
         }
 
         if (already_encoded) {
@@ -5303,7 +5287,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -5511,7 +5495,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -6625,7 +6609,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
-        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded, false);
+        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded);
         if (*xsink) {
             return nullptr;
         }
@@ -8379,7 +8363,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     QoreString pathstr(enc ? enc : QCS_UTF8);
-    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr, false);
+    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr);
     if (*xsink) {
         return nullptr;
     }
@@ -10542,7 +10526,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     const char* scheme = this_connection.ssl ? "https" : "http";
     QoreString pathstr(enc ? enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }

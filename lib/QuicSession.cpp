@@ -3740,6 +3740,24 @@ QuicTimerWriteResult QuicSession::processTimerAndWrite(QuicPacketBatch& packets,
 
 // ===== HTTP/3 Request/Response =====
 
+static int quic_check_plain_connect(const char* method, const qore_http_header_pairs_t& headers,
+        ExceptionSink* xsink) {
+    // a CONNECT request that is not an extended CONNECT has only the ":method" and ":authority" pseudo-headers, with
+    // the target in ":authority" (RFC 9114 section 4.4); the request built here would have the pseudo-headers of
+    // another request, which a server rejects as malformed, so it is refused before it is sent (qore#9089; support
+    // for it is qore#9133)
+    if (!method || strcmp(method, "CONNECT")) {
+        return 0;
+    }
+    const std::string* protocol = qore_find_http_header(headers, ":protocol");
+    if (protocol && !protocol->empty()) {
+        return 0;
+    }
+    xsink->raiseException("HTTP3-CONNECT-UNSUPPORTED", "a CONNECT request without a \":protocol\" pseudo-header "
+        "(that is not an extended CONNECT request) cannot be sent on an HTTP/3 connection; the request was not sent");
+    return -1;
+}
+
 int64_t QuicSession::submitRequest(const char* method, const char* path,
                                    const qore_http_header_pairs_t& headers,
                                    const void* body, size_t body_len, ExceptionSink* xsink) {
@@ -3756,6 +3774,9 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
                 "\":protocol\" pseudo-header) must be made as a streaming request; the request was not sent");
             return -1;
         }
+    }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
     // reallocations: 4 pseudo-headers + user headers).
@@ -3777,8 +3798,8 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     };
 
     // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9114
-    // section 4.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; an extended CONNECT request is
-    // refused above, so a CONNECT request here keeps its target
+    // section 4.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; every CONNECT request is refused
+    // above (an extended CONNECT is a streaming request, and a plain CONNECT is not supported)
     std::string path_norm;
     QoreHttpTargetForm target_form;
     path = qore_http_request_target(method, path, path_norm, target_form);
@@ -3905,6 +3926,9 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitRequest)
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 4);
@@ -3918,8 +3942,8 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     };
 
     // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form, with a
-    // leading '/' prefixed if missing, except "*" for OPTIONS and the target of a CONNECT request that is not an
-    // extended CONNECT (RFC 9220: with a ":protocol" pseudo-header)
+    // leading '/' prefixed if missing, except "*" for OPTIONS; a CONNECT request here is an extended CONNECT request
+    // (RFC 9220: with a ":protocol" pseudo-header), as a plain CONNECT is refused above
     std::string path_norm;
     QoreHttpTargetForm target_form;
     {

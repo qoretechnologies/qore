@@ -792,7 +792,7 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
 
     // Extract pseudo-headers and special headers from the input
     std::string method_str(method);
-    std::string path_str(path);
+    std::string path_str(path ? path : "");
     std::string scheme_str;
     std::string authority;
     std::string protocol;
@@ -815,13 +815,24 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         return -1;
     }
 
+    // a CONNECT request that is not an extended CONNECT has only the ":method" and ":authority" pseudo-headers, with
+    // the target in ":authority" (RFC 9113 section 8.5); the request built here would have the pseudo-headers of
+    // another request, which a server rejects as malformed, so it is refused before it is sent (qore#9089; support
+    // for it is qore#9133)
+    if (protocol.empty() && method_str == "CONNECT") {
+        xsink->raiseException("HTTP2-CONNECT-UNSUPPORTED", "a CONNECT request without a \":protocol\" "
+            "pseudo-header (that is not an extended CONNECT request) cannot be sent on an HTTP/2 connection; the "
+            "request was not sent");
+        return -1;
+    }
+
     if (scheme_str.empty()) {
         scheme_str = scheme;
     }
 
     // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9113
-    // section 8.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS and the target of a CONNECT
-    // request that is not an extended CONNECT
+    // section 8.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; a CONNECT request here is an
+    // extended CONNECT request (see above)
     {
         std::string target_buf;
         QoreHttpTargetForm target_form;
@@ -830,6 +841,13 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         if (target != path_str.c_str()) {
             path_str = target;
         }
+    }
+    // the method and target sent may come from the caller's ":method" and ":path" pseudo-headers, so the values that
+    // are sent are checked here, for every HTTP/2 client request (qore#9089); a refused request was not sent, and it
+    // is not an error of the connection
+    if (q_check_http_request_line_parts(method_str.c_str(), method_str.size(), path_str.c_str(), path_str.size(),
+            "HTTP2-REQUEST-ERROR", xsink)) {
+        return -1;
     }
 
     // Add :method pseudo-header
@@ -1181,7 +1199,7 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
 
     // Add pseudo-headers
     std::string method_str("GET");
-    std::string path_str(path);
+    std::string path_str(path ? path : "");
     std::string scheme_str(scheme);  // Use stored scheme for h2c support
 
     nghttp2_nv nv_method = {
