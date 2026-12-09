@@ -3343,12 +3343,14 @@ public:
     }
 
    // returns 0 for no errors, -1 for exception raised
-    DLLLOCAL int execBaseClassConstructorArgs(BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL int execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const;
 
-    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
+            ExceptionSink* xsink) const;
 
     template <bool Lexical>
-    DLLLOCAL int execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL int execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass,
+            BCEAList* bceal, ExceptionSink* xsink) const;
 };
 
 typedef std::pair<QoreClass*, bool> class_virt_pair_t;
@@ -4010,10 +4012,14 @@ public:
    QoreListNode* args = nullptr;
    const AbstractQoreFunctionVariant* variant = nullptr;
    bool execed = false;
-   //! explicit base class constructor arguments (including an empty list) have already been recorded (qore#9076)
+   //! explicit base class constructor arguments (including an empty list) have already been recorded, by a base class
+   //! argument list (qore#9076) or by a builtin constructor (QoreObject::execBaseClassConstructors(), qore#8874)
    bool args_set = false;
    //! for a class without a constructor: its base class constructors have been walked for the object (qore#6513)
    bool walked = false;
+   //! the arguments were given by a builtin constructor (QoreObject::execBaseClassConstructors(), qore#8874): a base
+   //! class argument list of a %Qore base class that gives the class arguments later is refused
+   bool by_builtin = false;
    LexicalSemanticPolicy semantic_policy;
 
    DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)), args_set(true) {
@@ -4054,15 +4060,94 @@ public:
         @return true if they were already walked (qore#6513)
     */
     DLLLOCAL bool visitNoConstructorClass(qore_classid_t classid);
-    // evaluates arguments, returns -1 if an exception was thrown
+
+    //! returns true if the class has been constructed for the object, or is given arguments for its constructor
+    //! (by the base class argument list of a constructor or by a builtin constructor, qore#8874)
+    DLLLOCAL bool isConstructedOrGiven(qore_classid_t classid) const;
+
+    //! saves the arguments of the constructor of a class given by a base class argument list
+    /** @return 0 for success (also if the class has been constructed: the arguments are ignored), -1 if an exception
+        was raised, 1 if a builtin constructor has given the class arguments (QoreObject::execBaseClassConstructors(),
+        qore#8874; also if the class has been constructed with them since): the arguments are not saved and no
+        exception is raised, the caller raises it
+    */
     DLLLOCAL int add(qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
     DLLLOCAL int add(LexicalSemanticPolicy policy, qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
     template <bool Lexical>
     DLLLOCAL int addImpl(LexicalSemanticPolicy policy, qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
+    //! saves the arguments of the constructor of a class given by a builtin constructor (qore#8874)
+    /** The caller has checked that the class has not been constructed for the object or given arguments
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int addFromBuiltinConstructor(qore_classid_t classid, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreListNode* findArgs(qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
     DLLLOCAL QoreListNode* findArgs(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
     template <bool Lexical>
     DLLLOCAL QoreListNode* findArgsImpl(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
+};
+
+//! The construction of an object by a builtin constructor of a class that runs the constructors of its base classes
+//! itself (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874)
+/** A frame of a stack of the thread, for the call of the constructor: QoreObject::execBaseClassConstructors() finds the
+    frame of its object (the innermost one, as a constructor can construct other objects, also of the same class, before
+    it calls it) and runs the constructors of the base classes with the list of the construction, as the constructor's
+    prelude does for other classes (ConstructorMethodVariant::constructorPreludeImpl()); the frame is removed when the
+    call of the constructor ends, also with an exception
+*/
+class QoreBaseClassConstructionFrame {
+public:
+    DLLLOCAL QoreBaseClassConstructionFrame(QoreObject* self, const QoreClass& cls, BCList* bcl, BCEAList* bceal,
+            RuntimeConfig& rc, bool lexical) : self(self), cls(cls), bcl(bcl), bceal(bceal), rc(rc), lexical(lexical),
+            prev(current) {
+        // the argument list exists for every class with base classes
+        assert(!bcl || bceal);
+        current = this;
+    }
+
+    DLLLOCAL ~QoreBaseClassConstructionFrame() {
+        assert(current == this);
+        current = prev;
+    }
+
+    //! returns true if the constructors of the base classes were run (or their run was started) for the frame
+    DLLLOCAL bool done() const {
+        return ran;
+    }
+
+    //! returns true if the call that runs the constructors of the base classes succeeded for the frame
+    DLLLOCAL bool succeeded() const {
+        return ok;
+    }
+
+    //! runs the constructors of the base classes of the object of the innermost frame of the thread for \a self
+    /** @see QoreObject::execBaseClassConstructors()
+    */
+    DLLLOCAL static int exec(QoreObject* self, const QoreClass* base, const QoreListNode* args, ExceptionSink* xsink);
+
+    DLLLOCAL QoreBaseClassConstructionFrame(const QoreBaseClassConstructionFrame&) = delete;
+    DLLLOCAL QoreBaseClassConstructionFrame& operator=(const QoreBaseClassConstructionFrame&) = delete;
+
+private:
+    QoreObject* self;
+    //! the class whose builtin constructor is running
+    const QoreClass& cls;
+    //! the base classes of the class (nullptr if it has none)
+    BCList* bcl;
+    //! the arguments of the base class constructors of the object (shared by every constructor of the object;
+    //! nullptr if the class has no base classes)
+    BCEAList* bceal;
+    RuntimeConfig& rc;
+    //! the constructor runs with a lexical semantic policy
+    bool lexical;
+    //! the constructors of the base classes were run (or their run was started)
+    bool ran = false;
+    //! the call that runs the constructors of the base classes succeeded (all of them ran)
+    bool ok = false;
+    QoreBaseClassConstructionFrame* prev;
+
+    //! the innermost frame of the thread
+    DLLLOCAL static thread_local QoreBaseClassConstructionFrame* current;
 };
 
 //! instantiates self for the initializers of the members of an object
@@ -4750,6 +4835,11 @@ public:
         on a class that other threads can already find
     */
     std::atomic<bool> release_private_data_after_dtors{false};
+    //! the builtin constructors of the class run the constructors of its base classes themselves
+    /** (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874): set only before the class is published, so
+        a plain flag, which is read without a lock by the threads that construct objects of the published class
+    */
+    bool ctor_runs_bcl = false;
     //! does the class have code affecting the signature to be processed?
     /** Also set when a module adds a member or a static variable to a published class (module-jni)
     */

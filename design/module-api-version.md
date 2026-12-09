@@ -203,6 +203,15 @@ member function under API 2.4 (#8591): the reflection module finds the namespace
 it is in, and retains the Program that declares a typed hash, as either can be deleted in another thread.  The layout
 of `TypedHashDecl` is unchanged, and a module built with the previous headers does not use them.
 
+`QoreClass::setConstructorRunsBaseClassConstructors()`, `QoreClass::constructorRunsBaseClassConstructors()` (qore/QoreClass.h)
+and `QoreObject::execBaseClassConstructors()` (qore/QoreObject.h), with the feature macro
+`_QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS` (qore/Qore.h), add nonvirtual exported member functions under API 2.4
+(#8874): a builtin constructor runs the constructors of the base classes of its class itself, with arguments it
+chooses; the flag is kept in the private part of the class, so no layout changes, and a module built with the previous
+headers does not set it (the base classes are constructed before its builtin constructors, as before).  As with every
+additive 2.4 export, a module built with the macro loads into an earlier 2.4 library (modules are opened with lazy
+binding) and fails with a symbol lookup error at its first call of the new functions (in its initialization).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

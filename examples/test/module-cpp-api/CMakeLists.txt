@@ -714,12 +714,34 @@ if (CMAKE_HOST_APPLE)
     target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose builtin constructor runs the constructors of its base classes itself, with arguments ---------
+# (see base-ctor-args/basectorprobe-module.cpp and base-ctor-args/base-ctor-args.qtest; qore#8874)
+
+add_library(basectorprobe MODULE base-ctor-args/basectorprobe-module.cpp)
+add_dependencies(basectorprobe libqore)
+target_include_directories(basectorprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(basectorprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(basectorprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/basectorprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(basectorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # every module of this directory (all are built for the module API in their file name)
 set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
     restrictedbuiltinprobe callsiteprobe parsesinkprobe
     tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
     ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe privdtorprobe moddepbase
-    moddepuser exportprobe ${_isomod_modules})
+    moddepuser exportprobe basectorprobe ${_isomod_modules})
 foreach(_cppapi_test_module ${_cppapi_test_modules})
     if (NOT TARGET ${_cppapi_test_module})
         message(FATAL_ERROR "${_cppapi_test_module} in _cppapi_test_modules of ${CMAKE_CURRENT_SOURCE_DIR} is not a "

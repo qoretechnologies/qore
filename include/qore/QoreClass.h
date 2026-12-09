@@ -770,6 +770,72 @@ public:
     */
     DLLEXPORT void setReleasePrivateDataAfterDestructors();
 
+    //! makes the builtin constructors of the class run the constructors of its base classes themselves
+    /** By default, the constructors of the base classes of a builtin class run without arguments before a builtin
+        constructor of the class is called.  With this flag, they do not: the builtin constructor runs them itself
+        with QoreObject::execBaseClassConstructors(), which can give arguments to the constructor of one of the base
+        classes, as the base class argument list of a constructor of a %Qore class does (<tt>: Base(args)</tt>).
+
+        A builtin constructor of the class must call QoreObject::execBaseClassConstructors() exactly once for the
+        object that it constructs, unless it raises an exception (also if the class has no base classes: the call runs
+        nothing then): if it returns without an exception and without having called it, or after the call failed
+        (if it cleared the exception of the call), a \c BASE-CLASS-CONSTRUCTOR-ERROR exception is raised and the
+        construction fails (the object is released without running any destructor), so that no object is left whose
+        base classes were not constructed.
+
+        @return 0 if the flag was set, -1 if it was refused: the class is not a builtin class (a class created with
+        <tt>new QoreClass()</tt> is a builtin class when a builtin member, such as a constructor, has been added to
+        it: call this after adding its constructors), or it has been published already
+        (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()); a debug build asserts in either case
+
+        @note
+        - call it when the class is created, before it is published, as for the other properties of a class; copies
+          of the class (in other Programs) keep the flag
+        - the flag applies to the builtin constructors of the class only: if the class has no constructor, the
+          constructors of its base classes run as for any class without a constructor; the constructors of a %Qore
+          subclass of the class are not affected, and the base class argument list of such a constructor can give
+          arguments to a base class of the class (see QoreObject::execBaseClassConstructors())
+        - the constructors of the base classes run when the builtin constructor calls
+          QoreObject::execBaseClassConstructors(): code of the constructor that runs before that call must not use
+          the base classes of the object (their private data and members are not set yet)
+
+        @par Example:
+        @code{.cpp}
+// the class is created by the module, before it is published
+QoreClass* cls = new QoreClass("Child");
+cls->addBaseClass(base_cls);
+cls->addConstructor(child_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, 1, autoTypeInfo, QORE_PARAM_NO_ARG,
+    "arg");
+// after a builtin member (here the constructor) has been added: the class is a builtin class then
+cls->setConstructorRunsBaseClassConstructors();
+
+// the constructor gives its first argument to the constructor of the base class
+static void child_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> base_args(new QoreListNode(autoTypeInfo), xsink);
+    base_args->push(get_param_value(args, 0).refSelf(), xsink);
+    if (self->execBaseClassConstructors(base_cls, *base_args, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_CHILD, new ChildData);
+}
+        @endcode
+
+        @see
+        - QoreObject::execBaseClassConstructors()
+        - constructorRunsBaseClassConstructors()
+        - the feature macro \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int setConstructorRunsBaseClassConstructors();
+
+    //! returns true if the builtin constructors of the class run the constructors of its base classes themselves
+    /** @see setConstructorRunsBaseClassConstructors()
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool constructorRunsBaseClassConstructors() const;
+
     //! adds a constructor method variant with the access specifier, additional functional domain info, and parameter type info
     DLLEXPORT void addConstructor(q_constructor_t meth, ClassAccess access = Public, int64 n_flags = QCF_NO_FLAGS, int64 n_domain = QDOM_DEFAULT, unsigned num_params = 0, ...);
 

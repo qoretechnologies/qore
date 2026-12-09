@@ -2552,6 +2552,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         raw_construction_defaults_to_auto(old.raw_construction_defaults_to_auto),
         has_public_memdecl(old.has_public_memdecl.load(std::memory_order_relaxed)),
         release_private_data_after_dtors(old.release_private_data_after_dtors.load(std::memory_order_relaxed)),
+        ctor_runs_bcl(old.ctor_runs_bcl),
         has_sig_changes(false),
         parse_resolve_abstract(true),
         type_params(old.type_params),
@@ -5259,6 +5260,15 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* BCEAList::findArgsImpl(LexicalSemanticPo
     return i->second->args;
 }
 
+bool BCEAList::isConstructedOrGiven(qore_classid_t classid) const {
+    bceamap_t::const_iterator i = lower_bound(classid);
+    if (i == end() || i->first != classid) {
+        return false;
+    }
+    // a node only walked for a class without a constructor (visitNoConstructorClass()) gives nothing
+    return i->second->execed || i->second->args_set;
+}
+
 bool BCEAList::visitNoConstructorClass(qore_classid_t classid) {
     bceamap_t::iterator i = lower_bound(classid);
     if (i == end() || i->first != classid) {
@@ -5289,8 +5299,17 @@ QORE_INTERN_ALWAYS_INLINE int BCEAList::addImpl(LexicalSemanticPolicy policy, qo
     // see if class already exists in the list
     bceamap_t::iterator i = lower_bound(classid);
     bool n = ((i == end() || i->first != classid));
-    if (!n && (i->second->execed || i->second->args_set)) {
-        return 0;
+    if (!n) {
+        // a builtin constructor gave the arguments (QoreObject::execBaseClassConstructors()) before this base class
+        // argument list, also if the class has been constructed with them since: they are not replaced, and the
+        // caller raises the error with the names of the classes (qore#8874)
+        if (i->second->by_builtin) [[unlikely]] {
+            return 1;
+        }
+        // a duplicate base class argument list is ignored: the first list given for the class is used (qore#9076)
+        if (i->second->execed || i->second->args_set) {
+            return 0;
+        }
     }
 
     // save arguments for evaluation in the constructor
@@ -5328,6 +5347,19 @@ int BCEAList::add(qore_classid_t classid, const QoreListNode* arg, const Abstrac
 
 int BCEAList::add(LexicalSemanticPolicy policy, qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink) {
     return addImpl<true>(policy, classid, arg, variant, loc, xsink);
+}
+
+int BCEAList::addFromBuiltinConstructor(qore_classid_t classid, const QoreListNode* args, ExceptionSink* xsink) {
+    assert(!isConstructedOrGiven(classid));
+    // the variant is found at run time from the arguments, as for a base class argument list whose variant was not
+    // resolved
+    if (addImpl<false>({}, classid, args, nullptr, nullptr, xsink)) {
+        return -1;
+    }
+    bceamap_t::iterator i = lower_bound(classid);
+    assert(i != end() && i->first == classid && !i->second->execed);
+    i->second->by_builtin = true;
+    return 0;
 }
 
 void BCEAList::deref(ExceptionSink* xsink) {
@@ -7577,7 +7609,8 @@ MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& nam
 }
 
 template <bool Lexical>
-QORE_INTERN_ALWAYS_INLINE int BCAList::execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const {
+QORE_INTERN_ALWAYS_INLINE int BCAList::execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy,
+        const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const {
     for (auto& i : *this) {
         int err;
         if constexpr (Lexical) {
@@ -7585,18 +7618,28 @@ QORE_INTERN_ALWAYS_INLINE int BCAList::execBaseClassConstructorArgsImpl(LexicalS
         } else {
             err = bceal->add(i->classid, i->getArgs(), i->getVariant(), i->loc, xsink);
         }
-        if (err)
+        if (err) [[unlikely]] {
+            if (err > 0) {
+                // a builtin constructor of the object has given the class arguments already (qore#8874)
+                const QoreClass* bc = thisclass.getClass(i->classid);
+                xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of "
+                    "class '%s' in the base class argument list of a constructor of class '%s': a builtin constructor "
+                    "of the object has given it arguments (QoreObject::execBaseClassConstructors())",
+                    bc ? bc->getName() : "<unknown>", thisclass.getName());
+            }
             return -1;
+        }
     }
     return 0;
 }
 
-int BCAList::execBaseClassConstructorArgs(BCEAList* bceal, ExceptionSink* xsink) const {
-    return execBaseClassConstructorArgsImpl<false>({}, bceal, xsink);
+int BCAList::execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const {
+    return execBaseClassConstructorArgsImpl<false>({}, thisclass, bceal, xsink);
 }
 
-int BCAList::execBaseClassConstructorArgs(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const {
-    return execBaseClassConstructorArgsImpl<true>(policy, bceal, xsink);
+int BCAList::execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
+        ExceptionSink* xsink) const {
+    return execBaseClassConstructorArgsImpl<true>(policy, thisclass, bceal, xsink);
 }
 
 QoreProgram* QoreClass::getProgram() const {
@@ -8229,6 +8272,22 @@ void QoreClass::setReleasePrivateDataAfterDestructors() {
     // a destructor of the class's own receives its private data and releases it
     assert(!priv->destructor);
     priv->release_private_data_after_dtors.store(true, std::memory_order_relaxed);
+}
+
+int QoreClass::setConstructorRunsBaseClassConstructors() {
+    // only for a builtin class, before it is published: the flag is read without a lock by the threads that construct
+    // objects of the class
+    assert(priv->sys);
+    assert(!priv->builtin_finalized);
+    if (!priv->sys || priv->builtin_finalized) {
+        return -1;
+    }
+    priv->ctor_runs_bcl = true;
+    return 0;
+}
+
+bool QoreClass::constructorRunsBaseClassConstructors() const {
+    return priv->ctor_runs_bcl;
 }
 
 void QoreClass::addBuiltinVirtualBaseClass(QoreClass* qc) {
@@ -18376,10 +18435,140 @@ QoreValue UserMethodVariant::evalSynchronizedMethod(QoreObject* self, CodeEvalua
     return eval(qmethod->getName(), &ceh, self, xsink, getClassPriv());
 }
 
+thread_local QoreBaseClassConstructionFrame* QoreBaseClassConstructionFrame::current = nullptr;
+
+int QoreBaseClassConstructionFrame::exec(QoreObject* self, const QoreClass* base, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    // the innermost frame of the object: a constructor can construct other objects, also of its own class, before it
+    // calls this
+    QoreBaseClassConstructionFrame* f = current;
+    while (f && f->self != self) {
+        f = f->prev;
+    }
+    if (!f) {
+        xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot run the constructors of the base classes of "
+            "an object of class '%s': the thread is not running a builtin constructor that constructs the object and "
+            "runs the constructors of the base classes itself (QoreClass::setConstructorRunsBaseClassConstructors())",
+            self->getClassName());
+        return -1;
+    }
+    if (f->ran) {
+        xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "the constructors of the base classes of class '%s' "
+            "have already been run for the object that its constructor constructs", f->cls.getName());
+        return -1;
+    }
+    // set first: whatever happens, they are not run again for the object, and the constructor's call does not raise
+    // the error of a constructor that did not run them
+    f->ran = true;
+
+    if (base) {
+        // the base class in the hierarchy of the class (a class of another Program has the same ID as its copy)
+        const QoreClass* hbase = base->getID() == f->cls.getID() ? nullptr : f->cls.getClass(base->getID());
+        if (!hbase) {
+            xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class "
+                "'%s' in the construction of an object of class '%s': it is not a base class of the class",
+                base->getName(), f->cls.getName());
+            return -1;
+        }
+        if (args && !args->empty() && !qore_class_private::get(*hbase)->constructor) {
+            xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class "
+                "'%s' in the construction of an object of class '%s': the class has no constructor",
+                hbase->getName(), f->cls.getName());
+            return -1;
+        }
+        // a class with a base class has the lists
+        assert(f->bcl && f->bceal);
+        // a virtual base class is constructed by the class whose private data it shares: it takes no arguments
+        for (auto& i : f->bcl->sml.view()) {
+            if (i.first->getID() == hbase->getID()) {
+                if (i.second) {
+                    xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor "
+                        "of class '%s' in the construction of an object of class '%s': it is a virtual base class",
+                        hbase->getName(), f->cls.getName());
+                    return -1;
+                }
+                break;
+            }
+        }
+        if (f->bceal->isConstructedOrGiven(hbase->getID())
+            || qore_object_private::get(*self)->checkData(hbase->getID())) {
+            xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class "
+                "'%s' in the construction of an object of class '%s': it has already been constructed for the object "
+                "or given arguments (by the base class argument list of another constructor of the object)",
+                hbase->getName(), f->cls.getName());
+            return -1;
+        }
+        if (f->bceal->addFromBuiltinConstructor(hbase->getID(), args, xsink)) {
+            return -1;
+        }
+    }
+
+    // a class without base classes has nothing to run
+    if (!f->bcl) {
+        f->ok = true;
+        return 0;
+    }
+    // as the constructor's prelude runs them (ConstructorMethodVariant::constructorPreludeImpl())
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(f->cls));
+    if (f->lexical) {
+        f->bcl->execConstructors({}, self, f->bceal, f->rc, xsink);
+    } else {
+        f->bcl->execConstructors(self, f->bceal, f->rc, xsink);
+    }
+    if (*xsink) {
+        return -1;
+    }
+    f->ok = true;
+    return 0;
+}
+
+//! Calls a builtin constructor of a class that runs the constructors of its base classes itself (qore#8874)
+/** Instead of the constructor's prelude: the constructor runs them with QoreObject::execBaseClassConstructors() in the
+    frame; if it returns without an exception and without having run them, the construction fails
+*/
+template <typename F>
+static QORE_INTERN_NOINLINE bool qore_eval_constructor_running_base_class_constructors(const QoreClass& thisclass,
+        QoreObject* self, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical, ExceptionSink* xsink,
+        F&& call) {
+    QoreBaseClassConstructionFrame frame(self, thisclass, bcl, bceal, rc, lexical);
+    call();
+    if (qore_constructor_has_event(xsink)) {
+        return false;
+    }
+    if (!frame.done()) {
+        xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "the constructor of class '%s' returned without "
+            "running the constructors of its base classes (QoreObject::execBaseClassConstructors())",
+            thisclass.getName());
+        return false;
+    }
+    // the call failed, and the constructor cleared its exception: the base classes were not all constructed
+    if (!frame.succeeded()) [[unlikely]] {
+        xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "the constructor of class '%s' returned without an "
+            "exception after the call that runs the constructors of its base classes failed "
+            "(QoreObject::execBaseClassConstructors())", thisclass.getName());
+        return false;
+    }
+    return true;
+}
+
+//! returns true if the builtin constructor of the class runs the constructors of its base classes itself (qore#8874)
+/** Also for a class without base classes, whose constructor makes the call, which runs nothing
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_constructor_runs_base_class_constructors(const QoreClass& thisclass) {
+    return qore_class_private::get(thisclass)->ctor_runs_bcl;
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
+
+    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
+        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal,
+            ceh.getRuntimeConfig(), Lexical, xsink, [&]() {
+                constructor(self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            });
+    }
 
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
@@ -18411,6 +18600,13 @@ bool BuiltinConstructorValueVariant::evalDirectConstructor(const QoreClass& this
     // as evalConstructorImpl(), which runs the constructor with the arguments of the call: there are none
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
+    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
+        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal, rc, false, xsink,
+            [&]() {
+                constructor(self, nullptr, rc, xsink);
+            });
+    }
+
     if (constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink))
         return false;
 
@@ -18427,6 +18623,13 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinExternalConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
+
+    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
+        return qore_eval_constructor_running_base_class_constructors(thisclass, self, bcl, bceal,
+            ceh.getRuntimeConfig(), Lexical, xsink, [&]() {
+                constructor(*qmethod, ptr, self, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+            });
+    }
 
     if (constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink))
         return false;
@@ -18451,8 +18654,8 @@ QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(L
     if (bcl) {
         const BCAList* bcal = getBaseClassArgumentList();
         if (bcal) {
-            if constexpr (Lexical) bcal->execBaseClassConstructorArgs({}, bceal, xsink);
-            else bcal->execBaseClassConstructorArgs(bceal, xsink);
+            if constexpr (Lexical) bcal->execBaseClassConstructorArgs({}, thisclass, bceal, xsink);
+            else bcal->execBaseClassConstructorArgs(thisclass, bceal, xsink);
             if (*xsink) {
                 return -1;
             }
