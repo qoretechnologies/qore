@@ -142,7 +142,7 @@ module HttpClientIo {
     only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
     not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
     the name, only its length and the offset of its first character that is not allowed (a field given as
-    <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
+    <tt>"name: value"</tt> would give its value; an empty name is refused as empty, with no offset), and a field above that is given more than once (in another case) is
     refused too, as is a name that differs from one of them only in characters other than letters and digits (ex:
     \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
     field.  The value of a field is sent as text: a string, a number, a boolean or date value, or a list of them for a
@@ -1414,13 +1414,18 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused, or a value is not sent as text (a hash, binary value
         or object, or a list with one); the error names a field that is an HTTP token, never its value; for a name
         that is not a token, it gives only the name's length and the offset of its first character that is not
-        allowed
+        allowed (for an empty name, that it is empty)
     */
     sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
         # the fields named as options by Connection, and the lower-case names already seen
         hash<string, bool> present;
         foreach string key in (keys headers) {
             # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
+            # an empty name has no character that is not allowed, so no offset is given (as by the C++ writers)
+            if (key == "") {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", "an HTTP header field name is empty (0 bytes); a name is an "
+                    "HTTP token";
+            }
             if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
                 # no character of the name is given, as a value or a secret can be in it (a field given as
                 # "name: value"): only its length and the offset of its first character that is not allowed
@@ -1560,10 +1565,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
 
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
         its value; for a name that is not a token, it gives only the name's length and the offset of its first
-        character that is not allowed
+        character that is not allowed (for an empty name, that it is empty)
     */
     sub check_http_request_trailers(*hash<string, string> trailers) {
         foreach hash<auto> i in (trailers.pairIterator()) {
+            # an empty name has no character that is not allowed, so no offset is given (as by the C++ writers)
+            if (i.key == "") {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", "an HTTP trailer field name is empty (0 bytes); a name is "
+                    "an HTTP token";
+            }
             if (i.key !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
                 *string prefix = (i.key =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request trailer field name is not an HTTP "

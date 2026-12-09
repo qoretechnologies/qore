@@ -246,6 +246,10 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), "the name is given");
             }
         }
+        # an empty name has no character that is not allowed: it is refused as empty, with no offset, as by the C++
+        # writers
+        assertThrows("HTTPCLIENT-REQUEST-HEADER-ERROR", "^an HTTP header field name is empty \\(0 bytes\\); a name "
+            "is an HTTP token$", \mgr.request(), (urls.h1, "GET", "/", {"": "1"}));
         assertEq(before, handler.count.getCount(), "nothing reaches the server");
     }
 
