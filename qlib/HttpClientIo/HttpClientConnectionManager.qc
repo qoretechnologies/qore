@@ -2573,8 +2573,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
 
-        # a request with a limit of its own is made with a poll operation, which limits the body as it arrives
-        if (exists options.max_response_body_size) {
+        # a request with a limit of its own is made with a poll operation, which limits the body as it arrives; in the
+        # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
+        # with its timeout, it is made as the other requests, and its body is checked once it is received (qore#8896)
+        if (exists options.max_response_body_size && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info), method, headers,
@@ -2599,7 +2601,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         hash<auto> auth_state = newRequestState(options);
         while (True) {
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
-                prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text);
+                prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
+                options.max_response_body_size);
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
@@ -3248,8 +3251,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Performs a single HTTP request with connection retry (no redirect following)
+    /** @param max_body the maximum size of the response body of this request, if given; the \c max_response_body_size
+        option otherwise
+    */
     private hash<auto> requestIntern(string url, string method, string path,
-            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text) {
+            *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
@@ -3280,6 +3286,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     method, http_client_diagnostic_target(path), stream.wasConnectionReused(), timeout_retried,
                     request_deadline ? (request_deadline - clock_get_monotonic_us()) / 1000 : -1);
                 stream.setDecodeText(decode_text);
+                if (exists max_body) {
+                    stream.setMaxResponseBodySize(max_body);
+                }
                 hash<auto> resp = stream.request(method, path, headers, body, timeout_ms);
                 checkAltSvc(url, resp);
                 return resp;

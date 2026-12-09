@@ -98,6 +98,53 @@ class RaceManager inherits HttpClientConnectionManager {
     }
 }
 
+#! A poll operation that calls code once in its continuePoll(), on a worker of the async I/O controller
+class CallInPollOperation inherits AbstractPollOperation<auto> {
+    public {
+        #! the result of the code, or its error
+        Queue result();
+        #! signaled for the first step, which only asks for the second one
+        EventNotifier first();
+    }
+
+    private {
+        int steps;
+        code call;
+    }
+
+    constructor(code call) {
+        self.call = call;
+    }
+
+    string getGoal() {
+        return "call in a poll operation";
+    }
+
+    string getState() {
+        return steps > 1 ? "done" : "waiting";
+    }
+
+    bool goalReached() {
+        return steps > 1;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (!steps++) {
+            first.notify();
+            return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": first};
+        }
+        if (steps > 2) {
+            return;
+        }
+        first.acknowledge();
+        try {
+            result.push(call());
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex);
+        }
+    }
+}
+
 public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     public {
         #! The log message of the synchronous happy-eyeballs race (the async race logs "happy eyeballs (async):")
@@ -131,6 +178,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
         addTestCase("a connection that getConnection() evicts does not count against the limit", \evictedLimitTest());
         addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
+        addTestCase("a request with a body limit in a poll operation does not wait for another one",
+            \bodyLimitRequestTest());
         set_return_value(main());
     }
 
@@ -555,6 +604,52 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
         assertEq(conn.getConnectionId(), held_conn.getConnectionId(), "both got the same connection");
         assertEq(1, mgr.getConnectionInfo(plain_url).size(), "one connection");
+    }
+
+    #! A request() with its own max_response_body_size made in a poll operation does not wait for another one
+    /** Such a request is made with a poll operation, which limits the body as it arrives; made in the continuePoll() of
+        another poll operation, its wait for that operation only ended with the request's timeout, as the controller
+        runs one continuePoll() at a time.  There it is made as a request without the option, with the body checked
+        once it is received
+    */
+    bodyLimitRequestTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+        # a ready pooled connection, so that the request in the poll operation needs no connection wait
+        assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+
+        foreach hash<auto> case in ((
+                {"limit": 1000, "expect": "ok"},
+                {"limit": 1, "expect": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            )) {
+            CallInPollOperation op(sub () {
+                return mgr.request(plain_url, "GET", "/", NOTHING, NOTHING, 60s, True, <HttpClientRequestOptions>{
+                    "max_response_body_size": case.limit,
+                });
+            });
+            Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
+            mgr.submitPollOperation(<SocketPollOperationInfo>{
+                "sock": op.first,
+                "spop": op,
+                "to": 120s,
+                "owner": sprintf("body-limit-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
+                "resultQueue": q,
+            });
+            q.get();
+            auto rv = op.result.get();
+            string what = sprintf("limit %d", case.limit);
+            if (case.expect == "ok") {
+                assertEq(NT_HASH, rv.typeCode(), what);
+                assertEq(200, rv.status_code, what + ": " + (rv.err ? sprintf("%s: %s", rv.err, rv.desc) : ""));
+                assertEq("ok", rv.body, what);
+            } else {
+                assertEq(case.expect, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
+            }
+        }
     }
 
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
