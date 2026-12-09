@@ -320,6 +320,8 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpServerDrainSseSourceTest", "1.0", \ARGV) {
         addTestCase("non-draining control: GET /sse-source starts and streams normally (qore#8881)",
             \testNonDrainingControl());
+        addTestCase("non-draining socket control: GET /sock-sse starts an SSE stream normally (qore#9042)",
+            \testNonDrainingSocketControl());
         addTestCase("refusesLongLived() handles raw sse_source during server stop without isUsed() crash (qore#8881)",
             \testDrainCases());
         addTestCase("refusesLongLived() socket branch matches stream routing predicate during stop (qore#9042)",
@@ -365,6 +367,66 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         assertEq(0, src.stopped.waitForZero(Timeout), "control: sse_source stopped on stream end");
         assertEq(1, src.getStarts(), "control: sse_source started once");
         assertEq(1, src.getStops(), "control: sse_source stopped once");
+    }
+
+    testNonDrainingSocketControl() {
+        HttpServer hs(<HttpServerOptionInfo>{
+            "logger": new Logger("drain-sock-control", LoggerLevel::getLevelError()),
+        });
+        DrainSocketSseHandler handler(False);
+        hs.setDefaultHandler("drain-sock", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        # GET /sock-sse starts a real SSE stream when not stopping
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("GET /sock-sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "socket control: GET /sock-sse returns 200");
+            assertRegex("^text/event-stream", h."content-type", "socket control: SSE Content-Type");
+            assertTrue(handler.setup_started.get(Timeout).val(), "socket control: GET /sock-sse started stream");
+            assertEq(1, handler.getSetupCalls(), "socket control: setupAsyncSseConnection called once");
+        }
+
+        # GET /sock-sse-lwr (lowercase content-type) also starts a real SSE stream when not stopping
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("GET /sock-sse-lwr HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "socket control: GET /sock-sse-lwr returns 200");
+            assertRegex("^text/event-stream", h."content-type", "socket control: lowercase SSE Content-Type");
+            assertTrue(handler.setup_started.get(Timeout).val(), "socket control: GET /sock-sse-lwr started stream");
+            assertEq(2, handler.getSetupCalls(), "socket control: setupAsyncSseConnection called twice");
+        }
+
+        # Negative parity controls: HEAD and finite-body responses do NOT start an SSE stream
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("HEAD /sock-sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "socket control: HEAD /sock-sse returns 200");
+            assertEq(2, handler.getSetupCalls(), "socket control: HEAD does not start a stream");
+        }
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("GET /sock-sse-finite-body HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "socket control: GET /sock-sse-finite-body returns 200");
+            int len = (h."content-length" ?? 0).toInt();
+            assertEq("data: finite\n\n", c.recvBinary(len, Timeout).toString("utf8"),
+                "socket control: finite body received");
+            assertEq(2, handler.getSetupCalls(), "socket control: finite body does not start a stream");
+        }
     }
 
     #! Runs one request that enters the handler, triggers server.stop(), then releases the handler and returns status
