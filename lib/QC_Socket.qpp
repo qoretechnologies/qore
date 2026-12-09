@@ -2534,8 +2534,9 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     names a field does so only for a name that is a token).  Over HTTP/2 and HTTP/3 (the \c submitHttp2* and
     \c submitQuic* methods), a name must also be an HTTP token, and a pseudo-header field can be given only for a
     request (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); a string value is sent as UTF-8 text
-    (a string in another encoding is converted to UTF-8), and a value that cannot be converted, or that is not valid
-    UTF-8, is refused.  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in
+    (a string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as over
+    HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as obs-text).
+    Over HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in
     earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
     operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
     sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
@@ -8581,7 +8582,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
 
     @throw SOCKET-NOT-OPEN The socket is not connected
     @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying
     the return value is positive.
@@ -8610,7 +8611,7 @@ int Socket::submitHttp2PushPromise(int stream_id, string path, *hash<auto> heade
 
     @throw HTTP2-ERROR no HTTP/2 session active or submission failed, or a \c content-length header that does not
     match the length of a non-empty body (qoretechnologies/qore#7212)
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -8680,7 +8681,7 @@ nothing Socket::setHttp3ConnectProtocolEnabled(bool enabled = True) [flags=NAMED
     @param headers hash of response headers
 
     @throw HTTP2-ERROR no HTTP/2 session active or submission failed
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -8845,7 +8846,7 @@ int Socket::waitForHttp2StreamFlushed(int stream_id, timeout timeout_ms = 5s) [f
     @param headers response headers
 
     @throw HTTP2-ERROR if no HTTP/2 session is active or submission fails
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -9056,7 +9057,7 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     use handler-thread fallback
 
     @throw HTTP2-ERROR if no HTTP/2 session is available or submission fails
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -9186,7 +9187,7 @@ AbstractPollOperation<auto> Socket::startPollHttp2ClientMultiplex() {
     @return the stream ID assigned to this request
 
     @throw HTTP2-ERROR if no HTTP/2 session is active or an error occurs
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note This method requires an active HTTP/2 client session, typically established via
     @ref startPollHttp2ClientMultiplex()
@@ -9495,7 +9496,7 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8 or is not valid UTF-8; see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9551,7 +9552,7 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8 or is not valid UTF-8; see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -10048,7 +10049,7 @@ nothing Socket::cancelQuicStreamRead(int session_id, int stream_id) {
     @throw QUIC-ERROR if no QUIC session with the given ID is active or submission fails
     @throw QUIC-HTTP3-ERROR a response has already been submitted on the stream, or a \c content-length header that
     does not match the length of a non-empty body (qoretechnologies/qore#7212)
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @note This method requires an active QUIC server session, typically established via
     @ref startPollQuicAccept()
@@ -10389,7 +10390,7 @@ AbstractPollOperation<auto> Socket::startPollQuicSendStreamingResponse(int sessi
     @throw QUIC-HTTP3-ERROR if the HTTP/3 layer is not initialized or submission fails
     @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
     (qoretechnologies/qore#7803)
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -10609,7 +10610,7 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     @throw QUIC-ERROR if the session or stream is not found or submission fails
     @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
     (qoretechnologies/qore#7803)
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -10838,7 +10839,7 @@ nothing Socket::flushQuicPendingData(int session_id) [flags=NAMED_ARGS] {
     @throw QUIC-ERROR if no QUIC session with the given ID is active
     @throw QUIC-HTTP3-ERROR if the HTTP/3 layer is not initialized, stream is not a CONNECT request,
         or submission fails
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 or is not valid UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
 */

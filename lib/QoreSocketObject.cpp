@@ -1784,13 +1784,17 @@ private:
     bool done = false;
 };
 
-// a header with several values is one field per value, and non-string values are formatted as for HTTP/1.x
-static void qore_socket_object_set_h2_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-    qore_get_http_header_pairs(headers, out);
+// a header with several values is one field per value, and non-string values are formatted as for HTTP/1.x; the
+// error of a string value that cannot be converted to UTF-8 is given in text_error, which the operation raises before
+// anything is sent
+static void qore_socket_object_set_h2_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers,
+        std::string& text_error) {
+    qore_get_http_header_pairs(headers, out, text_error);
 }
 
-static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-    qore_get_http_header_pairs(headers, out);
+static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers,
+        std::string& text_error) {
+    qore_get_http_header_pairs(headers, out, text_error);
 }
 
 static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
@@ -1835,7 +1839,7 @@ public:
             int32_t stream_id, const char* path, const QoreHashNode* headers)
             : sock(sock), action(action), stream_id(stream_id), path(path ? path : "") {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -1843,7 +1847,7 @@ public:
             size_t body_len = 0)
             : sock(sock), action(action), stream_id(stream_id), status_code(status_code) {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
         if (body_ptr && body_len) {
             body = new BinaryNode;
             body->append(body_ptr, body_len);
@@ -1891,7 +1895,7 @@ public:
             : sock(sock), action(Action::StreamingResponseWithStream), stream_id(stream_id),
             status_code(status_code), input_stream(input_stream), content_length(content_length) {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
     }
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
@@ -1912,6 +1916,13 @@ public:
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
         if (done) {
+            return nullptr;
+        }
+
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
             return nullptr;
         }
 
@@ -2082,6 +2093,8 @@ public:
 private:
     QoreSocketObject* sock;
     Action action;
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
     int32_t stream_id = 0;
     int status_code = 0;
     uint32_t h2_error_code = NGHTTP2_CANCEL;
@@ -2136,7 +2149,7 @@ public:
             method(method ? method : ""), path(path ? path : ""), use_first_session(true),
             wake_controller(wake_controller) {
         sock->ref();
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
     }
 
@@ -2161,7 +2174,7 @@ public:
             || action == Action::ConnectResponse || action == Action::Trailers);
         sock->ref();
         use_first_session = action == Action::Trailers;
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
     }
 
@@ -2196,7 +2209,7 @@ public:
             : sock(sock), action(Action::StreamingResponseWithStream), session_id(session_id),
             stream_id(stream_id), status_code(status_code) {
         sock->ref();
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setInputStream(input_stream, ref_input_stream);
     }
 
@@ -2222,6 +2235,13 @@ public:
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
         if (done) {
+            return nullptr;
+        }
+
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
             return nullptr;
         }
 
@@ -2386,6 +2406,9 @@ public:
     }
 
 private:
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
+
     DLLLOCAL void setBody(const void* body_ptr, size_t body_len) {
         if (body_ptr && body_len) {
             body = new BinaryNode;
@@ -7385,7 +7408,10 @@ static int64_t qore_socket_object_submit_quic_request(QoreSocketObject* s, const
             return -1;
         }
         qore_http_header_pairs_t header_map;
-        qore_socket_object_set_quic_headers(header_map, headers);
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_get_http_header_pairs(headers, header_map, xsink)) {
+            return -1;
+        }
         int64_t stream_id;
         if (streaming) {
             stream_id = session->submitRequestStreaming(method, path, header_map, xsink);

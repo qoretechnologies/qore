@@ -3360,8 +3360,11 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map_);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map_, xsink)) {
+        return;
+    }
 
     // Copy body data so session mutation can be deferred to continuePoll().
     if (body) {
@@ -3726,8 +3729,11 @@ SocketQuicSendStreamingResponsePollOperation::SocketQuicSendStreamingResponsePol
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map, xsink)) {
+        return;
+    }
 
     // Set non-blocking guard flag on QoreSocketObject
     if (sock->priv->setNonBlock(xsink)) {

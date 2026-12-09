@@ -2863,6 +2863,11 @@ DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char*
 DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len,
         bool request, const char* err, ExceptionSink* xsink);
 
+//! sets \a desc to the error of an HTTP header value that cannot be converted from its encoding to UTF-8
+/** The field is named only if its name passes q_check_http_field_name(); the value is not given
+*/
+DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size_t name_len, const QoreEncoding* enc);
+
 //! checks the name of an HTTP header field to be sent
 /** The name must be an HTTP token (RFC 9110 section 5.6.2); a pseudo-header field name (\c ":authority",
     \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok (the fields of an

@@ -522,18 +522,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
     }
 
     testInvalidText() {
-        # a string that is not valid in its encoding is refused over HTTP/1.1, and over HTTP/2 and HTTP/3, where it
-        # is sent as UTF-8 text, bytes that are not valid UTF-8 are refused too (ex: those of a string that cannot be
-        # converted); the value is not given
-        foreach hash<auto> hdr in ({"X-I": binary_to_string(<81ff41>, "SHIFT_JIS")},
-                {"X-I": binary_to_string(<5a51ff41>, "UTF-8")}) {
-            foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
-                # HTTP/1.1 refuses only the string that cannot be converted
-                if (call[0] =~ /^h1/ && hdr."X-I".encoding() == "UTF-8") {
-                    continue;
-                }
-                assertRefusedCall(call[1], sprintf("%s %s", call[0], hdr."X-I".encoding()), "not valid");
-            }
+        # a string that cannot be converted from its encoding is refused on every protocol (over HTTP/2 and HTTP/3,
+        # where it would be sent as UTF-8 text, as over HTTP/1.1), without the value; a string in UTF-8 is sent as
+        # its bytes, also bytes that are not valid UTF-8 (obs-text: qore#9022)
+        hash<auto> hdr = {"X-I": binary_to_string(<81ff41>, "SHIFT_JIS")};
+        foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
+            assertRefusedCall(call[1], call[0] + " Shift_JIS", "is not valid in its encoding");
         }
     }
 
