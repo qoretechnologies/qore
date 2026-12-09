@@ -772,6 +772,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     const MaxLoggedDescriptionLength = 200;
 
     #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
+    /** @since %ProviderIndex 1.5 */
     const MaxLoggedNameLength = 100;
 
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
@@ -1066,6 +1067,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         (\c Cf), line-separator (\c Zl), and paragraph-separator (\c Zp) characters replaced by a single space,
         trimmed, and shortened to its first @a max_length characters followed by \c "..." if @a max_length is given
         and the result is longer
+
+        @since %ProviderIndex 1.5
     */
     public static string formatLoggedText(*string text, *int max_length) {
         string rv = normalizeToUtf8(text);
@@ -1084,6 +1087,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return a valid UTF-8 single-line entry with sanitized, capped, and \c %y-quoted app, optional action, error
         code, and non-empty description
+
+        @since %ProviderIndex 1.5
     */
     public static string formatFailureSummaryEntry(hash<auto> failure) {
         string app = formatLoggedText(failure.app, MaxLoggedNameLength);
