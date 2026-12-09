@@ -310,6 +310,10 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             ({"HOST": "zqv"}, "host"),
             ({"Trailer": "zqv"}, "trailer"),
             ({"Connection": "zqv"}, "connection"),
+            ({"TE": "zqv"}, "['\"]te['\"]"),
+            ({"Upgrade": "zqv"}, "['\"]upgrade['\"]"),
+            ({"Keep-Alive": "zqv"}, "['\"]keep-alive['\"]"),
+            ({"proxy-connection": "zqv"}, "['\"]proxy-connection['\"]"),
         );
     }
 
