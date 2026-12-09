@@ -11655,7 +11655,7 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool
     return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
-int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found) {
+int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found, bool past_trusting) {
     // no manager exists: none can refuse them or restrict a class (qore#7374); none is found, as in
     // qore_thread_sandbox_allows_uncontrolled_apis()
     if (qore_no_sandbox_manager_seen()) {
@@ -11689,12 +11689,12 @@ int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found) {
         }
         return true;
     };
-    // resolved with the restriction of the code, as in qore_thread_sandbox_allows_uncontrolled_apis(): a trusted
-    // manager of a Program does not end the walk, and the work that code it governs continues for restricted code is
-    // restricted (qore#8947)
-    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, visit, true)
+    // resolved as in qore_thread_sandbox_allows_uncontrolled_apis() with the same past_trusting: with the restriction
+    // of the code (the default), a trusted manager of a Program does not end the walk, and the work that code it
+    // governs continues for restricted code is restricted (qore#8947); otherwise the sandbox of the code alone
+    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, visit, past_trusting)
             || !visit_thread_provenance(td, policy, false, visit)
-            || qore_thread_reached_context_restricted(td, policy)) {
+            || (past_trusting && qore_thread_reached_context_restricted(td, policy))) {
         return -1;
     }
     return rv & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
@@ -11742,21 +11742,22 @@ bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
     // unlike the restriction of the code (past_trusting there), the walk ends at a Program's own manager that governs
     // alone, also one that trusts uncontrolled APIs: the choice of connection targets is an I/O policy of the code's
     // own sandbox, which governs its code alone for it, as for the file system and the network, also while the code
-    // runs for restricted code (see sandbox_manager_classes; qore#8947)
+    // runs for restricted code (see sandbox_manager_classes; qore#8947); both walks below are made so
     if (visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
             && visit_thread_provenance(td, policy, false, allows)) {
         return true;
     }
     // otherwise allowed only if the code can use uncontrolled APIs, which reach any database: the code, and the code
     // that it acts for, is restricted from no restriction class (its parse options, qore#7832; the same domains that
-    // a datasource records, qore_ds_option_setter::allowsRawDatasources()), and the governing sandbox as a whole, as
-    // for a call of an uncontrolled API (with the restriction of the code, qore#8947), allows them and restricts no
-    // restriction class; a manager's own use of them does not lift the denial of another manager that governs the
-    // code as well
+    // a datasource records, qore_ds_option_setter::allowsRawDatasources()), and the code's own governing sandbox as
+    // a whole (the walk that ends at its own manager, without the restriction of the code: past_trusting false)
+    // allows them and restricts no restriction class, as the effective policy of each manager
+    // (QoreSandboxManager::getRawDatasourcePolicy()) that the check when the datasource connects reads; a manager's
+    // own use of them does not lift the denial of another manager that governs the code as well
     if (qore_get_caller_restricted_domains().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) {
         return false;
     }
-    return !qore_thread_sandbox_uncontrolled_api_state(policy);
+    return !qore_thread_sandbox_uncontrolled_api_state(policy, nullptr, false);
 }
 
 bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm) {

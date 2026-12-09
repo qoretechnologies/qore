@@ -92,9 +92,9 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
-    uncontrolled APIs without opening both files and the network (a new sandbox restricts both), is refused the APIs and
-    module commands of \c v8, \c python, \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (see
-    @ref uncontrolled-api-restriction-classes; <a href="https://github.com/qoretechnologies/qore/issues/7832">7832</a>).
+    uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
+    \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and

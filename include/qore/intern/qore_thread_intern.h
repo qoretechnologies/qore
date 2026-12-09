@@ -4949,8 +4949,13 @@ DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_restricted_classes(bool poli
     @param policy true to honour a policy barrier and a system-policy capability of trusted code
     @param found if not nullptr, set to true if the walk visited a manager, as for
     qore_thread_sandbox_allows_uncontrolled_apis()
+    @param past_trusting true (the default) to resolve the restriction of the code as described above; false for the
+    sandbox of the code alone, where a Program's own manager that governs alone ends the walk also if it trusts
+    uncontrolled APIs, and the work that the code continues for restricted code is not refused (the raw datasource
+    policy, an I/O policy of the code's own sandbox: qore_thread_sandbox_allows_raw_datasources())
 */
-DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found = nullptr);
+DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found = nullptr,
+        bool past_trusting = true);
 
 //! returns -1 if the sandboxes that govern the calling code refuse uncontrolled APIs, otherwise the restriction
 //! classes that they restrict (qore#7832)
