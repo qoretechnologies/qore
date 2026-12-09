@@ -3287,12 +3287,31 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "QoreFile event queue setup succeeds");
 
     char byte = 0;
-    int64 start_us = q_get_monotonic_us();
-    size_t rc = file.read(&byte, 0, 500, &xsink);
-    int64 elapsed_us = q_get_monotonic_us() - start_us;
+    // Premise: a non-zero timed read on this empty blocking pipe enters readData() and raises
+    // FILE-READ-TIMEOUT-ERROR (without emitting a data event), so a zero-length timed read that
+    // failed to return early before polling would deterministically raise FILE-READ-TIMEOUT-ERROR
+    // as well, avoiding any wall-clock upper bound that valgrind or host load can break.
+    size_t rc = file.read(&byte, 1, 0, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a timed QoreFile read on an empty pipe returns zero on timeout");
+    UT_ASSERT(c, xsink.isException(), "a timed QoreFile read on an empty pipe raises an exception");
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        UT_ASSERT(c, err && !strcmp(err->c_str(), "FILE-READ-TIMEOUT-ERROR"),
+            "a timed QoreFile read on an empty pipe raises FILE-READ-TIMEOUT-ERROR");
+        xsink.clear();
+    }
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a timed-out QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 0, &xsink);
+    UT_ASSERT_EQ(c, 0, rc, "a zero-length zero-timeout QoreFile read returns zero");
+    UT_ASSERT(c, !xsink, "a zero-length zero-timeout QoreFile read bypasses polling without timeout");
+    xsink.clear();
+    UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length zero-timeout QoreFile read emits no data event");
+
+    rc = file.read(&byte, 0, 500, &xsink);
     UT_ASSERT_EQ(c, 0, rc, "a zero-length timed QoreFile read returns zero");
-    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read raises no exception");
-    UT_ASSERT(c, elapsed_us < 250000, "a zero-length timed QoreFile read returns immediately");
+    UT_ASSERT(c, !xsink, "a zero-length timed QoreFile read bypasses polling without timeout");
+    xsink.clear();
     UT_ASSERT_EQ(c, 0, event_queue->size(), "a zero-length QoreFile read emits no data event");
 
     const char input = 'x';
@@ -3301,14 +3320,19 @@ static void ut_qorefile_timed_read_contract(UnitTestCounters& c) {
     rc = file.read(&byte, 1, 1000, &xsink);
     UT_ASSERT_EQ(c, 1, rc, "a timed QoreFile read returns one byte");
     UT_ASSERT(c, !xsink, "a successful timed QoreFile read raises no exception");
+    xsink.clear();
     UT_ASSERT_EQ(c, 'x', byte, "a timed QoreFile read returns the expected byte");
     UT_ASSERT_EQ(c, 1, event_queue->size(), "a successful timed QoreFile read emits one data event");
 
-    QoreValue event = event_queue->shift(&xsink);
-    const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
-    UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
-        "the timed QoreFile read emits EVENT_DATA_READ");
-    event.discard(&xsink);
+    if (event_queue->size() > 0) {
+        QoreValue event = event_queue->shift(&xsink);
+        const QoreHashNode* event_hash = event.getType() == NT_HASH ? event.get<const QoreHashNode>() : nullptr;
+        UT_ASSERT(c, event_hash && event_hash->getKeyValue("event").getAsBigInt() == QORE_EVENT_DATA_READ,
+            "the timed QoreFile read emits EVENT_DATA_READ");
+        event.discard(&xsink);
+    } else {
+        UT_ASSERT(c, false, "the timed QoreFile read emits EVENT_DATA_READ");
+    }
 
     qore_file_ops(file).cleanup(&xsink);
     ::close(fds[0]);
@@ -24290,7 +24314,7 @@ static void ut_asyncio_wait_for_processing_empty(UnitTestCounters& c) {
 
 #ifdef DEBUG
 namespace {
-//! State for ut_future_get_blocking_resolved(); see there
+//! State shared by ut_future_get_blocking_resolved() and ut_promise_action_execute_then_get()
 struct FutureWaitTest {
     QoreThreadLock lck;
     QoreCondition cond;
@@ -24547,7 +24571,7 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
     // poll op would do the same — submitRequest() stores the action
     // and invokes execute()/executeError() from continuePoll() on the
     // I/O thread.  Here we simulate that by calling execute() from a
-    // background thread after a short delay.
+    // background thread once the waiter is blocked in the Future's wait.
     QorePromise* promise_raw = promise_holder.release();  // action now owns it
     AbstractAsyncAction* action = new PromiseAction(promise_raw);
     promise_raw->deref(&xsink);  // action took its own ref in its ctor
@@ -24583,8 +24607,9 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         delete action;
     });
 
-    // Sync caller awaits the Future; the 5s budget only guards against a hang.
-    QoreValue result = q_future_get_blocking(future_obj, 5000, &xsink);
+    // Sync caller awaits the Future; the 60s budget only guards against a hang
+    // (matching ut_future_get_blocking_resolved()).
+    QoreValue result = q_future_get_blocking(future_obj, 60000, &xsink);
 
     completer.join();
     UT_ASSERT(c, !xsink, "q_future_get_blocking succeeds");
