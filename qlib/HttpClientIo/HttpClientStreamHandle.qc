@@ -1191,7 +1191,7 @@ public class HttpClientStreamHandle {
         @return the response hash with status_code, headers, body
 
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds \a max_body, as received or as decoded;
-        the stream is canceled when the body as received exceeds it
+        a response that is not received to its end when the request fails is canceled
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails; the description gives the error of the request, and the
         argument is that of the error
         @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel())
@@ -1258,7 +1258,7 @@ public class HttpClientStreamHandle {
                         binary bin = chunk.typeCode() == NT_BINARY ? chunk : binary(chunk);
                         size += bin.size();
                         if (limited && size > max_body) {
-                            cancel();
+                            # the stream is canceled below
                             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body exceeds the "
                                 "maximum response body size of %d bytes", max_body);
                         }
@@ -1277,6 +1277,14 @@ public class HttpClientStreamHandle {
             }
             return normalizeResponseBody(rv, max_body, assumed_encoding, decode_text, decode_content);
         } catch (hash<ExceptionInfo> ex) {
+            # a response that is not received to its end is canceled, as a poll operation cancels it; the error of the
+            # request is raised, not one of the cancellation
+            if (!isDone()) {
+                try {
+                    cancel();
+                } catch (hash<ExceptionInfo> cancel_ex) {
+                }
+            }
             # the cancellation of the stream is reported with the cancellation error of the connection's protocol
             if (ex.err =~ /^HTTP(CLIENT|[123])-CANCELLED$/) {
                 throw "HTTPCLIENT-CANCELLED", "request was cancelled";
