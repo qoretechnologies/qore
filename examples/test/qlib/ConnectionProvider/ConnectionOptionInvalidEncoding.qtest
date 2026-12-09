@@ -16,6 +16,17 @@
 
 %exec-class ConnectionOptionInvalidEncodingTest
 
+#! An object that holds a string: it is written with "%y" with the string in it
+class InvalidEncodingHolder {
+    public {
+        string s;
+    }
+
+    constructor(string s) {
+        self.s = s;
+    }
+}
+
 #! The option errors that give a refused value, given a string that is not valid in its encoding (qore#9006)
 /** Such a string cannot be written as text: writing it with \c "%y" raised \c ENCODING-CONVERSION-ERROR (UTF-16 with a
     lone surrogate), or put its invalid bytes in the message (invalid UTF-8).  The errors of the date, allowed_values
@@ -41,6 +52,18 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
                     "type": "list",
                     "element_allowed_values": (<AllowedValueInfo>{"value": "a"}, <AllowedValueInfo>{"value": "b"}),
                 },
+                "alist": <ConnectionOptionInfo>{
+                    "type": "list",
+                    "allowed_values": (<AllowedValueInfo>{"value": ("a", "b")},),
+                },
+                "ahash": <ConnectionOptionInfo>{
+                    "type": "hash",
+                    "allowed_values": (<AllowedValueInfo>{"value": {"k": "a"}},),
+                },
+                "lists": <ConnectionOptionInfo>{
+                    "type": "list",
+                    "element_allowed_values": (<AllowedValueInfo>{"value": ("a", "b")},),
+                },
                 "secret_when": <ConnectionOptionInfo>{"type": "date", "sensitive": True},
                 "secret_mode": <ConnectionOptionInfo>{
                     "type": "string",
@@ -54,6 +77,9 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
     constructor() : QUnit::Test("ConnectionOptionInvalidEncoding", "1.0") {
         addTestCase("connection scheme options", \schemeOptions());
         addTestCase("sensitive connection scheme options", \sensitiveSchemeOptions());
+        addTestCase("objects that hold a string that is not valid in its encoding", \objectValues());
+        addTestCase("connection scheme list and hash options", \schemeContainerOptions());
+        addTestCase("data provider list and hash options", \dataProviderContainerOptions());
         addTestCase("valid strings are still given", \validStrings());
         addTestCase("HttpClientDataProvider constructor options", \httpClientDataProvider());
         addTestCase("data provider element values", \dataProviderElementValues());
@@ -74,6 +100,73 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
                 "passed with " + InvalidDesc + ", but allowed element values are: \\[\"a\", \"b\"\\]$",
                 {"modes": ("a", str, "b")}, label);
         }
+    }
+
+    #! an object that holds a string that is not valid in its encoding, alone or in a list or a hash
+    /** Writing it with "%y" raised ENCODING-CONVERSION-ERROR (UTF-16) or gave text that is not valid (UTF-8) */
+    objectValues() {
+        string start = "^Connection \"example\" \\(type \"Example\"\\) option ";
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1"});
+        hash<string, hash<DataProviderOptionInfo>> desc = {
+            "objs": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."list",
+                "element_allowed_values": (<AllowedValueInfo>{"value": "a"},),
+            },
+        };
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            # described directly
+            assertEq("an object that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
+                new InvalidEncodingHolder(str)), label);
+            assertEq("a list that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
+                ("x", new InvalidEncodingHolder(str))), label);
+            assertEq("a hash that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
+                {"x": new InvalidEncodingHolder(str)}), label);
+            # connection scheme options
+            checkError("CONNECTION-OPTION-ERROR", start + "\"modes\" was passed with an object that holds "
+                + InvalidDesc + ", but allowed element values are: ", {"modes": (new InvalidEncodingHolder(str),)},
+                label);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"alist\" was passed with a list that holds " + InvalidDesc
+                + ", but allowed values are: ", {"alist": (new InvalidEncodingHolder(str),)}, label);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"ahash\" was passed with a hash that holds " + InvalidDesc
+                + ", but allowed values are: ", {"ahash": {"k": new InvalidEncodingHolder(str)}}, label);
+            # data provider options
+            checkDataProviderError("Option \"objs\" does not accept an object that holds " + InvalidDesc
+                + "; possible element values: ",
+                sub () { dp.checkOptions("TEST-ERROR", desc, {"objs": (new InvalidEncodingHolder(str),)}); }, label);
+        }
+        # an object that holds a valid string is written
+        assertEq(0, AbstractDataProvider::getErrorValueDesc("value", new InvalidEncodingHolder("x")).find("value "));
+        assertEq(0, AbstractDataProvider::getErrorValueDesc("value", new InvalidEncodingHolder(
+            convert_encoding("x", "UTF-16LE"))).find("value "));
+    }
+
+    #! a list or a hash that holds a string that is not valid in its encoding is none of the allowed values
+    /** Comparing it with an allowed list or hash raised ENCODING-CONVERSION-ERROR (UTF-16) */
+    schemeContainerOptions() {
+        string start = "^Connection \"example\" \\(type \"Example\"\\) option ";
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"alist\" was passed with a list that holds " + InvalidDesc
+                + ", but allowed values are: \\[\\[\"a\", \"b\"\\]\\]$", {"alist": ("a", str)}, label);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"ahash\" was passed with a hash that holds " + InvalidDesc
+                + ", but allowed values are: ", {"ahash": {"k": str}}, label);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"alist\" was passed with a list that holds "
+                + InvalidDesc + ", but allowed values are: ", {"alist": (("a", str),)}, label);
+            checkError("CONNECTION-OPTION-ERROR", start + "\"lists\" was passed with a list that holds "
+                + InvalidDesc + ", but allowed element values are: ", {"lists": (("a", "b"), ("a", str))}, label);
+        }
+        # a key that is not valid in its encoding (UTF-8 only: a UTF-16 key cannot exist)
+        string key = binary_to_string(<c0af>, "UTF-8");
+        checkError("CONNECTION-OPTION-ERROR", "option \"ahash\" was passed with a hash that holds " + InvalidDesc,
+            {"ahash": {key: "a"}}, "invalid key");
+        # valid values are still compared
+        assertEq({"alist": ("a", "b")}, ConnectionSchemeCache::validateConnectionOptions("example", Scheme,
+            {"alist": ("a", "b")}));
+        assertEq({"alist": (convert_encoding("a", "UTF-16LE"), "b")}, ConnectionSchemeCache::validateConnectionOptions(
+            "example", Scheme, {"alist": (convert_encoding("a", "UTF-16LE"), "b")}));
+        assertEq({"ahash": {"k": "a"}}, ConnectionSchemeCache::validateConnectionOptions("example", Scheme,
+            {"ahash": {"k": "a"}}));
     }
 
     #! the value of a sensitive option is not given, whatever it is
@@ -145,6 +238,37 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         assertEq({"modes": ("a", "b")}, dp.checkOptions("TEST-ERROR", desc, {"modes": ("a", "b")}));
     }
 
+    #! a list or a hash option with allowed values of a data provider, given a string that is not valid in its encoding
+    dataProviderContainerOptions() {
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1"});
+        hash<string, hash<DataProviderOptionInfo>> desc = {
+            "alist": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."list",
+                "allowed_values": (<AllowedValueInfo>{"value": ("a", "b")},),
+            },
+            "ahash": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."hash",
+                "allowed_values": (<AllowedValueInfo>{"value": {"k": "a"}},),
+            },
+            "lists": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."list",
+                "element_allowed_values": (<AllowedValueInfo>{"value": ("a", "b")},),
+            },
+        };
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkDataProviderError("option \"alist\" does not accept the value given; possible values: ",
+                sub () { dp.checkOptions("TEST-ERROR", desc, {"alist": ("a", str)}); }, label);
+            checkDataProviderError("option \"ahash\" does not accept the value given; possible values: ",
+                sub () { dp.checkOptions("TEST-ERROR", desc, {"ahash": {"k": str}}); }, label);
+            checkDataProviderError("Option \"lists\" does not accept a list that holds " + InvalidDesc
+                + "; possible element values: ",
+                sub () { dp.checkOptions("TEST-ERROR", desc, {"lists": (("a", "b"), ("a", str))}); }, label);
+        }
+        assertEq({"alist": ("a", "b")}, dp.checkOptions("TEST-ERROR", desc, {"alist": ("a", "b")}));
+        assertEq({"ahash": {"k": "a"}}, dp.checkOptions("TEST-ERROR", desc, {"ahash": {"k": "a"}}));
+    }
+
     #! the shared description of a value in an error
     errorValueDesc() {
         assertEq("value \"x\"", AbstractDataProvider::getErrorValueDesc("value", "x"));
@@ -160,6 +284,22 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
             assertEq("a hash that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
                 {"x": str}), label);
         }
+        string bad = bool_option_invalid_strings()[0];
+        # an allowed value: the comparison, and a value that cannot be compared is none of them
+        assertTrue(AbstractDataProvider::isAllowedValue("a", "a"));
+        assertTrue(AbstractDataProvider::isAllowedValue(("a", "b"), ("a", "b")));
+        assertFalse(AbstractDataProvider::isAllowedValue(("a", "b"), ("a", "c")));
+        assertFalse(AbstractDataProvider::isAllowedValue(1, "a"));
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            assertFalse(AbstractDataProvider::isAllowedValue(("a", str), ("a", "b")), label);
+            assertFalse(AbstractDataProvider::isAllowedValue({"k": str}, {"k": "a"}), label);
+            assertFalse(AbstractDataProvider::isAllowedValue(str, "a"), label);
+        }
+        # invalid UTF-8 that is byte for byte an allowed value is that allowed value (no conversion is involved)
+        string bad8 = binary_to_string(<61ff>, "UTF-8");
+        assertTrue(AbstractDataProvider::isAllowedValue((bad8,), (bad8,)));
+        assertTrue(AbstractDataProvider::isAllowedValue(bad8, bad8));
         assertFalse(AbstractDataProvider::isEncodingInvalid("x"));
         assertFalse(AbstractDataProvider::isEncodingInvalid(1));
         assertFalse(AbstractDataProvider::isEncodingInvalid(("x",)));

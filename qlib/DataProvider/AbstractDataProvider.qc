@@ -7820,7 +7820,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
         return value.typeCode() == NT_STRING
             ? "a string that is not valid in its encoding"
-            : sprintf("a %s that holds a string that is not valid in its encoding", value.type());
+            : sprintf("%s %s that holds a string that is not valid in its encoding",
+                value.typeCode() == NT_OBJECT ? "an" : "a", value.type());
     }
 
     #! Returns @ref True if the value is a string that is not valid in its encoding
@@ -7837,7 +7838,41 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return value.typeCode() == NT_STRING && !value.isEncodingValid();
     }
 
-    #! Returns the value written with \c "%y", or @ref nothing if it holds a string that is not valid in its encoding
+    #! Returns @ref True if a value is equal to an allowed value
+    /** The comparison is \c "==" for a value that can be compared, and a value that cannot be compared is none of
+        the allowed values: comparing a list or a hash that holds a UTF-16 string with a lone surrogate with an
+        allowed list or hash raises \c ENCODING-CONVERSION-ERROR (qore#9006).  The comparison is not preceded by a
+        check of the value, which would walk a large list in Qore code for every comparison.
+
+        The policy of the errors about such a value: it is described without its text (see getErrorValueDesc()), as
+        an option value can be a credential; the sanitizer of the C++ library, which escapes the invalid bytes and cuts
+        the text for a log, does not apply.  Invalid UTF-8 does not raise when it is compared with a string in the same
+        encoding, so a value that holds invalid UTF-8 equal byte for byte to an allowed value in UTF-8 is that
+        allowed value; compared with a string in another encoding it raises, and is not allowed.
+
+        @param value the value to compare
+        @param allowed the allowed value
+
+        @return @ref True if the value is equal to the allowed value
+
+        @since DataProvider 3.14
+    */
+    static bool isAllowedValue(auto value, auto allowed) {
+        try {
+            return value == allowed;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the value written with \c "%y", or @ref nothing if it cannot be written as valid text
+    /** A value that holds a string that is not valid in its encoding, in a list, a hash or an object, is written with
+        \c "%y" with that string in it (invalid UTF-8 gives text that is not valid, UTF-16 raises
+        \c ENCODING-CONVERSION-ERROR), so the value is written and its text is checked
+    */
     private static *string getValueText(auto value) {
         try {
             string text = sprintf("%y", value);
@@ -7964,8 +7999,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # check allowed values
             if (i.value.allowed_values && !i.value.allowed_values_creatable) {
                 bool allowed = False;
+                # a value that cannot be compared with an allowed value is none of them (qore#9006); the connection
+                # schemes (ConnectionSchemeCache) compare the same way
                 foreach auto v in (i.value.allowed_values) {
-                    if (options{i.key} == v.value) {
+                    if (AbstractDataProvider::isAllowedValue(options{i.key}, v.value)) {
                         allowed = True;
                         break;
                     }
@@ -7983,7 +8020,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 foreach auto opt in (options{i.key}) {
                     bool allowed = False;
                     foreach auto v in (i.value.element_allowed_values) {
-                        if (opt == v.value) {
+                        if (AbstractDataProvider::isAllowedValue(opt, v.value)) {
                             allowed = True;
                             break;
                         }

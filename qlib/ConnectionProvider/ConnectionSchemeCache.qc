@@ -1148,11 +1148,11 @@ public class ConnectionSchemeCache {
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
                     bool ok;
-                    # a string that is not valid in its encoding is no allowed value; comparing it would raise
-                    # ENCODING-CONVERSION-ERROR (qore#9006)
-                    foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
-                            ? () : info.allowed_values) {
-                        if (v.value == i.value) {
+                    # a value that cannot be compared with an allowed value is none of them (qore#9006), and the
+                    # error describes it without its value, which can be a credential; AbstractDataProvider::
+                    # checkOptions() compares and describes the same way with the same helpers
+                    foreach hash<AllowedValueInfo> v in (info.allowed_values) {
+                        if (DataProvider::AbstractDataProvider::isAllowedValue(i.value, v.value)) {
                             ok = True;
                             break;
                         }
@@ -1173,9 +1173,8 @@ public class ConnectionSchemeCache {
                 if (info.element_allowed_values && !info.element_allowed_values_creatable) {
                     foreach auto val in (i.value) {
                         bool ok;
-                        foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(val)
-                                ? () : info.element_allowed_values) {
-                            if (v.value == val) {
+                        foreach hash<AllowedValueInfo> v in (info.element_allowed_values) {
+                            if (DataProvider::AbstractDataProvider::isAllowedValue(val, v.value)) {
                                 ok = True;
                                 break;
                             }

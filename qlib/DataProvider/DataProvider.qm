@@ -1898,7 +1898,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - fixed the option errors of a data provider that give the refused value, such as the constructor errors of
       \c HttpClientDataProvider, to raise their own error for a string that is not valid in its encoding, which they
       describe without its value (see
-      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()")
+      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"); an
+      option value that holds such a string in a list or a hash is none of the allowed values (see
+      @ref DataProvider::AbstractDataProvider::isAllowedValue() "AbstractDataProvider::isAllowedValue()") and
+      raises the option error, where the comparison with an allowed list or hash raised
+      \c ENCODING-CONVERSION-ERROR for UTF-16
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
