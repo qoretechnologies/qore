@@ -608,7 +608,11 @@ public class Registry {
     @ref module_parse_option_masks).  A module declares the functional domains that its own code uses with the
     \c domains key of its @ref user_module_declarations "module declaration", and its functions and methods that give
     their callers a capability of a domain declare it.  The code that calls the module is still checked against its
-    own restrictions.
+    own restrictions.  A function or method that calls a method of the \c EMBEDDED_LOGIC domain on a
+    @ref Qore::Program "Program", @ref Qore::ProgramControl "ProgramControl" or @ref Qore::Expression "Expression"
+    that its caller gives it (see @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC") declares the domain, whatever
+    domains its module declares: the module declaration covers only the %Program objects that the module creates
+    itself.
 
     @since %Qore 3.0
 */

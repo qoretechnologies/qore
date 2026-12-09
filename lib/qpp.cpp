@@ -7905,6 +7905,8 @@ protected:
     paramlist_t internal_members;  // internal members
 
     strlist_t dom;                 // functional domains
+    //! the functional domains that every method of the class has unless it is exempted from them (qore#9125)
+    strlist_t method_dom;
 
     mmap_t normal_mmap,            // normal method map
         static_mmap;               // static method map
@@ -8027,6 +8029,16 @@ public:
             if (i->first == "dom") {
                 if (dom_get(dom, i->second))
                     valid = false;
+                continue;
+            }
+
+            // the functional domains of every method of the class, unless a method is exempted from one with
+            // [dom_exempt=<domains>: <reason>] (qore#9125)
+            if (i->first == "method_dom") {
+                // an empty value is an unknown domain for dom_get()
+                if (dom_get(method_dom, i->second)) {
+                    valid = false;
+                }
                 continue;
             }
 
@@ -8279,6 +8291,45 @@ public:
         return 0;
     }
 
+    //! parses the value of a method's dom_exempt property: <domains>: <reason> (qore#9125)
+    /** The domains must be domains of the class's method_dom property, and the reason why the method does not need
+        them must be given, so that every exemption states it where it is made
+
+        @return 0 for OK, -1 for error (reported)
+    */
+    int parseDomainExemption(const std::string& mname, const std::string& value, strlist_t& exempt) {
+        if (method_dom.empty()) {
+            error("method %s::%s() gives dom_exempt, but class %s has no method_dom property\n", name.c_str(),
+                mname.c_str(), name.c_str());
+            return -1;
+        }
+        size_t colon = value.find(':');
+        std::string reason = colon == std::string::npos ? std::string() : value.substr(colon + 1);
+        trim(reason);
+        if (reason.empty()) {
+            error("method %s::%s(): dom_exempt must give the reason for the exemption after the domains, as in "
+                "[dom_exempt=EMBEDDED_LOGIC: <reason>]\n", name.c_str(), mname.c_str());
+            return -1;
+        }
+        std::string doms = value.substr(0, colon);
+        trim(doms);
+        if (doms.empty()) {
+            error("method %s::%s(): dom_exempt gives no functional domain\n", name.c_str(), mname.c_str());
+            return -1;
+        }
+        if (dom_get(exempt, doms)) {
+            return -1;
+        }
+        for (const std::string& d : exempt) {
+            if (std::find(method_dom.begin(), method_dom.end(), d) == method_dom.end()) {
+                error("method %s::%s(): dom_exempt gives domain %s, which is not in the method_dom property of class "
+                    "%s\n", name.c_str(), mname.c_str(), d.c_str(), name.c_str());
+                return -1;
+            }
+        }
+        return 0;
+    }
+
     int addMethod(const std::string& mname, attr_t attr, const std::string& return_type, const paramlist_t& params,
             const strmap_t& flags, const std::string& code, const std::string& doc, unsigned line,
             bool stub_only = false) {
@@ -8287,6 +8338,8 @@ public:
 
         strlist_t cf;
         strlist_t dom;
+        // the domains of the class's method_dom property that the method is exempted from (qore#9125)
+        strlist_t dom_exempt;
 
         bool doconly = false;
         bool const_method = false;
@@ -8315,6 +8368,10 @@ public:
             if (i->first == "dom") {
                 if (dom_get(dom, i->second))
                     return -1;
+            } else if (i->first == "dom_exempt") {
+                if (parseDomainExemption(mname, i->second, dom_exempt)) {
+                    return -1;
+                }
             } else if (i->first == "flags") {
                 if (flags_get(cf, i->second))
                     return -1;
@@ -8334,6 +8391,14 @@ public:
             else {
                 error("unknown flag '%s' = '%s' defining method %s::%s()\n", i->first.c_str(), i->second.c_str(), name.c_str(), mname.c_str());
                 return -1;
+            }
+        }
+
+        // the domains of the class's method_dom property, except those that the method is exempted from (qore#9125)
+        for (const std::string& d : method_dom) {
+            if (std::find(dom_exempt.begin(), dom_exempt.end(), d) == dom_exempt.end()
+                    && std::find(dom.begin(), dom.end(), d) == dom.end()) {
+                dom.push_back(d);
             }
         }
 

@@ -33,6 +33,10 @@
 %modern
 
 module WebUtil {
+    # EMBEDDED_LOGIC: the Programs that the module creates for its templates and for the file root confinement of
+    # FileHandler; never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125
+    # guards that)
+    domains = "EMBEDDED_LOGIC";
     version = "1.10";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
@@ -229,6 +233,11 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       (@ref WebUtil::FileHandler::getResourceName() "FileHandler::getResourceName()"): a percent-encoded \c "?" is a
       character of the name (\c "/a%3Fb" names \c "a?b", \c "/a%253Fb" names \c "a%3Fb"), also under a URL root;
       it served \c "a" for \c "/a%3Fb" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see @ref sandbox_program_capability;
+      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref WebUtil::StaticTextTemplateBase::add() "StaticTextTemplateBase::add()", which compiles a template into
+      a Program that its caller gives, is refused to code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
 
     @subsection webutil_v1_9 WebUtil v1.9
     - @ref WebUtil::FileHandler "FileHandler" and @ref WebUtil::FileTemplate "FileTemplate" (also when
@@ -248,6 +257,9 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       with status 404 when the file is compressed on the fly or a range of it is requested; it answered with 500
     - a template that is compiled again gets at least the restrictions of the @ref Qore::Program "Program" that it
       replaces (see @ref webutil_template_trust)
+    - @ref WebUtil::StaticTextTemplateBase::add() "StaticTextTemplateBase::add()" is refused to code restricted with
+      @ref Qore::PO_NO_EMBEDDED_LOGIC
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
     - template code that is restricted gets the request context without the credentials of the request (see
@@ -818,10 +830,14 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
         description does not contain the source of the template, which is in the \c source key of the exception's
         \c arg (see @ref webutil_restricted_templates)
 
+        @par Restrictions:
+        @ref Qore::PO_NO_EMBEDDED_LOGIC: the method parses code into \a p, which code restricted from the
+        \c EMBEDDED_LOGIC functional domain may not do to a @ref Qore::Program "Program"
+
         @since WebUtil 1.9: the source of the template of a Program with a sandbox manager of its own is not in the
-        description of a \c TEMPLATE-ERROR
+        description of a \c TEMPLATE-ERROR; refused to code restricted from the \c EMBEDDED_LOGIC functional domain
     */
-    static string add(Qore::Program p, string fn, string name, string src) {
+    static string add(Qore::Program p, string fn, string name, string src) [dom=EMBEDDED_LOGIC] {
         # a Program with a sandbox manager of its own is restricted: the source of the template is not given in the
         # description of an error
         return StaticTextTemplateBase::addIntern(p, fn, name, src, exists p.getSandboxManager());
@@ -1630,15 +1646,17 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         if (!vth) {
             throw "TEMPLATE-ERROR", sprintf("no template %y exists; known templates: %y", tname, keys th);
         }
+        # a typed receiver and arguments: the call is resolved when the module is parsed
+        Program tp = toh{tname}.getProgram();
+        string func = vth.func;
         if (template_sandbox) {
             StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
-            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}.getProgram(), template_sandbox,
-                sandbox_baseline);
+            StaticTextTemplateBase::checkTemplateSandboxUnchanged(tp, template_sandbox, sandbox_baseline);
         }
 
         return <HttpResponseInfo>{
             "code": code,
-            "body": toh{tname}.getProgram().callFunction(vth.func, ctx),
+            "body": tp.callFunction(func, ctx),
             "hdr": hdr + {"Content-Type": vth.ct},
         };
     }
@@ -1667,15 +1685,17 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         if (!vth) {
             return;
         }
+        # a typed receiver and arguments: the call is resolved when the module is parsed
+        Program tp = toh{tname}.getProgram();
+        string func = vth.func;
         if (template_sandbox) {
             StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
-            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}.getProgram(), template_sandbox,
-                sandbox_baseline);
+            StaticTextTemplateBase::checkTemplateSandboxUnchanged(tp, template_sandbox, sandbox_baseline);
         }
 
         return <HttpResponseInfo>{
             "code": code,
-            "body": toh{tname}.getProgram().callFunction(vth.func, ctx),
+            "body": tp.callFunction(func, ctx),
             "hdr": hdr + {"Content-Type": vth.ct},
         };
     }
@@ -2190,9 +2210,12 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
     #! runs the given code in the file root confinement in restricted mode, otherwise directly
     private:internal auto fsCall(code c, ...) {
-        return fs_pgm
-            ? fs_pgm.callFunction("webutil_fs_call", c, argv)
-            : call_function_args(c, argv);
+        if (!fs_pgm) {
+            return call_function_args(c, argv);
+        }
+        # a typed receiver: the call is resolved when the module is parsed
+        Program p = fs_pgm;
+        return p.callFunction("webutil_fs_call", c, argv);
     }
 
     #! returns the status of a file to serve in restricted mode by its real path, without following a link

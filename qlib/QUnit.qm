@@ -41,15 +41,17 @@
 %requires Util
 
 module QUnit {
-    version = "0.5.2";
+    version = "0.5.3";
     desc = "User module for unit testing with dependency injection support";
     author = "Zdenek Behan <zdenek.behan@qoretechnologies.com>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code uses process control: exit() for usage errors and the SIGUSR1 stack dump handler, only
     # when no caller restricts it (QUnit::Priv::callersMayControlProcess()); and thread control: the test case it
-    # keeps in thread data and gives to the threads a test starts (set_thread_init())
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # keeps in thread data and gives to the threads a test starts (set_thread_init()); EMBEDDED_LOGIC: the Programs
+    # that the module creates for dependency injection (DependencyInjectedTest); never a Program, Expression or
+    # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
 }
 
 /** @mainpage QUnit Module
@@ -215,6 +217,11 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 */
 /** @page qunit_relnotes Release Notes
 
+
+    @section qunit_v0_5_3 Version 0.5.3
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see @ref sandbox_program_capability;
+      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section qunit_v0_5_2 Version 0.5.2
     - @ref QUnit::Test::getEnv() "Test::getEnv()" gives no values of the host's environment, the \c QUNIT_* options

@@ -892,6 +892,19 @@ const PO_NO_CONSTANT_DEFS = PO_NO_CONSTANT_DEFS;
 const PO_NO_DATABASE = PO_NO_DATABASE;
 
 //! Prohibits embedded logic from being used
+/** Code with this option may not parse or evaluate code at run time, and may not use the code, data or settings
+    of another @ref Qore::Program "Program": the methods of @ref Qore::Program "Program" and
+    @ref Qore::Expression "Expression" that reach them, the classes @ref Qore::ProgramControl "ProgramControl",
+    @ref Qore::DebugProgram "DebugProgram" and @ref Qore::Breakpoint "Breakpoint", and the reflection of another
+    %Program except its declarations are in the \c EMBEDDED_LOGIC functional domain, and are refused to it also when
+    it holds an object of such a class that other code gave it (see @ref sandbox_program_capability).  The methods
+    that give only information about a %Program, such as @ref Qore::Program::getProgramId() "Program::getProgramId()"
+    and @ref Qore::Program::getParseOptions() "Program::getParseOptions()", are not in the domain; the documentation
+    of each method that is gives this option in its restrictions
+
+    @since %Qore 3.0 the methods of the classes above are refused to code with this option also on an object that
+    other code gave it
+*/
 const PO_NO_EMBEDDED_LOGIC = PO_NO_EMBEDDED_LOGIC;
 
 //! Prohibits any external access
@@ -1678,7 +1691,10 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     The methods that run its code or return its callables (Program::callFunction(), Program::callFunctionArgs(),
     Program::callStaticMethod(), Program::callStaticMethodArgs(), Program::run(), Program::getCallReference() and
     Program::getExpression()) run code with the freedom of this %Program, not with that of the code that holds the
-    object.  @ref parse_options "Parse options" belong to each %Program: they restrict the code parsed in this
+    object.  The methods that reach the code, data or settings of the %Program are refused to code restricted with
+    @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC", whatever %Program it holds; their documentation gives
+    the option in their restrictions.
+    @ref parse_options "Parse options" belong to each %Program: they restrict the code parsed in this
     %Program and are not carried into another %Program that its code calls.  Only the runtime policy of a
     @ref Qore::SandboxManager "SandboxManager" follows the caller, and what is created for a sandboxed caller keeps
     its sandbox as provenance (see @ref sandbox_provenance).  A host must therefore not give tenant or sandboxed
@@ -1800,7 +1816,7 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     data that other code could set chooses (an environment variable, a path in a registry), as the module would be
     loaded with no restrictions of that code.
  */
-qclass Program [arg=QoreProgram* p];
+qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC];
 
 //! Creates the program object and optionally sets program capabilities (@ref parse_options "parse options")
 /** Note that if @ref PO_NO_CHILD_PO_RESTRICTIONS is not set in the parent Program when the new Program object is
@@ -1972,7 +1988,7 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
 /**
     @throw PROGRAM-COPY-ERROR copying Program objects is currently unsupported
  */
-Program::copy() {
+Program::copy() [dom_exempt=EMBEDDED_LOGIC: always raises an exception] {
     xsink->raiseException("PROGRAM-COPY-ERROR", "copying Program objects is currently unsupported");
 }
 
@@ -1991,7 +2007,7 @@ Program::copy() {
     @since %Qore 3.0 a Program deleted while the current thread runs its code is kept until the thread has left it;
     the code crashed the process when it returned
  */
-Program::destructor() {
+Program::destructor() [dom_exempt=EMBEDDED_LOGIC: releases the object] {
     printd(5, "Program::destructor() pgm: %p pgmid: " QLLD " self: %p\n", p, (int64)p->getProgramId(), self);
     p->waitForTerminationAndDeref(xsink);
 }
@@ -3028,7 +3044,8 @@ softlist<string> Program::getUserFunctionList() [flags=CONSTANT] {
 int mask = pgm.getParseOptions();
     @endcode
  */
-int Program::getParseOptions() [flags=CONSTANT] {
+int Program::getParseOptions()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the parse options of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3049,7 +3066,8 @@ if (po.hasAny("no-class-defs")) {
 
     @since %Qore 3.0
 */
-ParseOptions Program::getFullParseOptions() [flags=CONSTANT] {
+ParseOptions Program::getFullParseOptions()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the parse options of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3069,7 +3087,8 @@ list<string> l = pgm.getParseOptionStringList();
 
     @since %Qore 0.9
 */
-list<string> Program::getParseOptionStringList() [flags=CONSTANT] {
+list<string> Program::getParseOptionStringList()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the parse options of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3298,7 +3317,8 @@ nothing Program::setScriptPath(*string path) [flags=NAMED_ARGS] {
 *string dir = pgm.getScriptDir();
     @endcode
  */
-*string Program::getScriptDir() [flags=CONSTANT] {
+*string Program::getScriptDir()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the script path metadata of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3316,7 +3336,8 @@ nothing Program::setScriptPath(*string path) [flags=NAMED_ARGS] {
 *string name = pgm.getScriptName();
     @endcode
  */
-*string Program::getScriptName() [flags=CONSTANT] {
+*string Program::getScriptName()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the script path metadata of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3334,7 +3355,8 @@ nothing Program::setScriptPath(*string path) [flags=NAMED_ARGS] {
 *string path = pgm.getScriptPath();
     @endcode
  */
-*string Program::getScriptPath() [flags=CONSTANT] {
+*string Program::getScriptPath()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the script path metadata of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3503,7 +3525,7 @@ nothing Program::setTimeZone(TimeZone[TimeZoneData] zone) [flags=NAMED_ARGS] {
 TimeZone tz = pgm.getTimeZone();
     @endcode
  */
-TimeZone Program::getTimeZone() [flags=CONSTANT] {
+TimeZone Program::getTimeZone() [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the time zone of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -3842,7 +3864,8 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
 
     @since Qore 3.0
  */
-*string Program::getTempDir() [dom=EXTERNAL_INFO; flags=CONSTANT] {
+*string Program::getTempDir()
+        [dom=EXTERNAL_INFO; flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the temporary directory setting only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4008,7 +4031,8 @@ if (mode == EM_JIT) {
 
     @since %Qore 3.0
  */
-enum<ExecMode> Program::getExecMode() [flags=CONSTANT] {
+enum<ExecMode> Program::getExecMode()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the execution mode of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4174,7 +4198,7 @@ auto Program::getDefine(string parse_define) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 
    @since %Qore 0.8.13
  */
-int Program::getProgramId() [flags=CONSTANT] {
+int Program::getProgramId() [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the identity of the Program only] {
     return static_cast<int64>(p->getProgramId());
 }
 
@@ -5323,7 +5347,8 @@ list<int> l = pgm.getThreadList();
 
     @since %Qore 0.8.13
 */
-list<int> Program::getThreadList() [flags=CONSTANT] {
+list<int> Program::getThreadList()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns thread information, not the code or data of the Program] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5341,7 +5366,8 @@ int count = pgm.getThreadCount();
 
     @since %Qore 3.0
 */
-int Program::getThreadCount() [flags=CONSTANT] {
+int Program::getThreadCount()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns thread information, not the code or data of the Program] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5589,7 +5615,8 @@ Expression Program::getExpression(string source, string label) [flags=NAMED_ARGS
 
     @since %Qore 1.0
 */
-list<string> Program::getFeatureList() [flags=RET_VALUE_ONLY] {
+list<string> Program::getFeatureList()
+        [flags=RET_VALUE_ONLY; dom_exempt=EMBEDDED_LOGIC: returns the features of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5602,7 +5629,8 @@ list<string> Program::getFeatureList() [flags=RET_VALUE_ONLY] {
 
     @since %Qore 2.0
 */
-int Program::getCapabilityMask() [flags=RET_VALUE_ONLY] {
+int Program::getCapabilityMask()
+        [flags=RET_VALUE_ONLY; dom_exempt=EMBEDDED_LOGIC: returns the capabilities of the Program only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5626,7 +5654,8 @@ int level = pgm.getJitOptimizationLevel();
 
     @since %Qore 3.0
  */
-int Program::getJitOptimizationLevel() [flags=CONSTANT] {
+int Program::getJitOptimizationLevel()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns the JIT optimization level only] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5673,7 +5702,7 @@ nothing Program::setJitOptimizationLevel(softint level) [flags=NAMED_ARGS] {
     @since %Qore 2.0
 */
 static int Program::getCallerCapabilityMask(int frame_offset = 1)
-        [flags=RET_VALUE_ONLY,NAMED_ARGS,CURRENT_THREAD_ONLY;dom=PROCESS] {
+        [flags=RET_VALUE_ONLY,NAMED_ARGS,CURRENT_THREAD_ONLY;dom=PROCESS; dom_exempt=EMBEDDED_LOGIC: the caller only] {
     if (frame_offset < 0) {
         xsink->raiseException("INVALID-STACK-FRAME", "The stack frame argument must be a non-negative number; got "
             QLLD, frame_offset);
@@ -5717,7 +5746,8 @@ Program::issueModuleCmd("jni", "define-class " + java_class_path_name + " " + by
 
     @since %Qore 2.0
 */
-static nothing Program::issueModuleCmd(string module_name, string command) [dom=MODULES; flags=NAMED_ARGS] {
+static nothing Program::issueModuleCmd(string module_name, string command)
+        [dom=MODULES; flags=NAMED_ARGS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     TempEncodingHelper tmp_module(module_name, QCS_DEFAULT, xsink);
     if (!tmp_module) {
         return QoreValue();
@@ -5736,7 +5766,8 @@ static nothing Program::issueModuleCmd(string module_name, string command) [dom=
 
     @since %Qore 2.0
 */
-static int Program::getCapabilityMask() [flags=RET_VALUE_ONLY] {
+static int Program::getCapabilityMask()
+        [flags=RET_VALUE_ONLY; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     QoreProgram* pgm = getProgram();
     return pgm ? pgm->getParseOptions().getLo() : runtime_get_parse_options().getLo();
 }
@@ -5759,7 +5790,8 @@ if (Program::hasParseOption("broken-soft-types")) {
 
     @since %Qore 3.0
  */
-static bool Program::hasParseOption(string name) [flags=CONSTANT,NAMED_ARGS] {
+static bool Program::hasParseOption(string name)
+        [flags=CONSTANT,NAMED_ARGS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     // the name is looked up as a C string, which would be cut at a NUL character and name another parse
     if (q_check_no_nul(name->c_str(), name->size(), "parse option name", "parse option names", "PARSE-OPTION-ERROR", xsink)) {
         return false;
@@ -5786,7 +5818,8 @@ if (po.hasAny("broken-soft-types")) {
 
     @since %Qore 3.0
  */
-static ParseOptions Program::getFullParseOptions() [flags=CONSTANT] {
+static ParseOptions Program::getFullParseOptions()
+        [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(runtime_get_parse_options()));
     return obj;
@@ -5804,7 +5837,8 @@ static ParseOptions Program::getFullParseOptions() [flags=CONSTANT] {
 
     @since %Qore 3.0
  */
-static *hash<auto> Program::getAllDefines() [flags=CONSTANT;dom=PROCESS] {
+static *hash<auto> Program::getAllDefines()
+        [flags=CONSTANT;dom=PROCESS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
    return qore_program_private::runTimeGetAllDefines(getProgram());
 }
 
@@ -5823,7 +5857,8 @@ int level = Program::getJitOptimizationLevel();
 
     @since %Qore 3.0
  */
-static int Program::getJitOptimizationLevel() [flags=CONSTANT;dom=PROCESS] {
+static int Program::getJitOptimizationLevel()
+        [flags=CONSTANT;dom=PROCESS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     return getProgram()->getJitOptimizationLevel();
 }
 
@@ -5847,7 +5882,8 @@ Program::setJitOptimizationLevel(3);
 
     @since %Qore 3.0
  */
-static nothing Program::setJitOptimizationLevel(softint level) [flags=NAMED_ARGS;dom=PROCESS] {
+static nothing Program::setJitOptimizationLevel(softint level)
+        [flags=NAMED_ARGS;dom=PROCESS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
     if (getProgram()->setJitOptimizationLevel(static_cast<int>(level))) {
         xsink->raiseException("PROGRAM-JIT-OPTIMIZATION-LEVEL-ERROR", "JIT optimization level "
             QLLD " is invalid; expecting 0 - 3, or -1 to use the process-wide default", level);

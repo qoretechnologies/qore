@@ -113,6 +113,11 @@
     builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
     constructor-less base are parse errors — drop the duplicate entry or the arguments (see
     @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+    @par Code Restricted From Embedded Logic Cannot Use Program Objects
+    Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" is refused the methods of
+    @ref Qore::Program "Program", @ref Qore::Expression "Expression" and the debugger classes that reach the code, data
+    or settings of a %Program, and reflection into another %Program, also on an object that other code gave it (see
+    @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
@@ -3149,6 +3154,8 @@
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - code parsed with \c PO_NO_PROCESS_CONTROL can no longer call \c registerChild(), \c addCatalogChangeListener(),
         or \c removeCatalogChangeListener(); these APIs now declare the \c PROCESS_CONTROL @ref function_domains "functional domain"
       - added DPQL, the Data Provider Query Language (see @ref dataprovider_dpql)
@@ -3190,6 +3197,9 @@
         @ref datasourceprovider_raw_datasources "host-configured providers", a snapshot identifying the host's choice
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
@@ -3209,7 +3219,9 @@
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
       - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
-      - see @ref dc_v0_1_3 for all changes
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass its class, a debugger class
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref dc_v0_1_4 and @ref dc_v0_1_3 for all changes
 
     - @ref debugutilintro "DebugUtil" module
       - see @ref du_v0_2 for all changes
@@ -3517,7 +3529,9 @@
       - @ref QUnit::Test::assertContains() "Test::assertContains()" and
         @ref QUnit::Test::assertNContains() "Test::assertNContains()" test that a list has an element, a hash a key or
         a string a substring (issue #3374)
-      - see @ref qunit_v0_5_2 for all changes
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref qunit_v0_5_3 and @ref qunit_v0_5_2 for all changes
 
     - @ref reflectionintro "reflection" module
       - enum reflection (@ref Qore::Reflection::Enum "Reflection::Enum")
@@ -3596,7 +3610,9 @@
         (@ref Schema::DataSchema "DataSchema") and the \c qschema CLI tool
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.9.0) for all changes
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref schema_relnotes (versions 1.5.0 to 1.9.1) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
@@ -3772,6 +3788,8 @@
       - restricted templates for template authors who are not fully trusted: templates are compiled under a
         sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
         @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref webutil_v1_10, @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module

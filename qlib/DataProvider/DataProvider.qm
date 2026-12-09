@@ -50,8 +50,10 @@
 
 module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
-    # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
+    # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
     version = "3.15";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
@@ -1877,6 +1879,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
       raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see @ref sandbox_program_capability;
+      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy

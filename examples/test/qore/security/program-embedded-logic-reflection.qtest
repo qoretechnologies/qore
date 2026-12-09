@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ProgramEmbeddedLogicReflectionTest
+
+#! Code restricted with PO_NO_EMBEDDED_LOGIC may inspect only the declarations of another Program (qore#9125)
+/** The reflection APIs that take a Program are in the EMBEDDED_LOGIC domain, and a reflection object of another
+    %Program that other code gives the restricted code gives it the declarations only: the values, the calls and the
+    navigation of that %Program are refused.  Reflection in the code's own %Program, and code without the option,
+    are not affected.
+*/
+class ProgramEmbeddedLogicReflectionTest inherits QUnit::Test {
+    public {
+        #! the reflection APIs of the domain: {name: the arguments after the Program}
+        const Apis = {
+            "Class::forName": ", \"C\"",
+            "Class::findAllRegex": ", \"^C$\"",
+            "Namespace::forName": ", \"N\"",
+            "Namespace::findAllRegex": ", \"^N$\"",
+            "Function::forName": ", \"f\"",
+            "Function::findAllRegex": ", \"^f$\"",
+            "GlobalVar::forName": ", \"g\"",
+            "GlobalVar::findAllRegex": ", \"^g$\"",
+            "Constant::forName": ", \"K\"",
+            "Constant::findAllRegex": ", \"^K$\"",
+            "TypedHash::forName": ", \"H\"",
+            "TypedHash::findAllRegex": ", \"^H$\"",
+            "Enum::forName": ", \"E\"",
+            "PluginRegistry::get": "",
+        };
+
+        #! the code of the Program of the host whose objects are given to the checked code
+        const TargetSource = "
+our int g = 1;
+int sub f() { return 1; }
+class C { public { static int s = 2; } }
+const K = 3;
+hashdecl H { int a = 1; }
+enum E { A = 1 }
+namespace N { const X = 1; }
+";
+    }
+
+    constructor() : QUnit::Test("ProgramEmbeddedLogicReflectionTest", "1.0", \ARGV) {
+        addTestCase("the reflection APIs that take a Program", \apis());
+        addTestCase("the reflection objects of another Program", \objects());
+        addTestCase("reflection in the code's own Program", \ownProgram());
+        addTestCase("reflection in a Program that the code created", \createdProgram());
+        set_return_value(main());
+    }
+
+    #! returns a Program of the host, restricted with PO_NO_EMBEDDED_LOGIC if restricted is True
+    private Program target(*bool restricted) {
+        Program p(PO_MODERN | (restricted ? PO_NO_EMBEDDED_LOGIC : 0));
+        p.parse(TargetSource, "target");
+        # initializes the global variable
+        p.run();
+        return p;
+    }
+
+    #! returns a Program with the code, restricted with PO_NO_EMBEDDED_LOGIC if restricted is True
+    private Program child(bool restricted, string code) {
+        Program p(PO_MODERN | (restricted ? PO_NO_EMBEDDED_LOGIC : 0));
+        p.parse("%requires reflection\n" + code, "child");
+        return p;
+    }
+
+    #! True if the exception refuses the EMBEDDED_LOGIC domain or reflection into another Program for it
+    private static bool refused(hash<ExceptionInfo> ex) {
+        return ex.desc =~ /EMBEDDED_LOGIC/;
+    }
+
+    apis() {
+        foreach hash<auto> i in (Apis.pairIterator()) {
+            string typed = sprintf("auto sub t(Program p) { return %s(p%s); }", i.key, i.value);
+            string runtime = sprintf("auto sub t(Program p) { code c = get_call_reference(\"Qore::Reflection::%s\"); "
+                "return c(p%s); }", i.key, i.value);
+            # refused when the code is parsed for a typed call
+            try {
+                child(True, typed);
+                fail(i.key + ": a typed call is refused when the code is parsed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, i.key);
+                assertTrue(refused(ex), i.key + ": " + ex.desc);
+            }
+            # refused when a call that is resolved at run time is made
+            Program c = child(True, runtime);
+            try {
+                c.callFunction("t", target());
+                fail(i.key + ": a call resolved at run time is refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("INVALID-FUNCTION-ACCESS", ex.err, i.key);
+                assertTrue(refused(ex), i.key + ": " + ex.desc);
+            }
+            # allowed without the option
+            foreach string code in ((typed, runtime)) {
+                auto rv = child(False, code).callFunction("t", target());
+                assertTrue(exists rv, i.key);
+            }
+        }
+    }
+
+    #! returns the reflection objects of a Program
+    private static hash<auto> handles(Program t) {
+        return {
+            "var": GlobalVar::forName(t, "g"),
+            "func": Function::forName(t, "f"),
+            "cls": Class::forName(t, "C"),
+            "const": Constant::forName(t, "K"),
+        };
+    }
+
+    objects() {
+        # a Program of the host with the same restrictions as the code, so that only the rule of the domain refuses
+        # the values and the code (one with fewer restrictions is refused to the code as a more privileged Program)
+        Program t = target(True);
+        hash<auto> h = handles(t);
+        string code = "
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub t(hash<auto> h) {
+    return {
+        \"name\": run(auto sub () { return h.var.getName(); }),
+        \"type\": run(auto sub () { return h.var.getType().getName(); }),
+        \"fname\": run(auto sub () { return h.func.getName(); }),
+        \"value\": run(auto sub () { return h.var.getValue(); }),
+        \"set\": run(auto sub () { h.var.setValue(5); return h.var.getValue(); }),
+        \"call\": run(auto sub () { return h.func.call(); }),
+        \"static\": run(auto sub () { return h.cls.getStaticMember(\"s\").getValue(); }),
+        \"const\": run(auto sub () { return h.const.getValue(); }),
+    };
+}
+";
+        # restricted: the declarations, not the values or the code
+        hash<auto> r = child(True, code).callFunction("t", h);
+        assertEq("g", r.name);
+        assertEq("int", r.type);
+        assertEq("f", r.fname);
+        foreach string k in (("value", "set", "call", "static")) {
+            auto v = r{k};
+            assertEq("hash<ExceptionInfo>", v.fullType(), k);
+            assertEq("REFLECTION-ACCESS-ERROR", v.err, k);
+            assertRegex("EMBEDDED_LOGIC", v.desc, k);
+        }
+        # the value of the global is not changed
+        assertEq(1, t.getGlobalVariable("g"));
+
+        # a Program with fewer restrictions than the code: refused as a more privileged Program
+        Program u = target();
+        r = child(True, code).callFunction("t", handles(u));
+        assertEq("g", r.name);
+        assertEq("REFLECTION-ACCESS-ERROR", r.value.err);
+        assertEq(1, u.getGlobalVariable("g"));
+
+        # without the option: allowed, as the code is as privileged as the Program
+        t = target();
+        h = handles(t);
+        r = child(False, code).callFunction("t", h);
+        assertEq("g", r.name);
+        assertEq(1, r.value);
+        assertEq(5, r.set);
+        assertEq(1, r.call);
+        assertEq(2, r.static);
+        assertEq(3, r."const");
+        assertEq(5, t.getGlobalVariable("g"));
+    }
+
+    ownProgram() {
+        # restricted code reflects into its own Program as before
+        Program c = child(True, "
+our int g = 1;
+int sub f() { return 7; }
+list<auto> sub t() {
+    GlobalVar v = GlobalVar::forName(\"g\");
+    v.setValue(4);
+    return (v.getValue(), Function::forName(\"f\").call(), g);
+}
+");
+        assertEq((4, 7, 4), c.callFunction("t"));
+    }
+
+    createdProgram() {
+        # code that creates a Program reflects into it (as QoreRepl does with the Program of its session)
+        Program c = child(False, "
+list<auto> sub t() {
+    Program p(PO_MODERN);
+    p.parse(\"our int g = 1; int sub f() { return 8; }\", \"session\");
+    GlobalVar v = GlobalVar::forName(p, \"g\");
+    v.setValue(6);
+    return (v.getValue(), Function::forName(p, \"f\").call(), p.getGlobalVariable(\"g\"));
+}
+");
+        assertEq((6, 8, 6), c.callFunction("t"));
+    }
+}

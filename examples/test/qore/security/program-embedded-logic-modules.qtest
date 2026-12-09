@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ProgramEmbeddedLogicModulesTest
+
+#! The methods of the EMBEDDED_LOGIC domain in library module code that code restricted from the domain calls (qore#9125)
+/** Library module code is checked against its own options when it is parsed, so a typed call of a method of the
+    domain in it is allowed whoever calls it; a call that is resolved at run time is checked against the restrictions
+    of a sandboxed caller as well, unless the module declares the domain.  The modules of the language that create
+    Programs for their callers (WebUtil, Logger, DatasourceProvider, DataProvider) work for a sandboxed caller
+    restricted from the domain.  The checks are in
+    program-embedded-logic-modules/program-embedded-logic-modules-worker.q, which is run in each execution mode.
+*/
+class ProgramEmbeddedLogicModulesTest inherits QUnit::Test {
+    public {
+        const Callers = ("restricted-sandboxed", "restricted", "sandboxed");
+        const Cases = ("dataprovider", "datasourceprovider", "declared_given_untyped", "declared_own_untyped",
+            "given_typed", "given_untyped", "logger", "own_typed", "own_untyped", "qorerepl", "webutil");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + DirSep + "program-embedded-logic-modules";
+        string worker = dir + DirSep + "program-embedded-logic-modules-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("ProgramEmbeddedLogicModulesTest", "1.0", \ARGV) {
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " QORE_MODULE_DIR="
+            # the binary modules that the qlib modules require are found in the module path of the test run
+            + quote(dir + ":" + qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        string rv;
+        foreach string caller in (Callers) {
+            foreach string c in (Cases) {
+                rv += caller + "." + c + "=ok\n";
+            }
+        }
+        return rv;
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+}

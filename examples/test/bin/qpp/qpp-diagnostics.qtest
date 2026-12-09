@@ -64,6 +64,8 @@ qclass TestCls [arg=void* p; ns=Qore];
         addTestCase("unbalanced preprocessor directive fails", \testUnbalancedDirective());
         addTestCase("unsupported type fails", \testUnsupportedType());
         addTestCase("invalid class property fails", \testInvalidClassProperty());
+        addTestCase("class method domains", \testMethodDom());
+        addTestCase("invalid class method domains fail", \testInvalidMethodDom());
         addTestCase("write error fails", \testWriteError());
 
         set_return_value(main());
@@ -619,6 +621,98 @@ qclass TestCls [arg=void* p; ns=Qore; module_public=maybe];
 ");
         assertFailed(r, "invalid module_public class property");
         assertRegex("prop: 'module_public': 'maybe' - must be \"true\" or \"false\"", r.out);
+    }
+
+    #! the class property method_dom gives each method its domains unless the method is exempted (qore#9125)
+    testMethodDom() {
+        hash<auto> r = runQpp("//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; method_dom=EMBEDDED_LOGIC];
+
+//! runs code
+/** runs code
+*/
+nothing TestCls::runCode() {
+}
+
+//! returns an ID
+/** returns an ID
+*/
+int TestCls::getId() [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: returns only the ID] {
+    return 0;
+}
+
+//! returns a name
+/** returns a name
+*/
+static string TestCls::getName() [dom_exempt=EMBEDDED_LOGIC: returns only a name] {
+    return QoreValue();
+}
+");
+        assertEq(0, r.status, "method_dom and dom_exempt are accepted: " + r.out);
+        assertNRegex("ERROR", r.out);
+        # the tagged method has the domain in its variant, the exempted ones do not
+        *list<string> calls = (r.cpp_text =~ x/(addMethod|addStaticMethod)\([^;]*;/g);
+        assertEq(3, calls.size(), "three methods are registered: " + r.cpp_text);
+        assertRegex("\"runCode\"[^;]*QDOM_EMBEDDED_LOGIC", r.cpp_text, "the tagged method has the domain");
+        assertNRegex("\"getId\"[^;]*QDOM_EMBEDDED_LOGIC", r.cpp_text, "the exempted method does not");
+        assertNRegex("\"getName\"[^;]*QDOM_EMBEDDED_LOGIC", r.cpp_text, "the exempted static method does not");
+        # the restriction is documented for the tagged method only
+        assertRegex("@par Restrictions:\n    @ref Qore::PO_NO_EMBEDDED_LOGIC\n\nruns code", r.dox_text,
+            "the tagged method's restriction");
+        assertEq(1, (r.dox_text =~ x/(PO_NO_EMBEDDED_LOGIC)/g).size(), "no restriction for exempted methods");
+    }
+
+    #! dom_exempt must give the reason and domains of the class's method_dom; method_dom must give a domain
+    testInvalidMethodDom() {
+        string cls = "//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; method_dom=EMBEDDED_LOGIC];
+";
+        string meth = "
+//! returns an ID
+/** returns an ID
+*/
+int TestCls::getId() [dom_exempt=%s] {
+    return 0;
+}
+";
+        hash<auto> r = runQpp(cls + sprintf(meth, "EMBEDDED_LOGIC"));
+        assertFailed(r, "dom_exempt without a reason");
+        assertRegex("dom_exempt must give the reason for the exemption", r.out);
+
+        r = runQpp(cls + sprintf(meth, "EMBEDDED_LOGIC:  "));
+        assertFailed(r, "dom_exempt with an empty reason");
+        assertRegex("dom_exempt must give the reason for the exemption", r.out);
+
+        r = runQpp(cls + sprintf(meth, ": no domain"));
+        assertFailed(r, "dom_exempt without a domain");
+        assertRegex("dom_exempt gives no functional domain", r.out);
+
+        r = runQpp(cls + sprintf(meth, "NETWORK: not in method_dom"));
+        assertFailed(r, "dom_exempt with a domain that is not in method_dom");
+        assertRegex("dom_exempt gives domain NETWORK, which is not in the method_dom property", r.out);
+
+        r = runQpp(ClassStart + sprintf(meth, "EMBEDDED_LOGIC: no method_dom"));
+        assertFailed(r, "dom_exempt in a class without method_dom");
+        assertRegex("gives dom_exempt, but class TestCls has no method_dom property", r.out);
+
+        r = runQpp("//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; method_dom=];
+");
+        assertFailed(r, "method_dom without a domain");
+        assertRegex("unknown domain code: ''", r.out);
+
+        r = runQpp("//! test class
+/** a test class
+*/
+qclass TestCls [arg=void* p; ns=Qore; method_dom=NO_SUCH_DOMAIN];
+");
+        assertFailed(r, "method_dom with an unknown domain");
     }
 
     testWriteError() {

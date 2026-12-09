@@ -1113,6 +1113,15 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
         && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
     bool privileged = !((po & compared) & ~tpo)
         && (access == Access::Structural || default_module || !((tpo & qore_positive_domains) & ~po));
+    // code restricted from embedded logic may inspect the declarations of another Program, but not reach its code or
+    // data, whatever the options of that Program: only those of a module's Program and of a Program that it created
+    // (above), and, for library code, those of its caller (below) (qore#9125)
+    bool embedded_logic_refused = false;
+    if (privileged && access != Access::Structural && po.hasAny(QoreParseOptions(PO_NO_EMBEDDED_LOGIC))
+            && !tpo.hasAny(QoreParseOptions(PO_IN_MODULE))) {
+        privileged = false;
+        embedded_logic_refused = true;
+    }
     if (!privileged && !((po & compared) & ~tpo) && pgm
             && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE))) {
         // A library can reflect back into its active caller (for example, to construct an application subclass).
@@ -1157,6 +1166,12 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
     }
     if (privileged) {
         return 0;
+    }
+    if (embedded_logic_refused) {
+        xsink->raiseException("REFLECTION-ACCESS-ERROR", "code in Program " QLLD " cannot %s Program " QLLD ": it is "
+            "restricted from the EMBEDDED_LOGIC functional domain (PO_NO_EMBEDDED_LOGIC), which allows it only to "
+            "inspect the declarations of another Program", (int64)pgm_id, what, (int64)target->getProgramId());
+        return -1;
     }
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "code in Program " QLLD " cannot %s Program " QLLD ": it is not "
         "that Program, did not create it, and has fewer privileges than it", (int64)pgm_id, what,

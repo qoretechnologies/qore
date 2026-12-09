@@ -1,0 +1,31 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module of program-embedded-logic-modules.qtest (qore#9125) that declares the EMBEDDED_LOGIC domain, which
+# relieves its own code; the functions are those of PelProbe
+
+%new-style
+%require-types
+%strict-args
+
+module PelProbeDeclared {
+    version = "1.0";
+    desc = "test module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "EMBEDDED_LOGIC";
+}
+
+public namespace PelProbeDeclared {
+public int sub own_untyped() {
+    Program p(PO_NEW_STYLE);
+    auto a = p;
+    a.parse("int sub f() { return 2; }", "own");
+    return a.callFunction("f");
+}
+
+public int sub given_untyped(auto p) {
+    return p.callFunction("f");
+}
+}

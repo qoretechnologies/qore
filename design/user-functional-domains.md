@@ -495,6 +495,50 @@ The poller, WebSocket, SSE, Discord, parallel-dispatch and extraction modules us
 loaders. A copy loaded outside the module path under a thread restriction is refused at parse time if it uses
 `background`. Supplying a start callback at construction does not affect that parse.
 
+## Program state: EMBEDDED_LOGIC (qore#9125)
+
+Code restricted with `PO_NO_EMBEDDED_LOGIC` may not use the code, data or settings of another Program, also when it
+holds a Program, Expression or debugger object that other code gave it.  The builtin APIs that reach them carry
+`QDOM_EMBEDDED_LOGIC`, so the existing parse-time and run-time domain checks (direct calls, untyped calls,
+`call_object_method()`, call and method references, AOT rebinding) refuse them; there is no receiver check.
+
+- qpp class property `method_dom=<domains>` gives every method of the class those domains, unless the method declares
+  `[dom_exempt=<domains>: <reason>]`.  qpp rejects an exemption without a reason, without `method_dom` on the class,
+  or naming a domain that is not in `method_dom`; a `method_dom` without a domain is an error.  The added domain is
+  documented by qpp's `@par Restrictions:` paragraph as a `dom` is.  `Program` and `Expression` use it (exempt: the
+  informational methods of Program, its static methods about the current Program, `copy()`, the destructor and
+  `Expression::eval()`, which runs the expression for its creator as a call reference does).
+- `ProgramControl`, `DebugProgram` and `Breakpoint` have `EMBEDDED_LOGIC` in their class `dom`.
+- The reflection `forName(Program, ...)`, `findAllRegex(Program, ...)` and `PluginRegistry::get(Program, ...)` variants
+  and `load_user_module_with_program()` are tagged.
+- `QoreReflectionCaller::checkProgramAccess()`: after the own-Program and created-by exemptions, a caller with
+  `PO_NO_EMBEDDED_LOGIC` is not privileged for another Program except for `Access::Structural` and module Programs;
+  library code reflecting into its own caller keeps its relief.
+- Module code: a typed call of a tagged method in module code is checked against the module's own options, and a
+  run-time-resolved one against the caller's only for sandboxed callers; so a public module function that calls a
+  tagged method on a Program that its caller gives would proxy the domain.  Such a function declares
+  `[dom=EMBEDDED_LOGIC]` (`WebUtil::StaticTextTemplateBase::add()`, `QoreRepl::constructor()`, whose `program` option
+  is such a Program).  A call in module code that is resolved at run time (on an optional, untyped, container-element
+  or cast receiver, or with an argument of an unknown type) is checked against a sandboxed caller's restrictions less
+  the domains that the module declares, so a module that uses the domain on Programs that it creates itself declares
+  `EMBEDDED_LOGIC` in its `domains` key, with a comment naming those Programs (`Util`, `ConnectionProvider`,
+  `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
+  declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
+  declaring module cannot be a conduit for a Program that a caller gives.
+- `examples/test/runner/test_program_state_domains.py` enforces it: `method_dom`/class `dom` on the five classes;
+  the exempt list (`EXEMPT`, with reasons) equals the `dom_exempt` methods both ways; every qpp function or method
+  of `lib/` and `modules/*/src` that takes or returns a Program, ProgramControl or Expression, or is a method of a
+  class whose private data is a `QoreProgram`, has the domain or is in `SWEEP_ALLOWED`; no public function or method
+  of a Qore module calls a tagged method (or `new Expression`) on a parameter of those types or an untyped one, also
+  or on what another non-scalar parameter leads to (an element `p{k}`/`p[i]`, a member `p.x`, a method's value
+  `p.get()`), directly or through a local (typed with a state type, `auto` or untyped), through calls of other
+  definitions of the same file, or stored in a member on which its class calls a tagged method, unless it declares the
+  domain or inherits a debugger class, whatever domains its module declares (`PROXY_ALLOWED` lists reviewed sites;
+  empty).  It does not follow values through other files, closures, globals, or containers built in the function and
+  read back.  A module whose code calls a tagged method on a variable, parameter or member of a state type, or creates
+  an Expression, declares the domain (`MODULE_DOMAIN_ALLOWED`: `DebugProgramControl` and `LineCoverage`, debugger
+  modules whose classes inherit `DebugProgram`).
+
 ## Performance
 
 Release callgrind, `calls.q` (20000 iterations of direct, typed and untyped method, static, call reference, method

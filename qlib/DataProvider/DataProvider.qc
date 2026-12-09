@@ -2444,7 +2444,8 @@ if (action.data_provider_info) {
         list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
         if (pl) {
             foreach string mod in (pl) {
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2529,7 +2530,8 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
