@@ -3592,8 +3592,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             hash<UrlInfo> u = parse_url(url);
             if (!u.host.val()) {
+                # the URL is given with its password, secret path segments and sensitive query values masked
+                # (qore#9001)
                 throw "NEGOTIATE-AUTH-ERROR",
-                    sprintf("cannot derive Kerberos HTTP service name from URL %y", getSafeUrl());
+                    sprintf("cannot derive Kerberos HTTP service name from URL %y", maskDiagnosticUrl(url));
             }
             return {
                 "service": "HTTP@" + u.host,

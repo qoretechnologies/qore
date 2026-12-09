@@ -5352,8 +5352,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         hash<UrlInfo> u = parse_url(getURL());
         if (!u.host.val()) {
+            # the URL is given with its password, secret path segments and sensitive query values masked
+            # (qore#9001)
             throw "NEGOTIATE-AUTH-ERROR",
-                sprintf("cannot derive Kerberos HTTP service name from URL %y", getSafeURL());
+                sprintf("cannot derive Kerberos HTTP service name from URL %y", maskDiagnosticUrl(getURL() ?? ""));
         }
         return {
             "service": "HTTP@" + u.host,
