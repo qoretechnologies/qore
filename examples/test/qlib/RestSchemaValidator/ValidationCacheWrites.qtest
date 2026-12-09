@@ -87,6 +87,23 @@ class TestPathComponent inherits OpenApi3::PathComponent {
 
 #! The validation of a shared or published schema writes no cache in it (qore#6947): the compiled patterns are filled
 #! when an object is created, copied or deserialized, and a miss later is computed without caching
+#! Reads and clears the discriminator mappings that an OpenApi3 schema object has resolved
+class TestSchemaObjectMappings inherits OpenApi3::SchemaObject {
+    private constructor() : OpenApi3::SchemaObject("x", {}, new OpenApi3Schema("", {}), NOTHING, NOTHING, NOTHING,
+            NOTHING, {}) {
+    }
+
+    #! the resolved mappings of the given schema object
+    static hash<string, OpenApi3::SchemaObject> get(OpenApi3::SchemaObject so) {
+        return so.mappedSchemas;
+    }
+
+    #! drops the resolved mappings of the given schema object
+    static clear(OpenApi3::SchemaObject so) {
+        so.mappedSchemas = {};
+    }
+}
+
 public class ValidationCacheWritesTest inherits QUnit::Test {
     constructor() : Test("ValidationCacheWritesTest", "1.0") {
         addTestCase("schema pattern: compiled when created, copied and deserialized", \patternFillTest());
@@ -95,6 +112,8 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
             + "shared object is not cached", \pathTemplateTest());
         addTestCase("OpenAPI 3 partial path templates: compiled when built and deserialized; a miss of a shared "
             + "object is not cached", \partialTemplateTest());
+        addTestCase("OpenAPI 3 discriminator mappings: resolved when the document is built; a miss of a shared "
+            + "schema object is not cached", \discriminatorTest());
         set_return_value(main());
     }
 
@@ -191,6 +210,59 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
         tpc.clearCachedTemplates();
         assertTrue(tpc.templateMatches(tp[0], "x1y"));
         assertEq((), tpc.cachedTemplates(), "a miss of a shared component is not cached");
+    }
+
+    discriminatorTest() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "required": ("kind",),
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {
+                        "cat": "#/components/schemas/Cat",
+                        "dog": "Dog",
+                    }},
+                },
+                "Cat": {"type": "object", "properties": {"kind": {"type": "string"}, "purrs": {"type": "boolean"}}},
+                "Dog": {"type": "object", "properties": {"kind": {"type": "string"}, "barks": {"type": "boolean"}}},
+                # a mapping that cannot be resolved does not fail the load: the validation that needs it does
+                "Bad": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"self": "#/components/schemas/Bad"}},
+                },
+            }},
+        }), True);
+        assertTrue(doc.isLoadComplete());
+        OpenApi3::SchemaObject pet = doc.components.schemas.Pet;
+        assertTrue(SandboxManager::isSharedObject(pet));
+        assertEq(("cat", "dog"), sort(keys TestSchemaObjectMappings::get(pet)), "resolved when the document is built");
+        assertEq("Cat", TestSchemaObjectMappings::get(pet).cat.name);
+        assertEq("Dog", TestSchemaObjectMappings::get(pet).dog.name);
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        pet.check(False, True, "/p", "POST", "body", \v);
+        assertThrows("INVALID-REFERENCE", "maps discriminator", sub () {
+            hash<auto> b = {"kind": "self"};
+            doc.components.schemas.Bad.check(False, True, "/p", "POST", "body", \b);
+        });
+
+        # a miss of a shared schema object (its mappings dropped here) is resolved without caching
+        TestSchemaObjectMappings::clear(pet);
+        v = {"kind": "dog", "barks": True};
+        pet.check(False, True, "/p", "POST", "body", \v);
+        assertEq({}, TestSchemaObjectMappings::get(pet), "a miss of a shared schema object is not cached");
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            hash<auto> w = {"kind": "fish"};
+            pet.check(False, True, "/p", "POST", "body", \w);
+        });
+
+        # a deserialized document keeps the resolved mappings
+        OpenApi3Schema ddoc = Serializable::deserialize(Serializable::serialize(doc));
+        assertTrue(ddoc.isLoadComplete());
     }
 
     #! Returns a minimal OpenAPI 3 document

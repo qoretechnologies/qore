@@ -1170,6 +1170,10 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! maps name -> SHA256 hash of the config -> schema objects for recursive references
         hash<string, hash<string, SchemaObject>> so_map;
 
+        #! @ref True once the document is built (or deserialized): its schema objects are complete, and the
+        #! discriminator mappings are resolved (qore#6947)
+        bool load_complete = False;
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -1490,11 +1494,46 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
             if (directional_properties) { break; }
         }
 
+        # the discriminator mappings are resolved now, while only this thread can read the document, so that the
+        # validation of a value of a shared or published document finds them and writes nothing (qore#6947)
+        resolveDiscriminatorMappings();
+        load_complete = True;
+
         # the types of a parsed document refer to its schema objects but never to the document itself, so its schema
         # objects can hold the types they cache through references that the garbage collector does not follow, and
         # the document releases them when it is destroyed; see
         # RestSchemaValidator::AbstractRestSchemaValidator::holdTypeCacheOpaquely()
         enableOpaqueTypeCaches();
+    }
+
+    #! Resolves the discriminator mappings of every schema object of the document (qore#6947)
+    /** A mapping that cannot be resolved is left to the validation that needs it, which raises the error, as before;
+        resolving a mapping can create schema objects (an external reference), whose own mappings are then resolved
+        too
+    */
+    private:internal resolveDiscriminatorMappings() {
+        # schema name -> variant key -> True
+        hash<string, hash<string, bool>> done = {};
+        while (True) {
+            list<SchemaObject> todo = ();
+            foreach hash<auto> name in (so_map.pairIterator()) {
+                foreach hash<auto> variant in (name.value.pairIterator()) {
+                    if (!done{name.key}{variant.key}) {
+                        done{name.key}{variant.key} = True;
+                        push todo, variant.value;
+                    }
+                }
+            }
+            if (!todo) {
+                break;
+            }
+            map $1.resolveDiscriminatorMappings(), todo;
+        }
+    }
+
+    #! Returns @ref True if the document is built (or deserialized), so that its schema objects are complete (qore#6947)
+    bool isLoadComplete() {
+        return load_complete;
     }
 
     *int getParseFlags() {
@@ -2451,6 +2490,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        # the schema objects of a serialized document were complete, with their resolved mappings (qore#6947)
+        load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
         # them are restored only from trusted data of this document; other data reads no files (qore#6980,
         # qore#9182)
@@ -7246,8 +7287,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (mappedSchemas{key}) {
             return mappedSchemas{key};
         }
+        OpenApi3Schema doc = getLiveDocument();
+        # the mappings are resolved when the document is built (resolveDiscriminatorMappings()); a miss later, in
+        # the validation of a value, is resolved without caching it in a shared or published schema object, which
+        # publication walks and other threads read, and the schema objects that resolving it creates (an external
+        # reference) are cached in the document in a type build of it, whose lock those walks take (qore#6947)
+        if (doc.isLoadComplete() && !doc.isTypeBuildActive() && !may_cache_on_validation(self)) {
+            return doc.runTypeBuild(SchemaObject sub () { return resolveDiscriminatorSchema(doc, key); });
+        }
+        SchemaObject branch = resolveDiscriminatorSchema(doc, key);
+        mappedSchemas{key} = branch;
+        return branch;
+    }
+
+    #! Resolves one discriminator mapping, as getDiscriminatorSchema() caches it
+    private SchemaObject resolveDiscriminatorSchema(OpenApi3Schema doc, string key) {
         string reference = SchemaObject::getDiscriminatorReference(discriminatorMapping{key});
-        SchemaObject branch = getLiveDocument().resolveSchemaObject(key, reference, {});
+        SchemaObject branch = doc.resolveSchemaObject(key, reference, {});
         if (branch === self) {
             throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to itself", name, discriminator);
         }
@@ -7256,8 +7312,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to %y, whose own discriminator "
                 "mappings lead back to %y", name, discriminator, branch.name, name);
         }
-        mappedSchemas{key} = branch;
         return branch;
+    }
+
+    #! Resolves every discriminator mapping of this schema object while its document is built (qore#6947)
+    /** A mapping that cannot be resolved is left to the validation that needs it, which raises the error
+    */
+    resolveDiscriminatorMappings() {
+        if (!discriminatorMapping) {
+            return;
+        }
+        foreach string key in (keys discriminatorMapping) {
+            try {
+                getDiscriminatorSchema(key);
+            } catch (hash<ExceptionInfo> ex) {
+                # the validation that needs the mapping raises the error, as when it was resolved lazily
+            }
+        }
     }
 
     #! Returns @ref True if this schema's discriminator mappings can reach the given schema
