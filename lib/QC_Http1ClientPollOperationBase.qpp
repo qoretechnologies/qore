@@ -113,7 +113,7 @@ void Http1ClientPollOperationPriv::initAdoptedReady(ExceptionSink* xsink) {
 }
 
 Http1ClientPollOperationPriv::~Http1ClientPollOperationPriv() {
-    if (current_op || send_op || sock_obj || error_info) {
+    if (current_op || send_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -616,10 +616,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         if (status < 200 || status >= 300) {
             SimpleRefHolder<QoreStringNode> desc(new QoreStringNode());
             QoreValue msg_val = hdr->getKeyValue("status_message");
+            // the reason phrase, a header value in ISO-8859-1, is given converted to the default encoding, so
+            // that the description is valid (qore#9064)
             QoreStringValueHelper msg_str(msg_val);
-            const char* msg = msg_val.getType() == NT_STRING
-                ? msg_str->c_str() : "unknown";
-            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg);
+            std::string msg = msg_val.getType() == NT_STRING
+                ? qore_msg_text(**msg_str) : std::string("unknown");
+            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg.c_str());
             // the status code and headers of the response let the client answer a proxy authentication
             // challenge (407) and connect again
             ReferenceHolder<QoreHashNode> extra(new QoreHashNode(autoTypeInfo), xsink);
@@ -4263,8 +4265,8 @@ Http1ClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, strin
     connect_ptr->setSelf(self);
 
     // Create the private data - ref sock for private data ownership
-    // Extract the raw C++ priv pointer for direct I/O-thread calls;
-    // the Qore-level connection_ref member holds the only strong QoreObject ref
+    // Extract the C++ priv of the connection; the operation keeps only a weak link to it (getLink()), the
+    // Qore-level connection member holds the strong QoreObject ref
     AbstractHttpPollConnectionPriv* conn_priv = *connection;
     sock_ptr->ref();
     self->setPrivate(CID_HTTP1CLIENTPOLLOPERATIONBASE,

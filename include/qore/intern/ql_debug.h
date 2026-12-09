@@ -714,6 +714,13 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a callback worker popped a dispatched timer work item (DT_CALLBACK with timer_id > 0) and is about to claim
     //! the timer before invoking its callback; held with no lock held (qore#8925)
     TimerBeforeCall,
+    //! QoreCallDispatcher::workerLoop() or AbortThenDeliverTask::deliver() checked spop_obj->isCurrent() and is about
+    //! to call onComplete() on the poll operation (the worker thread, with no lock held; armed for the operation's
+    //! object; qore#9112)
+    OnCompleteBeforeCall,
+    //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
+    //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
+    AbortBeforeCall,
     //! the number of hold points
     Count,
 };
@@ -736,6 +743,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_continue_poll_hold_armed;
     the point is not armed (qore#8925)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_timer_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed OnCompleteBeforeCall or AbortBeforeCall and no thread has reached it yet
+/** Read before the hold point on AsyncIoController callback dispatch paths so that the path takes no lock while
+    neither point is armed (qore#9112)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)

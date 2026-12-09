@@ -4557,12 +4557,27 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             switch (async_item.type) {
                 case DT_ABORT: {
                     method_name = "abort";
-                    {
-                        ValueHolder rv(async_item.spop_obj->evalMethod("abort", nullptr, &work_xsink),
-                            &work_xsink);
-                    }
-                    if (forked_here()) {
-                        return;
+                    if (async_item.spop_obj->isCurrent()) {
+#ifdef DEBUG
+                        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::AbortBeforeCall, async_item.spop_obj);
+                        }
+#endif
+                        {
+                            ValueHolder rv(async_item.spop_obj->evalMethod("abort", nullptr, &work_xsink),
+                                &work_xsink);
+                        }
+                        if (forked_here()) {
+                            return;
+                        }
+                        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself before running
+                        // the follow-up delivery task, so it does not mix with any exception from onComplete()
+                        // (qore#9112)
+                        if (work_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            work_xsink.clear();
+                        }
                     }
                     // the result of the operation is delivered once abort() has returned; see
                     // AsyncIoControllerPriv::AbortThenDeliverTask
@@ -4605,13 +4620,20 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 }
                 case DT_ON_COMPLETE: {
                     method_name = "onComplete";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    if (async_item.result) {
-                        args->push(async_item.result, xsink);
-                        async_item.result = nullptr;  // ownership transferred to args
+                    if (async_item.spop_obj->isCurrent()) {
+#ifdef DEBUG
+                        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::OnCompleteBeforeCall, async_item.spop_obj);
+                        }
+#endif
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        if (async_item.result) {
+                            args->push(async_item.result, xsink);
+                            async_item.result = nullptr;  // ownership transferred to args
+                        }
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
+                            &work_xsink);
                     }
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
-                        &work_xsink);
                     break;
                 }
                 case DT_CALLBACK: {
@@ -4839,25 +4861,31 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 }
                 case DT_STREAM_DATA_NOTIFY: {
                     method_name = "onStreamData";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    args->push(new QoreStringNode(async_item.stream_key), xsink);
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onStreamData", *args,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        args->push(new QoreStringNode(async_item.stream_key), xsink);
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onStreamData", *args,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_STREAM_SEND_RESULT_NOTIFY: {
                     method_name = "onStreamSendResult";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    args->push(new QoreStringNode(async_item.stream_key), xsink);
-                    args->push(async_item.sent, xsink);
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onStreamSendResult", *args,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        args->push(new QoreStringNode(async_item.stream_key), xsink);
+                        args->push(async_item.sent, xsink);
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onStreamSendResult", *args,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_POLL_COMPLETE_NOTIFY: {
                     method_name = "onPollComplete";
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onPollComplete", nullptr,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onPollComplete", nullptr,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_RELEASE:
@@ -4894,6 +4922,20 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         // refusal as the operation's error, as before (qore#6685)
         if (work_xsink && qore_module_entry_refusals() != module_entry_refusals
                 && qore_module_entry_refusals_only(&work_xsink)) {
+            work_xsink.clear();
+        }
+        // A fire-and-forget callback to a poll operation whose object was deleted concurrently (between the
+        // isCurrent() check and evalMethod(), or during the callback itself) is dropped quietly when every exception
+        // in work_xsink is OBJECT-ALREADY-DELETED raised by the runtime for async_item.spop_obj itself.  Every
+        // other exception — including OBJECT-ALREADY-DELETED for a different object or a manual throw — is still
+        // reported (qore#9112).
+        if (work_xsink && async_item.spop_obj
+                && (async_item.type == DT_ABORT || async_item.type == DT_ON_COMPLETE
+                    || async_item.type == DT_STREAM_DATA_NOTIFY
+                    || async_item.type == DT_STREAM_SEND_RESULT_NOTIFY
+                    || async_item.type == DT_POLL_COMPLETE_NOTIFY)
+                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                && !async_item.spop_obj->isCurrent()) {
             work_xsink.clear();
         }
         // the same for the release of the item's references below, which can run the destructor of an object of a
@@ -13542,15 +13584,25 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         if (pinfo.queue) {
             pinfo.queue->push(xsink, pinfo.queue_obj, result->hashRefSelf());
         }
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-        args->push(result, xsink);
-        // the exception of the callback is reported, as a worker reports it; it does not end the cancellation
-        ExceptionSink on_complete_xsink;
-        {
-            ValueHolder rv(pinfo.spop_obj->evalMethod("onComplete", *args, &on_complete_xsink), &on_complete_xsink);
-        }
-        if (on_complete_xsink) {
-            reportInlineOnCompleteException(pinfo, on_complete_xsink);
+        if (pinfo.spop_obj->isCurrent()) {
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+            args->push(result, xsink);
+            // the exception of the callback is reported, as a worker reports it; it does not end the cancellation
+            ExceptionSink on_complete_xsink;
+            {
+                ValueHolder rv(pinfo.spop_obj->evalMethod("onComplete", *args, &on_complete_xsink),
+                    &on_complete_xsink);
+            }
+            if (on_complete_xsink) {
+                if (qore_es_private::isDeletedObjectExceptionOnly(&on_complete_xsink, pinfo.spop_obj)
+                        && !pinfo.spop_obj->isCurrent()) {
+                    on_complete_xsink.clear();
+                } else {
+                    reportInlineOnCompleteException(pinfo, on_complete_xsink);
+                }
+            }
+        } else {
+            result->deref(xsink);
         }
     } else if (deliver_result) {
         // Deliver result — dispatches onComplete to worker thread if overridden
@@ -13632,31 +13684,46 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
     delivered = true;
     // as in deliverResult(): a result that could not be built is neither passed to onComplete() nor pushed to the
     // result queue of an operation with onComplete()
-    if (dd.has_on_complete && dd.spop_obj && !dd.result) {
+    if (dd.has_on_complete && dd.spop_obj && !dd.result && dd.spop_obj->isCurrent()) {
         ctrl->log(QORE_LOG_LEVEL_ERROR, "AbortThenDeliverTask: no result could be built for %s; skipping its "
             "delivery and onComplete dispatch", dd.spop_obj->getClassName());
     }
     bool on_complete = dd.has_on_complete && dd.spop_obj && dd.result;
+    bool will_call_on_complete = on_complete && call_on_complete && dd.spop_obj->isCurrent();
     if (dd.queue && (on_complete || !dd.has_on_complete || !dd.spop_obj)) {
         // the operation's reference is kept for onComplete() if it is called; otherwise it is handed to
         // deliverResult(), which releases it (to a synchronous caller first; see AsyncIoSyncRelease)
-        QoreHashNode* queue_result = on_complete ? dd.result->hashRefSelf() : dd.result;
-        QoreObject* spop_obj = on_complete ? nullptr : dd.spop_obj;
-        if (!on_complete) {
+        QoreHashNode* queue_result = will_call_on_complete ? dd.result->hashRefSelf() : dd.result;
+        QoreObject* spop_obj = will_call_on_complete ? nullptr : dd.spop_obj;
+        if (!will_call_on_complete) {
             dd.result = nullptr;
             dd.spop_obj = nullptr;
         }
         ctrl->deliverResult(dd.queue, dd.queue_obj, spop_obj, false, queue_result, xsink, dd.owner, dd.sandbox_ctx,
             dd.sync_release.get(), dd.app_pgm_id);
     }
-    if (on_complete && call_on_complete) {
+    if (will_call_on_complete) {
+#ifdef DEBUG
+        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::OnCompleteBeforeCall, dd.spop_obj);
+        }
+#endif
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         args->push(dd.result, xsink);
         dd.result = nullptr;
-        ValueHolder rv(dd.spop_obj->evalMethod("onComplete", *args, xsink), xsink);
+        {
+            ValueHolder rv(dd.spop_obj->evalMethod("onComplete", *args, xsink), xsink);
+        }
         // a child that onComplete() forked does not release the parent's operation (qore#7579)
         if (ctrl->forked()) {
             return;
+        }
+        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself while we still hold a strong
+        // reference to dd.spop_obj so its address cannot be reused (qore#9112)
+        if (*xsink
+                && qore_es_private::isDeletedObjectExceptionOnly(xsink, dd.spop_obj)
+                && !dd.spop_obj->isCurrent()) {
+            xsink->clear();
         }
     }
     // the remaining references; the last ones to the operation and everything it holds can be these (see
@@ -15180,6 +15247,9 @@ void AsyncIoControllerPriv::enqueueStreamDataDispatch(QoreObject* spop_obj,
 }
 
 void AsyncIoControllerPriv::callAbort(QoreObject* spop_obj, ExceptionSink* xsink) {
+    if (!spop_obj || !spop_obj->isCurrent()) {
+        return;
+    }
 #ifdef DEBUG
     dbg_abort_calls.fetch_add(1, std::memory_order_acq_rel);
 #endif
@@ -15197,6 +15267,8 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         (int)has_on_complete, (void*)spop_obj, (void*)queue,
         spop_obj ? spop_obj->getClassName() : "null");
     bool dispatch_on_complete = has_on_complete && spop_obj;
+    // Drop onComplete() dispatch quietly if the poll operation's object is being destroyed or deleted (qore#9112)
+    bool call_on_complete = dispatch_on_complete && spop_obj->isCurrent();
     // taken before the context is moved to a dispatched onComplete()
     const bool delegate = async_io_module_cleanup_delegate(sandbox_ctx);
     const bool canceled = async_io_module_cleanup_canceled(sandbox_ctx);
@@ -15213,14 +15285,16 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         // buildResultHash failed — don't dispatch onComplete with null result
         // (the Qore method would receive NOTHING, causing PSEUDO-METHOD-DOES-NOT-EXIST
         // when accessing result members)
-        log(QORE_LOG_LEVEL_ERROR, "deliverResult: buildResultHash returned null for %s; "
-            "skipping onComplete dispatch", spop_obj->getClassName());
+        if (call_on_complete) {
+            log(QORE_LOG_LEVEL_ERROR, "deliverResult: buildResultHash returned null for %s; "
+                "skipping onComplete dispatch", spop_obj->getClassName());
+        }
         release_refs(spop_obj, nullptr);
         return;
     }
 
     if (queue) {
-        QoreHashNode* queue_result = dispatch_on_complete && result
+        QoreHashNode* queue_result = call_on_complete && result
             ? result->hashRefSelf()
             : result;
         // the reference to the operation is not used for the push (the result holds its own), so it is handed over
@@ -15228,7 +15302,7 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         // callbacks (flushCallbacks()) then sees the operation released, whatever this thread does after the push;
         // a synchronous caller, which can end its wait as soon as the result is pushed, takes it (see
         // AsyncIoSyncRelease)
-        if (!dispatch_on_complete && spop_obj) {
+        if (!call_on_complete && spop_obj) {
             AsyncIoDeferredRelease refs;
             refs.spop_obj = spop_obj;
             refs.module_cleanup_delegate = delegate;
@@ -15250,18 +15324,21 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
             dbgWaitAfterDelivery(DBG_PAUSE_DELIVERY);
         }
 #endif
-        if (!dispatch_on_complete) {
+        if (!call_on_complete) {
             assert(!spop_obj);
             return;
         }
     }
 
-    if (dispatch_on_complete) {
+    if (call_on_complete) {
         // Dispatch onComplete() to worker pool — no Qore code on the I/O thread.
         // The closure's captured program context ensures proper execution.
         ensureCallDispatcher();
         call_dispatcher.load(std::memory_order_acquire)->dispatchOnCompleteAsync(spop_obj, result,
             owner, std::move(sandbox_ctx), app_pgm_id);
+    } else if (dispatch_on_complete) {
+        // The poll operation's object was already deleted and there is no result queue; drop quietly (qore#9112)
+        release_refs(spop_obj, result);
     } else {
         // No onComplete callback and no queue — result is dropped.
         // This should not happen: submit() creates a safety-net queue when

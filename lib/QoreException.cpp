@@ -228,7 +228,8 @@ QoreExceptionBase::QoreExceptionBase(const char* n_err, QoreValue n_desc, QoreVa
 QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.type), err(old.err.refSelf()),
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
-        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
+        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
+        deleted_obj(old.deleted_obj) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
@@ -402,6 +403,8 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
         }
     }
     if (new_ex.size() > 0) {
+        // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
+        deleted_obj = nullptr;
         err.discard(&xsink);
         err = new_ex.getReferencedEntry(0);
         if (new_ex.size() > 1) {

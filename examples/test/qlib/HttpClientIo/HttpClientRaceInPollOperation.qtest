@@ -171,6 +171,15 @@ class RaceManager inherits HttpClientConnectionManager {
         AutoWriteLock al(pool_lock);
         cacheProtocol(getPoolKey(parseRequestUrl(url)), protocol);
     }
+
+    #! Waits until the HTTP/3 candidate of the async race for the origin of a URL is ready
+    /** Called in the async race step hook at \c "claim", where the thread holds the lock of the races; returns
+        @ref False if there is no race or the candidate is not ready in time
+    */
+    bool waitForAsyncRaceH3Ready(string url, timeout to) {
+        auto race = async_races{getPoolKey(parseRequestUrl(url))};
+        return race ? race.h3conn.waitForReady(to) : False;
+    }
 }
 
 #! A poll operation that calls code once in its continuePoll(), on a worker of the async I/O controller
@@ -263,8 +272,14 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
         addTestCase("a connection that getConnection() evicts does not count against the limit", \evictedLimitTest());
         addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
+        addTestCase("an async acquisition finds the winner of a race that another one pooled after its scan",
+            \concurrentRaceTest());
         addTestCase("a request with a body limit in a poll operation does not wait for another one",
             \bodyLimitRequestTest());
+        addTestCase("the winner of an async race that finds the pool full is closed, and the caller gets the pooled "
+            "connection", \raceWinnerPoolFullTest());
+        addTestCase("the async fast path evicts the dead connections that it finds, also when it returns a pooled one",
+            \fastPathEvictionTest());
         set_return_value(main());
     }
 
@@ -691,6 +706,248 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
         assertEq(conn.getConnectionId(), held_conn.getConnectionId(), "both got the same connection");
         assertEq(1, mgr.getConnectionInfo(plain_url).size(), "one connection");
+    }
+
+    #! The winner of an async race that finds the pool full is closed, and the caller gets the pooled connection
+    /** A synchronous request that claimed the creation of the connection before the race started makes and pools its
+        connection while the race runs; with \c max_connections_per_host 1, the winner of the race then finds the pool
+        full.  finishAsyncRace() returned an unassigned value then, and the step of the race failed with
+        \c RUNTIME-TYPE-ERROR, which the caller that took the step got instead of the outcome of the race (qore#8913).
+        The HTTP/3 candidate is made ready before the first step of the race, which the caller takes in its
+        acquisition, so that the caller takes the step that commits the winner
+    */
+    raceWinnerPoolFullTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        Mutex hm();
+        # a synchronous request claims the creation of the connection and is held there
+        Counter claimed(1);
+        Counter release(1);
+        bool held;
+        setCreationClaimedHook(sub (string key) {
+            {
+                AutoLock al(hm);
+                if (held) {
+                    return;
+                }
+                held = True;
+            }
+            claimed.dec();
+            release.waitForZero(120s);
+        });
+        on_exit setCreationClaimedHook();
+        # the async caller's race waits for its HTTP/3 candidate before its first step, and is held before its winner
+        # is committed and pooled
+        Counter committed(1);
+        Counter commit(1);
+        int acq_tid;
+        int commit_tid;
+        *bool h3_ready;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (gettid() != acq_tid) {
+                return;
+            }
+            if (point == "claim" && !exists h3_ready) {
+                h3_ready = mgr.waitForAsyncRaceH3Ready(url, 30s);
+                return;
+            }
+            if (point != "commit" || commit_tid) {
+                return;
+            }
+            commit_tid = gettid();
+            committed.dec();
+            commit.waitForZero(120s);
+        });
+        on_exit setAsyncRaceStepHook();
+
+        Counter creator(1);
+        *hash<auto> creator_resp;
+        *hash<ExceptionInfo> creator_ex;
+        background sub () {
+            on_exit creator.dec();
+            try {
+                creator_resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                creator_ex = ex;
+            }
+        }();
+        Counter acquired(1);
+        *HttpClientConnection conn;
+        *EventNotifier acq_notifier;
+        *hash<ExceptionInfo> acq_ex;
+        # the threads are released and joined once, also when an assertion fails
+        bool released;
+        code release_all = sub () {
+            if (!released) {
+                released = True;
+                if (release.getCount()) {
+                    release.dec();
+                }
+                if (commit.getCount()) {
+                    commit.dec();
+                }
+                creator.waitForZero();
+                acquired.waitForZero();
+            }
+        };
+        on_exit release_all();
+        if (claimed.waitForZero(60s)) {
+            fail("the synchronous request did not claim the creation of the connection");
+            return;
+        }
+
+        # the async acquisition does not wait for the creation: it starts a race
+        background sub () {
+            on_exit acquired.dec();
+            acq_tid = gettid();
+            try {
+                acq_notifier = mgr.acquireConnectionAsync(url, \conn);
+            } catch (hash<ExceptionInfo> ex) {
+                acq_ex = ex;
+            }
+        }();
+        if (committed.waitForZero(60s)) {
+            fail(sprintf("the async race did not reach the commit of its winner in the acquisition (HTTP/3 candidate "
+                "ready: %y)", h3_ready));
+            return;
+        }
+        assertTrue(h3_ready, "the HTTP/3 candidate was ready before the first step");
+
+        # the synchronous request makes and pools its connection, which fills the pool
+        release.dec();
+        if (creator.waitForZero(60s)) {
+            fail("the synchronous request did not end");
+            return;
+        }
+        assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
+        assertEq(200, creator_resp.status_code, "the synchronous request");
+        list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(url);
+        assertEq(1, info.size(), "the synchronous request's connection fills the pool");
+
+        # the winner of the race finds the pool full and is closed; the caller is told to acquire again
+        commit.dec();
+        if (acquired.waitForZero(60s)) {
+            fail("the async acquisition did not return");
+            return;
+        }
+        assertEq(NOTHING, acq_ex, "the async acquisition: " + (acq_ex ? get_exception_string(acq_ex) : ""));
+        assertTrue(exists acq_notifier, "the caller is told to acquire again");
+        # the caller's next acquisition gets the pooled connection
+        assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
+        assertEq(info[0].connection_id, conn ? conn.getConnectionId() : -1, "the caller got the pooled connection");
+        assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the pool holds the synchronous request's connection only");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one async race");
+    }
+
+    #! The async fast path evicts the dead connections that it finds, also when it returns a pooled connection
+    /** The scan adds every dead connection that it finds, also after the connection that it returns, as
+        getConnection()'s first scan does, which evicts them before it returns; the fast path of
+        acquireConnectionAsync() returned the connection first, and left the dead ones in the pool until a scan that
+        found no connection to reuse
+    */
+    fastPathEvictionTest() {
+        if (!server) {
+            testSkip("the test server was not started: " + (ServiceTlsPki::unavailable() ?? "unknown error"));
+            return;
+        }
+        RaceManager mgr(<HttpClientConnectionManagerOptions>{
+            "logger": new RaceLog(),
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        # two connections in the pool, in this order: the first one is reused, the second one is closed
+        HttpClientConnection first = mgr.leaseConnection(plain_url);
+        HttpClientConnection second = mgr.leaseConnection(plain_url);
+        assertTrue(first.waitForReady(60s), "the first connection is ready");
+        assertTrue(second.waitForReady(60s), "the second connection is ready");
+        assertNeq(first.getConnectionId(), second.getConnectionId(), "two connections");
+        mgr.releaseConnection(first);
+        mgr.releaseConnection(second);
+        second.close();
+        assertEq((first.getConnectionId(), second.getConnectionId()),
+            (map $1.connection_id, mgr.getConnectionInfo(plain_url)), "both connections are in the pool");
+
+        *HttpClientConnection conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(plain_url, \conn), "the pooled connection is ready");
+        assertEq(first.getConnectionId(), conn.getConnectionId(), "the first connection is reused");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(plain_url)),
+            "the closed connection was evicted");
+    }
+
+    #! An async acquisition for an origin with a race finds the winner that another one pooled after its scan
+    /** The first acquisition is held after its scan of the pool; the second one, made with a poll operation, races and
+        pools the winner.  The first one then scans the pool again in the serialized section before it starts a race,
+        and gets the winner; without the rescan, as the pool has no limit, it starts a second race and makes a second
+        connection (qore#8896)
+    */
+    concurrentRaceTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        Counter scanned(1);
+        Counter go(1);
+        Counter done(1);
+        int held_tid;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point == "scanned" && gettid() == held_tid) {
+                scanned.dec();
+                go.waitForZero(120s);
+            }
+        });
+        on_exit setAsyncRaceStepHook();
+        *HttpClientConnection held_conn;
+        *EventNotifier held_notifier;
+        *hash<ExceptionInfo> held_ex;
+        background sub () {
+            on_exit done.dec();
+            held_tid = gettid();
+            try {
+                held_notifier = mgr.acquireConnectionAsync(url, \held_conn);
+            } catch (hash<ExceptionInfo> ex) {
+                held_ex = ex;
+            }
+        }();
+        bool released;
+        code release = sub () {
+            if (!released) {
+                released = True;
+                go.dec();
+                done.waitForZero();
+            }
+        };
+        on_exit release();
+        if (scanned.waitForZero(60s)) {
+            fail("the first acquisition did not reach the scanned point");
+            return;
+        }
+
+        # the second acquisition races and pools the winner
+        assertEq(200, runOnWorkers(mgr, url, 60s).status_code, "the request of the poll operation");
+        list<int> ids = map $1.connection_id, mgr.getConnectionInfo(url);
+        assertEq(1, ids.size(), "the winner of the race is pooled");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one race");
+
+        # whichever protocol won, the first acquisition decides for a race, as after an HTTP/3 winner (a protocol
+        # cached otherwise takes the path of a single connection)
+        mgr.setCachedProtocol(url, "h3");
+        release();
+        assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
+        assertEq(NOTHING, held_notifier, "the first acquisition got a ready connection");
+        assertEq(ids[0], held_conn ? held_conn.getConnectionId() : -1, "the first acquisition got the pooled winner");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "no second race");
+        assertEq(ids, (map $1.connection_id, mgr.getConnectionInfo(url)), "one connection");
     }
 
     #! A request() with its own max_response_body_size made in a poll operation does not wait for another one

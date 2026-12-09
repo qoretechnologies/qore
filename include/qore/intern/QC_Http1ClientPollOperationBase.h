@@ -172,8 +172,8 @@ public:
             informational only; no handshake is attempted
         @param target_host target hostname (for Host header)
         @param target_port target TCP port
-        @param connection_priv the owning C++ connection priv
-            (raw pointer — @ref setSelf takes the Qore ref separately)
+        @param connection_priv the owning C++ connection priv; the operation keeps a weak link to it (see
+            AbstractHttpPollConnectionPriv::getLink()), not a pointer or a reference of it
 
         @since %Qore 3.0
     */
@@ -206,9 +206,9 @@ public:
         }
     }
 
-    //! Marks the connection closed and disarms the connection_priv back-pointer
-    /** Must be called without holding stream_lock: marking the connection closed can release its last reference
-        and destroy it, and its destructor takes stream_lock in disarmConnectionPriv().
+    //! Marks the connection closed and cuts the link to it
+    /** Marking the connection closed can release its last reference and destroy it, so it is done on a reference
+        taken from the link and released without any lock of the operation held.
 
         @param failed true if the operation failed, false if it ends the connection after a response that closes it;
         in debug builds, a hook can defer marking the connection closed in either case

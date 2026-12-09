@@ -124,7 +124,7 @@ void Http2ClientPollOperationPriv::initAdoptedMultiplex(ExceptionSink* xsink) {
 }
 
 Http2ClientPollOperationPriv::~Http2ClientPollOperationPriv() {
-    if (current_op || sock_obj || error_info) {
+    if (current_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -573,10 +573,12 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         if (status < 200 || status >= 300) {
             SimpleRefHolder<QoreStringNode> desc(new QoreStringNode());
             QoreValue msg_val = hdr->getKeyValue("status_message");
+            // the reason phrase, a header value in ISO-8859-1, is given converted to the default encoding, so
+            // that the description is valid (qore#9064)
             QoreStringValueHelper msg_str(msg_val);
-            const char* msg = msg_val.getType() == NT_STRING
-                ? msg_str->c_str() : "unknown";
-            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg);
+            std::string msg = msg_val.getType() == NT_STRING
+                ? qore_msg_text(**msg_str) : std::string("unknown");
+            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg.c_str());
             setError("HTTP2-CONNECT-ERROR", desc->c_str(), xsink);
             return nullptr;
         }
@@ -1486,9 +1488,8 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     qore_dbg_h2_client_release_drain_read();
 #endif
     clearStreamQueues(xsink);
-    // Read connection_priv under stream_lock to race-free disarm against
-    // closeConnection's disarmConnectionPriv (which nulls it before
-    // cancel sends the Cancel command that triggers this abort).  Close before
+    // The connection is reached through the link, which closeConnection's disarmConnectionPriv cuts before
+    // cancel sends the Cancel command that triggers this abort.  Close before
     // notifying, so a caller woken by notifyPendingStreams() cannot check out
     // this connection again — see setError() for the full rationale.
     closeConnectionPriv(xsink);

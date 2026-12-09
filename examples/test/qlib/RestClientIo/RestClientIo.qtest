@@ -4115,6 +4115,8 @@ class RestClientIoTest inherits QUnit::Test {
         assertEq("/%09%7F", HttpClientIo::encode_http_request_target("/\t\x7f"));
         assertEq("/%E2%82%AC", HttpClientIo::encode_http_request_target(convert_encoding("/€", "ISO-8859-15")));
         assertEq("/a%2Cb", HttpClientIo::encode_http_request_target("/a,b", False, ","));
+        # an empty target with characters to encode is returned empty
+        assertEq("", HttpClientIo::encode_http_request_target("", False, ","));
         # reserved and unreserved characters are kept
         assertEq("/a-._~!$&'()*+,;=:@/?[]", HttpClientIo::encode_http_request_target("/a-._~!$&'()*+,;=:@/?[]"));
         assertThrows("URL-ENCODING-ERROR", \HttpClientIo::encode_http_request_target(), ("/a b", True));

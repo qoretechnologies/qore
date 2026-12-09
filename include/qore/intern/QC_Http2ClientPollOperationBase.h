@@ -138,12 +138,16 @@ public:
 
     DLLLOCAL virtual ~Http2ClientPollOperationPriv();
 
-    //! Disarms the raw connection_priv back-pointer under stream_lock.
+    //! Cuts the link to the connection.
     /** Called by @ref Http2ClientConnection::closeConnection BEFORE the
         synchronous cancel() call.  After this returns, any concurrent or
-        subsequent abort() on the I/O thread will see connection_priv ==
-        nullptr and skip the setClosed() call, eliminating the race where
-        abort() dereferences a destroyed connection.
+        subsequent abort() on the I/O thread finds no connection through the
+        link and skips the setClosed() call, so the connection that is being
+        closed is not marked closed again by the operation.
+
+        The link belongs to the connection, so cutting it cuts it for every operation that shares the connection
+        (internal connections have one operation each; only a Qore-level AbstractHttpPollConnection can be given to
+        several).
 
         @since %Qore 3.0
     */
@@ -153,9 +157,9 @@ public:
         }
     }
 
-    //! Marks the connection closed and disarms the connection_priv back-pointer
-    /** Must be called without holding stream_lock: marking the connection closed can release its last reference
-        and destroy it, and its destructor takes stream_lock in disarmConnectionPriv().
+    //! Marks the connection closed and cuts the link to it
+    /** Marking the connection closed can release its last reference and destroy it, so it is done on a reference
+        taken from the link and released without any lock of the operation held.
 
         @param xsink for exceptions releasing the connection
 
@@ -660,12 +664,6 @@ private:
     //! Error info (ref'd or nullptr)
     QoreHashNode* error_info = nullptr;
 
-    //! Connection C++ priv (raw pointer — Qore internal_members "connection" holds the ref)
-    /** Not ref'd in C++ to avoid GC-invisible reference cycles.
-        The QPP constructor stores the strong QoreObject ref in a Qore
-        internal_members slot where the DGC can see and break cycles.
-        This raw pointer is used for direct I/O-thread calls (onConnectionReady).
-    */
     //! The weak link to the connection C++ priv (qore#9092): the connection clears it when it is destroyed, and a use
     //! takes a reference of the connection from it; released in cleanup()
     AbstractHttpPollConnectionLink* connection_link = nullptr;

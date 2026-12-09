@@ -58,6 +58,11 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         #! Requests per thread in throughput tests
         const DefaultRequestsPerThread = 5;
         const StressRequestsPerThread = 20;
+
+        #! The time that the nginx container has to answer the readiness probe after it was started
+        const ProbeTimeout = 20s;
+        #! The pause between two readiness probes
+        const ProbeInterval = 200ms;
     }
 
     private {
@@ -107,7 +112,7 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         # built-in cap).  Fast-failing here keeps `run_tests.sh` from
         # stalling for ~5 minutes on hosts without a pre-pulled image.
         if (system("command -v podman >/dev/null 2>&1")) {
-            testSkip("podman not installed");
+            testSkip("podman is not installed (no container runtime to run nginx in)");
             return;
         }
         # The image is looked up in the image store files, never with a podman command: any rootless podman command
@@ -122,13 +127,17 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         # Generate self-signed cert
         string cert_path = tmp_dir.path + "/server.crt";
         string key_path = tmp_dir.path + "/server.key";
+        if (system("command -v openssl >/dev/null 2>&1")) {
+            testSkip("openssl is not installed (it generates the server certificate of the nginx container)");
+            return;
+        }
         int sys_rc = system(sprintf(
             "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s"
             + " -days 1 -nodes -subj '/CN=localhost' 2>/dev/null",
             key_path, cert_path));
         if (sys_rc) {
-            testSkip("openssl not available for cert generation");
-            return;
+            throw "NGINX-SETUP-ERROR", sprintf("openssl could not generate the server certificate (exit code %d)",
+                sys_rc);
         }
 
         # Find a free port by binding to port 0 and reading the assigned port
@@ -191,38 +200,48 @@ http {
             + " -p %d:8443/udp"
             + " docker.io/library/nginx:alpine 2>&1",
             container_name, nginx_conf, cert_path, key_path, nginx_port, nginx_port);
+        # podman and the image are there (checked above), so a container that does not start is a failure, not a
+        # skip; the container is removed by name in globalTearDown(), also when the global setup fails
         podman_used = True;
-        try {
-            string output = backquote(cmd);
-            if (output == "") {
-                testSkip("failed to start nginx container");
-                return;
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            testSkip(sprintf("podman not available or container failed to start: %s", ex.desc));
-            return;
+        int run_rc;
+        string output = backquote(cmd, \run_rc);
+        if (run_rc || !output.val()) {
+            throw "NGINX-SETUP-ERROR", sprintf("podman could not start the nginx container %y (exit code %d): %s",
+                container_name, run_rc, trim(output));
         }
         base_url = sprintf("https://127.0.0.1:%d", nginx_port);
 
-        # Wait for nginx to be ready
+        # Wait for nginx to answer; the server certificate is self-signed, so the probe does not verify it, with the
+        # option of the synchronous client that turns verification off (RestClient passes its options to HTTPClient,
+        # which does not take accept_all_certs)
         bool ready = False;
-        for (int i = 0; i < 30; ++i) {
+        *hash<ExceptionInfo> last_ex;
+        *int last_status;
+        date deadline = now_us() + ProbeTimeout;
+        while (True) {
             try {
-                RestClient rc({"url": base_url, "accept_all_certs": True, "timeout": 2s});
+                RestClient rc({"url": base_url, "ssl_verify_cert": False, "timeout": 2s});
                 hash<auto> resp = rc.get("/health");
+                last_status = resp.status_code;
                 if (resp.status_code == 200) {
                     ready = True;
                     break;
                 }
-            } catch () {
-                # ignore — server not ready yet
+            } catch (hash<ExceptionInfo> ex) {
+                # the server is not ready yet; the last error is given if it never is
+                last_ex = ex;
             }
-            usleep(200ms);
+            if (now_us() >= deadline) {
+                break;
+            }
+            usleep(ProbeInterval);
         }
 
+        # podman, the image and the container are there: a server that does not answer is a failure
         if (!ready) {
-            testSkip("nginx container did not become ready in time");
-            return;
+            throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y did not answer GET /health on port %d with "
+                "status 200 within %y; last status: %y; last error: %s", container_name, nginx_port, ProbeTimeout,
+                last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
         }
 
         container_running = True;
@@ -322,7 +341,7 @@ http {
         }
 
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "accept_all_certs": True},
+            {"url": base_url, "data": "json", "ssl_verify_cert": False},
             <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": 5});
         on_exit pool.shutdown();
 
@@ -388,7 +407,7 @@ http {
         }
 
         RestClient::RestClientPool pool(
-            {"url": base_url, "data": "json", "accept_all_certs": True},
+            {"url": base_url, "data": "json", "ssl_verify_cert": False},
             <Qore::Thread::ConnectionPoolOptions>{"min": 2, "max": 20});
         on_exit pool.shutdown();
 
@@ -504,7 +523,7 @@ http {
 
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "accept_all_certs": True},
+                {"url": base_url, "data": "json", "ssl_verify_cert": False},
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -767,7 +786,7 @@ http {
 
         foreach int threads in (threadCounts()) {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "accept_all_certs": True,
+                {"url": base_url, "data": "json", "ssl_verify_cert": False,
                  "http_version": "3.0"},
                 <Qore::Thread::ConnectionPoolOptions>{"min": min(threads, 5), "max": threads + 5});
             on_exit pool.shutdown();
@@ -888,7 +907,7 @@ http {
         int blocking_success;
         {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "accept_all_certs": True},
+                {"url": base_url, "data": "json", "ssl_verify_cert": False},
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();
 
@@ -959,7 +978,7 @@ http {
         int blocking_h3_success;
         {
             RestClient::RestClientPool pool(
-                {"url": base_url, "data": "json", "accept_all_certs": True,
+                {"url": base_url, "data": "json", "ssl_verify_cert": False,
                  "http_version": "3.0"},
                 <Qore::Thread::ConnectionPoolOptions>{"min": 5, "max": threads + 5});
             on_exit pool.shutdown();

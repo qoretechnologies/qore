@@ -3962,6 +3962,19 @@ struct qore_httpclient_priv {
         return hex.c_str();
     }
 
+    //! Escapes a string for a quoted-string of an authorization parameter (RFC 9110 section 5.6.4)
+    static std::string quoteString(const std::string& str) {
+        std::string rv;
+        rv.reserve(str.size());
+        for (char c : str) {
+            if (c == '"' || c == '\\') {
+                rv += '\\';
+            }
+            rv += c;
+        }
+        return rv;
+    }
+
     //! Compute Digest auth response per RFC 7616
     /** @param method HTTP method
         @param uri request URI
@@ -4039,7 +4052,8 @@ struct qore_httpclient_priv {
         // Build the header value
         QoreStringNode* hdr = new QoreStringNode;
         hdr->sprintf("Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", response=\"%s\"",
-            username, realm.c_str(), nonce.c_str(), uri, response.c_str());
+            quoteString(username).c_str(), quoteString(realm).c_str(), quoteString(nonce).c_str(),
+            quoteString(uri).c_str(), response.c_str());
         if (has_qop) {
             hdr->sprintf(", qop=auth, nc=%s, cnonce=\"%s\"", nc, cnonce.c_str());
         }
@@ -4048,7 +4062,7 @@ struct qore_httpclient_priv {
         }
         auto opaque_it = ac.params.find("opaque");
         if (opaque_it != ac.params.end()) {
-            hdr->sprintf(", opaque=\"%s\"", opaque_it->second.c_str());
+            hdr->sprintf(", opaque=\"%s\"", quoteString(opaque_it->second).c_str());
         }
         return hdr;
     }
@@ -4094,6 +4108,14 @@ struct qore_httpclient_priv {
             return false;
         }
         SimpleRefHolder<QoreStringNode> auth_holder(auth_value);
+
+        // the header is built after the headers of the request were checked, from the credentials and from the
+        // challenge of the peer: it is checked as every other header value (qore#9093); the value is not shown, as
+        // it carries credentials; the caller ends the request when an exception was raised
+        if (q_check_http_string(*auth_holder, auth_hdr, "authorization headers", "HTTP-CLIENT-HEADER-ERROR", true,
+                xsink)) {
+            return true;
+        }
 
         // credentials that were already sent and rejected are not sent again: the request would be rejected again,
         // and the peer may have closed the connection after rejecting it
@@ -4505,11 +4527,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             if (p.getType() == NT_STRING) {
                 QoreStringValueHelper user(n);
                 QoreStringValueHelper pass(p);
-                // they are sent as C strings, which would be cut at a NUL character; the password is not shown
-                if (q_check_no_nul(user->c_str(), user->size(), "user name", "user names", "HTTP-CLIENT-OPTION-ERROR",
-                        xsink)
-                    || q_check_secret_no_nul(pass->c_str(), pass->size(), "password", "passwords",
-                        "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+                // they are sent as C strings, which would be cut at a NUL character, and are written to the header of
+                // an authorization (qore#9093); the password is not shown
+                if (q_check_http_string(*user, "user name", "user names", "HTTP-CLIENT-OPTION-ERROR", false, xsink)
+                    || q_check_http_string(*pass, "password", "passwords", "HTTP-CLIENT-OPTION-ERROR", true,
+                        xsink)) {
                     return -1;
                 }
                 http_priv->setUserPassword(user->c_str(), pass->c_str());
@@ -8081,9 +8103,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 location = nullptr;
             }
             if (!location) {
-                const char* msg = mess_node ? mess_node->c_str() : "<no message>";
+                // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+                std::string msg = mess_node ? qore_msg_text(*mess_node) : std::string("<no message>");
                 xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR",
-                    "no redirect location given for status code %d: message: '%s'", code, msg);
+                    "no redirect location given for status code %d: message: '%s'", code, msg.c_str());
                 return nullptr;
             }
 
@@ -8153,8 +8176,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // Check for max redirects exceeded
     if (followsRedirect(code)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         if (!location) {
             location = "<no location>";
         }
@@ -8162,7 +8186,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // the parser refuses it (qore#8959)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, mask_url_query_values(q_url_message_text(location)).c_str(), msg);
+            max_redirects, code, mask_url_query_values(q_url_message_text(location)).c_str(), msg.c_str());
         return nullptr;
     }
 
@@ -8259,15 +8283,16 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // guard at the bottom of the legacy send_internal.
     if (!error_passthru && !recv_callback && !os && !*xsink
             && (code < 100 || code >= 300)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         assert(!*xsink);
         // the response is given as the caller gets one, without the fields at its top level if the option is off
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg);
+            "HTTP status code %d received: message: %s", code, msg.c_str());
         return nullptr;
     }
 
@@ -8513,15 +8538,16 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     if (!error_passthru && !*xsink && (code < 100 || code >= 300)) {
-        std::optional<std::string> mess = get_string_header_value(xsink, **ans, "status_message");
-        const char* msg = mess ? mess->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        SimpleRefHolder<QoreStringNode> mess(get_string_header_node_ref(xsink, **ans, "status_message"));
+        std::string msg = mess && !mess->empty() ? qore_msg_text(**mess) : std::string("<no message>");
         assert(!*xsink);
         // the response is given as the caller gets one, without the fields at its top level if the option is off
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg);
+            "HTTP status code %d received: message: %s", code, msg.c_str());
         return nullptr;
     }
 
@@ -9937,7 +9963,9 @@ public:
             ? QoreStringNodeValueHelper(smv).getReferencedValue()
             : new QoreStringNode(qore_http_client_object_ops::getHttpStatusMessage(code)));
         const QoreStringNode* status_message = *derived_message;
-        const char* msg = status_message && !status_message->empty() ? status_message->c_str() : "<no message>";
+        // the reason phrase is the server's text, given valid in the default encoding (qore#9064)
+        std::string msg = status_message && !status_message->empty() ? qore_msg_text(*status_message)
+            : std::string("<no message>");
 
         SimpleRefHolder<QoreStringNode> loc(resp_headers
             ? get_string_header_node_ref(xsink, *resp_headers, "location")
@@ -9947,7 +9975,7 @@ public:
         }
         if (!loc || loc->empty()) {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR",
-                "no redirect location given for status code %d: message: '%s'", code, msg);
+                "no redirect location given for status code %d: message: '%s'", code, msg.c_str());
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
@@ -9956,7 +9984,8 @@ public:
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
                 request->max_redirects, code,
-                mask_url_query_values(q_url_message_text(std::string(loc->c_str(), loc->size()))).c_str(), msg);
+                mask_url_query_values(q_url_message_text(std::string(loc->c_str(), loc->size()))).c_str(),
+                msg.c_str());
             return -1;
         }
 

@@ -3853,12 +3853,11 @@ httpclient.setUserPassword(user, pass);
     @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL character (since %Qore 3.0); the password is not shown in the exception
  */
 nothing HTTPClient::setUserPassword(string username, string password) [flags=NAMED_ARGS] {
-    // the user name and password are sent as C strings, which would be cut at a NUL character; the password is not
-    // shown in the exception
-    if (q_check_no_nul(username->c_str(), username->size(), "user name", "user names", "HTTP-CLIENT-URL-ERROR",
-            xsink)
-        || q_check_secret_no_nul(password->c_str(), password->size(), "password", "passwords",
-            "HTTP-CLIENT-URL-ERROR", xsink)) {
+    // the user name and password are sent as C strings, which would be cut at a NUL character, and are written to
+    // the header of an authorization, where a line break or NEL character would add header lines to the request
+    // (qore#9093); the password is not shown in the exception
+    if (q_check_http_string(*username, "user name", "user names", "HTTP-CLIENT-URL-ERROR", false, xsink)
+        || q_check_http_string(*password, "password", "passwords", "HTTP-CLIENT-URL-ERROR", true, xsink)) {
         return QoreValue();
     }
     TempEncodingHelper nuser(username, QCS_DEFAULT, xsink);
@@ -3918,12 +3917,11 @@ httpclient.setProxyUserPassword(user, pass);
     @throw HTTP-CLIENT-URL-ERROR the user name or password contains a NUL character (since %Qore 3.0); the password is not shown in the exception
 */
 nothing HTTPClient::setProxyUserPassword(string username, string password) [flags=NAMED_ARGS] {
-    // the user name and password are sent as C strings, which would be cut at a NUL character; the password is not
-    // shown in the exception
-    if (q_check_no_nul(username->c_str(), username->size(), "proxy user name", "user names", "HTTP-CLIENT-URL-ERROR",
-            xsink)
-        || q_check_secret_no_nul(password->c_str(), password->size(), "proxy password", "passwords",
-            "HTTP-CLIENT-URL-ERROR", xsink)) {
+    // the user name and password are sent as C strings, which would be cut at a NUL character, and are written to
+    // the header of an authorization, where a line break or NEL character would add header lines to the request
+    // (qore#9093); the password is not shown in the exception
+    if (q_check_http_string(*username, "proxy user name", "user names", "HTTP-CLIENT-URL-ERROR", false, xsink)
+        || q_check_http_string(*password, "proxy password", "passwords", "HTTP-CLIENT-URL-ERROR", true, xsink)) {
         return QoreValue();
     }
     TempEncodingHelper nuser(username, QCS_DEFAULT, xsink);

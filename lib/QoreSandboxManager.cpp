@@ -934,8 +934,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     }
     // Canonicalize the path; a path that cannot be resolved is a resolution failure and not a
     // policy decision, so SANDBOX-PATH-ERROR is propagated rather than reported as a denial
-    std::string canon = priv->canonicalize(path, xsink);
-    if (*xsink) {
+    // canonicalized into a sink of its own: the caller's sink can hold an exception already, which is no failure of
+    // this check (qore#8669)
+    ExceptionSink canon_xsink;
+    std::string canon = priv->canonicalize(path, &canon_xsink);
+    if (canon_xsink) {
+        xsink->assimilate(canon_xsink);
         return false;
     }
 

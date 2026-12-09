@@ -1204,7 +1204,8 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         }
         hash<string, bool> extra = map {$1: True}, (encode_chars ?? "").split("");
         binary octets = target.toBinary();
-        string rv;
+        # an empty target with characters to encode is returned empty
+        string rv = "";
         for (int i = 0; i < octets.size(); ++i) {
             int c = octets[i];
             bool encode;

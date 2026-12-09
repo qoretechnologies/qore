@@ -755,7 +755,7 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
         return;
     }
 
-    // Disarm the raw connection_priv back-pointer BEFORE cancel — same
+    // Cut the poll op's link to this connection BEFORE cancel — same
     // pattern as Http1/Http2ClientConnection::closeConnection.
     op->disarmConnectionPriv();
 
@@ -766,11 +766,10 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
     // doCancelIntern → callAbort, so we must NOT call abort() again here.
     //
     // NOTE: we must always cancel even if isClosed() is true.  The I/O
-    // thread's setError() calls connection_priv->setClosed() (which sets
-    // the state to CLOSED) before nulling connection_priv.  If we skip
-    // the cancel based on isClosed(), the poll op remains in the I/O
-    // controller's cache with a stale connection_priv pointer — the I/O
-    // thread would access freed memory when it later processes the entry.
+    // thread's setError() marks the connection closed (which sets
+    // the state to CLOSED) through the link.  If we skip the cancel based
+    // on isClosed(), the poll op remains in the I/O controller's cache and
+    // the I/O thread processes it later.
     if (submitted && sock) {
         ExceptionSink cancel_xsink;
         ReferenceHolder<QoreObject> ctl_obj_holder(

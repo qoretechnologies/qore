@@ -2685,7 +2685,7 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
                 const QoreMethod* method = self_call->getMethod();
                 if (method) {
                     // the error of CodeEvaluationHelper, which names the method's class
-                    qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been "
+                    qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been "
                         "deleted", method->getClass()->getName(), method->getName());
                 } else {
                     qore_raise_deleted_method_call(xsink, obj, self_call->getName(), self_call->getClass(), nullptr,
@@ -2825,7 +2825,7 @@ static int qore_check_method_call_after_args(QoreValue base, const char* name, c
     if (!args.build) {
         // a check that is not made by its call (not fused, see qore_ir_fuse_call_target_checks()) has no arguments:
         // the class of the method
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been deleted",
             m->getClass()->getName(), m->getName());
         return -1;
     }
@@ -25823,7 +25823,8 @@ extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(
         return;
     }
     if (xsink) {
-        qore_raise_deleted_object(xsink, 
+        const QoreObject* obj = receiver.getType() == NT_OBJECT ? receiver.get<const QoreObject>() : nullptr;
+        qore_raise_deleted_object_for(xsink, obj,
             "cannot call a method on an object that has already been deleted");
     }
 }
@@ -28424,7 +28425,7 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
     if (base.getType() == NT_WEAKREF) {
         QoreObject* o = base.get<const WeakReferenceNode>()->get();
         if (!o || !o->isValid()) {
-            qore_raise_deleted_object(xsink, 
+            qore_raise_deleted_object_for(xsink, o,
                 "cannot call '%s()' on a deleted weak reference", method_name);
             return toBits(QoreValue());
         }

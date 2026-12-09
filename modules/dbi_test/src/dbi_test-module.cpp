@@ -552,6 +552,22 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
         return ++conn->reconnects;
     }
 
+    // "dbitest-reconnect-after-error": as "dbitest-reconnect", after the operation raised an exception of its own,
+    // as a driver does that reports the transaction lost with the connection before it reconnects; the decision must
+    // not depend on the exception already raised (qore#8669)
+    if (str && !strcmp(str->c_str(), "dbitest-reconnect-after-error")) {
+        ++conn->calls;
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before a reconnect");
+#ifdef QORE_HAS_DBI_CHECK_RECONNECT
+        if (qore_dbi_check_reconnect(ds, xsink)) {
+            ds->connectionAborted(xsink);
+            return QoreValue();
+        }
+#endif
+        ++conn->reconnects;
+        return QoreValue();
+    }
+
     ++conn->direct_execs;
     ++conn->calls;
 

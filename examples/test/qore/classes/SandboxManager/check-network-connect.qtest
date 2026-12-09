@@ -39,6 +39,9 @@ string sub connect(int port) {
         addTestCase("the policy of the caller's sandbox", \policyTest());
         addTestCase("a connection that the policy denies is denied by the check", \connectTest());
         addTestCase("no sandbox", \noSandboxTest());
+        addTestCase("a host that cannot be converted to the default encoding", \hostConversionTest());
+        addTestCase("an allowed host pattern in another encoding", \patternEncodingTest());
+        addTestCase("an allowed host pattern with a NUL character", \patternNulTest());
         set_return_value(main());
     }
 
@@ -80,6 +83,44 @@ string sub connect(int port) {
         p.parse(Source, "check");
         # no policy applies, so no name is resolved either
         assertEq("allowed", p.callFunction("check", "no-such-host.invalid", 80));
+    }
+
+    #! a host is converted to the default encoding before it is checked: one that cannot be is refused
+    hostConversionTest() {
+        string host = force_encoding(binary_to_string(binary("caf") + <e9> + binary(".example"), "UTF-8"), "US-ASCII");
+        assertThrows("ENCODING-CONVERSION-ERROR", \SandboxManager::checkNetworkConnect(), (host, 80));
+        SandboxManager sm();
+        assertThrows("ENCODING-CONVERSION-ERROR", \sm.addNetworkAllowedHost(), host);
+    }
+
+    #! a host pattern is converted to the default encoding, in which the host checked is compared with it
+    patternEncodingTest() {
+        string host = "café.localhost";
+        SandboxManager sm();
+        sm.addNetworkAllowedHost(convert_encoding(host, "ISO-8859-1"));
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "check");
+        p.setSandboxManager(sm);
+        # the host matches the pattern in either encoding
+        assertEq("allowed", p.callFunction("check", host, 80));
+        assertEq("allowed", p.callFunction("check", convert_encoding(host, "ISO-8859-1"), 80));
+        # an address that the pattern does not name is denied
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "127.0.0.1", 80));
+    }
+
+    #! a host pattern with a NUL character is refused, not added cut at the NUL character
+    patternNulTest() {
+        SandboxManager sm();
+        foreach string pattern in (binary_to_string(binary("localhost") + <00> + binary(".evil"), "UTF-8"),
+            convert_encoding(binary_to_string(binary("localhost") + <00> + binary(".évil"), "UTF-8"), "ISO-8859-1")) {
+            assertThrows("SANDBOX-CONFIG-ERROR", "hostname \"localhost\\\\x00\\.\\S+\" contains a NUL character at "
+                "byte offset 9; hostnames cannot contain NUL characters", \sm.addNetworkAllowedHost(), pattern);
+        }
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "check");
+        p.setSandboxManager(sm);
+        # no pattern was added: localhost is not allowed
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "localhost", 80));
     }
 
     private Program getProgram(int port) {

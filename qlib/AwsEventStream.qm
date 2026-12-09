@@ -306,7 +306,8 @@ public class AwsEventStreamDecoder {
             string name = AwsEventStreamDecoder::bytesToString(
                 buf[hpos..hpos + name_len - 1]);
             if (exists headers{name}) {
-                throw "AWS-EVENT-STREAM-FORMAT-ERROR", "duplicate event header: " + name;
+                throw "AWS-EVENT-STREAM-FORMAT-ERROR", "duplicate event header: "
+                    + AwsEventStreamDecoder::msgText(buf[hpos..hpos + name_len - 1]);
             }
             hpos += name_len;
             int type_tag = get_byte(buf, hpos);
@@ -457,6 +458,45 @@ public class AwsEventStreamDecoder {
             s += sprintf("%02x", get_byte(b, i));
         }
         return s;
+    }
+
+    #! Returns the UTF-8 text of \a b for an error message, valid as the error messages of Qore give it
+    /** Valid UTF-8 is returned unchanged; otherwise each byte that is not part of a valid character is given as
+        \c \\xNN and each backslash is doubled, and the result is cut after at most 256 bytes, followed by \c "...",
+        as the decoder of the HTTP clients gives a name that the peer sent (qore#9064)
+    */
+    private:internal static string msgText(binary b) {
+        string str = b.toString("UTF-8");
+        if (str.isEncodingValid()) {
+            return str;
+        }
+        string rv = "";
+        int i = 0;
+        int len = b.size();
+        while (i < len) {
+            int c = get_byte(b, i);
+            # the length of the valid character at i, or 0 if the byte is not part of one
+            int step = 0;
+            if (c < 0x80) {
+                step = 1;
+            } else {
+                for (int n = 2; n <= 4 && i + n <= len; ++n) {
+                    string ch = b.substr(i, n).toString("UTF-8");
+                    if (ch.isEncodingValid() && ch.length() == 1) {
+                        step = n;
+                        break;
+                    }
+                }
+            }
+            string add = !step ? sprintf("\\x%02x", c) : (c == 0x5c ? "\\\\" : b.substr(i, step).toString("UTF-8"));
+            if (rv.size() + add.size() > 256) {
+                rv += "...";
+                break;
+            }
+            rv += add;
+            i += step ? step : 1;
+        }
+        return rv;
     }
 
     #! Decodes a UTF-8 string from a binary blob
