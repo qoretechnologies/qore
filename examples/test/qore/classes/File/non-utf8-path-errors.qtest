@@ -68,15 +68,45 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
             fn();
         } catch (hash<ExceptionInfo> ex) {
             threw = True;
-            assertEq(expected_err, ex.err, label + ": error code");
-            # replace() raises INVALID-ENCODING if ex.desc contains raw non-UTF-8 bytes in a UTF-8 string
-            string replaced = replace(ex.desc, "x", "y");
-            assertEq("UTF-8", ex.desc.encoding(), label + ": ex.desc encoding");
-            assertTrue(replaced.val(), label + ": replace() succeeded on ex.desc");
-            assertTrue(ex.desc.find(expected_frag) >= 0,
-                sprintf("%s: ex.desc %y must contain exact %y", label, ex.desc, expected_frag));
+            assertValidUtf8Desc(ex, expected_err, expected_frag, label);
         }
         assertTrue(threw, label + ": must throw " + expected_err);
+    }
+
+    #! Asserts the exact error code of \a ex, a valid UTF-8 description and the exact expected path substring
+    private assertValidUtf8Desc(hash<ExceptionInfo> ex, string expected_err, string expected_frag, string label) {
+        assertEq(expected_err, ex.err, label + ": error code");
+        # replace() raises INVALID-ENCODING if ex.desc contains raw non-UTF-8 bytes in a UTF-8 string
+        string replaced = replace(ex.desc, "x", "y");
+        assertEq("UTF-8", ex.desc.encoding(), label + ": ex.desc encoding");
+        assertTrue(replaced.val(), label + ": replace() succeeded on ex.desc");
+        assertTrue(ex.desc.find(expected_frag) >= 0,
+            sprintf("%s: ex.desc %y must contain exact %y", label, ex.desc, expected_frag));
+    }
+
+    #! Creates an entry whose name is not valid UTF-8 with \a create; returns True if it was created
+    /** A file system that keeps its names in UTF-8 (APFS and HFS+ on macOS) refuses such a name with \c EILSEQ.  The
+        error of the creation is then itself an error that names a path that is not valid UTF-8: its description is
+        asserted to be valid with the name, and False is returned, so that the caller skips only the assertions that
+        need the entry to exist
+    */
+    private bool createNonUtf8Entry(string expected_err, string expected_frag, code create, string label) {
+        try {
+            create();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != expected_err || ex.arg !== EILSEQ) {
+                rethrow;
+            }
+            assertValidUtf8Desc(ex, expected_err, expected_frag, label + " (refused by the file system)");
+            return False;
+        }
+    }
+
+    #! The reason of a skip of the assertions that need entries that the file system refused to create
+    private static string refusedReason(list<string> skipped) {
+        return sprintf("the file system refuses names that are not valid UTF-8 (EILSEQ, as APFS and HFS+ do), so "
+            "the assertions that need such an entry to exist are skipped: %s", (foldl $1 + ", " + $2, skipped));
     }
 
     fileErrorMessagesTest() {
@@ -164,47 +194,66 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
         assertValidUtf8Error("DIR-RMDIR-FAILURE", sub_esc,
             sub () { d.rmdir(sub_l1); }, "Dir::rmdir(missing)");
 
-        # create subdir, then mkdir again -> DIR-MKDIR-FAILURE
-        d.mkdir(sub_l1);
-        on_exit d.rmdir(sub_l1);
-        assertValidUtf8Error("DIR-MKDIR-FAILURE", sub_esc,
-            sub () { d.mkdir(sub_l1); }, "Dir::mkdir(existing)");
-
-        # removeFile on a directory -> DIR-REMOVEFILE-FAILURE (the bytes of the name, as at the other sites)
-        assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_esc,
-            sub () { d.removeFile(sub_l1); }, "Dir::removeFile(dir)");
-
         # openFile on missing file -> FILE-OPEN2-ERROR
         assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-entry-caf\\xe9.txt",
             sub () { d.openFile(toLatin1("missing-entry-café.txt")); }, "Dir::openFile(missing)");
 
+        # the assertions that need an entry that the file system refused to create
+        list<string> skipped = ();
+
+        # create subdir, then mkdir again -> DIR-MKDIR-FAILURE
+        if (createNonUtf8Entry("DIR-MKDIR-FAILURE", sub_esc, sub () { d.mkdir(sub_l1); }, "Dir::mkdir")) {
+            on_exit d.rmdir(sub_l1);
+            assertValidUtf8Error("DIR-MKDIR-FAILURE", sub_esc,
+                sub () { d.mkdir(sub_l1); }, "Dir::mkdir(existing)");
+
+            # removeFile on a directory -> DIR-REMOVEFILE-FAILURE (the bytes of the name, as at the other sites)
+            assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_esc,
+                sub () { d.removeFile(sub_l1); }, "Dir::removeFile(dir)");
+        } else {
+            skipped += ("Dir::mkdir(existing)", "Dir::removeFile(dir)");
+        }
+
         # Dir::create() on an uncreatable path (under an existing regular file with non-ASCII bytes)
         string blocker_l1 = toLatin1(base_dir + "/blocker-café.txt");
-        File bf();
-        bf.open2(blocker_l1, O_CREAT | O_TRUNC | O_WRONLY);
-        bf.close();
-        on_exit unlink(blocker_l1);
-        Dir bad_d();
-        bad_d.chdir(toLatin1(base_dir + "/blocker-café.txt/child-café"));
-        assertValidUtf8Error("DIR-CREATE-FAILURE", "blocker-caf\\xe9.txt",
-            sub () { bad_d.create(); }, "Dir::create(under file)");
+        if (createNonUtf8Entry("FILE-OPEN2-ERROR", "blocker-caf\\xe9.txt",
+                sub () {
+                    File bf();
+                    bf.open2(blocker_l1, O_CREAT | O_TRUNC | O_WRONLY);
+                    bf.close();
+                }, "File::open2(O_CREAT)")) {
+            on_exit unlink(blocker_l1);
+            Dir bad_d();
+            bad_d.chdir(toLatin1(base_dir + "/blocker-café.txt/child-café"));
+            assertValidUtf8Error("DIR-CREATE-FAILURE", "blocker-caf\\xe9.txt",
+                sub () { bad_d.create(); }, "Dir::create(under file)");
+        } else {
+            skipped += "Dir::create(under file)";
+        }
+        if (skipped) {
+            testSkip("%s", refusedReason(skipped));
+        }
     }
 
     qlFileErrorMessagesTest() {
-        string existing_l1 = toLatin1(base_dir + "/existing-café");
-        mkdir_ex(existing_l1);
-        on_exit rmdir(existing_l1);
-
         # the same at the sites that get the path as a string (with its encoding)
-        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-caf\\xe9",
-            sub () { mkdir_ex(existing_l1); }, "mkdir_ex(existing)");
         assertValidUtf8Error("READLINK-ERROR", "missing-link-caf\\xe9",
             sub () { readlink(toLatin1(base_dir + "/missing-link-café")); }, "readlink(missing)");
-        assertValidUtf8Error("SYMLINK-ERROR", "existing-caf\\xe9",
-            sub () { symlink(toLatin1(base_dir + "/target-café"), existing_l1); }, "symlink(existing)");
         assertValidUtf8Error("RENAME-ERROR", "missing-src-caf\\xe9",
             sub () { rename(toLatin1(base_dir + "/missing-src-café"), toLatin1(base_dir + "/dst-café")); },
             "rename(missing)");
+
+        string existing_l1 = toLatin1(base_dir + "/existing-café");
+        if (!createNonUtf8Entry("DIR-CREATE-FAILURE", "existing-caf\\xe9", sub () { mkdir_ex(existing_l1); },
+                "mkdir_ex")) {
+            testSkip("%s", refusedReason(("mkdir_ex(existing)", "symlink(existing)", "rename_no_replace(self)")));
+        }
+        on_exit rmdir(existing_l1);
+
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-caf\\xe9",
+            sub () { mkdir_ex(existing_l1); }, "mkdir_ex(existing)");
+        assertValidUtf8Error("SYMLINK-ERROR", "existing-caf\\xe9",
+            sub () { symlink(toLatin1(base_dir + "/target-café"), existing_l1); }, "symlink(existing)");
         assertValidUtf8Error("PATH-EXISTS-ERROR", "existing-caf\\xe9",
             sub () { rename_no_replace(existing_l1, existing_l1); }, "rename_no_replace(self)");
     }
@@ -279,7 +328,9 @@ string sub try_stat(string path) {
 
         # S2: Unrestricted caller hits QoreSandboxManager.cpp:457-459 (else branch naming sandbox root)
         string root_l1 = toLatin1(base_dir + "/root-café");
-        mkdir_ex(root_l1);
+        if (!createNonUtf8Entry("DIR-CREATE-FAILURE", "root-caf\\xe9", sub () { mkdir_ex(root_l1); }, "mkdir_ex")) {
+            testSkip("%s", refusedReason(("the denial of a sandbox whose root is that directory",)));
+        }
         on_exit rmdir(root_l1);
         string outside_l1 = toLatin1("/nonexistent-unrestricted-café.txt");
         {
@@ -502,6 +553,10 @@ string sub try_open(string p) {
             sprintf("description %y must escape the backslash and the byte 0xe9", desc));
         # the argument of a LOAD-MODULE-ERROR (qore_msg_path_node()) is escaped the same way
         string mod_path = binary_to_string(binary(base_dir + "/lit\\xe9-") + <e9> + binary(".qmod"), "UTF-8");
+        if (!createNonUtf8Entry("FILE-OPEN2-ERROR", "/lit\\\\xe9-\\xe9.qmod",
+                sub () { createTruncatedModule(mod_path); }, "File::open2(O_CREAT)")) {
+            testSkip("%s", refusedReason(("the LOAD-MODULE-ERROR of a module file with that name",)));
+        }
         hash<ExceptionInfo> ex = getModuleLoadError(mod_path, "load_module(invalid backslash)");
         assertTrue(ex.arg.isEncodingValid(), "LOAD-MODULE-ERROR arg is valid UTF-8");
         assertTrue(ex.arg.find("/lit\\\\xe9-\\xe9.qmod") >= 0,
