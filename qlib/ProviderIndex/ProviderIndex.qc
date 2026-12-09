@@ -772,6 +772,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     const MaxLoggedDescriptionLength = 200;
 
     #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
+    /** @since %ProviderIndex 1.5 */
     const MaxLoggedNameLength = 100;
 
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
@@ -962,26 +963,58 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         }
     }
 
+    #! Normalizes hash keys to valid UTF-8 and transforms values without renaming keys that are already valid UTF-8
+    /** Keys that are already valid UTF-8 keep their exact names; keys that require UTF-8 conversion or sanitization
+        are added afterwards, and any collision with an existing key is disambiguated with a \c "#N" suffix using a
+        per-base next-suffix counter so repeated collisions stay amortized O(1) per key.
+
+        @param value the input hash
+        @param plain_data if @ref True, recursively transform values with toPlainData(); otherwise use
+        normalizeValueStrings()
+
+        @return a new hash with valid UTF-8 keys and transformed values
+    */
+    private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data) {
+        hash<auto> rv = {};
+        list<hash<auto>> deferred = ();
+        # First pass: keep keys that are already valid UTF-8 unchanged so they are never renamed by an invalid key
+        # appearing earlier in iteration order.
+        foreach hash<auto> pair in (value.pairIterator()) {
+            if (pair.key.encoding() == "UTF-8" && pair.key.isEncodingValid()) {
+                rv{pair.key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
+            } else {
+                push deferred, pair;
+            }
+        }
+        if (!deferred) {
+            return rv;
+        }
+        # Second pass: normalize non-UTF-8 / invalid-UTF-8 keys with a per-base counter to avoid quadratic probing.
+        hash<string, int> next_suffix = {};
+        foreach hash<auto> pair in (deferred) {
+            string base = normalizeToUtf8(pair.key);
+            string key = base;
+            if (rv.hasKey(key)) {
+                int suffix = next_suffix{base} ?? 1;
+                while (rv.hasKey(sprintf("%s#%d", base, suffix))) {
+                    ++suffix;
+                }
+                key = sprintf("%s#%d", base, suffix);
+                next_suffix{base} = suffix + 1;
+            }
+            rv{key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
+        }
+        return rv;
+    }
+
     #! Normalizes strings and hash keys inside an arbitrary value to valid UTF-8 without replacing objects or call references
-    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N" suffix.
+    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N" suffix;
+        keys that are already valid UTF-8 keep their original names.
     */
     private:internal static auto normalizeValueStrings(auto value) {
         switch (value.typeCode()) {
-            case NT_HASH: {
-                hash<auto> rv = {};
-                foreach hash<auto> pair in (value.pairIterator()) {
-                    string key = normalizeToUtf8(pair.key);
-                    if (rv.hasKey(key)) {
-                        int suffix = 1;
-                        while (rv.hasKey(sprintf("%s#%d", key, suffix))) {
-                            ++suffix;
-                        }
-                        key = sprintf("%s#%d", key, suffix);
-                    }
-                    rv{key} = normalizeValueStrings(pair.value);
-                }
-                return rv;
-            }
+            case NT_HASH:
+                return normalizeHashKeys(value, False);
             case NT_LIST:
                 return map normalizeValueStrings($1), value;
             case NT_STRING:
@@ -1034,6 +1067,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         (\c Cf), line-separator (\c Zl), and paragraph-separator (\c Zp) characters replaced by a single space,
         trimmed, and shortened to its first @a max_length characters followed by \c "..." if @a max_length is given
         and the result is longer
+
+        @since %ProviderIndex 1.5
     */
     public static string formatLoggedText(*string text, *int max_length) {
         string rv = normalizeToUtf8(text);
@@ -1052,6 +1087,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return a valid UTF-8 single-line entry with sanitized, capped, and \c %y-quoted app, optional action, error
         code, and non-empty description
+
+        @since %ProviderIndex 1.5
     */
     public static string formatFailureSummaryEntry(hash<auto> failure) {
         string app = formatLoggedText(failure.app, MaxLoggedNameLength);
@@ -2053,25 +2090,12 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
     #! Returns the given value with all objects and call references replaced by descriptions and strings normalized to valid UTF-8
     /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N"
-        suffix so no entry is silently dropped.
+        suffix so no entry is silently dropped; keys that are already valid UTF-8 keep their original names.
     */
     private:internal static auto toPlainData(auto value) {
         switch (value.typeCode()) {
-            case NT_HASH: {
-                hash<auto> rv = {};
-                foreach hash<auto> pair in (value.pairIterator()) {
-                    string key = normalizeToUtf8(pair.key);
-                    if (rv.hasKey(key)) {
-                        int suffix = 1;
-                        while (rv.hasKey(sprintf("%s#%d", key, suffix))) {
-                            ++suffix;
-                        }
-                        key = sprintf("%s#%d", key, suffix);
-                    }
-                    rv{key} = toPlainData(pair.value);
-                }
-                return rv;
-            }
+            case NT_HASH:
+                return normalizeHashKeys(value, True);
             case NT_LIST:
                 return map toPlainData($1), value;
             case NT_OBJECT:

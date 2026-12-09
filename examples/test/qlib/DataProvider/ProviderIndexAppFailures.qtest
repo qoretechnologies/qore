@@ -98,6 +98,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             \workerErrorPathEncodingTest());
         addTestCase("qdp create-index sanitizes and quotes failure summary output",
             \qdpCreateIndexSanitizationTest());
+        addTestCase("colliding invalid UTF-8 keys keep valid keys intact and scale linearly",
+            \collidingKeysTest());
 
         set_return_value(main());
     }
@@ -657,6 +659,32 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
                 "expected": "z\uFFFD",
                 "label": "truncated 4-byte sequence (2 bytes) at EOF yields single maximal-subpart U+FFFD",
             },
+            # Invalid F5-F7 lead bytes above U+10FFFF: each byte emits its own U+FFFD (kills M8)
+            {
+                "app": "QoreTestRfcLeadF5",
+                "raw": binary("a") + <f5808080> + binary("b"),
+                "expected": "a\uFFFD\uFFFD\uFFFD\uFFFDb",
+                "label": "F5 lead byte above U+10FFFF rejected as four single-byte subparts (kills M8)",
+            },
+            {
+                "app": "QoreTestRfcLeadF7",
+                "raw": binary("a") + <f7bfbfbf> + binary("b"),
+                "expected": "a\uFFFD\uFFFD\uFFFD\uFFFDb",
+                "label": "F7 lead byte above U+10FFFF rejected as four single-byte subparts (kills M8)",
+            },
+            # Truncated 4-byte sequence followed by non-continuation ASCII 'A': preserves 'A' (kills M28)
+            {
+                "app": "QoreTestRfcTrunc4Mid2",
+                "raw": binary("a") + <f09041> + binary("b"),
+                "expected": "a\uFFFDAb",
+                "label": "4-byte sequence missing 3rd continuation byte (F0 90 41) preserves 'A' (kills M28)",
+            },
+            {
+                "app": "QoreTestRfcTrunc4Mid3",
+                "raw": binary("a") + <f0908041> + binary("b"),
+                "expected": "a\uFFFDAb",
+                "label": "4-byte sequence missing 4th continuation byte (F0 90 80 41) preserves 'A'",
+            },
         );
 
         # Unconvertible non-UTF-8 (WINDOWS-1252 0x81 unassigned; US-ASCII 0xff invalid) - kills K16
@@ -674,8 +702,11 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         string bad_ascii_mod_app = "QoreTestRfcBadAsciiModApp";
         string bad_ascii_mod_ctx = binary_to_string(<6d6f64ff>, "US-ASCII");
 
+        # Single-process exception argument with invalid UTF-8 string values, colliding keys, and nested list (kills M26, M11)
+        string bad_arg_app = "QoreTestRfcBadArgApp";
+
         list<string> apps = (map $1.app, vectors)
-            + (win1252_app, ascii_bad_app, bad_err_app, bad_name_app, bad_mod_app, bad_ascii_mod_app);
+            + (win1252_app, ascii_bad_app, bad_err_app, bad_name_app, bad_mod_app, bad_ascii_mod_app, bad_arg_app);
         on_exit {
             foreach string a in (apps) {
                 DataProviderActionCatalog::deregisterDynamicApp(a);
@@ -710,6 +741,15 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             DataProviderActionCatalog::reportInitializationFailure("app", bad_ascii_mod_app, NOTHING, ex,
                 bad_ascii_mod_ctx);
         }
+        DataProviderActionCatalog::registerPendingApp(bad_arg_app, sub () {
+            string arg_k1 = binary_to_string(<fe>, "UTF-8");
+            string arg_k2 = binary_to_string(<ff>, "UTF-8");
+            throw "QORE-TEST-BAD-ARG", "invalid UTF-8 exception argument", {
+                arg_k1: binary_to_string(binary("val") + <ff>, "UTF-8"),
+                arg_k2: "second",
+                "nested": (binary_to_string(binary("item") + <fe>, "UTF-8"),),
+            };
+        });
 
         setFixtureEnv();
         code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
@@ -731,7 +771,21 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             if (exists f.module_context) {
                 assertTrue(f.module_context.isEncodingValid(), "single-process summary module_context is valid UTF-8");
             }
+            if (exists f.argument) {
+                assertAllStringsValidUtf8(f.argument,
+                    sprintf("single-process summary argument for %s", f.identity));
+            }
         }
+
+        list<hash<DataProviderDiscoveryFailureInfo>> bad_arg_entries = select qreport.unavailable,
+            $1.app == bad_arg_app && $1.phase == "registration";
+        assertEq(1, bad_arg_entries.size(), "single-process summary records failure with invalid UTF-8 argument");
+        assertEq({
+            "\uFFFD": "val\uFFFD",
+            "\uFFFD#1": "second",
+            "nested": ("item\uFFFD",),
+        }, bad_arg_entries[0].argument,
+            "single-process summary normalizes failure.argument strings, nested lists, and colliding keys (kills M26, M11)");
 
         foreach hash<auto> v in (vectors) {
             *hash<ProviderIndexFailureInfo> rec = ProviderIndexUtil::tryGetAppFailure(v.app);
@@ -786,7 +840,7 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(1));
         assertEq(0, info.summary.workers[0].exit_code, "worker with invalid-UTF-8 app failures succeeds");
         assertEq((), info.summary.qualification.failures, "no blocking failure");
-        assertEq(2, info.summary.failed_apps, "2 failed apps recorded from worker");
+        assertEq(3, info.summary.failed_apps, "3 failed apps recorded from worker");
         assertEq(1, info.summary.failed_actions, "1 failed action recorded from worker");
 
         # Verify invalid-UTF-8 description and colliding invalid hash keys in ex.arg were normalized without dropping keys
@@ -798,8 +852,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         list<hash<auto>> arg_entries = select info.summary.qualification.unavailable,
             $1.app == "QoreTestWorkerBadUtf8App" && $1.phase == "registration";
         assertEq(1, arg_entries.size(), "worker summary holds registration failure with argument");
-        assertEq({"\uFFFD": "first", "\uFFFD#1": "second"}, arg_entries[0].argument,
-            "toPlainData preserves distinct invalid hash keys instead of silently merging them");
+        assertEq({"\uFFFD": "real", "\uFFFD#1": "real1", "\uFFFD#2": "first", "\uFFFD#3": "second"},
+            arg_entries[0].argument,
+            "toPlainData keeps valid UTF-8 keys unchanged and disambiguates colliding invalid keys");
 
         *hash<ProviderIndexFailureInfo> act_rec = ProviderIndexUtil::tryGetActionFailure(
             "QoreTestWorkerPartialUtf8App", "broken");
@@ -810,6 +865,14 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         *hash<ProviderIndexFailureInfo> name_rec = ProviderIndexUtil::tryGetAppFailure("QoreTestWorkerBadApp\uFFFD");
         assertTrue(exists name_rec, "worker invalid-UTF-8 app name recorded under normalized name");
         assertEq("QORE-TEST-WERR-\uFFFD", name_rec.error, "worker invalid-UTF-8 error code normalized");
+
+        # Exercises getFailureModule()'s UTF-8 guard on the worker path where report.unavailable is unnormalized (kills M17)
+        *hash<ProviderIndexFailureInfo> ascii_mod_rec = ProviderIndexUtil::tryGetAppFailure(
+            "QoreTestWorkerAsciiModApp");
+        assertTrue(exists ascii_mod_rec, "worker unconvertible US-ASCII module_context failure recorded (kills M17)");
+        assertTrue(ascii_mod_rec.module.isEncodingValid(), "worker recorded US-ASCII module name is valid UTF-8");
+        assertEq("mod\uFFFD", ascii_mod_rec.module, "worker unconvertible US-ASCII module_context normalized (kills M17)");
+
         assertEq("QoreTestWorkerHealthyUtf8App", ProviderIndexUtil::tryGetAppInfo("QoreTestWorkerHealthyUtf8App").name,
             "healthy worker app is indexed");
     }
@@ -906,6 +969,106 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             "QoreTestQdpCli App [31m", "line1 line2 [31mred [0m bidi \uFFFDend");
         assertNeq(-1, out.find(expected_entry),
             sprintf("qdp prints sanitized and quoted failure entry; got:\n%s", out));
+    }
+
+    collidingKeysTest() {
+        checkModules();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        on_exit restoreEnv();
+
+        # 1. Valid UTF-8 keys appearing after colliding invalid-UTF-8 keys keep their exact names
+        string valid_first_app = "QoreTestCollidingValidFirstApp";
+        string cross_base_app = "QoreTestCollidingCrossBaseApp";
+        string scale_app = "QoreTestCollidingScaleApp";
+        list<string> apps = (valid_first_app, cross_base_app, scale_app);
+        on_exit {
+            foreach string a in (apps) {
+                DataProviderActionCatalog::deregisterDynamicApp(a);
+            }
+        }
+
+        string k_ff = binary_to_string(<ff>, "UTF-8");
+        string k_fe = binary_to_string(<fe>, "UTF-8");
+        string k_fd = binary_to_string(<fd>, "UTF-8");
+        string k_ff_s1 = binary_to_string(<ff> + binary("#1"), "UTF-8");
+
+        DataProviderActionCatalog::registerPendingApp(valid_first_app, sub () {
+            throw "QORE-TEST-COLLIDE-VALID", "valid key preserved", {
+                k_ff: "inv_ff",
+                k_fe: "inv_fe",
+                "\uFFFD": "valid",
+                "\uFFFD#1": "valid1",
+            };
+        });
+        DataProviderActionCatalog::registerPendingApp(cross_base_app, sub () {
+            throw "QORE-TEST-COLLIDE-CROSS", "cross-base collision", {
+                k_ff_s1: "inv_s1",
+                k_fe: "inv_base1",
+                k_fd: "inv_base2",
+            };
+        });
+
+        # 2. Scale test: 4,000 distinct 2-byte invalid-UTF-8 keys all normalizing to "\uFFFD\uFFFD", followed by valid
+        # keys "\uFFFD\uFFFD" and "\uFFFD\uFFFD#1". Quadratic probing takes >20 s here; per-base counter stays O(n).
+        int num_invalid = 4000;
+        hash<auto> big_arg = {};
+        int count = 0;
+        for (int b0 = 0x80; b0 < 0xc0 && count < num_invalid; ++b0) {
+            for (int b1 = 0x80; b1 < 0xc0 && count < num_invalid; ++b1) {
+                string sk = binary_to_string(parse_hex_string(sprintf("%02x%02x", b0, b1)), "UTF-8");
+                big_arg{sk} = count;
+                ++count;
+            }
+        }
+        assertEq(num_invalid, count, "scale fixture built 4,000 distinct colliding invalid keys");
+        big_arg{"\uFFFD\uFFFD"} = "real_base";
+        big_arg{"\uFFFD\uFFFD#1"} = "real_s1";
+        DataProviderActionCatalog::registerPendingApp(scale_app, sub () {
+            throw "QORE-TEST-COLLIDE-SCALE", "scale collision", big_arg;
+        });
+
+        setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
+        date t0 = now_us();
+        hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, apps));
+        int elapsed_ms = (now_us() - t0).durationMicroseconds() / 1000;
+
+        list<hash<auto>> valid_entries = select info.summary.qualification.unavailable,
+            $1.app == valid_first_app && $1.phase == "registration";
+        assertEq(1, valid_entries.size(), "single-process valid-key collision failure recorded");
+        assertEq({
+            "\uFFFD": "valid",
+            "\uFFFD#1": "valid1",
+            "\uFFFD#2": "inv_ff",
+            "\uFFFD#3": "inv_fe",
+        }, valid_entries[0].argument,
+            "single-process normalizeValueStrings keeps valid UTF-8 keys intact and disambiguates colliding invalid keys");
+
+        list<hash<auto>> cross_entries = select info.summary.qualification.unavailable,
+            $1.app == cross_base_app && $1.phase == "registration";
+        assertEq(1, cross_entries.size(), "cross-base collision failure recorded");
+        assertEq({
+            "\uFFFD#1": "inv_s1",
+            "\uFFFD": "inv_base1",
+            "\uFFFD#2": "inv_base2",
+        }, cross_entries[0].argument, "cross-base collision skips already-occupied #1 suffix");
+
+        list<hash<auto>> scale_entries = select info.summary.qualification.unavailable,
+            $1.app == scale_app && $1.phase == "registration";
+        assertEq(1, scale_entries.size(), "scale collision failure recorded");
+        hash<auto> scale_arg = scale_entries[0].argument;
+        assertEq(num_invalid + 2, scale_arg.size(), "all 4,000 colliding invalid keys plus 2 valid keys preserved");
+        assertEq("real_base", scale_arg{"\uFFFD\uFFFD"}, "valid base key preserved at scale");
+        assertEq("real_s1", scale_arg{"\uFFFD\uFFFD#1"}, "valid #1 key preserved at scale");
+        assertEq(0, scale_arg{"\uFFFD\uFFFD#2"}, "first invalid key assigned #2 after valid keys");
+        assertEq(num_invalid - 1, scale_arg{sprintf("\uFFFD\uFFFD#%d", num_invalid + 1)},
+            "last invalid key assigned sequential suffix");
+        assertEq((), (select (keys scale_arg), !$1.isEncodingValid()),
+            "all normalized scale keys are valid UTF-8");
+        assertLt(5000, elapsed_ms,
+            sprintf("4,000 colliding keys normalized in linear time (%d ms < 5000 ms)", elapsed_ms));
     }
 
     repeatTest() {
@@ -1146,6 +1309,26 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertRegex("PROVIDER-INDEX-ERROR.*cannot read the data provider failures.*unknown key",
             ProviderIndexUtil::getIndexReadError() ?? "");
         assertEq(("good",), map $1.action, ProviderIndexUtil::tryGetActionMetadataForApp(PartialApp));
+    }
+
+    #! Recursively asserts that every string and hash key inside \a value is valid UTF-8
+    private assertAllStringsValidUtf8(auto value, string label) {
+        switch (value.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> pair in (value.pairIterator()) {
+                    assertTrue(pair.key.isEncodingValid(), sprintf("%s: hash key is valid UTF-8", label));
+                    assertAllStringsValidUtf8(pair.value, label);
+                }
+                break;
+            case NT_LIST:
+                foreach auto item in (value) {
+                    assertAllStringsValidUtf8(item, label);
+                }
+                break;
+            case NT_STRING:
+                assertTrue(value.isEncodingValid(), sprintf("%s: string value is valid UTF-8", label));
+                break;
+        }
     }
 
     #! Returns the routing index and manifest of the published index in the given directory
