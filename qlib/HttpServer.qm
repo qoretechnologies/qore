@@ -9171,8 +9171,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ctrl.wakeSocket(s);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # End/reset the stream before logging so even a throwing logger cannot leave the client hanging
-                # (qore#8926); Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves
+                # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves (qore#8926)
                 if (cb_handed_over && sse_conn) {
                     # notifyPeerClosed() is one-shot: runs the end callback only if it has not run yet
                     try {

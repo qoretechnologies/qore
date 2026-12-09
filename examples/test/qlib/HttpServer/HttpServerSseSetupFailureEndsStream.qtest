@@ -59,7 +59,7 @@ class LogCaptureAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! AsyncSocketIoController subclass that counts wakeSocket() calls and can inject a throw on a specific call
+#! AsyncSocketIoController subclass that can inject a throw on a specific wakeSocket() call
 class InstrumentedAsyncCtrl inherits AsyncSocketIo::AsyncSocketIoController {
     private {
         Mutex m();
@@ -74,11 +74,6 @@ class InstrumentedAsyncCtrl inherits AsyncSocketIo::AsyncSocketIoController {
         AutoLock al(m);
         wake_count = 0;
         throw_on_wake = throw_on;
-    }
-
-    int getWakeCount() {
-        AutoLock al(m);
-        return wake_count;
     }
 
     wakeSocket(AbstractPollableIoObjectBase sock) {
