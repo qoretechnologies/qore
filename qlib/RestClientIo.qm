@@ -1412,8 +1412,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (exists opts.request_max_redirects) {
                 # only an integer, as a string, a float or another type that converts to one would hide a typo
                 if (opts.request_max_redirects.typeCode() != NT_INT || opts.request_max_redirects < 0) {
-                    throw "RESTCLIENTIO-OPTION-ERROR", sprintf("the request_max_redirects option must be an integer "
-                        ">= 0; got type %s", opts.request_max_redirects.type());
+                    throw "RESTCLIENTIO-OPTION-ERROR", opts.request_max_redirects.typeCode() == NT_INT
+                        ? sprintf("the request_max_redirects option must be an integer >= 0; got %d",
+                            opts.request_max_redirects)
+                        : sprintf("the request_max_redirects option must be an integer >= 0; got type %s",
+                            opts.request_max_redirects.type());
                 }
                 request_max_redirects = opts.request_max_redirects;
             }
@@ -4263,7 +4266,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
                 # defence in depth: the client's own manager does not follow redirects either, as it is public
                 # (getConnectionManager()) and its own requests (request(), requestAsync(), poll operations) do not
-                # take the client's request limit (qore#9035)
+                # take the client's request limit; the manager's limit caps a limit that such a request asks for, also
+                # that of a poll operation (qore#9035)
                 token_opts.max_redirects = 0;
             }
             # the token request does not follow redirects, also on a shared manager, when the returned client is used
