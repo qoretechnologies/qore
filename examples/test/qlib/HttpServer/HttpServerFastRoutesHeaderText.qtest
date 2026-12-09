@@ -99,7 +99,8 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
         on_exit c.close();
         c.send("GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         binary rv = binary();
-        while (True) {
+        # the socket is closed when a read sees the end of the connection, possibly with the data that it returns
+        while (c.isOpen()) {
             binary b = c.recvBinary(-1, Timeout);
             if (!b.size()) {
                 break;

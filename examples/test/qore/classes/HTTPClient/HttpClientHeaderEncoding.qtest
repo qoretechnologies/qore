@@ -463,6 +463,17 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
                 assertEq(-1, got.find(binary(Injected)), desc + ": no header injected");
                 assertEq(-1, got.find(binary("Proxy-Authorization")), desc + ": no Proxy-Authorization sent");
             }
+            # a value in UTF-16 is refused for its NUL bytes, as it is written as it is, though its text is clean
+            foreach string enc in ("UTF-16LE", "UTF-16BE") {
+                string desc = cls + " clean " + enc;
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, convert_encoding("Basic dXNlcjpwYXNz", enc), \ex);
+                assertEq("HTTP-HEADER-ERROR", ex.err, desc);
+                assertRegex("contains a NUL character", ex.desc ?? "", desc);
+                assertEq(0, got.find(binary("CONNECT target.example:443 HTTP/1.1\r\n")), desc + ": CONNECT sent");
+                assertEq(-1, got.find(<00>), desc + ": no NUL sent");
+                assertEq(-1, got.find(binary("Proxy-Authorization")), desc + ": no Proxy-Authorization sent");
+            }
             # a value that can be sent is sent as it is
             foreach string v in ("Basic dXNlcjpwYXNz", "Digest username=\"u\", realm=\"r\"\t") {
                 *hash<ExceptionInfo> ex;
