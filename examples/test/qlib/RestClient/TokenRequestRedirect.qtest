@@ -158,6 +158,7 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("the per-request redirect limit of HttpClientIo", \requestRedirectLimitTest());
         addTestCase("token requests through a shared connection manager", \sharedManagerTest());
         addTestCase("token requests of clients that return redirect responses", \redirectPassthruTest());
+        addTestCase("the client of a non-blocking token request used synchronously", \tokenClientSyncTest());
         set_return_value(main());
     }
 
@@ -401,5 +402,34 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         checkTokenRequest("RestClient custom token (redirect_passthru)", \custom.getNewToken());
         RestClientIo rcio(oauth2Options() + {"skip_login": True, "redirect_passthru": True});
         checkTokenRequest("RestClientIo OAuth2 (redirect_passthru)", sub () { rcio.restGet("/api"); });
+    }
+
+    tokenClientSyncTest() {
+        # the client that startOAuth2PollRefreshToken() returns with the request is made for the token request: it does
+        # not follow redirects also when the caller sends the request with it synchronously, on its own manager and on
+        # a shared one (qore#9035)
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo token client used synchronously (own manager)", auto sub () {
+            hash<auto> h = rcio.startOAuth2PollRefreshToken();
+            return h.rcio.restDoRawRequest("POST", h.path, h.body, h.headers);
+        });
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        checkTokenRequest("RestClientIo token client used synchronously (shared manager)", auto sub () {
+            hash<auto> h = brcio.startOAuth2PollRefreshToken();
+            assertTrue(h.rcio.getConnectionManager() == bound, "the token client is on the shared manager");
+            return h.rcio.restDoRawRequest("POST", h.path, h.body, h.headers);
+        });
+        # the shared manager still follows redirects for its other requests
+        checkRequestFollowsRedirect("the shared manager", sub () { bound.request(redirect.url, "GET", "/api"); });
     }
 }

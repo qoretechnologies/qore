@@ -851,7 +851,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The maximum number of redirects of the requests of this client, if not that of its connection manager
             /** 0 for the client of a non-blocking OAuth2 token request (see @ref startOAuth2PollRefreshToken()), which
-                does not follow redirects, also on a shared connection manager (qore#9035)
+                does not follow redirects in any of its requests, synchronous or asynchronous, also on a shared
+                connection manager (qore#9035)
             */
             *int request_max_redirects;
 
@@ -2084,6 +2085,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (sh) {
                 rv.sensitive_headers = sh;
             }
+            # the client of a token request does not follow redirects in any of its requests (qore#9035)
+            if (exists request_max_redirects) {
+                rv.max_redirects = request_max_redirects;
+            }
             return rv;
         }
 
@@ -2842,7 +2847,7 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                     if (response && response.status_code) {
                         if (!rf) {
                             rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body,
-                                getSensitiveHeaders());
+                                getSensitiveHeaders(), request_max_redirects);
                         }
                         if (rf.isFollowed(response.status_code)) {
                             # the body of the redirect response is discarded
@@ -4238,13 +4243,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # client's verification opt-outs, which rely on it, only the settings that turn verification on and
                 # the trust options (qore#8723)
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
+                # the client's own manager does not follow redirects (qore#9035)
+                token_opts.max_redirects = 0;
             }
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(mgr_owner);
             }
-            # the token request does not follow redirects, also on a shared manager, as a redirect would send the
-            # credentials in the body again to its target (qore#9035)
+            # the token request does not follow redirects, also on a shared manager and also when the returned client
+            # is used synchronously, as a redirect would send the credentials in the body again to its target
+            # (qore#9035)
             token_client.request_max_redirects = 0;
             return {
                 "rcio": token_client,
