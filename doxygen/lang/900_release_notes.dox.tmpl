@@ -191,6 +191,12 @@
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
+    @par HttpServer Sends Error Text as Plain Text Unless the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends error text as an HTML page only if the request has no \c Accept field
+    or prefers \c text/html to \c text/plain, and as \c text/plain otherwise (e.g. for <tt>*</tt><tt>/</tt><tt>*</tt>);
+    2.x always sent the HTML page (see @ref httpserver_error_bodies;
+    <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
