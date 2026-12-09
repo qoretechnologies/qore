@@ -66,6 +66,7 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
         string fixture_dir = normalize_dir(get_script_dir()) + "/index-diagnostics";
         string missing = "ProviderIndexDiagMissingSource_" + get_random_string(8);
         hash<string, *string> saved = {
+            # live-provider-optin: saves, sets and restores QORE_DATA_PROVIDERS and the fixture module variable of the test
             "QORE_DATA_PROVIDERS": ENV.QORE_DATA_PROVIDERS,
             "QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE": ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE,
         };
@@ -82,10 +83,12 @@ class ProviderIndexDiagnosticsLoadOrderRestrictedTest inherits QUnit::Test {
             }
             ProviderIndexUtil::setEnvironmentVariable(saved_index_dir ?? "");
         }
-        setenv("QORE_DATA_PROVIDERS", fixture_dir + "/ProviderIndexDiagnosticsMapFixture.qm" + PathSep + missing);
-        ENV.QORE_DATA_PROVIDERS = getenv("QORE_DATA_PROVIDERS");
-        setenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_dir + "/ProviderIndexDiagnosticsFixture.qm");
-        ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE = getenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE");
+        string providers = fixture_dir + "/ProviderIndexDiagnosticsMapFixture.qm" + PathSep + missing;
+        setenv("QORE_DATA_PROVIDERS", providers);
+        ENV.QORE_DATA_PROVIDERS = providers;
+        string fixture_module = fixture_dir + "/ProviderIndexDiagnosticsFixture.qm";
+        setenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_module);
+        ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE = fixture_module;
         TmpDir tmp("provider-index-load-order-");
 
         # the host's build in an inspection gets the records of the build
