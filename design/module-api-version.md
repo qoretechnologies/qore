@@ -182,6 +182,14 @@ API 2.4 (#8753): a builtin class marked with it (and without a destructor) keeps
 destructors of an object have run; the flag is in the private part of the class, so the layout of `QoreClass` is unchanged, and a module built
 with the previous headers does not use it.
 
+`AbstractHttpPollConnectionPriv` (qore/AbstractHttpPollConnection.h) gets an exported destructor, the exported
+`getLink()` and a private `std::atomic<AbstractHttpPollConnectionLink*>` member under API 2.4 (#9092): the HTTP client
+poll operations hold a weak, checked link to their connection in place of a raw pointer.  The member changes the
+layout of the class and of `HttpClientConnectionBase` (qore/HttpClientConnection.h), which derives from it; the change
+is recorded without an API increment because both classes are new in Qore 3.0, no released module uses them, and no
+binary module in the Qore module repositories creates or derives from them (only `libqore`'s own HTTP/1, HTTP/2 and
+HTTP/3 connections do); a module built against the earlier 2.4 headers that derives from either class must be rebuilt.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
