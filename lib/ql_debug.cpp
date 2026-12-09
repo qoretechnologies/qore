@@ -7228,6 +7228,124 @@ static void ut_module_trust_relieves_own_code_only(UnitTestCounters& c) {
     }
 }
 
+// the check of a call whose variant the caller fixed, made by the code of a library module's Program for a builtin
+// method of a class that no Program owns that runs in another Program (qore_check_fixed_call_variant_domains() with
+// caller_pgm != pgm, qore_get_entered_builtin_method_denied_domains()): the domains that the module declares relieve
+// the caller's restrictions only when the code deciding the call is the module's own code, as decided from the
+// caller's Program (runtime_caller_code_program(), qore#8634, qore#8778), not for code of another Program that runs
+// in the module's Program (qore#7832)
+static void ut_module_trust_fixed_call_entered_uses_decided_code(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const QoreParseOptions fs(PO_NO_FILESYSTEM);
+    // the Program that the call enters, which does not restrict the filesystem
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    QoreProgram* lib = nullptr;
+    QoreProgram* restricted = nullptr;
+    // FileLineIterator::next(), a builtin method of a class of the filesystem domain that no Program owns
+    const QoreFunction* next_func = nullptr;
+    const AbstractQoreFunctionVariant* next_v = nullptr;
+    {
+        ExceptionSink cxsink;
+        const QoreClass* fli = host->findClass("Qore::FileLineIterator", &cxsink);
+        UT_ASSERT(c, fli && !cxsink, "fixed entered call: FileLineIterator is found");
+        cxsink.clear();
+        const QoreMethod* m = fli ? fli->findLocalMethod("next") : nullptr;
+        UT_ASSERT(c, m, "fixed entered call: FileLineIterator::next() is found");
+        if (m) {
+            next_func = qore_method_private::get(*m)->getFunction();
+            next_v = next_func->first();
+        }
+    }
+    UT_ASSERT(c, next_v && !next_v->isUser() && (next_v->getFunctionality() & QDOM_FILESYSTEM),
+        "fixed entered call: FileLineIterator::next() is a builtin variant of the filesystem domain");
+    {
+        ProgramThreadCountContextHelper tch(&xsink, host, true);
+        const bool host_entered = !xsink;
+        UT_ASSERT(c, host_entered, "fixed entered call: the host Program is entered");
+        xsink.clear();
+
+        // a library module's Program, restricted from the filesystem, whose module declares the domain
+        lib = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE) | fs);
+        qore_program_private::get(*lib)->module_program.store(true, std::memory_order_release);
+        qore_program_private::get(*lib)->library_module = true;
+        qore_program_private::setModuleOwnDomains(*lib, QDOM_FILESYSTEM, true);
+        UT_ASSERT_EQ(c, (int64)QDOM_FILESYSTEM, qore_program_private::getModuleTrustedDomains(*lib) & QDOM_FILESYSTEM,
+            "fixed entered call: the module's Program trusts the declared domain");
+        // the Program that compiled the code that runs in the module's Program
+        restricted = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS) | fs);
+
+        ProgramThreadCountContextHelper lib_ctx(&xsink, lib, true);
+        const bool lib_entered = !xsink;
+        UT_ASSERT(c, lib_entered, "fixed entered call: the module's Program is entered");
+        xsink.clear();
+        if (host_entered && lib_entered && next_v) {
+            // the options of the Program that the call enters, which do not deny the domain: only the check of
+            // the entered builtin method against the caller's options can refuse the call
+            const QoreParseOptions ppo = qore_program_private::getParseOptions(*host);
+            UT_ASSERT(c, !ppo.hasAny(fs), "fixed entered call: the entered Program does not restrict the domain");
+
+            // the module's own code: the declared domain relieves the caller's restriction
+            {
+                ExceptionSink vxsink;
+                UT_ASSERT(c, runtime_caller_code_program(lib).pgm == lib, "fixed entered call: the module's own "
+                    "code is decided as the module's Program");
+                int rc = qore_check_fixed_call_variant_domains(next_func, next_v, ppo, fs, lib, host, &vxsink);
+                UT_ASSERT(c, !rc && !vxsink, "fixed entered call: the module's own code is relieved");
+                vxsink.clear();
+            }
+
+            // code of another Program running in the module's Program with the restrictions of its own Program, as
+            // a call of it sets them: the decision gives it no Program and no domains, and the call is refused
+            {
+                QoreCallParseOptionsOverride o;
+                o.mask = fs;
+                o.value = fs;
+                o.code_pgm = restricted;
+                RuntimeParseOptionsOverrideHelper foreign_po(o);
+                const QoreCallerCode code = runtime_caller_code_program(lib);
+                UT_ASSERT(c, !code.pgm && !code.dom, "fixed entered call: foreign code in the module's Program is "
+                    "decided without a Program");
+                ExceptionSink vxsink;
+                int rc = qore_check_fixed_call_variant_domains(next_func, next_v, ppo, fs, lib, host, &vxsink);
+                // a short string can be held inline (#7038): read with QoreStringDataHelper
+                QoreStringDataHelper err(vxsink ? vxsink.getExceptionErr() : QoreValue());
+                QoreStringDataHelper desc(vxsink ? vxsink.getExceptionDesc() : QoreValue());
+                UT_ASSERT(c, rc && err == "INVALID-FUNCTION-ACCESS" && desc && strstr(desc.c_str(), "next")
+                    && strstr(desc.c_str(), "FILESYSTEM"), "fixed entered call: foreign code in the module's Program "
+                    "is refused by the check of the entered builtin method");
+                vxsink.clear();
+            }
+
+            // the module's own code again once the foreign code has been left
+            {
+                ExceptionSink vxsink;
+                int rc = qore_check_fixed_call_variant_domains(next_func, next_v, ppo, fs, lib, host, &vxsink);
+                UT_ASSERT(c, !rc && !vxsink, "fixed entered call: the module's own code is relieved again");
+                vxsink.clear();
+            }
+
+            // the control: the same call made by code of a Program whose module declares no domain is refused
+            {
+                ExceptionSink vxsink;
+                int rc = qore_check_fixed_call_variant_domains(next_func, next_v, ppo, fs, restricted, host,
+                    &vxsink);
+                UT_ASSERT(c, rc && vxsink, "fixed entered call: a caller whose module declares no domain is "
+                    "refused");
+                vxsink.clear();
+            }
+        }
+    }
+    UT_ASSERT(c, !xsink, "fixed entered call: no exception");
+    xsink.clear();
+    for (QoreProgram* p : {restricted, lib, host}) {
+        if (p) {
+            p->waitForTerminationAndDeref(&xsink);
+            UT_ASSERT(c, !xsink, "fixed entered call: a Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
+}
+
 //! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
 static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
 //! the Program whose decisions the hook of ut_module_trust_relief_uses_decided_domains() counts
@@ -42520,6 +42638,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_program_system_option_changes(c);
     ut_module_trust_keeps_locked_restrictions(c);
     ut_module_trust_relieves_own_code_only(c);
+    ut_module_trust_fixed_call_entered_uses_decided_code(c);
     ut_module_trust_relief_uses_decided_domains(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
