@@ -45,6 +45,16 @@ module ProviderIndexInvalidUtf8Fixture {
             throw bad_err, "bad name and code";
         });
 
+        # Failure with an unconvertible US-ASCII module_context to exercise getFailureModule()'s UTF-8 guard on the
+        # worker path (where report.unavailable is not yet normalized before getFailureMap())
+        try {
+            throw "QORE-TEST-WORKER-ASCII-MOD", "unconvertible US-ASCII module context in worker";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app",
+                ProviderIndexInvalidUtf8Fixture::AsciiModApp, NOTHING, ex,
+                binary_to_string(<6d6f64ff>, "US-ASCII"));
+        }
+
         # Healthy control app
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
             "name": ProviderIndexInvalidUtf8Fixture::HealthyApp,
@@ -62,5 +72,6 @@ module ProviderIndexInvalidUtf8Fixture {
 public namespace ProviderIndexInvalidUtf8Fixture {
 public const BadUtf8App = "QoreTestWorkerBadUtf8App";
 public const PartialApp = "QoreTestWorkerPartialUtf8App";
+public const AsciiModApp = "QoreTestWorkerAsciiModApp";
 public const HealthyApp = "QoreTestWorkerHealthyUtf8App";
 }
