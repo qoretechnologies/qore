@@ -253,7 +253,7 @@ string sub rest_snapshot(object schema, string name) {
     if (!so) {
         return rv + " no reusable schema";
     }
-    return rv + sprintf(" %y %y %y %y %y %y %y %y %y", so.desc, so.dataType.typeCode(), so.orNothingDataType.typeCode(),
+    return rv + sprintf(" %y %y %y %y %y %y %y %y %y", so.desc, so.getCachedDataType(True).typeCode(), so.getCachedDataType(False).typeCode(),
         keys so.properties, so.required,
         ident(so.items), ident(so.additionalProperties), ident(so.example), so.type);
 }

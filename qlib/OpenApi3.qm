@@ -6973,6 +6973,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType(required && !nullable);
     }
 
+    #! Returns @ref False for a nullable schema, whose variants are the same type
+    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "AbstractRestSchemaObject::getTypeRequired()"
+    */
+    private bool getTypeRequired(bool required) {
+        return required && !nullable;
+    }
+
     #! Returns the data type for the schema from its caches, or builds it into them
     /** getDataType() applies the rules of the caches of a shared schema, also for the tenant of an isolation domain
         (qore#8966); see

@@ -383,6 +383,16 @@ auto sub so_rest_type(object so) {
         return ex.err;
     }
 }
+
+# reads a type cache member of a schema object directly: 'read', or the error
+string sub read_cache_member(object so, string name) {
+    try {
+        *object v = name == 'dataType' ? so.dataType : so.orNothingDataType;
+        return exists v ? 'read' : 'read nothing';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
     }
 
@@ -419,6 +429,8 @@ auto sub so_rest_type(object so) {
             \graftedSharedSchemaTest());
         addTestCase("a nested build of a schema that the tenant does not own in the tenant's build",
             \nestedGraftTest());
+        addTestCase("the type caches of a schema object are private", \privateCacheMembersTest());
+        addTestCase("a tenant's build in progress is not read by another caller", \buildInProgressTest());
         set_return_value(main());
     }
 
@@ -511,6 +523,27 @@ auto sub so_rest_type(object so) {
                 }
             }
         }
+        # the field caches
+        foreach string m in ("fieldmap", "usemap") {
+            checkNoTenantFields(cast<Reflection::NormalMember>(Reflection::Class::forName(
+                "RestSchemaValidator::AbstractRestSchemaObject").getMember(m)).getValue(so), label + ": " + m);
+        }
+    }
+
+    #! asserts that no field in a field cache (a field, or a hash of them at any depth) belongs to a tenant
+    private checkNoTenantFields(auto v, string label) {
+        if (v instanceof AbstractDataField) {
+            assertFalse(field_tenant_owned(v), label + ": the cached field is no tenant's");
+        } else if (v.typeCode() == NT_HASH) {
+            foreach hash<auto> i in (v.pairIterator()) {
+                checkNoTenantFields(i.value, label + "." + i.key);
+            }
+        }
+    }
+
+    #! returns a private member of an object of a class of the schema modules through reflection
+    private static auto getPrivateMember(object o, string cls, string name) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(o);
     }
 
     #! a schema that trusted code creates, which it shares with every Program
@@ -832,6 +865,124 @@ auto sub so_rest_type(object so) {
     #! scope (the tenant's build in its own schema, run by a closure of the first schema's build, reaches a schema
     #! object of the first schema) runs outside of the scope: nothing of it is handed to the tenant, and the first
     #! schema's caches never hold a type of the tenant
+    #! the type caches of a schema object are private: neither trusted code nor the tenant's code reads them; they
+    #! are read with getCachedDataType() (qore#8966)
+    privateCacheMembersTest() {
+        object own = pgms.d.callFunction("new_schema", doc());
+        object so = pgms.d.callFunction("call_method", own, "getSchemaObjectAt", ("#/components/schemas/Thing",));
+        AbstractDataProviderType t = pgms.d.callFunction("so_type", so);
+        assertTrue(tenant_owned(t), "the tenant builds its type");
+        foreach string m in ("dataType", "orNothingDataType") {
+            assertEq("PRIVATE-MEMBER", pgms.d.callFunction("read_cache_member", so, m),
+                "the tenant's code cannot read " + m);
+            *string err;
+            try {
+                *object v = m == "dataType" ? so.dataType : so.orNothingDataType;
+                remove v;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("PRIVATE-MEMBER", err, "trusted code cannot read " + m);
+        }
+        # the tenant's types are not in the caches, so getCachedDataType() gives none of them
+        foreach bool required in (True, False) {
+            *AbstractDataProviderType c = so.getCachedDataType(required);
+            assertFalse(exists c && tenant_owned(c), "getCachedDataType(" + required + ") gives no tenant's type");
+        }
+    }
+
+    #! a tenant's build in a schema that it owns writes the fields and types that it builds into the caches of the
+    #! schema until it ends; another caller's cache read (getCachedField(), as getCachedDataType()) waits for the
+    #! schema's type build lock, which the build holds, and never reads them (qore#8966).  The tenant's build is held
+    #! where it reads the cache of a schema object of a schema that trusted code shares, whose type build lock the test
+    #! holds, after it has cached the field of the property before it; the waits are observed with dbg_lock_wait_arm()
+    #! and dbg_lock_wait_wait(), which need a debug build
+    buildInProgressTest() {
+        try {
+            call_function("dbg_lock_wait_wait", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DBG-LOCK-WAIT-ERROR") {
+                testSkip("debug build required for dbg_lock_wait_arm()");
+            }
+        }
+        # the shared schema, whose type trusted code builds; the tenant's build reads its caches with its type build
+        # lock held
+        OpenApi3Schema h = hostSchema();
+        OpenApi3::SchemaObject hso = h.getSchemaObjectAt("#/components/schemas/Thing");
+        AbstractDataProviderType ht = hso.getDataType();
+        checkTenantOwned(ht, False, "trusted build of the shared schema object");
+        # the tenant's own schema: the hash type of "first" is built before "thing", which is the shared schema
+        # object
+        object wrap = pgms.d.callFunction("new_schema", make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Wrappers", "version": "1"},
+            "components": {"schemas": {
+                "Wrapper": {"type": "object", "properties": {
+                    "first": {"type": "object", "properties": {"a": {"type": "string"}}},
+                }},
+            }},
+            "paths": {},
+        }));
+        object name_so = pgms.d.callFunction("call_method", wrap, "getSchemaObjectAt",
+            ("#/components/schemas/Wrapper",)).properties.first;
+        Mutex shared_lock = getPrivateMember(h, "RestSchemaValidator::AbstractRestSchemaValidator", "type_build_lock");
+        Mutex own_lock = getPrivateMember(wrap, "RestSchemaValidator::AbstractRestSchemaValidator", "type_build_lock");
+        Queue results();
+        Counter done();
+        shared_lock.lock();
+        on_exit {
+            if (shared_lock.lockOwner()) {
+                shared_lock.unlock();
+            }
+            done.waitForZero();
+        }
+        # the tenant's build, started once the wait on the shared schema's lock is armed
+        Counter build_start(1);
+        done.inc();
+        int build_tid = background sub () {
+            on_exit done.dec();
+            build_start.waitForZero();
+            results.push(pgms.d.callFunction("graft_property", wrap, hso));
+        }();
+        call_function("dbg_lock_wait_arm", shared_lock, build_tid);
+        build_start.dec();
+        call_function("dbg_lock_wait_wait", 60000);
+        # the tenant's build waits for the shared schema in its build, with the field of "first", which has the
+        # tenant's hash type, in the cache of the schema object
+        *hash<auto> fields = getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject", "fieldmap");
+        *AbstractDataField in_build = fields.first.N ?? fields.first.Y;
+        string rkey = exists fields.first.N ? "N" : "Y";
+        assertTrue(exists in_build && field_tenant_owned(in_build) && tenant_owned(in_build.getType()),
+            "the tenant's build in progress has its field of the property in the cache");
+        # another caller reads the cache: it waits for the build to end
+        Queue reads();
+        Counter read_start(1);
+        done.inc();
+        int read_tid = background sub () {
+            on_exit done.dec();
+            read_start.waitForZero();
+            try {
+                reads.push(name_so.getCachedField(False, "first", rkey));
+            } catch (hash<ExceptionInfo> ex) {
+                reads.push(ex.err);
+            }
+        }();
+        call_function("dbg_lock_wait_arm", own_lock, read_tid);
+        read_start.dec();
+        call_function("dbg_lock_wait_wait", 60000);
+        # the reader waits for the tenant's build: the build continues and ends
+        shared_lock.unlock();
+        auto r = results.get();
+        # the shared schema has no field of its schema object for this use, which the tenant's build cannot build in
+        # it: the build fails closed there, after it has written the field of "first"
+        assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's build fails closed at the shared property");
+        auto read = reads.get();
+        assertFalse(read.typeCode() == NT_STRING, "the read succeeds: " + read);
+        assertFalse(exists read && field_tenant_owned(read), "the other caller reads no field of the tenant's build");
+        assertFalse(exists getPrivateMember(name_so, "RestSchemaValidator::AbstractRestSchemaObject",
+            "fieldmap").first{rkey}, "the tenant's build undid its write");
+    }
+
     nestedGraftTest() {
         object loaded = pgms.d.callFunction("load_schema", doc());
         assertFalse(pgms.d.callFunction("owned", loaded), "the tenant does not own the loaded schema");
