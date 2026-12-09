@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
+#include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -147,8 +148,9 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void disarmConnectionPriv() {
-        AutoLocker al(stream_lock);
-        connection_priv = nullptr;
+        if (connection_link) {
+            connection_link->disarm();
+        }
     }
 
     //! Marks the connection closed and disarms the connection_priv back-pointer
@@ -424,10 +426,6 @@ public:
     */
     DLLLOCAL HttpClientEventSink* getReferencedEventSink(int32_t stream_id) const;
 
-    DLLLOCAL AbstractHttpPollConnectionPriv* getConnectionPriv() const {
-        return connection_priv;
-    }
-
     //! Get the socket object (returns a referenced QoreObject*)
     DLLLOCAL QoreObject* getReferencedSocket() const {
         if (self) {
@@ -668,7 +666,9 @@ private:
         internal_members slot where the DGC can see and break cycles.
         This raw pointer is used for direct I/O-thread calls (onConnectionReady).
     */
-    AbstractHttpPollConnectionPriv* connection_priv = nullptr;
+    //! The weak link to the connection C++ priv (qore#9092): the connection clears it when it is destroyed, and a use
+    //! takes a reference of the connection from it; released in cleanup()
+    AbstractHttpPollConnectionLink* connection_link = nullptr;
 
     //! Lock protecting pending_stream_registrations (app→I/O command queue), notify_streams and data_ready_streams
     /** Separate from stream_lock to avoid lock-ordering inversion with the

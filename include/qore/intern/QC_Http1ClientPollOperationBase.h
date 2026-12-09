@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
+#include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 
 #include <atomic>
@@ -194,14 +195,15 @@ public:
 
     DLLLOCAL virtual ~Http1ClientPollOperationPriv();
 
-    //! Disarms the raw connection_priv back-pointer under stream_lock.
+    //! Disarms the link to the connection
     /** @see Http2ClientPollOperationPriv::disarmConnectionPriv for the
         rationale — same cancel-vs-destroy race pattern.
         @since %Qore 3.0
     */
     DLLLOCAL void disarmConnectionPriv() {
-        AutoLocker al(stream_lock);
-        connection_priv = nullptr;
+        if (connection_link) {
+            connection_link->disarm();
+        }
     }
 
     //! Marks the connection closed and disarms the connection_priv back-pointer
@@ -438,10 +440,6 @@ public:
         proxy_authorization = std::move(value);
     }
 
-    DLLLOCAL AbstractHttpPollConnectionPriv* getConnectionPriv() const {
-        return connection_priv;
-    }
-
     //! Returns the event sink of the request in flight with a new reference, or nullptr if it has none
     /** The sink reports the protocol events of the request to the event queue of the client that
         issued it; it is attached to the request's completion action, because the connection is shared
@@ -553,8 +551,9 @@ private:
     //! Set when a response was dispatched during the current continuePoll
     bool response_dispatched = false;
 
-    //! Connection C++ priv (raw pointer — internal_members holds the ref)
-    AbstractHttpPollConnectionPriv* connection_priv = nullptr;
+    //! The weak link to the connection C++ priv (qore#9092): the connection clears it when it is destroyed, and a use
+    //! takes a reference of the connection from it; released in cleanup()
+    AbstractHttpPollConnectionLink* connection_link = nullptr;
 
     // --- Request sub-state (I/O thread only, no lock needed) ---
 
