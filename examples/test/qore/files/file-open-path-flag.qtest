@@ -52,6 +52,7 @@ string sub open_unnamed(string dir, int flags) {
     constructor() : QUnit::Test("File open flags with O_PATH", "1.0", \ARGV) {
         addTestCase("the policy checks the access mode of flags with O_PATH", \pathPolicyTest());
         addTestCase("the policy refuses the access mode 3 (O_WRONLY|O_RDWR)", \accessMode3Test());
+        addTestCase("O_TRUNC is ignored with O_PATH under a policy, as without one", \pathTruncTest());
         addTestCase("the flags of an unnamed file are the access mode only", \unnamedFlagsTest());
         addTestCase("O_ACCMODE", \accmodeTest());
         set_return_value(main());
@@ -152,6 +153,36 @@ string sub open_unnamed(string dir, int flags) {
         string created = all + DirSep + "created";
         assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", created, mode3 | O_CREAT), "O_CREAT");
         assertFalse(is_file(created), "nothing is created");
+    }
+
+    pathTruncTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("O_PATH is a Linux flag");
+        }
+        # the system ignores O_TRUNC with O_PATH (the file is not truncated); a file opened under a policy is not
+        # truncated either, though O_TRUNC is applied by the library after the open
+        string tdir = dir + DirSep + "trunc";
+        mkdir(tdir);
+        string f = tdir + DirSep + "f";
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(tdir, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+        foreach int mode in (O_RDONLY, O_WRONLY, O_RDWR) {
+            {
+                File w();
+                w.open2(f, O_CREAT | O_WRONLY | O_TRUNC);
+                w.write("data");
+            }
+            assertEq(4, hstat(f).size, "the file before");
+            sandbox.callFunction("open_flags", f, mode | O_TRUNC | O_PATH_LINUX);
+            assertEq(4, hstat(f).size, sprintf("access mode %d: not truncated with O_PATH", mode));
+        }
+        # without O_PATH the file is truncated under the policy, as without it
+        sandbox.callFunction("open_flags", f, O_WRONLY | O_TRUNC);
+        assertEq(0, hstat(f).size, "truncated without O_PATH");
     }
 
     unnamedFlagsTest() {

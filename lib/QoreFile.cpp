@@ -2464,8 +2464,13 @@ int qore_qf_private::openFdIntern(const char* fn, int flags, int mode, Exception
         return -1;
     }
     // a file is truncated only once it is known to be the one the policy allows: O_TRUNC is never given to the open
-    // under a policy, also with O_RDONLY, with which an open truncates the file on some systems (ex: Linux)
+    // under a policy, also with O_RDONLY, with which an open truncates the file on some systems (ex: Linux); the
+    // system ignores O_TRUNC with O_PATH, and so does a file opened under a policy
+#ifdef O_PATH
+    bool trunc = smh && (flags & O_TRUNC) && !(flags & O_PATH);
+#else
     bool trunc = smh && (flags & O_TRUNC);
+#endif
     int oflags = trunc ? (flags & ~O_TRUNC) : flags;
 #ifdef O_NOCTTY
     // under a policy, a file opened never becomes the controlling terminal of the process (qore#7498)
