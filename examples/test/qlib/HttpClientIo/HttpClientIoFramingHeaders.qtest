@@ -37,6 +37,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../EncodingCapability.qm
 
 %exec-class HttpClientIoFramingHeadersTest
 
@@ -67,6 +68,9 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
 
         #! a value that must never appear in an error
         const Marker = "zqvMARKERzqv";
+
+        #! a NEL character (U+0085)
+        const Nel = binary_to_string(<c285>, "UTF-8");
 
         #! fields refused on every protocol, with the body that the request has
         const Refused = (
@@ -339,7 +343,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a CR or LF would end the field in an HTTP/1.1 message, also one written by an intermediary from an
             # HTTP/2 or HTTP/3 request
             foreach hash<auto> hdr in ({"X-Foo": "a\r\nX-Zqv: " + Marker}, {"X-Foo": Marker + "\n"},
-                    {"X-Foo": ("ok", Marker + "\r")}, {"X-Foo": Marker + chr(1)}) {
+                    {"X-Foo": ("ok", Marker + "\r")}, {"X-Foo": Marker + chr(1)}, {"X-Foo": Marker + Nel}) {
                 string label = sprintf("%s %y", protocol, hdr);
                 foreach code call in ((sub () { mgr.request(url, "POST", "/", hdr, "abc"); },
                         sub () { mgr.acquireAndStartStreaming(url, "POST", "/", hdr, True).cancel(); })) {
@@ -349,7 +353,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                         fail(label + ": not refused");
                     } catch (hash<ExceptionInfo> ex) {
                         assertEq("HTTP-HEADER-ERROR", ex.err, label);
-                        assertRegex("control character", ex.desc, label);
+                        assertRegex("(control|NEL) character", ex.desc, label);
                         assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
                     }
                     assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
@@ -375,7 +379,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             fail(label + ": not refused");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("HTTP-HEADER-ERROR", ex.err, label);
-            assertRegex("(control|NUL) character", ex.desc, label);
+            assertRegex("(control|NUL|NEL) character", ex.desc, label);
             assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
         }
         assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
@@ -391,7 +395,20 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             {"x-foo": Marker + chr(1)},
             {"x-foo": Marker + "\0"},
             {"x-foo\r\nX-Zqv": "1"},
+            # a NEL character, which some parsers read as a line end, is refused by the same text rule as over
+            # HTTP/1.1 (qore#9022)
+            {"x-foo": Marker + Nel},
+            {"x-foo" + Nel + "X-Zqv": "1"},
         );
+        # the fields are checked as text: in EBCDIC, the LF of the value is another byte, which is converted to LF
+        # before the value is sent
+        if (*string why = encoding_cannot_encode("IBM037", "a\nb")) {
+            if (m_options.verbose) {
+                printf("no EBCDIC row: %s\n", why);
+            }
+        } else {
+            bad += {"x-foo": convert_encoding(Marker + "\nX-Zqv: 1", "IBM037")};
+        }
         if (urls.h2) {
             HttpClientConnectionManager mgr = getManager("h2");
             on_exit mgr.closeAll();

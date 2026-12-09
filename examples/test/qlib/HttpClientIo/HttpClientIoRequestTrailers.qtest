@@ -300,6 +300,8 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             ({"X-T": "zqv\rx"}, "control character"),
             ({"X-T": "zqv" + (<00>).toString() + "x"}, "nul|control character"),
             ({"X-T": "zqv" + chr(1)}, "control character"),
+            # a NEL character, which some parsers read as a line end, as by the text rule of header values (qore#9022)
+            ({"X-T": "zqv" + binary_to_string(<c285>, "UTF-8")}, "nel"),
             ({"X-T\r\nX-Zqv": "1"}, "not an HTTP token"),
             ({"zqv: x": "1"}, "not an HTTP token"),
             ({":path": "/zqv"}, "not an HTTP token"),

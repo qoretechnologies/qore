@@ -1576,11 +1576,13 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     "processed before the content (RFC 9110 section 6.5.1)", i.key,
                     fkey == i.key.lwr() ? "" : sprintf(" (a variant of %y)", fkey));
             }
-            # no control character but horizontal tab (RFC 9110 section 5.5)
-            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f]/) {
+            # no control character but horizontal tab (RFC 9110 section 5.5), and no NEL character (U+0085), which
+            # some parsers read as a line end, as by the text rule of the C++ writers (qore#9022); the value is
+            # matched as text, in UTF-8
+            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f\x{85}]/) {
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("the value of request trailer field %y contains a "
                     "control character; trailer field values cannot contain control characters other than "
-                    "horizontal tab", i.key);
+                    "horizontal tab, or NEL characters", i.key);
             }
         }
     }

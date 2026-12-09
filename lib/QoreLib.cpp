@@ -2861,39 +2861,6 @@ static bool q_http_bad_char(char ch) {
     return (c < 0x20 && c != '\t') || c == 0x7f;
 }
 
-static bool q_http_text_ok(const char* str, size_t len) {
-    assert(str || !len);
-    return std::find_if(str, str + len, q_http_bad_char) == str + len;
-}
-
-// raises the error for a header value that is not q_http_text_ok(); the label is built only here, for an error
-static int q_raise_http_header_value(const char* name, const char* value, size_t value_len, const char* err,
-        ExceptionSink* xsink) {
-    QoreStringMaker what("HTTP header '%s' value", name);
-    int rc = q_check_http_text(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
-    assert(rc);
-    return rc;
-}
-
-int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len, const char* err,
-        ExceptionSink* xsink) {
-    assert(name || !name_len);
-    assert(err);
-    assert(xsink);
-    // a NUL character would cut the name, and a CR or LF in it would start another field; no character of the name
-    // is given, as a value or a secret can be in it (a field given as "name: value")
-    if (!q_http_text_ok(name, name_len)) {
-        int rc = q_check_http_text(name, name_len, "HTTP header name", "HTTP header names", err, true, xsink);
-        assert(rc);
-        return rc;
-    }
-    if (q_http_text_ok(value, value_len)) {
-        return 0;
-    }
-    // the name has no NUL character now, so it is given whole
-    return q_raise_http_header_value(name, value, value_len, err, xsink);
-}
-
 // returns true if a string of an HTTP message is accepted by q_check_http_string() as it is, by a single pass over its
 // bytes: a string in UTF-8 without a NUL, another control character than horizontal tab, DEL or a NEL character
 // ("\xc2\x85"), or a string in an encoding whose ASCII characters are ASCII bytes with only printable ASCII
@@ -2921,6 +2888,38 @@ static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* e
         }
     }
     return true;
+}
+
+// checks a string of an HTTP/2 or HTTP/3 header block or trailer section, which is sent as UTF-8 text (see
+// qore_get_http_header_pairs()), by the text rule of q_check_http_string(), which the single pass applies to most
+// strings without a copy
+static int q_check_http_utf8(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
+        bool secret, ExceptionSink* xsink) {
+    assert(str || !len);
+    if (q_http_text_clean(str, len, QCS_UTF8)) {
+        return 0;
+    }
+    QoreString text(str, len, QCS_UTF8);
+    return q_check_http_string(text, what, what_plural, err, secret, xsink);
+}
+
+int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len, const char* err,
+        ExceptionSink* xsink) {
+    assert(name || !name_len);
+    assert(err);
+    assert(xsink);
+    // a NUL character would cut the name, and a CR, LF or NEL character in it would start another field; no character
+    // of the name is given, as a value or a secret can be in it (a field given as "name: value")
+    if (q_check_http_utf8(name, name_len, "HTTP header name", "HTTP header names", err, true, xsink)) {
+        return -1;
+    }
+    // the label of the value is made only for a value that the single pass does not accept
+    if (q_http_text_clean(value, value_len, QCS_UTF8)) {
+        return 0;
+    }
+    // the name has no NUL character now, so it is given whole
+    QoreStringMaker what("HTTP header '%s' value", name);
+    return q_check_http_utf8(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
 }
 
 int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
@@ -3009,10 +3008,9 @@ static bool q_http_field_name_folds_to(const char* name, size_t name_len, const 
     return !field[i];
 }
 
-int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
-        const char* err, ExceptionSink* xsink) {
+// checks the name of a field of an HTTP trailer section; see q_check_http_trailer_field()
+static int q_check_http_trailer_name(const char* name, size_t name_len, const char* err, ExceptionSink* xsink) {
     assert(name || !name_len);
-    assert(value || !value_len);
     assert(err);
     assert(xsink);
     // a name that is not a token (RFC 9110 section 5.6.2) could end the field and start another one, or a message;
@@ -3039,8 +3037,17 @@ int q_check_http_trailer_field(const char* name, size_t name_len, const char* va
             return -1;
         }
     }
+    return 0;
+}
+
+int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        const char* err, ExceptionSink* xsink) {
+    assert(value || !value_len);
     // the value is not given, as a trailer can carry credentials or a checksum of the content
-    return q_check_http_text(value, value_len, "HTTP trailer field value", "HTTP trailer field values", err, true,
+    if (q_check_http_trailer_name(name, name_len, err, xsink)) {
+        return -1;
+    }
+    return q_check_http_utf8(value, value_len, "HTTP trailer field value", "HTTP trailer field values", err, true,
         xsink);
 }
 
@@ -3050,10 +3057,12 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
     }
     ConstHashIterator hi(trailers);
     while (hi.next()) {
-        // the value is checked as it is written
+        // the value is checked as text in its encoding, as it is written (the text rule of q_check_http_string())
         QoreStringValueHelper sv(hi.get());
         const char* key = hi.getKey();
-        if (q_check_http_trailer_field(key, strlen(key), sv->c_str(), sv->size(), err, xsink)) {
+        if (q_check_http_trailer_name(key, strlen(key), err, xsink)
+            || q_check_http_string(**sv, "HTTP trailer field value", "HTTP trailer field values", err, true,
+                xsink)) {
             return -1;
         }
     }

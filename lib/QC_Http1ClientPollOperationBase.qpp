@@ -4796,8 +4796,8 @@ nothing Http1ClientPollOperationBase::pushSendData(*data data, timeout timeout_m
 
     @throw HTTP-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a trailer section
     (it frames or routes the message, is specific to the connection, or is processed before the content: RFC 9110
-    section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL or another control character than
-    horizontal tab; neither a name that is not a token nor a value is given; the trailers set before are kept
+    section 6.5.1), also given as a variant of its name in other characters than letters and digits, or a value contains NUL, NEL or another control character
+    than horizontal tab in any encoding; neither a name that is not a token nor a value is given; the trailers set before are kept
 
     @since %Qore 3.0
 */

@@ -2848,8 +2848,9 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 */
 DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
 
-//! checks the name and value of an HTTP header field to be sent
-/** Neither can contain NUL or other control characters than horizontal tab (see q_check_http_text()); neither is
+//! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
+/** Neither can contain NUL, NEL or other control characters than horizontal tab, by the text rule of
+    q_check_http_string() for a string in UTF-8; neither is
     shown in the exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and so can a name
     given as <tt>"name: value"</tt>
 
@@ -2882,16 +2883,16 @@ DLLLOCAL int q_check_http_fields(const HeaderRange& headers, ExceptionSink* xsin
 /** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message, is
     specific to the connection, or carries authentication, a request modifier or content metadata (RFC 9110 section
     6.5.1), or a variant of one of their names in other characters than letters and digits (ex: \c Content_Length);
-    the value cannot contain NUL or other control characters
-    than horizontal tab (see q_check_http_text()).  Neither a name that is not a token nor a value is given in the
-    exception.
+    the value, which is UTF-8 text, cannot contain NUL, NEL or other control characters than horizontal tab (the
+    text rule of q_check_http_string()).  Neither a name that is not a token nor a value is given in the exception.
 
     @return 0 if the field can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
         const char* err, ExceptionSink* xsink);
 
-//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written
+//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written and
+//! checked as text in their encoding (q_check_http_string())
 /** @see q_check_http_trailer_field()
 */
 DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err, ExceptionSink* xsink);

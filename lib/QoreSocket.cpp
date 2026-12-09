@@ -116,17 +116,35 @@ constexpr unsigned max_nonblock_ops = 32;
 
 static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 
-// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), and a date value
-// as the HTTP/1.1 client writes it; returns false if the value has a type that is not sent
+// gives a string value of an HTTP/2 or HTTP/3 field as UTF-8 text, as the fields are checked when they are submitted
+// (q_check_http_fields(); qore#9022): in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC,
+// UTF-7), a CR, LF or NEL character is another byte; a string that cannot be converted is given as it is, and is
+// refused as text that is not UTF-8 when the fields are submitted
+static void qore_get_http_utf8_value(const QoreValue& v, std::string& out) {
+    assert(v.getType() == NT_STRING);
+    // a string can be held in inline short string storage, which has no QoreStringNode
+    QoreStringValueHelper str(v);
+    if (str->getEncoding() != QCS_UTF8) {
+        ExceptionSink conv_xsink;
+        TempEncodingHelper utf8(**str, QCS_UTF8, &conv_xsink);
+        if (!conv_xsink) {
+            out.assign(utf8->c_str(), utf8->size());
+            return;
+        }
+        // the string is refused when the fields are submitted, with an error that does not give it
+        conv_xsink.clear();
+    }
+    out.assign(str->c_str(), str->size());
+}
+
+// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), a string as UTF-8
+// text, and a date value as the HTTP/1.1 client writes it; returns false if the value has a type that is not sent
 static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
     QoreString str;
     switch (v.getType()) {
-        case NT_STRING: {
-            // a string can be held in inline short string storage, which has no QoreStringNode
-            QoreStringDataHelper data(v);
-            out.assign(data.c_str(), data.size());
+        case NT_STRING:
+            qore_get_http_utf8_value(v, out);
             return true;
-        }
         case NT_INT:
             str.sprintf(QLLD, v.getAsBigInt());
             break;
@@ -161,8 +179,9 @@ static void qore_append_http_header(const char* key, QoreValue value, qore_http_
             if (v.getType() == NT_STRING) {
                 // a protocol control is kept whole, so that a NUL character in it is refused when the request is
                 // submitted (see q_check_http_fields()) and does not cut it
-                QoreStringDataHelper data(v);
-                out.emplace_back(key, std::string(data.c_str(), data.size()));
+                std::string field;
+                qore_get_http_utf8_value(v, field);
+                out.emplace_back(key, std::move(field));
             }
             return;
         }
