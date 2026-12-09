@@ -182,16 +182,6 @@ thread_local *int http_client_manager_deferred_log_depth;
 */
 thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred_logs;
 
-#! The exceptions of the logger for a deferred message that are raised, not discarded; module-private
-/** A cancellation of the thread, an interrupt of its Program, or a limit of its sandbox (qore#8913)
-*/
-const HttpClientDeferredLogStopErrors = {
-    "THREAD-CANCELLED": True,
-    "PROGRAM-INTERRUPTED": True,
-    "SANDBOX-TIMEOUT": True,
-    "SANDBOX-MEMORY-LIMIT": True,
-};
-
 #! A logger call deferred until the current thread leaves its deferred-log sections; module-private
 hashdecl HttpClientDeferredLogCall {
     #! The object called: the masking logger of a connection manager
@@ -214,12 +204,15 @@ hashdecl HttpClientDeferredLogCall {
 
     The messages are passed on in \c on_exit blocks, not in destructors, so that a cancellation of the thread ends a
     logger that blocks as anywhere else, except in the cleanups that the manager runs with the cancellation of the
-    thread deferred.  The level methods of the logger (as \c isEnabledFor()) are called at once.  An exception that the
-    logger raises for a deferred message is discarded, as the work that logged the message has been done by then; only a
-    \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED, \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised,
-    after the other messages were passed on.  A deferred message is passed on later than it was logged, so its event has
-    the time of its delivery, and the messages of two sections of different threads can reach the logger in another
-    order than they were logged.
+    thread deferred.  The level methods of the logger (as \c isEnabledFor()) are called at once.  Every exception that
+    the logger raises for a deferred message is discarded, as the work that logged the message has been done by then,
+    and the delivery is not a cancellation point itself: an exception raised in its place would replace the result of
+    the work (a connection taken from the pool with a stream reserved for its caller) and leak it.  A cancellation of
+    the thread, an interrupt of its Program or a limit of its sandbox that the logger raises stays pending, and is
+    raised at the next cancellation point of the thread, which the manager's own code handles; a message after it for
+    which the logger reaches a cancellation point of its own is lost, as the logger raises it again there.  A deferred
+    message is passed on later than it was logged, so its event has the time of its delivery, and the messages of two
+    sections of different threads can reach the logger in another order than they were logged.
 
     The state of a thread is kept in thread-local variables.  When they can no longer be assigned (\c DESTRUCTOR-ERROR:
     the thread is ending, or the variables of the Program were destroyed, as when a connection manager is deleted in the
@@ -243,8 +236,7 @@ class HttpClientDeferredLog {
     }
 
     #! Leaves a deferred-log section of the current thread; passes the deferred messages on when it was the outermost
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
+    /** Raises no exception of the logger (see deliverPending())
     */
     static leave() {
         # no section was entered when the variables of the thread could no longer be assigned
@@ -304,9 +296,6 @@ class HttpClientDeferredLog {
     }
 
     #! Unlocks @a m and leaves the section that lock() entered, which passes the deferred messages on
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static unlock(Mutex m) {
         on_exit HttpClientDeferredLog::leave();
         m.unlock();
@@ -320,9 +309,6 @@ class HttpClientDeferredLog {
     }
 
     #! Releases the read lock of @a rwl and leaves the section that readLock() entered
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static readUnlock(RWLock rwl) {
         on_exit HttpClientDeferredLog::leave();
         rwl.readUnlock();
@@ -336,9 +322,6 @@ class HttpClientDeferredLog {
     }
 
     #! Releases the write lock of @a rwl and leaves the section that writeLock() entered
-    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
-    */
     static writeUnlock(RWLock rwl) {
         on_exit HttpClientDeferredLog::leave();
         rwl.writeUnlock();
@@ -353,8 +336,8 @@ class HttpClientDeferredLog {
 
         @return 0 or \c ETIMEDOUT as Condition::wait()
 
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT from the wait, as from
+            Condition::wait(), also one that the logger raised for a message passed on before it
     */
     static int wait(Condition cond, Mutex m, timeout timeout_ms, code waiting) {
         if (http_client_manager_deferred_log_depth == 1 && http_client_manager_deferred_logs
@@ -390,11 +373,12 @@ class HttpClientDeferredLog {
     /** The messages are taken before they are passed on, so that the messages that the logger's own calls of the
         manager log are passed on in the logger's calls of their own
 
+        Every exception of the logger is discarded, and the delivery is no cancellation point (\c map, not a loop
+        statement): a pending cancellation, interrupt or sandbox limit is raised at the next cancellation point of the
+        thread (see the class)
+
         @param only_if_taken @ref True to pass nothing on if the list cannot be cleared (\c DESTRUCTOR-ERROR): its
         messages are dropped then
-
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
-            raised it for a message (the first one)
     */
     private static deliverPending(bool only_if_taken = False) {
         *list<hash<HttpClientDeferredLogCall>> calls;
@@ -411,20 +395,18 @@ class HttpClientDeferredLog {
             # be raised again, as it is destroyed before the list: see http_client_manager_deferred_log_depth)
             calls = http_client_manager_deferred_logs;
         }
-        *hash<ExceptionInfo> stop;
-        foreach hash<HttpClientDeferredLogCall> call in (calls) {
-            try {
-                call_object_method_args(call.logger, call.method, call.args);
-            } catch (hash<ExceptionInfo> ex) {
-                # the work that logged the message has been done: only a cancellation, an interrupt or a sandbox
-                # limit is raised
-                if (!stop && HttpClientDeferredLogStopErrors{ex.err}) {
-                    stop = ex;
-                }
-            }
-        }
-        if (stop) {
-            throw stop.err, stop.desc, stop.arg;
+        # an expression, not a loop statement, so that the delivery is no cancellation point
+        map HttpClientDeferredLog::deliverOne($1), calls;
+    }
+
+    #! Passes a deferred logger call on; discards every exception of the logger
+    /** The work that logged the message has been done; a cancellation, an interrupt or a sandbox limit that the logger
+        raises stays pending for the next cancellation point of the thread (see the class)
+    */
+    private static deliverOne(hash<HttpClientDeferredLogCall> call) {
+        try {
+            call_object_method_args(call.logger, call.method, call.args);
+        } catch () {
         }
     }
 }
@@ -6785,7 +6767,8 @@ printf("%d connection(s) migrated\n", migrated);
         on_exit {
             # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed
             # the next watch, which is counted itself (see heWatchAsyncRaceIntern()), and after it logged what it
-            # logged, also if the logger raises a cancellation
+            # logged, so that a closeAll() in another thread returns only after the step's messages were passed on;
+            # leave() raises no exception of the logger, and the count is released also if it raises another one
             try {
                 HttpClientDeferredLog::leave();
             } catch () {
@@ -8363,12 +8346,12 @@ printf("%d connection(s) migrated\n", migrated);
         call the manager, including @ref closeAll(), or delete it: a message that the manager, a connection or a stream
         logs under a lock of the manager or in the step of a race is passed to the logger later, on the thread that
         logged it, when the lock is released, before the thread waits for another request's connection, or when the step
-        is done; its log event then has the time at which it is passed on.  An exception that the logger raises for such
-        a message is discarded, as the work that logged it has been done; a \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED,
-        \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised after the other messages were passed on.  The
-        level methods of the logger are called at once, and a thread whose thread-local variables can no longer be
-        assigned (a thread that is ending, or the cleanup of the modules at the end of the process) logs at once
-        (qore#8913)
+        is done; its log event then has the time at which it is passed on.  Every exception that the logger raises for
+        such a message is discarded, as the work that logged it has been done; a cancellation of the thread, an
+        interrupt of its Program or a limit of its sandbox stays pending and is raised at the next cancellation point of
+        the thread (a message after it for which the logger reaches a cancellation point is lost).  The level methods
+        of the logger are called at once, and a thread whose thread-local variables can no longer be assigned (a
+        thread that is ending, or the cleanup of the modules at the end of the process) logs at once (qore#8913)
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
