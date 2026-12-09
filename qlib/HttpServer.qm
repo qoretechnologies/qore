@@ -3008,8 +3008,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         Subsequent connections will use the new certificate definition; the listener must have been started with the
         location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
-        raised
+        raised; the certificate of a QUIC listener that the server created for a TCP listener (\c enable_h3) is
+        reloaded with that of the TCP listener, from its locations, also when the QUIC listener's ID or name is given:
+        the reload then runs on the TCP listener, so its errors (ex: a \c REFRESH-CERTIFICATE-ERROR for a file that
+        cannot be read) are those of the TCP listener's reload; when the TCP listener has no certificate location, the
+        QUIC listener's own reload raises the error
 
+        @throw INVALID-LISTENER-ERROR there is no listener with the given ID
         @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
 
         @since HttpServer 1.1
@@ -3023,7 +3028,45 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
 
-        # Reload the TCP listener: re-reads cert/key from disk, updates the
+        reloadListenerCertificateUnlocked(id);
+    }
+
+    #! Reloads an HTTPS certificate from the original location for the given listener from the listener name
+    /** @param name the listener name or bind address
+
+        Subsequent connections will use the new certificate definition; the listener must have been started with the
+        location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
+        raised; the certificate of a QUIC listener that the server created for a TCP listener (\c enable_h3) is
+        reloaded with that of the TCP listener, from its locations, also when the QUIC listener's ID or name is given:
+        the reload then runs on the TCP listener, so its errors (ex: a \c REFRESH-CERTIFICATE-ERROR for a file that
+        cannot be read) are those of the TCP listener's reload; when the TCP listener has no certificate location, the
+        QUIC listener's own reload raises the error
+
+        @throw INVALID-LISTENER-ERROR invalid listener name or bind address
+        @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
+
+        @since HttpServer 1.1
+    */
+    reloadListenerCertificateName(string name) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+
+        reloadListenerCertificateUnlocked(getListenerIdFromBindUnlocked(name));
+    }
+
+    #! Reloads the certificate of the given listener and of its pair; the listener lock is held
+    /** A QUIC listener that the server created for a TCP listener (\c enable_h3) has no certificate location of its
+        own: its reload is that of its TCP listener, which reloads the certificate of both (issue #9046); when the TCP
+        listener has no location either, the QUIC listener's own reload raises the error
+    */
+    private:internal reloadListenerCertificateUnlocked(softstring id) {
+        *HttpListener tcp_listener = getQuicPairTcpListenerUnlocked(id);
+        if (tcp_listener && tcp_listener.hasCertificateLocation()) {
+            id = tcp_listener.getId();
+        }
+
+        # Reload the listener: re-reads cert/key from disk, updates the
         # listener Socket and the async controller's listeners-map entry.
         listeners{id}.reloadCertificate();
 
@@ -3031,8 +3074,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the TCP side leaves the QUIC udp_sock holding the original cert/key,
         # which then stalls HTTP/3 handshakes for clients that follow the
         # advertised Alt-Svc and triggers HTTPCLIENT-NEGOTIATE-TIMEOUT on the
-        # client side (and vice versa for QUIC-only reloads).  Push the cert
-        # objects we just loaded onto the paired listener too.
+        # client side.  Push the cert objects we just loaded onto the paired
+        # listener too.
         if (asyncIo && quic_listener_map.hasKey(id)) {
             int quic_id = quic_listener_map{id};
             *HttpListener quic_listener = listeners{quic_id};
@@ -3046,35 +3089,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
-    #! Reloads an HTTPS certificate from the original location for the given listener from the listener name
-    /** @param name the listener name or bind address
-
-        Subsequent connections will use the new certificate definition; the listener must have been started with the
-        location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
-        raised
-
-        @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
-
-        @since HttpServer 1.1
-    */
-    reloadListenerCertificateName(string name) {
-        # pinned for the scope: see @ref httpserver_lock_pin
-        Gate lm_pin = lm;
-        AutoGate ag(lm_pin);
-
-        softstring id = getListenerIdFromBindUnlocked(name);
-        listeners{id}.reloadCertificate();
-
-        # Paired listeners share the cert; see comment in reloadListenerCertificate(int).
-        if (asyncIo && quic_listener_map.hasKey(id)) {
-            int quic_id = quic_listener_map{id};
-            *HttpListener quic_listener = listeners{quic_id};
-            if (quic_listener) {
-                *Qore::SSLCertificate cert = listeners{id}.getSslCertificateObject();
-                *Qore::SSLPrivateKey key = listeners{id}.getSslPrivateKey();
-                if (cert && key) {
-                    asyncIo.reloadListenerCertificateByHttpListener(quic_listener, cert, key);
-                }
+    #! Returns the TCP listener that the server created the given QUIC listener for, if any; the listener lock is held
+    private:internal *HttpListener getQuicPairTcpListenerUnlocked(softint quic_id) {
+        foreach hash<auto> i in (quic_listener_map.pairIterator()) {
+            if (i.value == quic_id) {
+                return listeners{i.key};
             }
         }
     }
@@ -10725,6 +10744,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     *SSLCertificate getSslCertificateObject() {
         return opts.cert;
+    }
+
+    #! Returns @ref True if the listener has the location of its certificate, so that reloadCertificate() can reload it
+    /** @since HttpServer 1.7
+    */
+    bool hasCertificateLocation() {
+        # the condition of reloadCertificate()
+        return boolean(opts.cert_loc);
     }
 
     #! Returns the SSL private key object
