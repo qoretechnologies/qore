@@ -371,6 +371,26 @@ class TokenRequestRedirectTest inherits QUnit::Test {
                 NOTHING, True, opts), label);
             assertEq(before, redirect2.getHits(), label + ": no request with a negative limit");
         }
+        # the asynchronous request of the manager takes the request's limit too, capped at the manager's
+        int target_before = target.getHits();
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () {
+            mgr.requestAsync(redirect2.url, "GET", "/x", NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"max_redirects": 5}).get();
+        }, NOTHING, "requestAsync(), limit 5 on a manager with 1");
+        assertEq(target_before, target.getHits(), "requestAsync(): the limit of the manager applies");
+        HttpClientConnectionManager mgr5(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr5.closeAll();
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sub () {
+            mgr5.requestAsync(redirect.url, "POST", "/token", NOTHING, "secret=1", True,
+                <HttpClientRequestOptions>{"max_redirects": 0}).get();
+        }, NOTHING, "requestAsync(), limit 0");
+        assertEq(target_before, target.getHits(), "requestAsync(): a request with the limit 0 does not follow");
+        int before = redirect.getHits();
+        assertThrows("HTTPCLIENT-OPTION-ERROR", \mgr5.requestAsync(), (redirect.url, "GET", "/x", NOTHING, NOTHING,
+            True, <HttpClientRequestOptions>{"max_redirects": -1}), "requestAsync(), negative limit");
+        assertEq(before, redirect.getHits(), "requestAsync(): no request with a negative limit");
+        checkRequestFollowsRedirect("requestAsync() without a limit of its own",
+            sub () { mgr5.requestAsync(redirect.url, "GET", "/api").get(); });
     }
 
     sharedManagerTest() {

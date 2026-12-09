@@ -2017,9 +2017,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option of the request is negative
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
-        method follows redirects, so the request can be sent on more than one stream
+        method follows redirects, up to the \c max_redirects option of the request (see
+        @ref HttpClientRequestOptions) and of this manager, so the request can be sent on more than one stream
     */
     HttpCancellableFuture requestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -2034,6 +2036,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             "cookies": options.cookies ?? True,
             "max_response_body_size": options.max_response_body_size,
             "sensitive_headers": options.sensitive_headers,
+            # the limit of the request, capped at this manager's; a negative one is refused (qore#9035)
+            "max_redirects": exists options.max_redirects ? getRequestMaxRedirects(options.max_redirects) : NOTHING,
         });
         return op.startAsync();
     }
