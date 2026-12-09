@@ -363,12 +363,19 @@ QoreHashNode* Http3ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         return poll_info;
     }
 
-    // Inner returned nullptr but not in "reading" state = error
-    setError("HTTP3-CONNECT-ERROR",
-        inner_state
-            ? (std::string("QUIC connection failed (state: ") + inner_state + ")").c_str()
-            : "QUIC connection failed",
-        xsink);
+    // Inner returned nullptr but not in "reading" state = error; a connection that the peer closed after the handshake,
+    // before HTTP/3 was set up (a server that refuses the client certificate, for example), gives the peer's close
+    // error (qore#8896)
+    std::string desc = inner_state
+        ? std::string("QUIC connection failed (state: ") + inner_state + ")"
+        : std::string("QUIC connection failed");
+    {
+        auto session = inner_op->getSession();
+        if (session && session->getCloseReason() == QuicSession::CloseReason::PeerClose) {
+            desc += ": closed by peer: " + session->describeCloseError();
+        }
+    }
+    setError("HTTP3-CONNECT-ERROR", desc.c_str(), xsink);
     cleanupPendingState();
     return nullptr;
 }
@@ -516,6 +523,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         if (inner_state && !strcmp(inner_state, "closed")) {
             const char* err_code = "HTTP3-CONNECTION-CLOSED";
             const char* err_desc = "QUIC connection closed during read";
+            // the close error that the peer sent, for a close by the peer (qore#8896)
+            std::string peer_desc;
             auto session = inner_op->getSession();
             if (session) {
                 switch (session->getCloseReason()) {
@@ -537,8 +546,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         err_desc = "QUIC connection closed locally during read";
                         break;
                     case QuicSession::CloseReason::PeerClose:
+                        // the peer's error tells a refused client certificate (a TLS alert) from other closes
                         err_code = "HTTP3-PEER-CLOSE";
-                        err_desc = "QUIC connection closed by peer during read";
+                        peer_desc = "QUIC connection closed by peer during read: " + session->describeCloseError();
+                        err_desc = peer_desc.c_str();
                         break;
                     case QuicSession::CloseReason::StatelessReset:
                         // the server has no state for the connection: it restarted, or dropped it (qore#6931)
