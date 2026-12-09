@@ -748,15 +748,22 @@ public class ConnectionSchemeCache {
     /** @return all registered schemes; for trusted code, after the modules of all schemes in @ref SchemeMap have
         been loaded
 
-        @note For code that a sandbox governs, no module is loaded (qore#9062): the pending schemes that trusted code
-        registered are initialized as for any caller, but the modules of @ref SchemeMap are not loaded, and the
-        schemes registered in the process are returned; the next call of trusted code loads them.  The host loads the
-        modules of the schemes that its sandboxes use; @ref listAllSchemeNames() returns the names of all known
-        schemes without loading any module
+        Each pending scheme is initialized as by a lookup with getScheme(): its initialization, which only trusted code
+        registers, runs as the deferred initialization of trusted code, or detached from a trusted (governed) sandbox,
+        so that the scheme is registered for every caller also when a sandboxed caller makes the call.  The
+        initializations run one after the other: when one raises an exception, the others still run, and then the
+        first exception is raised again; one that fails for a sandboxed caller stays pending for the next caller, one
+        that fails for trusted code is not kept.
+
+        @note For code that a sandbox governs, the modules of @ref SchemeMap are not loaded (qore#9062), and the
+        schemes registered in the process are returned; the next call of trusted code loads them.  The pending
+        initializations still run, and may load the modules that trusted code wrote into them; the lookups made in
+        them load no module.  The host loads the modules of the schemes that its sandboxes use;
+        @ref listAllSchemeNames() returns the names of all known schemes without loading any module
     */
     static hash<string, hash<ConnectionSchemeInfo>> getLoadAll() {
-        # sandboxed code loads no module (qore#9062): the pass over SchemeMap is skipped, and the cache is not
-        # certified as fully loaded for later callers
+        # sandboxed code loads no module of SchemeMap (qore#9062): the pass over SchemeMap is skipped, and the cache is
+        # not certified as fully loaded for later callers
         bool sandboxed = SandboxManager::isSandboxed();
         # Drain pending initializers outside the lock. A pending registration resets load_all, and the final locked
         # check refuses to certify the cache while another initializer is pending. This closes the race where a
@@ -899,8 +906,9 @@ public class ConnectionSchemeCache {
         @return info for the given connection scheme; @ref NOTHING is returned if the scheme is not
         registered
 
-        @note For code that a sandbox governs, no module is loaded (qore#9062): a scheme whose module is not loaded
-        is not resolved, and @ref NOTHING is returned
+        @note For code that a sandbox governs, no module of a scheme is loaded (qore#9062): a scheme whose module is
+        not loaded is not resolved, and @ref NOTHING is returned; the initialization of a pending scheme that trusted
+        code registered still runs (see getSchemeImpl())
     */
     static *hash<ConnectionSchemeInfo> getScheme(string scheme) {
         return getSchemeImpl(scheme, False);
@@ -933,9 +941,11 @@ public class ConnectionSchemeCache {
         @throw SCHEME-ERROR the scheme is unknown, or the caller is governed by a sandbox and the module of the
         scheme in @ref SchemeMap is not loaded; only thrown if the \a throw_exception argument is @ref True
 
-        @note code that a sandbox governs loads no module (qore#9062): neither the module of the scheme in
+        @note code that a sandbox governs loads no module of a scheme (qore#9062): neither the module of the scheme in
         @ref SchemeMap nor the modules that the data provider index names for it are loaded, so only schemes that are
-        registered (or pending) in the process are resolved, apart from what \a scheme_loader returns
+        registered (or pending) in the process are resolved, apart from what \a scheme_loader returns; the
+        initialization of a pending scheme, which only trusted code registers, runs as for any caller and
+        may load the modules that trusted code wrote into it; one that fails for a sandboxed caller stays pending
 
         @note for code that is sandboxed or acts for sandboxed code, which cannot register schemes in the
         process-wide registry, \a scheme_loader is called without the lock of the registry held, so that it cannot
