@@ -1660,6 +1660,8 @@ HAVE_USELOCALE)
 # (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
 # headers rather than guessing a major version; use STATIC_LIBRARY so the probe
 # does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+# examples/test/runner/test_llvm_branch_inst.py checks that BranchInst is used only
+# for the LLVM versions without UncondBrInst.
 include(CMakePushCheckState)
 cmake_push_check_state()
 list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})

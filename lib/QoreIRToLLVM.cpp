@@ -8885,8 +8885,15 @@ bool QoreIRToLLVM::getRefOnlyExceptionReach(const llvm::Function* llvm_func, Ref
     }
     // the exception edge of each check that only the size reference mode makes, by the block of its branch
     for (const llvm::WeakVH& check : ref_only_exception_checks) {
+        // the conditional branch of the check (LLVM 23 splits BranchInst into UncondBrInst and CondBrInst and
+        // deprecates BranchInst; qore#8387)
+#ifdef QORE_LLVM_HAVE_UNCONDBRINST
+        auto* branch = llvm::dyn_cast_or_null<llvm::CondBrInst>(static_cast<llvm::Value*>(check));
+        if (branch && branch->getParent()
+#else
         auto* branch = llvm::dyn_cast_or_null<llvm::BranchInst>(static_cast<llvm::Value*>(check));
         if (branch && branch->isConditional() && branch->getParent()
+#endif
                 && branch->getParent()->getParent() == llvm_func) {
             reach.edge.emplace(branch->getParent(), branch->getSuccessor(0));
         }
@@ -21049,7 +21056,8 @@ void QoreIRToLLVM::emitExceptionCheck(llvm::Module& module, llvm::Function* llvm
             llvm::Value* has_exception = emitPendingExceptionTest();
             llvm::BasicBlock* raised = llvm::BasicBlock::Create(ctx, "return_value_raised", llvm_func);
             llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx, "return_value_cont", llvm_func);
-            llvm::BranchInst* check = builder->CreateCondBr(has_exception, raised, cont);
+            // the conditional branch of the check, as an instruction: LLVM 23 deprecates BranchInst (qore#8387)
+            llvm::Instruction* check = builder->CreateCondBr(has_exception, raised, cont);
             if (ref_only_exception_check) {
                 ref_only_exception_checks.emplace_back(check);
             }
