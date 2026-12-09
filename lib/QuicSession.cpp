@@ -6531,6 +6531,11 @@ bool QuicSession::hasActiveApplicationStreams() const {
     return hasActiveApplicationStreamsLocked();
 }
 
+bool QuicSession::hasOpenRequestStreams() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    return !open_bidi_streams_.empty();
+}
+
 int QuicSession::submitShutdown(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!h3_conn_) {

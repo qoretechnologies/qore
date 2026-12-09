@@ -2981,8 +2981,12 @@ bool SocketQuicServerPollOperation::drainSessions() {
             session.submitDrainNotice(&notice_xsink);
             notice_xsink.clear();
         }
+        // a request is left while the application has a stream, and also once the handler is done with the stream
+        // (cleanupStream() removed its record) until the response on it has been sent and acknowledged: a
+        // CONNECTION_CLOSE sent before then would discard the response, and the client would see the connection close
+        // without it (qore#9042)
         if (session.hasActiveApplicationStreams() || session.hasCompletedStreams()
-                || session.hasDispatchedStreams()) {
+                || session.hasDispatchedStreams() || session.hasOpenRequestStreams()) {
             open = true;
             continue;
         }
