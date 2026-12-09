@@ -155,9 +155,11 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 
     tzNoExternalInfoTest() {
         Program p = getTzProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-        # code restricted from external information is given the file name only
-        assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-noext-caf\\xe9",
+        # the path is the code's own argument, so it is given as passed, with its directory
+        hash<ExceptionInfo> ex = assertValid("ILLEGAL-FILESYSTEM-ACCESS", "tz-noext-caf\\xe9",
             sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
+            "zone regions only", ex.desc);
     }
 
     tzSandboxedTest() {
