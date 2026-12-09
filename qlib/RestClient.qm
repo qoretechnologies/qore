@@ -5587,8 +5587,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private int enterNonBlockingTokenRequest() {
-        # Gate::tryEnter() returns 0 when the lock was acquired, also by the thread that already holds it
-        if (token_request_gate.tryEnter()) {
+        # Gate::tryEnter() returns -1 if another thread holds the lock; otherwise it acquires it, also again by the
+        # thread that already holds it, and returns the previous count (0, or more for that thread)
+        if (token_request_gate.tryEnter() < 0) {
             throw "RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", "another thread's token request is in progress on this "
                 "client; the non-blocking token request does not wait for it and can be started again when it ends";
         }

@@ -168,6 +168,40 @@ class SseCloseObserver inherits DataProvider::Observer {
     }
 }
 
+#! A client whose first token request starts a non-blocking token request on the same thread from inside its token
+#! request section, and runs it to its end
+class NestedStartClient inherits RestClient::RestClient {
+    public {
+        #! "started", or the error code of the nested start
+        *string nested;
+    }
+
+    private {
+        bool done = False;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private int enterTokenRequest() {
+        int rv = RestClient::enterTokenRequest();
+        if (!done) {
+            done = True;
+            try {
+                AbstractPollOperation op = startOAuth2PollSendRecv();
+                nested = "started";
+                # run the nested request to its end, so that the client is free for the outer one
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                nested = nested ?? ex.err;
+            }
+        }
+        return rv;
+    }
+}
+
 class TokenRequestRedirectTest inherits QUnit::Test {
     private {
         #! the redirect target, which must never get a token request
@@ -194,6 +228,8 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("the client of a non-blocking token request used synchronously", \tokenClientSyncTest());
         addTestCase("non-blocking token requests during another thread's token request", \nonBlockingStartTest());
         addTestCase("the client of a non-blocking token request used for an SSE observable", \tokenClientSseTest());
+        addTestCase("a non-blocking token request started inside a token request of the same thread",
+            \nestedStartTest());
         set_return_value(main());
     }
 
@@ -564,5 +600,30 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         assertEq(before + 1, redirect.getHits(), "the endpoint is reached once");
         assertEq(target_before, target.getHits(), "the redirect target never gets the request");
         assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", evt.error.err, sprintf("%y", evt));
+    }
+
+    nestedStartTest() {
+        # the thread that is in a token request of the client holds its lock, so a non-blocking token request that it
+        # starts in it starts, and the lock is released completely afterwards (qore#9035)
+        NestedStartClient rc(oauth2Options() + {"max_redirects": 3});
+        # the outer token request runs in another thread, so that a lock count left behind would be held by that thread
+        Queue outer();
+        background sub () {
+            try {
+                rc.getNewToken();
+            } catch (hash<ExceptionInfo> ex) {
+                # the token endpoint redirects, so the token request fails
+            }
+            outer.push(True);
+        }();
+        outer.get(EventTimeout);
+        assertEq("started", rc.nested, "the nested start of the same thread starts");
+        # the lock is free: a non-blocking start of another thread starts, and a blocking token request of another
+        # thread ends (here with the redirect error of the token endpoint)
+        string start = tryStart(sub () { runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", start, "a start of another thread afterwards");
+        string blocking = tryStart(sub () { rc.getNewToken(); });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", blocking, "a blocking token request of another thread");
+        assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
     }
 }
