@@ -1404,8 +1404,9 @@ void SocketQuicClientPollOperation::failRace(ExceptionSink* xsink) {
     qcs_state = QCS::CLOSED;
     address_family_.store(race_err_family_, std::memory_order_release);
     if (race_err_.empty()) {
-        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u", host.c_str(),
-            static_cast<unsigned>(port_));
+        // not reached: every pass that ends the race records the error of an attempt first
+        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u",
+            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
         return;
     }
     QoreValue arg = race_arg_;
