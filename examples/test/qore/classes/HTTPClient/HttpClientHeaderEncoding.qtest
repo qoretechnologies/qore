@@ -135,6 +135,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         addTestCase("socket messages", \socketTest());
         addTestCase("text in other encodings is sent", \sentTest());
         addTestCase("strings at the edges of the single pass", \edgeTest());
+        addTestCase("error descriptions escape C1 controls", \escapeTest());
         set_return_value(main());
     }
 
@@ -288,6 +289,35 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         h.get("/", {"X-\u00e9": "v"});
         assertNeq(-1, server.getReceived().find(binary("\r\nX-\u00e9: v\r\n")), "name with a non-ASCII character");
         assertEq(-1, server.getReceived().find(binary("X-Bad")), "no refused header sent");
+    }
+
+    #! the description of an error for a name or a method shows a C1 control character escaped, not as a line end
+    escapeTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        foreach list<auto> c in (
+                ("name", sub () { h.get("/", {"X-A\u0085" + Injected: "v"}); }),
+                ("method", sub () { h.send(NOTHING, "GET\u0085" + Injected, "/"); }),
+                ("name with another C1 control", sub () { h.get("/", {"X-A\u0085\u009f": "v"}); }),
+            ) {
+            try {
+                c[1]();
+                assertTrue(False, c[0] + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("contains a NEL character", ex.desc, c[0]);
+                assertEq(-1, ex.desc.find("\u0085"), c[0] + ": no raw NEL");
+                assertNeq(-1, ex.desc.find("\\xc2\\x85"), c[0] + ": NEL escaped");
+            }
+        }
+        try {
+            h.get("/", {"X-A\u009f\u0085": "v"});
+            assertTrue(False, "C1: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq(-1, ex.desc.find("\"X-A\\xc2\\x9f\\xc2\\x85\""), "C1 escaped: " + ex.desc);
+            assertEq(-1, ex.desc.find("\u009f"), "no raw C1");
+        }
     }
 
     #! a header value in another encoding without a line end is sent in UTF-8

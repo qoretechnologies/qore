@@ -4081,9 +4081,10 @@ int q_get_mode(const QoreString& path) {
 
 void q_append_escaped(QoreString& desc, const char* str, size_t len) {
     // the string is shown with at most its first 64 characters, with control characters, quotes and backslashes
-    // escaped, so that a NUL or other control character and where it is can be seen; a string that is not valid in
-    // the default encoding is shown with at most its first 64 bytes, with the bytes that are not ASCII escaped as
-    // well, so that the description is valid in the default encoding
+    // escaped, so that a NUL or other control character and where it is can be seen; a C1 control character in
+    // UTF-8 ("\xc2\x80" - "\xc2\x9f", among them NEL, which some readers take as a line end) is escaped as its two
+    // bytes; a string that is not valid in the default encoding is shown with at most its first 64 bytes, with the
+    // bytes that are not ASCII escaped as well, so that the description is valid in the default encoding
     static constexpr size_t max_chars = 64;
     bool invalid = false;
     size_t show = QCS_DEFAULT->getByteLen(str, str + len, max_chars, invalid);
@@ -4095,6 +4096,9 @@ void q_append_escaped(QoreString& desc, const char* str, size_t len) {
         unsigned char c = static_cast<unsigned char>(str[i]);
         if (c < 0x20 || c == 0x7f || (invalid && c >= 0x80)) {
             desc.sprintf("\\x%02x", c);
+        } else if (c == 0xc2 && i + 1 < len && (static_cast<unsigned char>(str[i + 1]) & 0xe0) == 0x80) {
+            desc.sprintf("\\xc2\\x%02x", static_cast<unsigned char>(str[i + 1]));
+            ++i;
         } else if (c == '"' || c == '\\') {
             desc.concat('\\');
             desc.concat(static_cast<char>(c));
