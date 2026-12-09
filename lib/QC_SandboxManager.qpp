@@ -1796,7 +1796,9 @@ hash<FilesystemSecurityConfigInfo> SandboxManager::getFilesystemConfiguration() 
 }
 
 //! Adds an allowed hostname pattern for network connections
-/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com")
+/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com"); a string in another
+    encoding is converted to the default encoding, in which the host names checked are compared with it (see
+    checkNetworkConnect())
 
     @par Example:
     @code{.py}
@@ -1814,12 +1816,24 @@ sm.addNetworkAllowedHost(host_pattern: "*.trusted-domain.org");
     @note The change governs the next check of everything that the manager governs, also when the manager is in
     use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
+
+    @throw SANDBOX-CONFIG-ERROR \a host_pattern is empty or contains a NUL character
+    @throw ENCODING-CONVERSION-ERROR \a host_pattern cannot be converted to the default encoding
 */
 nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedHost()", xsink)) {
         return QoreValue();
     }
-    sm->network().addAllowedHost(host_pattern->c_str(), xsink);
+    // the pattern is kept in the default encoding, in which checkNetworkConnect() and the network checks compare host
+    // names with it; one with a NUL character would be kept cut at the NUL character (qore#9064)
+    TempEncodingHelper p(host_pattern, QCS_DEFAULT, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    if (q_check_host_service(*p, nullptr, "SANDBOX-CONFIG-ERROR", xsink)) {
+        return QoreValue();
+    }
+    sm->network().addAllowedHost(p->c_str(), xsink);
 }
 
 //! Adds an allowed IP range in CIDR notation
@@ -2280,6 +2294,7 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
 
     @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
     NUL character, or \a port is not a valid port
+    @throw ENCODING-CONVERSION-ERROR \a host cannot be converted to the default encoding
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
     @note This method is in the \c NETWORK @ref function_domains "functional domain", as it resolves names: code
