@@ -57,7 +57,10 @@ hashdecl LiveProviderReadInfo {
     It also fails a test that loads a client module that finds credentials by itself (the AWS, Azure and Google
     Cloud clients: \c AwsRestClient, \c BedrockRestClient, \c AzureAuth, \c GcpAuth, \c VertexAiRestClient, ...)
     without loading LiveProviderTest.qm, which removes those credentials from the environment unless live calls
-    to the service are enabled.
+    to the service are enabled.  A file that tests include with \c %include is part of those tests: it loads
+    LiveProviderTest.qm if it loads it itself, or if at least one file includes it and every file that includes it
+    loads LiveProviderTest.qm (itself or in the same way); a file that no scanned file includes is checked on its
+    own (qore#9028).
 
     A line that does not reach a credential (ex: a test that saves and restores a variable around a case that sets
     a fake value, or opens a connection that it defined itself to a local server) is allowed when it, or the line
@@ -123,6 +126,7 @@ class LiveProviderOptInTest inherits QUnit::Test {
         addTestCase("a write is not a read", \writeTest());
         addTestCase("an escaped literal name is checked as that name", \escapedLiteralTest());
         addTestCase("a constant name is checked as its value", \constantTest());
+        addTestCase("a file that tests include is checked with them", \includeTest());
         addTestCase("no test reads a credential without LiveProviderTest.qm", \repositoryTest());
         set_return_value(main());
     }
@@ -370,6 +374,94 @@ class LiveProviderOptInTest inherits QUnit::Test {
         )));
     }
 
+    includeTest() {
+        # the names of the included files, relative to the directory of the file
+        assertEq(("examples/test/a/f.qc", "examples/test/a/g.qc", "examples/test/a/h.qc", "examples/test/b/i.qc",
+            "examples/test/a/j k.qc"), LiveProviderOptInTest::getIncludes("examples/test/a/x.qtest", (
+            "%include f.qc",
+            "  %include ./g.qc  ",
+            "%include \"h.qc\"",
+            "%include ../b/i.qc",
+            "%include 'j k.qc'",
+            # not included files
+            "# %include n1.qc",
+            "string s = \"%include n2.qc\";",
+            "%include $ENVDIR/n3.qc",
+            "%include /abs/n4.qc",
+            "%include",
+            "%include \"\"",
+            "%includex n5.qc",
+        )));
+
+        string helper = "%requires ../../LiveProviderTest.qm";
+        string amb = "%requires GcpAuth";
+        hash<string, list<string>> files = {
+            # included by a test that loads the helper
+            "examples/test/a/t1.qtest": (helper, "%include f1.qc"),
+            "examples/test/a/f1.qc": (amb,),
+            # included by two tests, one that does not load the helper
+            "examples/test/a/t2.qtest": (helper, "%include f2.qc"),
+            "examples/test/a/t3.qtest": ("%include f2.qc",),
+            "examples/test/a/f2.qc": (amb,),
+            # included by no file
+            "examples/test/a/f3.qc": (amb,),
+            # included through another included file
+            "examples/test/b/t4.qtest": (helper, "%include ../a/g4.qc"),
+            "examples/test/a/g4.qc": ("%include f4.qc",),
+            "examples/test/a/f4.qc": (amb,),
+            # included only in a cycle of files that do not load the helper
+            "examples/test/a/c1.qc": (amb, "%include c2.qc"),
+            "examples/test/a/c2.qc": ("%include c1.qc",),
+            # in a cycle, but also included by a test that loads the helper and by no other test
+            "examples/test/a/t5.qtest": (helper, "%include d1.qc"),
+            "examples/test/a/d1.qc": (amb, "%include d2.qc"),
+            "examples/test/a/d2.qc": ("%include d1.qc",),
+            # in a cycle that a test that loads the helper and a test that does not include
+            "examples/test/a/t8.qtest": (helper, "%include e1.qc"),
+            "examples/test/a/t9.qtest": ("%include e2.qc",),
+            "examples/test/a/e1.qc": (amb, "%include e2.qc"),
+            "examples/test/a/e2.qc": ("%include e1.qc",),
+            # a commented include does not include
+            "examples/test/a/t6.qtest": (helper, "# %include f6.qc"),
+            "examples/test/a/f6.qc": (amb,),
+            # loads the helper itself
+            "examples/test/a/f7.qc": (helper, amb),
+        };
+        hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
+        list<string> flagged = ();
+        foreach string file in (sort(keys files)) {
+            flagged += map $1.file + ":" + $1.line, scanAmbientClients(file, files{file}, opted_in{file});
+        }
+        assertEq(("examples/test/a/c1.qc:1", "examples/test/a/e1.qc:1", "examples/test/a/f2.qc:1",
+            "examples/test/a/f3.qc:1", "examples/test/a/f6.qc:1"), flagged);
+        assertEq({
+            "examples/test/a/t1.qtest": True,
+            "examples/test/a/f1.qc": True,
+            "examples/test/a/t2.qtest": True,
+            "examples/test/a/t3.qtest": False,
+            "examples/test/a/f2.qc": False,
+            "examples/test/a/f3.qc": False,
+            "examples/test/b/t4.qtest": True,
+            "examples/test/a/g4.qc": True,
+            "examples/test/a/f4.qc": True,
+            "examples/test/a/c1.qc": False,
+            "examples/test/a/c2.qc": False,
+            "examples/test/a/t5.qtest": True,
+            "examples/test/a/d1.qc": True,
+            "examples/test/a/d2.qc": True,
+            "examples/test/a/t8.qtest": True,
+            "examples/test/a/t9.qtest": False,
+            "examples/test/a/e1.qc": False,
+            "examples/test/a/e2.qc": False,
+            "examples/test/a/t6.qtest": True,
+            "examples/test/a/f6.qc": False,
+            "examples/test/a/f7.qc": True,
+        }, opted_in);
+        assertEq(("loads GcpAuth without LiveProviderTest.qm",),
+            map $1.what, scanAmbientClients("examples/test/a/f2.qc", files."examples/test/a/f2.qc",
+                opted_in."examples/test/a/f2.qc"));
+    }
+
     repositoryTest() {
         string root = normalize_dir(get_script_dir() + "/../../../..");
         hash<string, list<string>> consts = {};
@@ -384,15 +476,21 @@ class LiveProviderOptInTest inherits QUnit::Test {
         assertEq(("QORE_PROVIDER_INDEX_DIR",), consts.ProviderIndexEnvVar);
         assertEq(("QORE_EDIFACT_DIRCACHE",), consts."EdifactUtil::EdifactCacheEnvVar");
         list<hash<LiveProviderReadInfo>> found = ();
+        hash<string, list<string>> files = {};
         foreach string dir in (ScanDirs) {
-            found += scanDir(root, dir, consts);
+            found += scanDir(root, dir, consts, \files);
         }
         Dir d();
         d.chdir(root + "/modules");
         foreach string name in (sort(d.listDirs() ?? ())) {
             if (is_dir(root + "/modules/" + name + "/test")) {
-                found += scanDir(root, "modules/" + name + "/test", consts);
+                found += scanDir(root, "modules/" + name + "/test", consts, \files);
             }
+        }
+        # a file that tests include is checked with them
+        hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
+        foreach string file in (sort(keys files)) {
+            found += scanAmbientClients(file, files{file}, opted_in{file});
         }
         assertEq((), map sprintf("%s:%d: %s: %s", $1.file, $1.line, $1.what, $1.text), found);
     }
@@ -513,8 +611,17 @@ class LiveProviderOptInTest inherits QUnit::Test {
         return rv;
     }
 
-    #! Scans the files below a directory relative to the repository root
-    private list<hash<LiveProviderReadInfo>> scanDir(string root, string rel, hash<string, list<string>> consts) {
+    #! Scans the files below a directory relative to the repository root for the lines that reach a credential
+    /** @param root the repository root
+        @param rel the directory, relative to the repository root
+        @param consts the constants of modules that name a variable
+        @param files the lines of each file scanned, by its path relative to the repository root, are added here, for
+        scanAmbientClients()
+
+        @return the lines that reach a credential
+    */
+    private list<hash<LiveProviderReadInfo>> scanDir(string root, string rel, hash<string, list<string>> consts,
+            reference<hash<string, list<string>>> files) {
         list<hash<LiveProviderReadInfo>> rv = ();
         string path = root + "/" + rel;
         Dir d();
@@ -524,7 +631,7 @@ class LiveProviderOptInTest inherits QUnit::Test {
             if (name =~ /^build/ || name == "node_modules" || name =~ /^\./) {
                 continue;
             }
-            rv += scanDir(root, rel + "/" + name, consts);
+            rv += scanDir(root, rel + "/" + name, consts, \files);
         }
         foreach string name in (sort(d.listFiles() ?? ())) {
             *string ext = (name =~ x/\.([^.]+)$/)[0];
@@ -538,15 +645,20 @@ class LiveProviderOptInTest inherits QUnit::Test {
             }
             list<string> lines = text.split("\n");
             rv += scanLines(rel + "/" + name, lines, consts);
-            rv += scanAmbientClients(rel + "/" + name, lines);
+            files{rel + "/" + name} = lines;
         }
         return rv;
     }
 
     #! Returns the directives that load a client module that finds credentials by itself, if the file does not load
     #! LiveProviderTest.qm
-    private list<hash<LiveProviderReadInfo>> scanAmbientClients(string file, list<string> lines) {
-        if (select lines, $1 =~ /^\s*%requires(?:\s*\([^)]*\))?\s+\S*LiveProviderTest\.qm\b/) {
+    /** @param file the file, relative to the repository root
+        @param lines the lines of the file
+        @param opted_in True if the tests that include the file load LiveProviderTest.qm (see getOptedIn())
+    */
+    private list<hash<LiveProviderReadInfo>> scanAmbientClients(string file, list<string> lines,
+            *bool opted_in) {
+        if (opted_in || LiveProviderOptInTest::loadsHelper(lines)) {
             return ();
         }
         list<hash<LiveProviderReadInfo>> rv = ();
@@ -562,6 +674,95 @@ class LiveProviderOptInTest inherits QUnit::Test {
             }
         }
         return rv;
+    }
+
+    #! Returns True if the lines of a file load LiveProviderTest.qm
+    static bool loadsHelper(list<string> lines) {
+        return exists (select lines, $1 =~ /^\s*%requires(?:\s*\([^)]*\))?\s+\S*LiveProviderTest\.qm\b/)[0];
+    }
+
+    #! Returns the files that a file includes with \c %include, relative to the repository root
+    /** A relative name is taken relative to the directory of the file; a name that starts with an environment
+        variable or an absolute name is not returned, so the file that it names is checked on its own
+
+        @param file the file, relative to the repository root
+        @param lines the lines of the file
+    */
+    static list<string> getIncludes(string file, list<string> lines) {
+        list<string> rv = ();
+        foreach string line in (lines) {
+            *string name = (line =~ x/^\s*%include\s+(\S.*?)\s*$/)[0];
+            if (!name) {
+                continue;
+            }
+            # the delimiters are not part of the name
+            if (name =~ /^(["']).*\1$/) {
+                name = name.substr(1, -1);
+            }
+            if (!name.val() || name =~ /^[$\/]/) {
+                continue;
+            }
+            rv += normalize_dir("/" + dirname(file) + "/" + name, "/").substr(1);
+        }
+        return rv;
+    }
+
+    #! Returns, for each file, True if it is part only of tests that load LiveProviderTest.qm
+    /** A file is part only of such tests if it loads LiveProviderTest.qm itself, or if every chain of the files that
+        include it with \c %include, followed from the file, ends at a file that loads LiveProviderTest.qm, and at
+        least one does: a file that no file includes, or that only files that do not load the helper include (ex:
+        a test that does not load it, or a cycle of such files), is not
+
+        @param files the lines of each file by its path relative to the repository root
+
+        @return each file -> True if it is part only of tests that load LiveProviderTest.qm
+    */
+    static hash<string, bool> getOptedIn(hash<string, list<string>> files) {
+        # file -> the files that include it
+        hash<string, list<string>> includers = {};
+        foreach hash<auto> i in (files.pairIterator()) {
+            foreach string name in (LiveProviderOptInTest::getIncludes(i.key, i.value)) {
+                includers{name} += (i.key,);
+            }
+        }
+        hash<string, bool> helper = map {$1: LiveProviderOptInTest::loadsHelper(files{$1})}, keys files;
+        hash<string, bool> rv = {};
+        foreach string file in (keys files) {
+            rv{file} = LiveProviderOptInTest::isOptedIn(file, helper, includers);
+        }
+        return rv;
+    }
+
+    #! Returns True if a file is part only of tests that load LiveProviderTest.qm; see getOptedIn()
+    /** @param file the file
+        @param helper each file -> True if it loads LiveProviderTest.qm
+        @param includers each file -> the files that include it
+    */
+    private static bool isOptedIn(string file, hash<string, bool> helper, hash<string, list<string>> includers) {
+        if (helper{file}) {
+            return True;
+        }
+        # the files reached from the file through the files that include them, which do not load the helper
+        hash<string, bool> seen = {file: True};
+        list<string> todo = (file,);
+        bool found = False;
+        while (todo) {
+            string name = shift todo;
+            *list<string> names = includers{name};
+            # a file that no file includes is a test of its own, which does not load the helper
+            if (!names) {
+                return False;
+            }
+            foreach string includer in (names) {
+                if (helper{includer}) {
+                    found = True;
+                } else if (!seen{includer}) {
+                    seen{includer} = True;
+                    todo += includer;
+                }
+            }
+        }
+        return found;
     }
 
     #! Returns the lines that reach a credential without LiveProviderTest.qm
