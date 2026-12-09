@@ -259,9 +259,11 @@ module SqlUtil {
       @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
       (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
       the cache gets for them: so such code that the host lends a datasource or a database object uses them as
-      other code does.  A table object of the @ref SqlUtil::Table "Table" constructor with a table name is not such
-      a table, as the module creates them for such code on the connections of the tables that it holds as well; such
-      code that holds the datasource gets a table with a table cache from
+      other code does.  This applies only to the code of the %Program that created the table: other code that holds
+      the table object, such as other restricted code that the object is given to, or restricted code that the
+      host's code created it for, gets no other table from it.  A table object of the @ref SqlUtil::Table "Table"
+      constructor with a table name is not such a table, as the module creates them for such code on the connections
+      of the tables that it holds as well; such code that holds the datasource gets a table with a table cache from
       @ref SqlUtil::Tables::get() "Tables::get()"
 
     These rules keep such code to the tables that it was given only where it has no access to their connection.  A
@@ -371,7 +373,7 @@ module SqlUtil {
       (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); such code gets
       no cached table object from @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" or
       @ref SqlUtil::TableCache "TableCache" and no object of another table in the table cache of a foreign-constraint
-      description, unless it created the described table with a datasource that it gave (see
+      description, unless its own code created the described table with a datasource that it gave (see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as

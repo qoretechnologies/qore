@@ -739,14 +739,15 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # member is never taken from the data), and copy() keeps it
         transient bool created_for_confined = sqlutil_caller_lacks_host_data_access();
 
-        # True if the object was created for such code with a datasource that the code gave itself (qore#8947): a
-        # template table, a table that a Tables cache or a schema alignment created with the datasource given to it,
-        # or a target table that the table cache of such an object gets (the internal option "caller_datasource" of
-        # getTable()); the code reaches every table of that connection by its name with the datasource, so the table
-        # caches of the foreign constraints of the object get the target tables as for other code (see
-        # checkCallerTableCacheName()).  A copy keeps it (the members of the object are copied), as a copy gives no
-        # more than the object; an object that is deserialized is not such an object
-        transient bool caller_datasource = False;
+        # the ID of the Program whose code created the object for such code with a datasource that the code gave
+        # itself (qore#8947), if any: a template table, a table that a Tables cache or a schema alignment created
+        # with the datasource given to it, or a target table that the table cache of such an object gets for that
+        # code (the internal option "caller_datasource" of getTable()).  That code reaches every table of the
+        # connection by its name with the datasource, so the table caches of the foreign constraints of the object
+        # get the target tables for it as for other code (see callerGaveDatasource()); other code that holds the
+        # object gets nothing more from it, as the exemption belongs to the code, not to the object.  A copy keeps it
+        # (the members of the object are copied); an object that is deserialized is not such an object
+        transient *int caller_datasource_pgm;
     }
 
     #! creates the object; private constructor
@@ -3233,16 +3234,15 @@ printf("%s;\n", sql);
             getColumnsUnlocked();
             return columns;
         }
+        # another table is used only if the caller could get it from its name, with a table cache or without one
+        # (qore#8947): the foreign constraint names the table in the SQL and makes it check the values of this table,
+        # which tells the caller whether a value is in it, whatever table object of that name the cache has
+        checkCallerTableCacheName(table);
         if (cache.hasKey(table))
             return cache{table}.describe();
-        # a table object of another table goes into the caller's table cache only if the caller could get it from
-        # the table's name (qore#8947); its description alone is read for the foreign constraint
-        if (cache) {
-            checkCallerTableCacheName(table);
-        }
         # a target table of an object that the calling code created with a datasource that it gave is such an object
-        # as well
-        Table t(ds, table, caller_datasource ? {"caller_datasource": True} : NOTHING);
+        # as well, for the same code
+        Table t(ds, table, callerGaveDatasource() ? {"caller_datasource": True} : NOTHING);
         if (cache) {
             #printf("*** adding %s to cache\n", name);
             cache.add(table, t.getTable());
@@ -3250,18 +3250,26 @@ printf("%s;\n", sql);
         return t.describe();
     }
 
-    # the policy of getSubtableFromString() for a table object of the table with the given name that this object
-    # creates for the calling code in a table cache that the code gave: code without access of its own to the
-    # application's data gets no other table of a connection that it does not own (qore#8947), unless it created this
-    # object with a datasource that it gave itself, with which it reaches the table by its name anyway
+    # the policy of getSubtableFromString() for the table with the given name that this object names for the calling
+    # code in the SQL of a foreign constraint, or creates for it in a table cache that the code gave: code without
+    # access of its own to the application's data gets no other table of a connection that it does not own
+    # (qore#8947), unless it created this object with a datasource that it gave itself, with which it reaches the table
+    # by its name anyway
     private:internal checkCallerTableCacheName(string table) {
-        if (caller_datasource || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
+        if (callerGaveDatasource() || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
                 || callerOwnsConnection()) {
             return;
         }
         throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so "
             "no table object of the table %y on this connection is added to the table cache that it gave (see "
             "AbstractTable::getSubtableFromString())", getDesc(), table);
+    }
+
+    # returns True if the code of the calling Program created this object for code without access of its own to the
+    # application's data with a datasource that it gave (qore#8947; see the member caller_datasource_pgm): only that
+    # code, not other code that holds the object, such as other restricted code that it gives the object to
+    private:internal bool callerGaveDatasource() {
+        return exists caller_datasource_pgm && caller_datasource_pgm == SandboxManager::getCallerProgramId();
     }
 
     # returns True if the calling code, which has no access of its own to the application's data, may access a
@@ -15692,19 +15700,21 @@ on_exit printf("SQL> %s\n", sql);
         @ref SqlUtil::Tables "Tables" that take a datasource and the schema alignment of
         @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"): for code without access of
         its own to the application's data, the table caches of the foreign constraints of the table then get their
-        target tables (see @ref sqlutil_sandbox_table_names); it is not passed to the driver
+        target tables for the code of the Program that created the table, and for no other code (see
+        @ref sqlutil_sandbox_table_names); it is not passed to the driver.  Both options are for the library: an
+        application does not give them
 
         @throw TABLE-DRIVER-ERROR no driver module could be loaded for the datasource, or it raised an error
     */
     static AbstractTable getTable(AbstractDatasource nds, string nname, *hash<auto> opts) {
         # the internal option "caller_datasource" is for this method only (qore#8947): an object that is created for
-        # code without access of its own to the application's data with a datasource that it gave (see the member
-        # caller_datasource)
+        # code without access of its own to the application's data with a datasource that it gave records the Program
+        # of that code (see the member caller_datasource_pgm)
         if (exists opts.caller_datasource) {
             bool given_ds = (remove opts.caller_datasource).toBool();
             AbstractTable t = AbstractTable::getTable(nds, nname, opts);
-            if (given_ds) {
-                t.caller_datasource = t.created_for_confined;
+            if (given_ds && t.created_for_confined) {
+                t.caller_datasource_pgm = SandboxManager::getCallerProgramId();
             }
             return t;
         }
@@ -15839,7 +15849,7 @@ on_exit printf("SQL> %s\n", sql);
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
                     # see getReferencedTableColumnsUnlocked()
-                    Table t(ds, fk.target.table, caller_datasource ? {"caller_datasource": True} : NOTHING);
+                    Table t(ds, fk.target.table, callerGaveDatasource() ? {"caller_datasource": True} : NOTHING);
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());

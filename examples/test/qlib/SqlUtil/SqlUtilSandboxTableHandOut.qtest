@@ -224,6 +224,35 @@ hash<auto> sub lent_get(AbstractDatasource ds, string name) {
     return {\"table\": t, \"target\": c.getHash().secret_t};
 }
 
+# the target table of the foreign constraint of the host's table self_t on itself that the cache of a description of
+# self_t's foreign constraints gets, where self_t is created with the given datasource, which the host lent this code,
+# as the library creates a table for the datasource that the calling code gives (the internal option of getTable()):
+# the driver's description gets no table object for a constraint of a table on itself, so the cache is filled after it
+hash<auto> sub lent_self(AbstractDatasource ds) {
+    # created as Tables::get() creates a table, whose own cache() call would load the foreign constraints
+    AbstractTable s = AbstractTable::getTable(ds, \"self_t\", {\"caller_datasource\": True});
+    Tables c2();
+    s.getForeignConstraints({\"table_cache\": c2});
+    *AbstractTable target = c2.getHash().self_t;
+    return {
+        \"marker\": target && target != s ? \"SqlUtilSandboxTableHandOutTest\" : \"no new target\",
+        \"target\": target,
+    };
+}
+
+# the table object of the given target table that the cache of a description of the given table's foreign
+# constraints gets
+*AbstractTable sub fk_target(AbstractTable t, string target) {
+    Tables c();
+    t.getForeignConstraints({\"table_cache\": c});
+    return c.getHash(){target};
+}
+
+# calls the given code with four arguments, as code that acts for this code
+auto sub call_code4(code c, auto a, auto b, auto c2, auto d) {
+    return c(a, b, c2, d);
+}
+
 # fk_cache() with \"add\" on a copy of the given table that this code makes
 auto sub fk_cache_copy(AbstractTable t, string target, string col) {
     return fk_cache(t.copy(), \"add\", target, col);
@@ -357,6 +386,9 @@ int sub planted_calls() {
         ds.exec("create table child_t (id integer, secret_id integer references secret_t(id))");
         ds.exec("create table other_t (id integer)");
         ds.exec("insert into other_t values (4)");
+        # a table with a foreign constraint on itself, and a table with one on it
+        ds.exec("create table self_t (id integer primary key, parent_id integer references self_t(id))");
+        ds.exec("create table ref_t (id integer, self_id integer references self_t(id))");
         ds.commit();
         pub = (new Table(ds, "pub_t")).getTable();
         secret = (new Table(ds, "secret_t")).getTable();
@@ -600,8 +632,9 @@ int sub planted_calls() {
         assertEq((1, 2), t.callFunction("fk_cache", child(), "add", "secret_t"));
         assertEq((1, 2), t.callFunction("fk_cache", child(), "template", "secret_t"));
 
-        # the description without a table cache gives the foreign constraints, with no table object
-        assertEq(("sqlite_fk_0",), p.callFunction("fk_names", child()));
+        # nor without a table cache: the foreign constraint names the target table, whose columns its description
+        # gives
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_names", child()));
         # a target table with a name that is the table's own name is described for its cache
         assertEq((1, 2), p.callFunction("fk_cache", secret, "add", "SECRET_T", "parent_id", "id"));
         # and the object that the cache gets for it is not one that the code created with a datasource that it gave:
@@ -653,14 +686,52 @@ int sub planted_calls() {
         assertEq(sql, nodb.callFunction("lent_align", ds, "secret_t"));
 
         # a table of Tables::get() and the target tables that the cache gets for it are tables that the code created
-        # with a datasource that it gave: their own table caches get their targets, also when other such code uses them
+        # with a datasource that it gave: their own table caches get their targets for that code
         foreach Program prog in ((p, nodb)) {
             hash<auto> got = prog.callFunction("lent_get", ds, "child_t");
             assertEq((4,), prog.callFunction("fk_cache", got.table, "add", "other_t", "secret_id"));
             assertEq((4,), prog.callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
-            assertEq((4,), tenant().callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
             # and a copy of them
             assertEq((4,), prog.callFunction("fk_cache_copy", got.target, "other_t", "parent_id"));
+            # but not for other such code that the objects are given to, which did not give the datasource: the
+            # exemption belongs to the code that created them, not to the objects
+            foreach Program other in ((tenant(), noDatabase())) {
+                assertEq("TABLE-ACCESS-DENIED", other.callFunction("fk_cache", got.table, "add", "other_t",
+                    "secret_id"));
+                assertEq("TABLE-ACCESS-DENIED", other.callFunction("fk_cache", got.target, "add", "other_t",
+                    "parent_id"));
+                assertEq("TABLE-ACCESS-DENIED", other.callFunction("fk_cache_copy", got.target, "other_t",
+                    "parent_id"));
+            }
+        }
+
+        # a table that the host's code creates with its own datasource while it serves such code, and gives it, is
+        # not one that the code created with a datasource that it gave: its table cache gets no other table, while
+        # the host's code, which gave the datasource, gets it
+        code host_get = hash<auto> sub (AbstractDatasource hds, string name, auto unused) {
+            return h.callFunction("lent_get", hds, name);
+        };
+        hash<auto> host_got = p.callFunction("call_code", host_get, ds, "child_t", NOTHING);
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", host_got.table, "add", "other_t", "secret_id"));
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("fk_cache", host_got.target, "add", "other_t", "parent_id"));
+        code host_fk = auto sub (AbstractTable t, string how, string target, string col) {
+            return h.callFunction("fk_cache", t, how, target, col);
+        };
+        assertEq((4,), p.callFunction("call_code4", host_fk, host_got.table, "add", "other_t", "secret_id"));
+
+        # the target tables that the cache of such a table gets when the driver's description does not fill it (a
+        # table with a foreign constraint on itself) are such tables as well, for the same code only
+        foreach Program prog in ((p, nodb)) {
+            hash<auto> self_got = prog.callFunction("lent_self", ds);
+            assertEq("SqlUtilSandboxTableHandOutTest", self_got.marker);
+            assertEq((4,), prog.callFunction("fk_cache", self_got.target, "add", "other_t", "parent_id"));
+            assertEq("TABLE-ACCESS-DENIED", tenant().callFunction("fk_cache", self_got.target, "add", "other_t",
+                "parent_id"));
+            # but such a table that the host's code created and lent the code gives it a target table of its own name
+            # that is not such a table either
+            *AbstractTable own = prog.callFunction("fk_target", AbstractTable::getTable(ds, "self_t"), "self_t");
+            assertEq("self_t", own.getName());
+            assertEq("TABLE-ACCESS-DENIED", prog.callFunction("fk_cache", own, "add", "other_t", "parent_id"));
         }
 
         # a table object that the host created, also a template table and a table of the host's Tables, and lent such

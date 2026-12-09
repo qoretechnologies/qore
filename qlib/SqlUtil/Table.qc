@@ -122,7 +122,8 @@ Table table("pgsql:user/pass@db%host", "table");
         @throw DESCRIPTION-ERROR invalid or unsupported description hash value passed
         @note The calling code gives the datasource, so the table caches of the foreign constraints of the table get
         their target tables also for code without access of its own to the application's data, which reaches every
-        table of the connection by its name with the datasource (see @ref sqlutil_sandbox_table_names)
+        table of the connection by its name with the datasource; only for the code of the %Program that creates the
+        table, not for other code that it gives the table to (see @ref sqlutil_sandbox_table_names)
     */
     constructor(AbstractDatasource ds, hash<auto> desc, string name, *hash<auto> opts) {
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
