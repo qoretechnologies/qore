@@ -7955,24 +7955,27 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return False;
         }
         bool is_sse_stream = False;
-        if (rv.sse_source) {
-            # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
-            # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
-            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource
-                    && hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
-                auto ct = rv.hdr."Content-Type";
-                if (!exists ct && rv.hdr) {
-                    foreach hash<auto> i in (rv.hdr.pairIterator()) {
-                        if (i.key.lwr() == "content-type") {
-                            ct = i.value;
-                            break;
-                        }
+        if (hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
+            auto ct = rv.hdr."Content-Type";
+            if (!exists ct && rv.hdr) {
+                foreach hash<auto> i in (rv.hdr.pairIterator()) {
+                    if (i.key.lwr() == "content-type") {
+                        ct = i.value;
+                        break;
                     }
                 }
-                is_sse_stream = isEventStreamMediaType(ct);
             }
-        } else {
-            is_sse_stream = rv.hdr."Content-Type" == MimeTypeSse;
+            if (rv.sse_source) {
+                # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
+                # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
+                if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+                    is_sse_stream = isEventStreamMediaType(ct);
+                }
+            } else if (!exists rv.body && !exists rv.chunked_body && !exists rv.send_callback) {
+                # match sendReply()'s socket-handler stream routing rule: only a bodyless 2xx != 204 non-HEAD
+                # response with Content-Type exactly text/event-stream starts a stream (qore#8851, qore#9030, qore#9042)
+                is_sse_stream = ct === MimeTypeSse;
+            }
         }
         if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
             # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
