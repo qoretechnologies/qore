@@ -1936,6 +1936,10 @@ private:
         //! the block that the edge leads to after the releases: nullptr for the error return; the C++ unwind tail
         //! (ordered_unwind_tail) for the landing pad of an invoke (createOrderedUnwindLP(), qore#8051)
         llvm::BasicBlock* root = nullptr;
+        //! true for the check of a coercion that only the size reference mode makes (ref_only_exception_checks):
+        //! the releases of its edge do not count against getTempCodeBudget(), as the lowered code has no such edge
+        //! (qore#8143)
+        bool ref_only = false;
     };
     std::vector<OrderedErrorReturnSite> ordered_error_return_sites;
     //! the shared tail of the landing pads of the invokes whose unwind edge releases the statement's temporaries in
@@ -3579,10 +3583,14 @@ private:
         each run of them in the sequence (emitTempReleaseTable()), as each release inline would make the code of a
         large statement large (qore#5962), and the others inline: a temporary more adds an inline release or an entry
         of a table, so the code of a function grows with its temporaries without a step where the form changes, and a
-        temporary is released either inline or by tables in every sequence of the function (qore#8350)
+        temporary is released either inline or by tables in every sequence of the function (qore#8350).
+
+        Without \a budget, the inline releases do not count against getTempCodeBudget() and cannot make the sequences
+        release every temporary with tables (checkTempReleaseInlineBudget()): the sequences of the edges of the checks
+        that only the size reference mode makes, which the lowered code does not have (qore#8143)
     */
     void emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
-            size_t end);
+            size_t end, bool budget = true);
     //! Emits, at the insertion point, one call of qore_rt_cleanup_release_frame_slots() that releases \a temps from
     //! \a begin to \a end in their order, with a table of their entries of its own (exit_cleanup_subtables), which
     //! makes only their slots slots of the cleanup frame; each of them must have an entry in invoke_cleanup_table
@@ -3611,6 +3619,11 @@ private:
         its split, and its exits their inline releases.  The overflow (registerInvokeCleanupAlloca(): a slot that
         cannot be a slot of the frame, or more slots than the rough estimate of estimateInvokeCleanupArrayCapacity())
         is a defensive path that no test exercises.
+
+        In the size reference mode, the releases of the edges of the checks that only that mode makes do not count
+        and do not check the budget (emitTempReleaseSequence() without its budget, finalizeOrderedErrorReturnEdges()),
+        so that the split is that of the lowered code: counting them, that mode alone released every temporary with
+        tables, and its code was smaller than the lowered code's (qore#8143)
     */
     void checkTempReleaseInlineBudget(size_t more);
     //! The default of getTempCodeBudget()
