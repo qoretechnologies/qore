@@ -944,7 +944,32 @@ public class HttpClientStreamHandle {
     private auto waitForResponse(Future f, *int end_us, timeout wait_timeout, int submitted,
             bool deadline_bound = False) {
         while (True) {
-            int wait_us = getResponseWaitUs(end_us, wait_timeout, submitted, deadline_bound);
+            # the wait is bounded by the deadline and by the inactivity timeout, if any; 0 waits indefinitely; as in
+            # getResponseWaitUs(), inline: this is the path of every synchronous request
+            int wait_us = 0;
+            if (end_us) {
+                wait_us = end_us - clock_get_monotonic_us();
+                if (wait_us <= 0) {
+                    # a response wait that ended at the request's deadline (#6429); not an inactivity timeout
+                    if (deadline_bound) {
+                        request_deadline_expired = True;
+                    }
+                    HttpClientIoSocketAccess::retireTimedOutStream(self);
+                    cancel();
+                    throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
+                }
+            }
+            if (io_timeout > 0) {
+                int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
+                if (io_us <= 0) {
+                    HttpClientIoSocketAccess::retireTimedOutStream(self);
+                    cancel();
+                    throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
+                }
+                if (!wait_us || io_us < wait_us) {
+                    wait_us = io_us;
+                }
+            }
             try {
                 # rounded up, at least 1ms: a timeout of 0 means an infinite wait
                 return f.get(wait_us ? (wait_us + 999) / 1000 : 0);
@@ -957,7 +982,8 @@ public class HttpClientStreamHandle {
     }
 
     #! Returns the time for the next wait for the response of a request, in microseconds; 0 means no limit
-    /** The wait is bounded by the deadline and by the inactivity timeout, if any
+    /** The wait is bounded by the deadline and by the inactivity timeout, if any, as in @ref waitForResponse(), which
+        makes the same computation inline
 
         @param end_us the overall deadline, if any, on the monotonic clock in microseconds
         @param wait_timeout the overall timeout, for the error message
