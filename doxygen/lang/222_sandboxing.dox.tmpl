@@ -3136,21 +3136,38 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     An error message (an exception's description or argument, or a warning) that gives a path, a
     file name, or another string that the calling code passed (a class name, a source label, a time
-    zone region or offset, a socket target) gives it unchanged when it is valid in the default
+    zone region or offset, a socket target, a host name or URL) gives it unchanged when it is valid in the default
     character encoding.  When its bytes are not valid in that encoding, it is escaped so that the
     message is always valid text:
     - each byte that is not valid is shown as \c \\xNN, and each backslash as \c \\\\, so that a
       literal <tt>\\xe9</tt> in a name differs from the byte \c 0xe9
     - the escaped text is cut after 256 bytes, followed by \c "..."
 
+    Only text that needs it is escaped: valid text is given unchanged, its backslashes too, so a
+    literal <tt>\\x00</tt> or <tt>\\xe9</tt> in valid text reads like an escape.  In escaped text
+    every backslash is doubled, so there a single backslash always starts an escape (a time zone
+    region or path with a NUL character is escaped in the same way, each NUL character shown as
+    <tt>\\x00</tt>).
+
     A path is given as the bytes that the operating system gets for it: where a path string in another
     encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
     characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
     file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
-    encoding is converted to the default encoding.  The messages of module loading give code
-    restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
-    only the file name of a file that the module loader found on the host; a path that the code
-    passed itself, such as a time zone path, is its own argument and is given as passed.
+    encoding is converted to the default encoding.
+
+    Code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    gets only the file name of a path, without its directories, in these messages, also for a path
+    that it passed itself:
+    - the messages of a module load for such code (@ref Qore::load_module() "load_module()",
+      @ref requires "%requires" and the modules that they load) and of the commands to a module
+      (@ref module-cmd "%module-cmd"): the module's path and the files that the module loader found
+    - the errors of @ref include "%include"
+    - the errors of AOT-compiled programs, scripts and modules that name their source or module file
+    - the \c file and \c source of the locations of exceptions and call stacks that it gets
+
+    Every other message gives a path that the code passed itself as passed, with its directories
+    (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
+    directory (see @ref sandbox_fs_dir_cwd).
 
     @since %Qore 3.0
 

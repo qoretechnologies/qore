@@ -1901,7 +1901,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         if (!qore_ssl_set1_host(ssl_, host)) {
             xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
-                host);
+                qore_msg_text(host).c_str());
             return -1;
         }
     }
@@ -1914,7 +1914,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
 
     // Set SNI hostname for virtual hosting
     if (!SSL_set_tlsext_host_name(ssl_, host)) {
-        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", host);
+        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", qore_msg_text(host).c_str());
         return -1;
     }
 
