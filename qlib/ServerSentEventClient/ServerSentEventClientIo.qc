@@ -330,7 +330,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         # the credentials are sent in the Authorization header built above; strip userinfo via parse_url()
-        string rest_url = RestClientIo::RestClientIo::stripUrlUserInfo(url, url_info);
+        string rest_url = RestClientIo::RestClientIo::stripUrlUserInfo(url);
         hash<auto> rest_opts = {
             "url": rest_url,
             "timeout": timeout_ms,

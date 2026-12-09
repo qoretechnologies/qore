@@ -91,20 +91,8 @@ class HttpClientUrlAuthorityTest inherits QUnit::Test {
         on_exit authority_listener.close();
         int port = authority_listener.getSocketInfo().port;
 
-        # For IPv4, also bind 127.0.0.2 on the same port when supported so the "@127.0.0.2" check is non-vacuous
-        *Socket other_listener;
-        if (host_label == "127.0.0.1") {
-            try {
-                other_listener = getListener(sprintf("127.0.0.2:%d", port));
-            } catch () {
-                # 127.0.0.2 may not be configured on all platforms (e.g. macOS without loopback alias)
-                remove other_listener;
-            }
-        }
-        on_exit if (other_listener) {
-            other_listener.close();
-        }
-
+        # Under #8827 fu7, accepted URLs cannot carry "@host:port" in path/query, so "@127.0.0.2" has no port
+        # and a mis-parse would target port 80; authority_listener.accept() and Host header prove the target.
         string url = sprintf(fmt, port);
         HTTPClient hc;
         if (set_url) {
@@ -116,9 +104,6 @@ class HttpClientUrlAuthorityTest inherits QUnit::Test {
         on_exit hc.disconnect();
         hc.connect();
 
-        if (other_listener) {
-            assertFalse(other_listener.isDataAvailable(0), "127.0.0.2 listener untouched: " + fmt);
-        }
         *Socket s = authority_listener.accept(10s);
         assertTrue(exists s, "authority listener accepted: " + fmt);
         on_exit if (s) {
