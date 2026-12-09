@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc and the programs that it compiles in child processes
+# test-platform: macos - qcc code generation and linking of executables and objects, with the system allocator
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTFastEntryParamOrderDeterminismTest
+
+#! The code that qcc generates does not depend on the addresses of the compiler's own objects (qore#8907)
+/** The code of a function was emitted in the order of containers keyed by the addresses of its local variables: the
+    references that a fast entry takes to the parameters of an object type that its function never reads
+    (QoreIRToLLVM::preCreateLocalAllocas()), and the code that the loops over the loads and stores of each local decide
+    (QoreIRToLLVM::lowerFunctionIntern()), as the native capture caches of the closures stored in the locals of a
+    function, and the slots of the cleanup frame of top-level code that stores closures in its locals.  The same source
+    compiled by the same qcc then gave different objects whenever the compiler's heap was laid out otherwise: from a
+    source directory of another length (even with --file-prefix-map, which removes the directory from the object), or
+    with other settings of the allocator.
+
+    The test compiles one source that has all of these with the heap of qcc laid out in several ways, and requires the
+    executables and the objects to be the same bytes, and the executables to give the output of the interpreter.  It
+    compiles without optimization, which keeps the order of the allocas of the entry block that optimization can hide
+    (the capture caches are promoted to registers then).  GLIBC_TUNABLES changes the layout with glibc only; with
+    another C library (macOS, musl), those compiles are compiles of the first kind again, and the source directories of
+    different lengths still lay the heap out otherwise.
+*/
+class AOTFastEntryParamOrderDeterminismTest inherits QUnit::Test {
+    public {
+        #! the functions of each kind
+        const Functions = 6;
+
+        #! the closures stored in locals of each function of closures, each capturing a parameter of its own
+        const Closures = 8;
+
+        #! the closures stored in top-level locals
+        const TopLevelClosures = 12;
+
+        #! the ways that the heap of qcc is laid out: the source directory (of the lengths in Dirs) and the
+        #! environment of qcc
+        const Layouts = (
+            ("short", ""),
+            ("long", ""),
+            ("longer", ""),
+            ("short", "GLIBC_TUNABLES=glibc.malloc.tcache_count=0"),
+            ("short", "GLIBC_TUNABLES=glibc.malloc.mmap_threshold=4096"),
+            ("long", "GLIBC_TUNABLES=glibc.malloc.top_pad=1048577"),
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libdir;
+    }
+
+    constructor() : QUnit::Test("AOTFastEntryParamOrderDeterminismTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("objects do not depend on the heap layout of qcc", \layoutTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the source: functions whose fast entries take parameters of an object type that they do not read, functions
+    #! with closures stored in locals that capture parameters, and closures stored in top-level locals
+    private static string program() {
+        list<string> l = ("%modern", "%strict-args", "class O {}");
+        for (int i = 0; i < Functions; ++i) {
+            int n = 3 + i;
+            l += sprintf("int sub unread%d(%s) { return %d; }", i,
+                (map sprintf("object p%d", $1), xrange(n)).join(", "), i);
+        }
+        for (int i = 0; i < Functions; ++i) {
+            l += sprintf("int sub closures%d(%s, int y) {", i,
+                (map sprintf("int x%d", $1), xrange(Closures)).join(", "));
+            for (int j = 0; j < Closures; ++j) {
+                l += sprintf("    code<int(int)> c%d = int sub (int z) { return z + x%d + %d; };", j, j, i * j);
+            }
+            l += "    int r = 0;";
+            for (int j = 0; j < Closures; ++j) {
+                l += sprintf("    r += c%d(y);", j);
+            }
+            l += "    return r;";
+            l += "}";
+        }
+        l += "int sub run() {";
+        l += "    int t = 0;";
+        for (int i = 0; i < Functions; ++i) {
+            l += sprintf("    t += unread%d(%s);", i, (map "new O()", xrange(3 + i)).join(", "));
+            l += sprintf("    t += closures%d(%s, %d);", i, (map sprintf("%d", $1 + i), xrange(Closures)).join(", "), i);
+        }
+        l += "    return t;";
+        l += "}";
+        for (int j = 0; j < TopLevelClosures; ++j) {
+            l += sprintf("code c%d = int sub (int z) { return z * %d + %d; };", j, j + 1, j);
+        }
+        l += "int top = 0;";
+        for (int j = 0; j < TopLevelClosures; ++j) {
+            l += sprintf("top += c%d(%d);", j, j);
+        }
+        l += "printf(\"%d %d\\n\", run(), top);";
+        return l.join("\n") + "\n";
+    }
+
+    #! runs \a args with the environment \a env; returns the result, after checking the exit status and the loader
+    private hash<ExecModeHarness::ModeRunResult> run(list<string> args, string env = "") {
+        string libs = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command((map quote($1), args).join(" "), NOTHING,
+            libs + (env ? " " + env : ""));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! runs \a args and returns their output on stdout, after checking that they wrote nothing on stderr
+    private string output(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = run(args);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    layoutTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-aot-param-order-");
+        string source = program();
+        # the source directories: their lengths differ, so the heap of qcc is laid out otherwise from the start
+        hash<string, string> dirs = {
+            "short": tmp.path + "/s",
+            "long": tmp.path + "/" + strmul("l", 120),
+            "longer": tmp.path + "/" + strmul("m", 200),
+        };
+        foreach string dir in (dirs.values()) {
+            mkdir(dir);
+            File f();
+            f.open2(dir + "/order.q", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(source);
+            f.close();
+        }
+        string expected = output((qore_bin, "--exec-mode=ast", dirs.short + "/order.q"));
+        assertRegex("^[0-9]+ [0-9]+\n$", expected, "the interpreter's output");
+
+        *binary first_exe;
+        hash<string, binary> first_objects;
+        # the compiles whose executable or objects differ from those of the first one
+        list<string> differ = ();
+        foreach list<string> layout in (Layouts) {
+            string dir = dirs{layout[0]};
+            string what = sprintf("the %s directory%s", layout[0], layout[1] ? " with " + layout[1] : "");
+            string out = sprintf("%s/out%d", tmp.path, $#);
+            mkdir(out);
+            # the directory is removed from the code, so a compile in another directory gives the same bytes
+            run((qcc, "-O0", "--file-prefix-map=" + dir + "=/src", "-o", out + "/order", dir + "/order.q"),
+                layout[1]);
+            binary exe = ReadOnlyFile::readBinaryFile(out + "/order");
+            assertEq(expected, output((out + "/order",)), "the output of the executable compiled from " + what);
+            if (!exists first_exe) {
+                first_exe = exe;
+            } else if (exe != first_exe) {
+                differ += "the executable compiled from " + what;
+            }
+            # the objects of a compile of a script: its source path cannot be mapped, so only those from the short
+            # directory are compared
+            if (layout[0] != "short") {
+                continue;
+            }
+            mkdir(out + "/qo");
+            run((qcc, "-O0", "-c", "--output-dir=" + out + "/qo", dir + "/order.q"), layout[1]);
+            hash<string, binary> objects;
+            foreach string name in (glob(out + "/qo/*")) {
+                objects{basename(name)} = ReadOnlyFile::readBinaryFile(name);
+            }
+            assertTrue(objects.size() > 0, "the compile of the objects from " + what + " made objects");
+            if (!first_objects) {
+                first_objects = objects;
+                continue;
+            }
+            assertEq(sort(keys first_objects), sort(keys objects), "the objects compiled from " + what);
+            foreach string name in (keys objects) {
+                if (objects{name} != first_objects{name}) {
+                    differ += sprintf("the object %s compiled from %s", name, what);
+                }
+            }
+        }
+        assertEq((), differ, "the compiles whose bytes differ from those of the first one");
+    }
+}

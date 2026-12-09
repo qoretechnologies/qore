@@ -1018,7 +1018,12 @@ private:
     // the local clear the slot before the runtime mutation so cached refs do not
     // delay destruction or force copy-on-write.
     std::vector<llvm::AllocaInst*> preinstantiated_entry_cleanup_allocas;
-    std::unordered_map<const void*, llvm::AllocaInst*> preinstantiated_entry_cleanup_by_local;
+    //! the entry cleanup of each local in preinstantiated_entry_cleanup_allocas, in the order of their registration
+    /** getReleasedReloadLocals() walks it, and the order of the locals that it gives is that of the records of the
+        handler local table (and so of the slots of the cleanup frame) for the locals that have no IR slot: keyed by
+        the addresses of the locals, a hash map gave the order of the layout of the heap (qore#8907)
+    */
+    llvm::MapVector<const void*, llvm::AllocaInst*> preinstantiated_entry_cleanup_by_local;
     //! the parameters that take their arguments over and that the normal entry took from their runtime variables
     //! (qore_rt_take_param()), with their LocalVar and the cleanup slot that owns the value (issue #5958): a function
     //! that can deoptimize takes none (the deoptimization exit asserts it)
