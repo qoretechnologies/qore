@@ -6148,10 +6148,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     hdr.Authorization = headers.Authorization;
                     continue;
                 }
-                if (ex.arg) {
-                    if (decode_errors && ex.arg.body) {
-                        decodeError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
+                # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                    hash<auto> arg = {} + ex.arg;
+                    if (arg.body) {
+                        decodeError(arg, \info);
+                        arg.deserialized_body = info."response-body";
+                        rethrow ex.err, ex.desc, arg;
                     }
                 }
                 rethrow ex.err, ex.desc, ex.arg;
@@ -9316,9 +9320,14 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 try {
                     output = rc.processAsyncResponse(h, method, path, \info, decode_errors);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (decode_errors && ex.arg.body) {
-                        RestClient::decodeAsyncError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                    # the argument can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                    if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                        hash<auto> arg = {} + ex.arg;
+                        if (arg.body) {
+                            RestClient::decodeAsyncError(arg, \info);
+                            arg.deserialized_body = info."response-body";
+                            rethrow ex.err, ex.desc, arg;
+                        }
                     }
                     rethrow ex.err, ex.desc, ex.arg;
                 }

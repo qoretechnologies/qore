@@ -457,15 +457,17 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
           "source": {"pointer": "/ship_with"}}, ...]}
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
         # Prefer the already-deserialized body when present.  RestClient parses JSON
         # response bodies into `deserialized_body` even when the underlying error is
         # raised as `HTTP-CLIENT-RECEIVE-ERROR` (where `ex.arg.body` is the raw JSON
         # *string*).  Without this we'd fall through to NT_STRING and only append the
         # raw JSON dump — defeating the structured v2/v3 envelope parsing below.
-        auto body = (ex.arg.deserialized_body.typeCode() == NT_HASH)
-            ? ex.arg.deserialized_body
-            : (ex.arg.body ?? ex.arg.response_body_raw);
+        auto body = (arg.deserialized_body.typeCode() == NT_HASH)
+            ? arg.deserialized_body
+            : (arg.body ?? arg.response_body_raw);
         switch (body.typeCode()) {
             case NT_STRING:
                 if (body.val()) {

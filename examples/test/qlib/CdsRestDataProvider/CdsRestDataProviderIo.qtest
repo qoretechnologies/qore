@@ -298,12 +298,15 @@ class FailingCdsRestClientIo inherits CdsRestClientIo {
         #! every GET fails
         bool fail_get = False;
         bool fail_entity_definitions = False;
+        #! the headers of every PATCH request, also of the ones that fail
+        list<hash<auto>> patch_hdrs = ();
     }
 
     constructor(hash<auto> opts) : CdsRestClientIo(opts) {
     }
 
     hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        patch_hdrs += hdr ?? {};
         if (fail_patch) {
             throw "PATCH-FAILED", "the request failed", fail_arg;
         }
@@ -657,6 +660,7 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
         }
         foreach auto arg in (({"status_code": 404}, <CdsErrArgStatus>{"status_code": 404})) {
             bcrest.fail_arg = arg;
+            bcrest.patch_hdrs = ();
             try {
                 bc.upsertRecord({"id": id});
                 assertTrue(False, "upsert should have failed: 404");
@@ -664,6 +668,10 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
                 # no ETag: the PATCH is made; its 404 creates the record, which the emulated organisation refuses
                 assertEq("0x8006088a", ex.err, sprintf("%y", arg));
             }
+            # the PATCH was sent, once and without an If-Match header: the GET of the ETag took its 404 for no ETag
+            # (a GET error that was thrown on would have reached the creation of the record with no PATCH at all)
+            assertEq(1, bcrest.patch_hdrs.size(), sprintf("%y", arg));
+            assertFalse(bcrest.patch_hdrs[0].hasKey("If-Match"), sprintf("%y", arg));
         }
     }
 

@@ -280,8 +280,10 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
         surface as-is.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         switch (body.typeCode()) {
             case NT_STRING:
                 if (body.val()) {
@@ -325,7 +327,7 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
                 break;
             }
         }
-        return sprintf("%s (request path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (request path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried
