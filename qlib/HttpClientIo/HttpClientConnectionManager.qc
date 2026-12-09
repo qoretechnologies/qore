@@ -8316,6 +8316,16 @@ printf("%d connection(s) migrated\n", migrated);
                 conns = select conns, $1.isClosed() || $1.getPollOperation().hasError()
                     || $1.getOutstandingStreamCount() == 0;
             }
+            # an HTTP/3 connection that failed without reaching a server records its address family before it leaves
+            # the pool, as in evictDeadConnections(): the creation that follows the eviction (getConnection(),
+            # acquireConnectionAsync()) would otherwise not see it in the pool (see getH3AvoidedFamilies()) and connect
+            # in the same family again (qore#8896)
+            int now = clock_get_monotonic_us();
+            foreach HttpClientConnection c in (conns) {
+                if (c.getProtocol() == "h3" && (c.isClosed() || c.getPollOperation().hasError())) {
+                    recordH3FamilyFailureLocked(key, c, c.getPollOperation().getError().err, now);
+                }
+            }
             if (pool.hasKey(key)) {
                 # Build a set of connection IDs to evict for O(1) lookup
                 hash<string, bool> evict_ids;
