@@ -228,8 +228,11 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   refuses, which a poll operation would otherwise be given again on every step until its deadline; and
   `acquireConnectionAsync()` checks `max_connections_per_host` before it creates a connection, also before a race
   (`findAsyncReusableLocked() ?? takeAtLimitForAsyncLocked()`), as `getConnection()` does.  A `request()` with its
-  own `max_response_body_size`, which is made with a poll operation, is made as a plain request in a
-  `continuePoll()`, with the body checked once it is received.
+  own `max_response_body_size`, which is made with a poll operation, is made in a `continuePoll()` with
+  `HttpClientStreamHandle::requestWithBodyLimit()`, which receives the response as a stream, as the poll operation
+  does: the request's limit replaces the manager's (the connection's limit applies only to a body received
+  whole), the octets received are counted as they arrive, the decoded body is limited too, and the body of a
+  redirect that is followed is discarded unlimited.
 
 `RestClientIoAsyncConnector` in `RestClientIo.qm` implements this for the request and SSE startup
 operations.

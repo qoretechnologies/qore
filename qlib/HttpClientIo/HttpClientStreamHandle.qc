@@ -944,31 +944,7 @@ public class HttpClientStreamHandle {
     private auto waitForResponse(Future f, *int end_us, timeout wait_timeout, int submitted,
             bool deadline_bound = False) {
         while (True) {
-            # the wait is bounded by the deadline and by the inactivity timeout, if any; 0 waits indefinitely
-            int wait_us = 0;
-            if (end_us) {
-                wait_us = end_us - clock_get_monotonic_us();
-                if (wait_us <= 0) {
-                    # a response wait that ended at the request's deadline (#6429); not an inactivity timeout
-                    if (deadline_bound) {
-                        request_deadline_expired = True;
-                    }
-                    HttpClientIoSocketAccess::retireTimedOutStream(self);
-                    cancel();
-                    throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
-                }
-            }
-            if (io_timeout > 0) {
-                int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
-                if (io_us <= 0) {
-                    HttpClientIoSocketAccess::retireTimedOutStream(self);
-                    cancel();
-                    throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
-                }
-                if (!wait_us || io_us < wait_us) {
-                    wait_us = io_us;
-                }
-            }
+            int wait_us = getResponseWaitUs(end_us, wait_timeout, submitted, deadline_bound);
             try {
                 # rounded up, at least 1ms: a timeout of 0 means an infinite wait
                 return f.get(wait_us ? (wait_us + 999) / 1000 : 0);
@@ -978,6 +954,46 @@ public class HttpClientStreamHandle {
                 }
             }
         }
+    }
+
+    #! Returns the time for the next wait for the response of a request, in microseconds; 0 means no limit
+    /** The wait is bounded by the deadline and by the inactivity timeout, if any
+
+        @param end_us the overall deadline, if any, on the monotonic clock in microseconds
+        @param wait_timeout the overall timeout, for the error message
+        @param submitted the time the request was submitted, on the monotonic clock in microseconds
+        @param deadline_bound @ref True if \a end_us is the deadline of the stream's request; its expiry then sets
+        @ref request_deadline_expired
+
+        @throw HTTPCLIENT-TIMEOUT the deadline has passed, or no data was received on the connection for the
+        inactivity timeout; the stream is canceled
+    */
+    private int getResponseWaitUs(*int end_us, timeout wait_timeout, int submitted, bool deadline_bound) {
+        int wait_us = 0;
+        if (end_us) {
+            wait_us = end_us - clock_get_monotonic_us();
+            if (wait_us <= 0) {
+                # a response wait that ended at the request's deadline (#6429); not an inactivity timeout
+                if (deadline_bound) {
+                    request_deadline_expired = True;
+                }
+                HttpClientIoSocketAccess::retireTimedOutStream(self);
+                cancel();
+                throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
+            }
+        }
+        if (io_timeout > 0) {
+            int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
+            if (io_us <= 0) {
+                HttpClientIoSocketAccess::retireTimedOutStream(self);
+                cancel();
+                throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
+            }
+            if (!wait_us || io_us < wait_us) {
+                wait_us = io_us;
+            }
+        }
+        return wait_us;
     }
 
     #! Performs a synchronous request and returns the response
@@ -1123,23 +1139,151 @@ public class HttpClientStreamHandle {
             if (ex.err =~ /^HTTP(CLIENT|[123])-CANCELLED$/) {
                 throw "HTTPCLIENT-CANCELLED", "request was cancelled";
             }
-            # Let connection errors and the errors of requests that the server refused propagate unwrapped so the
-            # connection manager can detect, evict dead connections, and send the request again
-            if (HttpClientIo::HttpClientConnectionManager::isConnectionErrorStatic(ex.err)
-                    || HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic(ex.err)) {
-                rethrow;
-            }
-            # a request that was not written on a connection taken from the pool (data that the server sent as it
-            # closed the idle connection, such as a 408) is sent again by the connection manager (qore#7345); on a
-            # connection created for the request, the same error is wrapped as before
-            if (connection_reused && HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex)) {
-                rethrow;
-            }
-            # response body decoding errors are reported with the same error as by the futures and HttpBodyDecompressor
-            if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE" || ex.err == "ENCODING-ERROR") {
+            if (isRequestErrorRaisedAsIs(ex)) {
                 rethrow;
             }
             # the argument of the error, such as the start of an invalid status line (qore#7485), is kept
+            throw "HTTPCLIENT-REQUEST-ERROR", sprintf("%s: %s", ex.err, ex.desc), ex.arg;
+        }
+    }
+
+    #! Returns @ref True if the error of a submitted request is raised as it is, @ref False if it is raised as
+    #! \c HTTPCLIENT-REQUEST-ERROR
+    private bool isRequestErrorRaisedAsIs(hash<ExceptionInfo> ex) {
+        # Let connection errors and the errors of requests that the server refused propagate unwrapped so the
+        # connection manager can detect, evict dead connections, and send the request again
+        if (HttpClientIo::HttpClientConnectionManager::isConnectionErrorStatic(ex.err)
+                || HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic(ex.err)) {
+            return True;
+        }
+        # a request that was not written on a connection taken from the pool (data that the server sent as it
+        # closed the idle connection, such as a 408) is sent again by the connection manager (qore#7345); on a
+        # connection created for the request, the same error is wrapped as before
+        if (connection_reused && HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex)) {
+            return True;
+        }
+        # response body decoding errors are reported with the same error as by the futures and HttpBodyDecompressor
+        return ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE" || ex.err == "ENCODING-ERROR";
+    }
+
+    #! Performs a request whose response body is limited as it is received, and returns the response
+    /** As @ref request(), but the response is received as a stream (see @ref startStreaming() and @ref readData()),
+        as a poll operation receives it (see @ref HttpClientRequestPollOperation): the octets of the body as received
+        (before a content coding is decoded) are limited by \a max_body as they arrive, and the maximum response body
+        size of the connection (the \c max_response_body_size option of the connection manager), which limits a body
+        that is received whole, does not apply.  The body is then decoded as by @ref request(), and the decoded body is
+        limited by \a max_body as well.
+
+        @ref HttpClientConnectionManager::request() makes a request with a \c max_response_body_size option of its own
+        this way in the \c continuePoll() of a poll operation, where the poll operation that makes it elsewhere could
+        not run until the \c continuePoll() returns (qore#8896).
+
+        @param method HTTP method (GET, POST, etc.)
+        @param path request path
+        @param headers request headers (optional)
+        @param body request body (optional)
+        @param timeout_ms request timeout (uses default if not specified)
+        @param max_body the maximum size of the response body, as received and as decoded; 0 means no limit
+        @param discarded if given, called with the response headers (the hash returned by @ref getResponse()) when the
+        first octets of the body arrive; @ref True means that the caller discards the body (a redirect that is
+        followed, for example): the body is then neither limited nor returned
+
+        @return the response hash with status_code, headers, body
+
+        @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds \a max_body, as received or as decoded;
+        the stream is canceled when the body as received exceeds it
+        @throw HTTPCLIENT-REQUEST-ERROR if the request fails; the description gives the error of the request, and the
+        argument is that of the error
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel())
+        @throw HTTPCLIENT-STATE-ERROR the stream is in use (another request was made on it) or has ended
+        @throw HTTPCLIENT-TIMEOUT if the request times out, also while it waits for its connection to become ready
+        @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw THREAD-CANCELLED the thread was cancelled while it waited for its connection to become ready
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready
+
+        @since HttpClientIo 1.0
+    */
+    hash<auto> requestWithBodyLimit(string method, string path, *hash<auto> headers, *data body,
+            *timeout timeout_ms, int max_body, *code discarded) {
+        # the waits of this call are bounded as those of request()
+        timeout wait_timeout = timeout_ms ?? request_timeout;
+        *int end_time = wait_timeout > 0 ? clock_get_monotonic_us() + wait_timeout * 1000 : NOTHING;
+        bool deadline_bound = False;
+        if (request_deadline) {
+            if (!end_time || request_deadline <= end_time) {
+                end_time = request_deadline;
+                deadline_bound = True;
+                if (request_limit) {
+                    wait_timeout = request_limit;
+                }
+            }
+        }
+
+        startStreaming(method, path, headers, False, body);
+        int submitted = clock_get_monotonic_us();
+        bool limited = max_body > 0;
+        # True once the caller decided whether it keeps the body
+        bool decided = !discarded;
+        bool keep = True;
+        list<binary> chunks = ();
+        int size = 0;
+        try {
+            while (True) {
+                int wait_us = getResponseWaitUs(end_time, wait_timeout, submitted, deadline_bound);
+                # rounded up, at least 1ms; no timeout waits indefinitely
+                auto item = readData(wait_us ? (wait_us + 999) / 1000 : NOTHING);
+                if (!exists item) {
+                    # the wait ended without data; the deadline is checked again
+                    continue;
+                }
+                bool end = False;
+                *data chunk;
+                if (item.typeCode() == NT_HASH) {
+                    if (item.error) {
+                        throw item.error.err ?? "HTTPCLIENT-RECEIVE-ERROR", item.error.desc ?? sprintf("%y", item.error),
+                            item.error;
+                    }
+                    chunk = item.body;
+                    end = item.end_stream.toBool();
+                } else {
+                    chunk = item;
+                }
+                if (chunk) {
+                    if (!decided) {
+                        decided = True;
+                        keep = !discarded(getResponse() ?? {});
+                    }
+                    if (keep) {
+                        binary bin = chunk.typeCode() == NT_BINARY ? chunk : binary(chunk);
+                        size += bin.size();
+                        if (limited && size > max_body) {
+                            cancel();
+                            throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body exceeds the "
+                                "maximum response body size of %d bytes", max_body);
+                        }
+                        chunks += bin;
+                    }
+                }
+                if (end) {
+                    break;
+                }
+            }
+            hash<auto> rv = (getResponse() ?? {}) - ("body", "end_stream");
+            if (chunks) {
+                binary bin;
+                map bin += $1, chunks;
+                rv.body = bin;
+            }
+            return normalizeResponseBody(rv, max_body, assumed_encoding, decode_text, decode_content);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cancellation of the stream is reported with the cancellation error of the connection's protocol
+            if (ex.err =~ /^HTTP(CLIENT|[123])-CANCELLED$/) {
+                throw "HTTPCLIENT-CANCELLED", "request was cancelled";
+            }
+            if (isRequestErrorRaisedAsIs(ex)) {
+                rethrow;
+            }
             throw "HTTPCLIENT-REQUEST-ERROR", sprintf("%s: %s", ex.err, ex.desc), ex.arg;
         }
     }
