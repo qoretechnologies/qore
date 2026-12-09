@@ -60,7 +60,8 @@ public namespace ReinjectedNoOriginFunctionNs {
     it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A class,
     constant or enum of another module, or a module's class, constant or enum that code outside a module makes
     again, is kept as well, and the redeclaration adds no export (qore#9136), a constant or an enum only with the same
-    value (qore#9159); such a typedef is a duplicate, and the parse fails.
+    value (qore#9159); such a typedef is a duplicate, and the parse fails; so is a typedef declared again without
+    \c public.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -197,6 +198,12 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             \nonModuleRedeclaration());
         addTestCase("a typedef that the Program's own source declared in an inherited namespace is a duplicate",
             \ownTypedefDuplicate());
+        addTestCase("a reinjected module that declares its inherited public typedef without 'public' is refused",
+            \nonPublicTypedefRedeclaration());
+        addTestCase("a module that declares the parent's public typedef without 'public' is refused", sub () {
+            noOriginTypedefRefused("NonPublic", "typedef Names = list<string>;\n",
+                "typedef 'Names' has already been defined in '::ReinjectedNoOriginTypedefNs'");
+        });
         set_return_value(main());
     }
 
@@ -498,6 +505,63 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         pgm.parsePending(decl, "first");
         assertThrows("PARSE-EXCEPTION", "typedef 'Own' has already been defined in '::ReinjectedNoOriginTypedefNs'",
             \pgm.parsePending(), (decl, "second"));
+    }
+
+    #! Writes the source of a module in a directory of its own under the temporary directory and returns its path
+    /** For a source of a module with the name of a module that is loaded already, which a reinjection loads from
+        another file
+    */
+    private string writeVariant(string dir, string name, string source) {
+        string path = tmp.path + DirSep + dir + DirSep + name + ".qm";
+        mkdir(dirname(path));
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+
+    #! A reinjected module whose source declares its inherited public typedef again, but without \c public
+    /** Only a public redeclaration of a public typedef is kept in place of the inherited one (qore#8975); the
+        reinjection fails, and the module can be reinjected with its source afterwards
+    */
+    nonPublicTypedefRedeclaration() {
+        string api = "ReinjectedNonPublicTypedefApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        string decl = "    public typedef Names = list<string>;\n";
+        string source = apiSource(api);
+        assertGt(-1, source.find(decl));
+        source = replace(source, decl, "    typedef Names = list<string>;\n");
+        string non_public_path = writeVariant("non-public", api, source);
+        assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s'", api),
+            \inheritingProgram().loadApplyToUserModule(), (non_public_path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+
+        # the module's source is reinjected afterwards, and the module exports its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = "ReinjectedNonPublicTypedefUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
+    #! A module declares the typedef that this Program's own code made in a way that is not kept in its place
+    /** A Program created here inherits the public typedef; a module whose source declares it without \c public is
+        refused (qore#8975)
+
+        @param kind distinguishes the modules of the case
+        @param decl the declaration of the module
+        @param error the expected parse error
+    */
+    private noOriginTypedefRefused(string kind, string decl, string error) {
+        string ns = "ReinjectedNoOriginTypedefNs";
+        string mod = "ReinjectedNoOriginTypedef" + kind + "Module";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
+        assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().loadApplyToUserModule(), (mod_path, True));
+        assertNothing(get_module_hash(){mod});
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
