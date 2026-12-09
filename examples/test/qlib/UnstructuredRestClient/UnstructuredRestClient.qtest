@@ -12,6 +12,7 @@
 %requires ../../LiveProviderTest.qm
 %requires Mime
 %requires ConnectionProvider
+%requires Logger
 %requires QoreRagTypes
 %requires QoreRagUtils
 %requires UnstructuredRestClient
@@ -335,6 +336,7 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         addTestCase("ping honors an explicit ping_method/ping_path", \pingOverrideTest());
         addTestCase("ping moves the connection to the deployment that accepts the key",
             \pingAdoptsWorkingDeploymentTest());
+        addTestCase("the credentials of a URL are masked in exceptions and logs", \urlCredentialMaskTest());
         addTestCase("ping never probes other origins for self-hosted deployments",
             \pingSelfHostedDoesNotProbeOtherOriginsTest());
         addTestCase("normalizeEndpointUrl handles schemes, ports, userinfo, paths, and IPv6",
@@ -757,11 +759,17 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         # configured is one of the known deployments (with a different scheme/trailing slash to
         # exercise URL normalization), so adoptWorkingApiUrl() retries the other known deployment
         string configured_known = replace(configured.getUrl(), "http://", "unstructuredhttp://") + "/";
+        # the servers are stopped, not waited for: a server that the ping does not reach ends at once
+        on_exit {
+            configured.stop();
+            working.stop();
+        }
         TestUnstructuredConnection conn = getTestConnection(configured, NOTHING,
             (configured_known, working.getUrl()));
         hash<auto> ping = conn.ping(True);
-        configured.wait();
-        working.wait();
+        configured.stop();
+        working.stop();
+        assertEq((1, 1), (configured.requests, working.requests), "premise: both deployments are pinged");
         assertEq(NOTHING, configured.error);
         assertEq(NOTHING, working.error);
 
@@ -775,6 +783,112 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         # ... and the connection now targets it, so calls made before the platform reloads the
         # connection do not go back to the deployment that rejected the key
         assertEq(working.getUrl(), conn.getAsync().getSafeUrl());
+    }
+
+    #! The password and the query values of a URL, which can hold credentials, are masked where the module puts the
+    #! URL in an exception or a log message
+    private urlCredentialMaskTest() {
+        # obviously fake credentials
+        const string Pass = "fake-pass-9001";
+        const string QueryKey = "fake-query-key-9001";
+        string url = sprintf("http://fake-user:%s@selfhosted.test:8000/general?api_key=%s", Pass, QueryKey);
+
+        # the Platform API options of a self-hosted URL without platform_url
+        hash<ExceptionInfo> ex = getException(sub () {
+            UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformOptions({"url": url, "apikey": "k"});
+        });
+        checkMasked("getPlatformOptions()", "UNSTRUCTURED-PLATFORM-URL-ERROR", ex, Pass, QueryKey);
+
+        # the same through the Platform client of a connection
+        UnstructuredRestClient::UnstructuredRestConnection conn("cred-mask-test", "Unstructured test connection", url,
+            {"monitor": False}, {"apikey": "k", "http_version": "1.1"});
+        ex = getException(sub () { conn.getPlatformClient(); });
+        checkMasked("getPlatformClient()", "UNSTRUCTURED-PLATFORM-URL-ERROR", ex, Pass, QueryKey);
+
+        # the log message of a ping that moves the connection to the deployment that accepts the key names the
+        # configured URL and the one that it moves to, which have a password (a subclass lists them as known
+        # deployments)
+        CaptureServer configured("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+        CaptureServer working("[]", "200 OK", "127.0.0.1");
+        string configured_url = replace(configured.getUrl(), "http://", "http://fake-user:" + Pass + "@");
+        string working_url = replace(working.getUrl(), "http://", "http://fake-user:" + Pass + "@");
+        # the servers are stopped, not waited for: a server that the ping does not reach ends at once
+        on_exit {
+            configured.stop();
+            working.stop();
+        }
+        TestUnstructuredConnection pconn(configured_url, {"apikey": "ping-key", "http_version": "1.1"},
+            (configured_url, working_url));
+        StringOutputStream out();
+        Logger logger("cred-mask", LoggerLevel::getLevelInfo());
+        LoggerAppenderStream appender("out", new LoggerLayoutPattern("%m%n"), new StreamWriter(out));
+        appender.open();
+        logger.addAppender(appender);
+        pconn.setLogger(logger);
+        hash<auto> ping = pconn.ping(True);
+        configured.stop();
+        working.stop();
+        assertEq((1, 1), (configured.requests, working.requests), "premise: both deployments are pinged");
+        assertTrue(ping.ok, sprintf("premise: the ping moves the connection: %s", ping.info ?? "no info"));
+        string log = out.getData();
+        assertRegex("is not accepted by .* but is accepted by", log, "premise: the move is logged");
+        assertEq(-1, log.find(Pass), "the password of the URL is not logged: " + log);
+        assertEq(2, (log =~ x/(fake-user:<masked>@)/g).size(),
+            "both URLs are logged with the password masked: " + log);
+
+        # the log message of a ping that finds no deployment that accepts the key names the configured URL and the
+        # rejected ones, which have passwords of their own
+        {
+            const string ConfiguredPass = "fake-cfg-pass-9001";
+            const string CandidatePass = "fake-cand-pass-9001";
+            CaptureServer rejecting("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+            CaptureServer other("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+            string rejecting_url = replace(rejecting.getUrl(), "http://", "http://fake-user:" + ConfiguredPass + "@");
+            string other_url = replace(other.getUrl(), "http://", "http://fake-user:" + CandidatePass + "@");
+            on_exit {
+                rejecting.stop();
+                other.stop();
+            }
+            TestUnstructuredConnection rconn(rejecting_url, {"apikey": "ping-key", "http_version": "1.1"},
+                (rejecting_url, other_url));
+            StringOutputStream rout();
+            Logger rlogger("cred-mask-rejected", LoggerLevel::getLevelInfo());
+            LoggerAppenderStream rappender("out", new LoggerLayoutPattern("%m%n"), new StreamWriter(rout));
+            rappender.open();
+            rlogger.addAppender(rappender);
+            rconn.setLogger(rlogger);
+            hash<auto> rping = rconn.ping();
+            rejecting.stop();
+            other.stop();
+            assertEq((1, 1), (rejecting.requests, other.requests), "premise: both deployments are pinged");
+            assertFalse(rping.ok, "premise: no deployment accepts the key");
+            string rlog = rout.getData();
+            assertRegex("or by any other known deployment", rlog, "premise: the rejections are logged");
+            assertEq(-1, rlog.find(ConfiguredPass), "the password of the configured URL is not logged: " + rlog);
+            assertEq(-1, rlog.find(CandidatePass), "the password of the rejected URL is not logged: " + rlog);
+            assertEq(2, (rlog =~ x/(fake-user:<masked>@)/g).size(),
+                "both URLs are logged with the password masked: " + rlog);
+        }
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
+    }
+
+    #! Checks that an exception names the host of the URL and has neither the password nor the query value
+    private checkMasked(string label, string err, hash<ExceptionInfo> ex, string pass, string query_key) {
+        assertEq(err, ex.err, label + ": " + ex.desc);
+        string text = sprintf("%y", ex{"desc", "arg"});
+        assertEq(-1, text.find(pass), label + ": the password is not in the exception: " + text);
+        assertEq(-1, text.find(query_key), label + ": the query value is not in the exception: " + text);
+        assertNeq(-1, text.find("selfhosted.test:8000"), label + ": the exception names the endpoint: " + text);
+        assertNeq(-1, text.find("api_key=<masked>"), label + ": the query value is masked: " + text);
     }
 
     #! A self-hosted/custom deployment must never send its API key to another origin on 401/403

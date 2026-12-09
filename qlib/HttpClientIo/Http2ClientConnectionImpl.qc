@@ -131,6 +131,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
     /** The capacity check is performed atomically inside poll_op.submitRequest()
         under the stream_lock.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise) {
@@ -386,6 +387,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @note The capacity check is performed atomically inside
         poll_op.submitRequestStreaming() under stream_lock, so there is no TOCTOU gap.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestStreaming(string method, string path, *hash<auto> headers, *data body,
             Channel channel, bool streaming = False, *EventNotifier notifier,
@@ -402,7 +404,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)", method, path, streaming);
+        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
+            method, http_client_diagnostic_target(path), streaming);
         int stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, notifier, sse_install_eligible);
 
@@ -426,6 +429,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers, *data body,
             Queue queue, *EventNotifier notifier) {
@@ -441,7 +445,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
         int stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
 

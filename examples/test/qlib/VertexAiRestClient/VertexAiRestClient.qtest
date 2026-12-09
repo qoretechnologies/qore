@@ -1187,6 +1187,24 @@ public class VertexAiTest inherits QUnit::Test {
         }
         assertEq("EMBEDDER-ERROR", caught_err, "non-int attempts must not raise RUNTIME-TYPE-ERROR");
         assertEq("two", caught_arg.attempts);
+
+        # 3. Non-hash ex.arg shapes (string, list, NOTHING) must default attempts to 1, never call hasKey() on non-hash
+        foreach auto bad_arg in (("plain string arg", ("a", "b"), NOTHING)) {
+            HashdeclThrowingVertexEmbedder emb_nh(cfg, new HashdeclThrowingVertexRetryPolicy(
+                "CUSTOM-VERTEX-EMBED", "simulated non-hash arg", bad_arg));
+            caught_err = NOTHING;
+            caught_arg = NOTHING;
+            try {
+                emb_nh.encode("hello");
+            } catch (hash<ExceptionInfo> ex) {
+                caught_err = ex.err;
+                caught_arg = ex.arg;
+            }
+            assertEq("EMBEDDER-ERROR", caught_err,
+                sprintf("non-hash arg %y must not raise PSEUDO-METHOD-DOES-NOT-EXIST", bad_arg));
+            assertEq("CUSTOM-VERTEX-EMBED", caught_arg.err);
+            assertEq(1, caught_arg.attempts);
+        }
     }
 
     private VertexAiRestClient::VertexAiLlmProvider newProvider() {

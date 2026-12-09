@@ -172,7 +172,7 @@ public:
     //! initialization
     DLLLOCAL static void init(ExceptionSink* xsink);
 
-    //! removes the fork handlers of the static locks; called when the module is deleted
+    //! releases the start time and removes the fork handlers of the static locks; called when the module is deleted
     DLLLOCAL static void del();
 
 protected:

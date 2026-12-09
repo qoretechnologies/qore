@@ -3328,15 +3328,31 @@ void* qore_quiescent_wait_enter() noexcept {
     return reinterpret_cast<void*>(state);
 }
 
+#ifdef DEBUG
+static void qore_quiescent_scope_misuse(const char* what);
+#endif
+
 void qore_quiescent_wait_leave(void* state) noexcept {
     if (!state) {
         return;
     }
     uintptr_t s = reinterpret_cast<uintptr_t>(state);
-    ThreadData* td = reinterpret_cast<ThreadData*>(s & ~QORE_QUIESCENT_WAIT_CLEARED);
-    // left in the thread that entered it, which has not been deregistered meanwhile
-    assert(td == thread_data.get());
-    assert(td->quiescent_wait_depth);
+    // the address of the ThreadData that the scope was entered with, as an integer only: no pointer is formed from it
+    uintptr_t entered = s & ~QORE_QUIESCENT_WAIT_CLEARED;
+    // A scope that spans q_deregister_foreign_thread() is refused (debug builds assert), but a release build must not
+    // write to the ThreadData that the deregistration freed, so the thread's live data is compared by address first
+    // and is the only pointer used afterwards.  The thread has no live data after the
+    // deregistration, or a new one after a re-registration, which can be allocated at the address of the freed one
+    // (ABA): its quiescent_wait_depth is 0 then, as every scope that is open in the thread when it is left was entered
+    // before the deregistration, and the scopes entered after it are strictly nested in it and are left first, so a
+    // depth of 0 identifies the stale scope.
+    ThreadData* td = thread_data.get();
+    if (entered != reinterpret_cast<uintptr_t>(td) || !td->quiescent_wait_depth) {
+#ifdef DEBUG
+        qore_quiescent_scope_misuse("a quiescent wait left after the thread was deregistered");
+#endif
+        return;
+    }
     --td->quiescent_wait_depth;
     if (s & QORE_QUIESCENT_WAIT_CLEARED) {
         qore_publish_type_epoch(td->type_epoch);
@@ -3364,6 +3380,16 @@ int64 qore_dbg_quiescent_wait_misuse(bool arm) {
     }
     qore_quiescent_misuse_armed.store(false, std::memory_order_release);
     return qore_quiescent_misuse_count.exchange(0, std::memory_order_relaxed);
+}
+
+//! a misuse of a quiescent wait that is counted while armed, else reported and asserted (qore#8758)
+static void qore_quiescent_scope_misuse(const char* what) {
+    if (qore_quiescent_misuse_armed.load(std::memory_order_acquire)) {
+        qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    fprintf(stderr, "%s (qore#8758)\n", what);
+    assert(false);
 }
 
 void qore_quiescent_wait_check_entry(const char* what) {
@@ -3401,19 +3427,6 @@ QoreQuiescentWaitHelper::QoreQuiescentWaitHelper() noexcept : priv(qore_quiescen
 
 QoreQuiescentWaitHelper::~QoreQuiescentWaitHelper() noexcept {
     qore_quiescent_wait_leave(priv);
-}
-
-QoreTypeUnsafeFrameHelper::QoreTypeUnsafeFrameHelper() : td(thread_data.get()) {
-    if (td) {
-        ++static_cast<ThreadData*>(td)->type_unsafe_frames;
-    }
-}
-
-QoreTypeUnsafeFrameHelper::~QoreTypeUnsafeFrameHelper() {
-    if (td) {
-        assert(static_cast<ThreadData*>(td)->type_unsafe_frames);
-        --static_cast<ThreadData*>(td)->type_unsafe_frames;
-    }
 }
 
 void qore_type_unsafe_frame_add(int delta) {
@@ -10916,12 +10929,16 @@ static bool qore_foreign_code_counts(ThreadData* td, const ThreadData::ModuleIni
     contexts that only such a sandbox governed (for the creator of a capability scope; see
     qore_scope_creator_is_sandboxed())
     @param visit called with each governing manager; returns false to end the walk
+    @param past_trusting true to go on past a Program's own manager that governs alone if it trusts uncontrolled APIs
+    (a trusted (governed) manager), for the restriction of the code: such a manager governs its Program's code for
+    its interrupts, limits and I/O policies, but code that it governs and that runs for restricted code (a caller
+    Program further out) is restricted as well (qore#8947)
 
     @return false if \a visit ended the walk, true otherwise
 */
 template <typename V>
 static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id, bool policy, bool skip_inherited,
-        V& visit) {
+        V& visit, bool past_trusting = false) {
     assert(td);
     assert(!pgm_id || !*pgm_id);
     // a module initialization barrier: nothing that the thread had when it was set is used
@@ -11082,7 +11099,8 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             }
         }
     } report_contrib{pgm_id, contrib_id};
-    auto try_pgm = [pgm_id, policy, &visit, &visited_any, &contrib_id](QoreProgram* p, bool& rv) -> bool {
+    auto try_pgm = [pgm_id, policy, past_trusting, &visit, &visited_any, &contrib_id](QoreProgram* p, bool& rv)
+            -> bool {
         if (!p) {
             return false;
         }
@@ -11108,8 +11126,10 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             return false;
         }
         // a manager that code a sandbox governs set adds to the sandbox of the callers, as a kept sandbox does; only a
-        // manager that governs alone ends the walk
-        const bool ends = own && !own_additive;
+        // manager that governs alone ends the walk.  For the restriction of the code, a trusted (governed) manager
+        // does not end it: the code that it governs runs for its callers, and a restricting sandbox further out
+        // still restricts it (qore#8947)
+        const bool ends = own && !own_additive && !(past_trusting && own->getUncontrolledApiPolicy());
         // the Program whose manager governs alone is reported, as before; otherwise the innermost Program that
         // contributes a manager (see report_contrib)
         if (pgm_id) {
@@ -11390,7 +11410,58 @@ static QoreSandboxManager* find_thread_provenance_ref(bool policy,
     return collect.combine();
 }
 
-bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
+//! Returns true if a sandbox context or provenance frame that the walks of the thread's sandboxes reach was captured by
+//! restricted code or code acting for it (QoreSandboxContext::restricted; qore#7737)
+/** Such a context records the managers of the capturing code as its own walk found them, so for code that a trusted
+    (governed) manager governs and that ran for restricted code it records only the trusted manager: the flag tells
+    that the work that continues it (a thread that the code started, a closure that it created and that runs later)
+    is restricted (qore#8947).  The contexts and frames are those that visit_thread_sandbox_stack() and
+    visit_thread_provenance() visit, with the same module initialization, trusted build and policy barriers.
+
+    For a policy lookup, a context counts if the policy lookup of the capturing code refused it uncontrolled APIs
+    (QoreSandboxContext::policy_restricted): a context that code captured in a policy barrier or a system-policy
+    capability, where the sandboxes of its callers outside do not govern its policy, does not make the work that
+    continues it restricted for a policy lookup, which finds no manager of those callers either
+*/
+static bool qore_thread_reached_context_restricted(ThreadData* td, bool policy) {
+    auto counts = [policy](const QoreSandboxContext* ctx) -> bool {
+        return policy ? ctx->policy_restricted : ctx->restricted;
+    };
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    // the context of an operation continued for another thread, or else the sandbox that the thread inherited, as
+    // visit_thread_sandbox_stack() resolves them
+    const QoreSandboxContext* continued = (policy && td->trusted_policy_depth
+        && td->sandbox_context == td->trusted_policy_context) ? nullptr : td->sandbox_context;
+    if (mib && continued == mib->sandbox_context) {
+        continued = nullptr;
+    }
+    if (continued) {
+        if (counts(continued)) {
+            return true;
+        }
+    } else if (!(policy && td->sandbox_policy_barrier)) {
+        const QoreSandboxContext* inherited = td->inherited_sandbox_context;
+        if (inherited && !(mib && inherited == mib->inherited_sandbox_context) && counts(inherited)) {
+            return true;
+        }
+    }
+    // the provenance frames, as visit_thread_provenance() resolves them
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
+            break;
+        }
+        if (mib && frame == mib->provenance) {
+            break;
+        }
+        if (counts(frame->getContext())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool past_trusting) {
     // no manager exists: none can refuse them (qore#7374); none is found, as a walk that visits no manager reports,
     // so the caller applies the fail-closed rule of policy lookups as it does after a full walk (issue #6942)
     if (qore_no_sandbox_manager_seen()) {
@@ -11413,8 +11484,15 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
         }
         return sm->getUncontrolledApiPolicy();
     };
-    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
-        && visit_thread_provenance(td, policy, false, allows);
+    // a trusted manager of a Program does not end the walk: code that it governs and that runs for restricted code is
+    // restricted (see sandbox_manager_classes; qore#8947), unless the sandbox of the calling code alone is asked for
+    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, allows, past_trusting)
+            || !visit_thread_provenance(td, policy, false, allows)) {
+        return false;
+    }
+    // and so is the work that such code continues in another thread or later (a thread that it started, a closure
+    // that it created), whose context records only the trusted manager and that it was captured for restricted code
+    return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
 bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
@@ -11429,6 +11507,10 @@ bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
         }
         return sm->getRawDatasourcePolicy();
     };
+    // unlike the restriction of the code (past_trusting there), the walk ends at a Program's own manager that governs
+    // alone, also one that trusts uncontrolled APIs: the choice of connection targets is an I/O policy of the code's
+    // own sandbox, which governs its code alone for it, as for the file system and the network, also while the code
+    // runs for restricted code (see sandbox_manager_classes; qore#8947)
     return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
         && visit_thread_provenance(td, policy, false, allows);
 }
@@ -13994,34 +14076,49 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restri
     }
 }
 
-int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
-    info = QoreImmediateCallerInfo();
-    ThreadData* td = thread_data.get();
-    if (!td || !td->current_pgm) {
-        return -1;
-    }
+namespace {
+//! A switch between the code of different Programs on the thread (see qore_get_program_switches())
+/** Switch i entered frame i (frame 0 is the running code) from the code of frame i + 1, which was the Program
+    \a old_pgm
+*/
+struct QoreProgramSwitch {
+    //! the Program of the code of frame i + 1
+    const QoreProgram* old_pgm;
+    //! the innermost provenance frame of the thread when it switched
+    const QoreSandboxProvenanceHelper* head;
+    //! the program context helper of the switch, or the one current when a QoreProgramContextHelper switched
+    const ProgramThreadCountContextHelper* ctx;
+    //! the index of a QoreProgramContextHelper switch, or -1 for the switch of a program context helper
+    ssize_t pch;
+};
+}  // namespace
+
+//! Returns the switches between the code of different Programs on the thread of \a td, innermost first
+/** Frame i (0 .. sw.size()) runs the code of the Program \c current_pgm (frame 0) or \c sw[i - 1].old_pgm; the
+    provenance frames applied after frame i was entered (\c sw[i].head, or all for the bottom frame) and before frame
+    i - 1 was entered (\c sw[i - 1].head) were applied while the code of frame i ran.
+
+    @param td the thread's data
+    @param sw set to the switches, innermost first
+    @param visible set to the number of switches whose old Program is known as the caller of the frame above it
+    (at most sw.size()): the innermost module initialization barrier (also one that is lifted) and the scope of work
+    of the thread hide the frames below them as callers, which are still counted, so that a frame's number does not
+    depend on them
+
+    @return 0 on success, -1 if the switches are not known (a broken nesting, or an allocation failed): fail closed
+*/
+static int qore_get_program_switches(ThreadData* td, std::vector<QoreProgramSwitch>& sw, size_t& visible) {
     // the innermost module initialization barrier, also one that is lifted: the code below it is not known as the
     // caller of the code above it (see qore_find_caller_program())
     const ThreadData::ModuleInitBarrier* mib = td->module_init_barriers.empty()
         ? nullptr : &td->module_init_barriers.back();
     const QoreCallerProgramScope* scope = td->caller_scope;
 
-    // the switches between the code of different Programs, innermost first: switch i entered frame i (frame 0 is the
-    // running code) from the code of frame i + 1, which was the Program \a old_pgm; \a head is the innermost provenance
-    // frame when it switched
-    struct Switch {
-        const QoreProgram* old_pgm;
-        const QoreSandboxProvenanceHelper* head;
-        //! the program context helper of the switch, or the one current when a QoreProgramContextHelper switched
-        const ProgramThreadCountContextHelper* ctx;
-        //! the index of a QoreProgramContextHelper switch, or -1 for the switch of a program context helper
-        ssize_t pch;
-    };
-    std::vector<Switch> sw;
     // the number of switches whose old Program is known as the caller of the frame above it: the walk of the caller
     // stops at a barrier or the scope of work, while the frames below are still counted, so that a frame's number
     // does not depend on them
-    size_t visible = static_cast<size_t>(-1);
+    visible = static_cast<size_t>(-1);
+    sw.clear();
     try {
         sw.reserve(16);
         // nothing switched since the barrier was set: the running code is the loader's, under the barrier
@@ -14056,13 +14153,29 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
             return -1;
         }
     } catch (std::bad_alloc&) {
+        // fail closed: the switches are unknown
+        return -1;
+    }
+    if (visible > sw.size()) {
+        visible = sw.size();
+    }
+    return 0;
+}
+
+int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
+    info = QoreImmediateCallerInfo();
+    ThreadData* td = thread_data.get();
+    if (!td || !td->current_pgm) {
+        return -1;
+    }
+    // the switches between the code of different Programs, innermost first
+    std::vector<QoreProgramSwitch> sw;
+    size_t visible;
+    if (qore_get_program_switches(td, sw, visible)) {
         // fail closed: the immediate caller is unknown
         return -1;
     }
     const size_t n = sw.size();
-    if (visible > n) {
-        visible = n;
-    }
     // the Program of frame i (0 .. n)
     auto frame_pgm = [&](size_t i) -> const QoreProgram* {
         return i ? sw[i - 1].old_pgm : td->current_pgm;
@@ -15531,6 +15644,10 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
                 return false;
             }())) {
         restricted = qore_caller_is_restricted();
+        // and its policy lookup: the restriction that a policy lookup of the work that continues the context keeps,
+        // which ends at a policy barrier as the lookup of the capturing code does (qore#8947); decided without
+        // allocating, before the managers are released into the context
+        policy_restricted = restricted && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy);
     }
     manager = current.release();
     policy_manager = policy.release();
@@ -15560,6 +15677,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     capturer_sandboxed = src->capturer_sandboxed;
     capturer_module = src->capturer_module;
     restricted = src->restricted;
+    policy_restricted = src->policy_restricted;
     app_id = src->app_id;
     // the chain origin and the attestation tag go with the work (qore#8257)
     chain_origin = src->chain_origin;
@@ -16187,6 +16305,304 @@ bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm) {
     return sm.getEnforcementLevel() == QSEL_TENANT_ISOLATION;
 }
 
+//! Leaves in \a acting only the managers of the code that called the trusted code that runs now (qore#8947)
+/** The walks of the thread's sandboxes (visit_thread_sandbox_stack(), visit_thread_provenance()) visit the sandboxes
+    that govern the current code whatever their place on the stack: also those of the provenance frames that the
+    trusted code itself applied after it was entered, for the receivers of the methods that it calls (an object of
+    another tenant whose method it calls, such as a builtin method of Serializable that serializes its receiver) and
+    for the closures and call references that it calls.  Such a frame restricts the code, but it is not code that the
+    trusted code runs for: the trusted code entered it, so it must not give the trusted code the objects of the sandbox
+    that it names.
+
+    The thread's frames are put in the order in which they were entered: the frames of the code of the Programs that
+    the thread switched between (qore_get_program_switches()), each with the provenance frames applied while its code
+    ran, innermost first, and the sandbox contexts of the thread (an operation continued for another thread, the sandbox
+    that the thread inherited) as the outermost callers.  The trusted code that runs now is that of the trusted
+    managers of the innermost frame with a trusted manager; it was entered at the outermost frame of any of those
+    managers, so that code that it called and that called it back does not count as its caller.  A manager of
+    \a acting is kept only if it governs a frame below that one, which is known as a caller (not hidden by a module
+    initialization barrier or the scope of work of the thread).  Only the managers that the walks found are kept, so a
+    sandbox that they do not reach (a caller's further out than a Program whose own manager governs alone) does not
+    become a caller here either.
+
+    The code between the trusted code's innermost frame and its entry is code that the trusted code called and that
+    called it back: a method of an object of another tenant that runs a closure or a call reference of the trusted
+    code, with arguments of its choice.  If a restricting manager that does not also govern a caller governs such code,
+    that code would make the trusted code act for the callers with the arguments and at the time that it chooses (it
+    would get a caller's objects through the trusted code): \a acting is then cleared, and the trusted code acts for
+    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not.
+
+    Fails closed: if the order of the frames is not known (a broken nesting) \a acting is cleared, and the code of
+    another Program that runs in the current one (ThreadData::runtime_po_state::code_pgm,
+    ThreadData::foreign_code_entries), whose place among the frames is not tracked here, is never a caller: a trusted
+    manager of such code counts as entered at the outermost frame, and a restricting manager of such code that does not
+    also govern a caller counts as one of code between the trusted code's innermost frame and its entry, which it may
+    be.
+
+    @param td the thread's data
+    @param acting the restricting managers that the walks found; on return only those of the callers of the trusted
+    code
+
+    @throw std::bad_alloc if a vector cannot grow
+*/
+static void qore_sandbox_owner_keep_trusted_callers(ThreadData* td, std::vector<const QoreSandboxManager*>& acting) {
+    assert(td);
+    std::vector<QoreProgramSwitch> sw;
+    size_t visible;
+    if (qore_get_program_switches(td, sw, visible)) {
+        acting.clear();
+        return;
+    }
+    const size_t n = sw.size();
+    // the place of a frame that is not known, or that is outside all of the thread's frames: the outermost one
+    static constexpr size_t outermost = static_cast<size_t>(-1);
+
+    // a sandbox (a member of a composition) of a frame, referenced while it is compared, with the place of the frame,
+    // counted from the innermost frame (1) outwards
+    struct Seen {
+        QoreSandboxManager* sm;
+        size_t place;
+        bool trusted;
+    };
+    struct SeenList {
+        std::vector<Seen> v;
+        ~SeenList() {
+            for (Seen& e : v) {
+                e.sm->deref(nullptr);
+            }
+        }
+    } seen;
+    auto note = [&seen](QoreSandboxManager* sm, size_t place) {
+        auto one = [&seen, place](QoreSandboxManager* m) {
+            seen.v.push_back({m, place, m->getUncontrolledApiPolicy()});
+            m->ref();
+        };
+        if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+            for (QoreSandboxManager* m : *members) {
+                one(m);
+            }
+        } else {
+            one(sm);
+        }
+    };
+    auto note_pgm = [&note](const QoreProgram* pgm, size_t place) {
+        if (!pgm) {
+            return;
+        }
+        QoreSandboxManager* own_ptr;
+        QoreSandboxManager* creator_ptr;
+        QoreSandboxManager* pending_ptr;
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getSandboxManagerRefs(own_ptr, creator_ptr, false,
+            nullptr, &pending_ptr);
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
+        for (QoreSandboxManager* sm : {own_ptr, creator_ptr, pending_ptr}) {
+            if (sm) {
+                note(sm, place);
+            }
+        }
+    };
+
+    // the frames of the code of the Programs that are known as callers, each after the provenance frames that were
+    // applied while its code ran (which are more inner than the frame's entry)
+    size_t place = 0;
+    const QoreSandboxProvenanceHelper* p = td->sandbox_provenance;
+    for (size_t i = 0; i <= visible; ++i) {
+        const QoreSandboxProvenanceHelper* stop = i < n ? sw[i].head : nullptr;
+        while (p && p != stop) {
+            if (QoreSandboxManager* sm = p->getContext()->manager) {
+                note(sm, ++place);
+            }
+            p = p->getPrevious();
+        }
+        if (p != stop) {
+            // the frame at the switch is not on the thread's chain of provenance frames: fail closed
+            acting.clear();
+            return;
+        }
+        note_pgm(i ? sw[i - 1].old_pgm : td->current_pgm, ++place);
+    }
+    // the sandbox contexts of the thread: callers of everything that it runs, if no frame is hidden
+    const size_t context_place = visible == n ? ++place : outermost;
+    for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+        if (!ctx) {
+            continue;
+        }
+        for (QoreSandboxManager* sm : {ctx->manager, ctx->provenance_manager}) {
+            if (sm) {
+                note(sm, context_place);
+            }
+        }
+    }
+    // code of another Program that runs in the current one, as visit_thread_sandbox_stack() counts it: its place is
+    // not known (see above)
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    if (qore_foreign_code_counts(td, mib, nullptr)) {
+        note_pgm(td->runtime_po_state.code_pgm, outermost);
+    }
+    for (size_t i = mib ? mib->foreign_entries : 0, e = td->foreign_code_entries.size(); i < e; ++i) {
+        const QoreProgram* pgm = td->foreign_code_entries[i];
+        if (qore_program_is_sandboxed(pgm)) {
+            note_pgm(pgm, outermost);
+        }
+    }
+
+    // the trusted managers of the innermost frame with one
+    size_t innermost_trusted = outermost;
+    for (const Seen& e : seen.v) {
+        if (e.trusted && e.place < innermost_trusted) {
+            innermost_trusted = e.place;
+        }
+    }
+    if (innermost_trusted == outermost) {
+        // the trusted code's place is not known: fail closed
+        acting.clear();
+        return;
+    }
+    // the trusted code was entered at the outermost frame of any of them
+    size_t entry = innermost_trusted;
+    for (const Seen& e : seen.v) {
+        if (!e.trusted || e.place <= entry) {
+            continue;
+        }
+        for (const Seen& t : seen.v) {
+            if (t.trusted && t.place == innermost_trusted && t.sm == e.sm) {
+                entry = e.place;
+                break;
+            }
+        }
+    }
+    if (entry == outermost) {
+        acting.clear();
+        return;
+    }
+    // true if a restricting manager governs a frame below the entry, which is known as a caller
+    auto is_caller = [&seen, entry](const QoreSandboxManager* sm) -> bool {
+        for (const Seen& e : seen.v) {
+            if (!e.trusted && e.sm == sm && e.place > entry && e.place != outermost) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // code between the innermost trusted frame and the entry, which the trusted code called and which called it back
+    // (also code whose place is not known, which may be there), that a restricting manager governs that is not also a
+    // caller's: that code may choose what the trusted code does for its callers, so it acts for none of them (fails
+    // closed); the restricting managers at the entry's place are those of the trusted code's own frame (members of a
+    // composition with its trusted manager), which are not callers either
+    for (const Seen& e : seen.v) {
+        if (e.trusted || e.place <= innermost_trusted || (e.place >= entry && e.place != outermost)) {
+            continue;
+        }
+        if (!is_caller(e.sm)) {
+            acting.clear();
+            return;
+        }
+    }
+    // the restricting managers of the frames below the entry, which are known as callers; a policy manager that the
+    // walks found is not noted with the frames (getSandboxManagerRefs() without the policy managers), so it is never
+    // kept (fails closed)
+    acting.erase(std::remove_if(acting.begin(), acting.end(), [&is_caller](const QoreSandboxManager* sm) {
+        return !is_caller(sm);
+    }), acting.end());
+}
+
+//! Returns the restricting managers of the restricted code that the current code runs for, if it is restricted that way
+/** Code that a trusted (governed) manager governs and that runs for restricted code is restricted (see
+    qore_thread_sandbox_allows_uncontrolled_apis(); qore#8947): it acts for the restricted code.  If a manager of
+    \a managers, the sandboxes of the current code as qore_capture_sandbox_provenance() records them, allows uncontrolled
+    APIs and the current code is restricted through its callers, \a acting is set to the managers that refuse
+    uncontrolled APIs and that govern the code through its callers (also as members of a composition), only those of
+    the code that called the trusted code (qore_sandbox_owner_keep_trusted_callers()), and true is returned;
+    \a acting may then be empty, which fails closed.
+
+    @param managers the managers of the current code
+    @param acting set to the restricting managers of the code that the current code runs for
+    @param held the managers added to \a acting, each referenced; the caller releases them once it no longer uses
+    \a acting, also when this function throws
+
+    @return true if the current code acts for restricted code as described above
+
+    @throw std::bad_alloc if a vector cannot grow
+*/
+static bool qore_sandbox_owner_acts_for_restricted(const std::vector<const QoreSandboxManager*>& managers,
+        std::vector<const QoreSandboxManager*>& acting, std::vector<QoreSandboxManager*>& held) {
+    if (std::none_of(managers.begin(), managers.end(),
+            [](const QoreSandboxManager* sm) { return sm->getUncontrolledApiPolicy(); })) {
+        return false;
+    }
+    // the code is restricted only through a caller that a sandbox refusing uncontrolled APIs governs
+    if (qore_thread_sandbox_allows_uncontrolled_apis(false)) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // each manager is visited while its reference is held, and referenced here, so that it stays alive after the walk
+    // while the managers are compared
+    auto add = [&acting, &held](QoreSandboxManager* sm) {
+        if (!sm->getUncontrolledApiPolicy() && std::find(acting.begin(), acting.end(), sm) == acting.end()) {
+            acting.push_back(sm);
+            held.push_back(sm);
+            sm->ref();
+        }
+    };
+    auto collect = [&add](QoreSandboxManager* sm) -> bool {
+        if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+            for (QoreSandboxManager* m : *members) {
+                add(m);
+            }
+        } else {
+            add(sm);
+        }
+        return true;
+    };
+    // as the walk of qore_thread_sandbox_allows_uncontrolled_apis() visits them
+    visit_thread_sandbox_stack(td, nullptr, false, false, collect, true);
+    visit_thread_provenance(td, false, false, collect);
+    // only the restricted code that called the trusted code: not the frames that the trusted code applied itself
+    if (!acting.empty()) {
+        qore_sandbox_owner_keep_trusted_callers(td, acting);
+    }
+    return true;
+}
+
+//! Returns true if code that \a managers govern created an object created with \a creation (see
+//! qore_sandbox_current_code_created())
+/** @throw std::bad_alloc if a vector cannot grow
+*/
+static bool qore_sandbox_managers_created(const std::vector<const QoreSandboxManager*>& managers,
+        const QoreSandboxContext* creation, bool owned) {
+    // sandboxed code that no manager governs: fails closed
+    if (managers.empty()) {
+        return false;
+    }
+    // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
+    // govern owns every object, as trusted code does
+    std::vector<const QoreSandboxManager*> creation_managers;
+    bool creation_resolved = false;
+    for (const QoreSandboxManager* sm : managers) {
+        if (!qore_sandbox_owner_rules_apply(*sm)) {
+            continue;
+        }
+        // an object that no sandbox owns (one that trusted code created, also for a sandboxed caller)
+        if (!owned || !creation) {
+            return false;
+        }
+        if (!creation_resolved) {
+            qore_add_sandbox_context_managers(*creation, creation_managers);
+            creation_resolved = true;
+        }
+        if (std::find(creation_managers.begin(), creation_managers.end(), sm) == creation_managers.end()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned) {
     try {
         // the sandboxes that govern the current code, as they would be recorded for an object that it created now
@@ -16201,30 +16617,22 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
         } current{new QoreSandboxContext(false)};
         std::vector<const QoreSandboxManager*> current_managers;
         qore_add_sandbox_context_managers(*current.ctx, current_managers);
-        // sandboxed code that no manager governs: fails closed
-        if (current_managers.empty()) {
-            return false;
-        }
-        // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
-        // govern owns every object, as trusted code does
-        current_managers.erase(std::remove_if(current_managers.begin(), current_managers.end(),
-            [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }),
-            current_managers.end());
-        if (current_managers.empty()) {
+        if (qore_sandbox_managers_created(current_managers, creation, owned)) {
             return true;
         }
-        // an object that no sandbox owns (one that trusted code created, also for a sandboxed caller)
-        if (!owned || !creation) {
-            return false;
-        }
-        std::vector<const QoreSandboxManager*> creation_managers;
-        qore_add_sandbox_context_managers(*creation, creation_managers);
-        for (const QoreSandboxManager* sm : current_managers) {
-            if (std::find(creation_managers.begin(), creation_managers.end(), sm) == creation_managers.end()) {
-                return false;
+        // code that a trusted manager governs and that runs for restricted code (qore#8947) owns, besides the objects
+        // of its own sandbox, those of the restricted code that it acts for, and no other
+        struct HeldManagers {
+            std::vector<QoreSandboxManager*> v;
+            ~HeldManagers() {
+                for (QoreSandboxManager* sm : v) {
+                    sm->deref(nullptr);
+                }
             }
-        }
-        return true;
+        } held;
+        std::vector<const QoreSandboxManager*> acting;
+        return qore_sandbox_owner_acts_for_restricted(current_managers, acting, held.v)
+            && qore_sandbox_managers_created(acting, creation, owned);
     } catch (std::bad_alloc&) {
         // the sandboxes cannot be compared: fails closed
         return false;
@@ -18474,12 +18882,54 @@ QoreHostDirBaseMessageScopeHelper::~QoreHostDirBaseMessageScopeHelper() {
     qore_msg_host_dir_base = old;
 }
 
+static std::string sanitize_msg_utf8(std::string s) {
+    size_t len = s.size();
+    const char* p = s.data();
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        qore_offset_t clen = QCS_UTF8->getCharLen(p + i, len - i);
+        if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
+            i += static_cast<size_t>(clen);
+            continue;
+        }
+        std::string safe;
+        safe.reserve(len + 16);
+        safe.append(p, i);
+        while (i < len) {
+            unsigned char b = static_cast<unsigned char>(p[i]);
+            if (b < 0x80) {
+                safe.push_back(p[i]);
+                ++i;
+                continue;
+            }
+            qore_offset_t n = QCS_UTF8->getCharLen(p + i, len - i);
+            if (n > 0 && static_cast<size_t>(n) <= len - i) {
+                safe.append(p + i, static_cast<size_t>(n));
+                i += static_cast<size_t>(n);
+                continue;
+            }
+            char buf[5];
+            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(b));
+            safe.append(buf, 4);
+            ++i;
+        }
+        return safe;
+    }
+    return s;
+}
+
 std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm) {
     if (!path) {
         return std::string();
     }
-    return qore_msg_restricted_scope || qore_caller_no_external_info(pgm) ? qore_path_file_name(path)
+    std::string res = qore_msg_restricted_scope || qore_caller_no_external_info(pgm) ? qore_path_file_name(path)
         : std::string(path);
+    return sanitize_msg_utf8(std::move(res));
 }
 
 bool qore_caller_no_external_info(const QoreProgram* pgm) {
@@ -18497,10 +18947,25 @@ std::string qore_msg_path(const char* path) {
     if (!path) {
         return std::string();
     }
+    std::string res;
     if (qore_msg_restricted_scope) {
-        return qore_path_file_name(path);
+        res = qore_path_file_name(path);
+    } else {
+        res = qore_msg_host_dir_base ? qore_path_relative_to_base(path, *qore_msg_host_dir_base) : std::string(path);
     }
-    return qore_msg_host_dir_base ? qore_path_relative_to_base(path, *qore_msg_host_dir_base) : std::string(path);
+    return sanitize_msg_utf8(std::move(res));
+}
+
+std::string qore_msg_path(const QoreString& path) {
+    if (path.getEncoding() != QCS_DEFAULT) {
+        ExceptionSink xsink;
+        TempEncodingHelper tmp(&path, QCS_DEFAULT, &xsink);
+        if (!xsink && tmp) {
+            return qore_msg_path(tmp->c_str());
+        }
+        xsink.clear();
+    }
+    return qore_msg_path(path.c_str());
 }
 
 QoreStringNode* qore_msg_path_node(const char* path) {
@@ -20398,8 +20863,13 @@ int q_deregister_foreign_thread() {
     if (!td || !td->foreign) {
         return -1;
     }
-    // the ThreadData is freed below, and a quiescent wait in scope would write to it when it is left (qore#8758)
-    assert(!td->quiescent_wait_depth);
+    // the ThreadData is freed below; a quiescent wait in scope is left without touching it (qore#8758), but the scope
+    // is a misuse that debug builds refuse
+#ifdef DEBUG
+    if (td->quiescent_wait_depth) {
+        qore_quiescent_scope_misuse("q_deregister_foreign_thread() in a quiescent wait");
+    }
+#endif
 
     // the thread is terminating; cleanup below must not be aborted by a cancellation
     end_thread_cancellation(true);

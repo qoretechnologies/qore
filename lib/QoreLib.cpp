@@ -642,6 +642,25 @@ bool qore_has_debug() {
 #endif
 }
 
+static constinit QoreEnvFlag trace_cow_copy_env("QORE_TRACE_COW_COPY");
+
+// documented in QoreLibIntern.h
+void qore_trace_cow_copy(const AbstractQoreNode* node) {
+    if (!trace_cow_copy_env.get() || !node) {
+        return;
+    }
+    size_t size = 0;
+    switch (node->getType()) {
+        // note: safe; the argument is a node, never an inline short string, which no AbstractQoreNode holds
+        case NT_STRING: size = static_cast<const QoreStringNode*>(node)->size(); break;
+        case NT_LIST: size = static_cast<const QoreListNode*>(node)->size(); break;
+        case NT_HASH: size = static_cast<const QoreHashNode*>(node)->size(); break;
+        case NT_BINARY: size = static_cast<const BinaryNode*>(node)->size(); break;
+        default: break;
+    }
+    fprintf(stderr, "QORE-COW-COPY: %s %zu\n", node->getTypeName(), size);
+}
+
 int parse_raise_stack_error(const QoreProgramLocation* loc) {
     // the library's initialization finalizes its builtin classes with no Program (qore_init()): there is no parse to
     // report the error to, and their hierarchies are fixed and shallow; with a small main thread stack (RLIMIT_STACK
@@ -2385,6 +2404,35 @@ const char* q_find_last_path_sep(const char* path) {
 }
 
 size_t q_find_last_path_sep(const QoreString& path) {
+    const QoreEncoding* enc = path.getEncoding();
+    if (enc != QCS_UTF8) {
+        const qore_char_boundary b = qore_string_private::get_char_alignment(enc);
+        if (b.charlen) {
+            // ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*): walk character
+            // boundaries from the start so a trail byte equal to '\\' (0x5c on Windows) or '/' is never
+            // mistaken for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip)
+            const char* p = path.c_str();
+            const size_t len = path.size();
+            size_t last = (size_t)-1;
+            size_t i = 0;
+            while (i < len) {
+                qore_offset_t clen = b.charlen(p + i, len - i);
+                if (clen == 1) {
+#ifdef _Q_WINDOWS
+                    if (p[i] == '/' || p[i] == '\\') {
+                        last = i;
+                    }
+#else
+                    if (p[i] == QORE_DIR_SEP) {
+                        last = i;
+                    }
+#endif
+                }
+                i += (clen > 0 ? static_cast<size_t>(clen) : 1);
+            }
+            return last;
+        }
+    }
 #ifdef _Q_WINDOWS
     // on windows we have to find either '\\' (standard directory separator character) or '/' (UNIX-style, also
     // accepted on Windows)

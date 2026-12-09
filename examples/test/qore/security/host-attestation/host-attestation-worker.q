@@ -577,36 +577,65 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, False);
     results."embedder-unmarked" = sprintf("attested=%y", h.result);
     h = call_function("dbg_attest_embedder_thread", auto sub () { throw "EMBEDDER-ERR", "boom"; }, True);
-    results."embedder-exception" = sprintf("mark=%d after=%d result=%y error=%s", h.mark_rc, h.mark_after_rc, h.result,
-        h.error);
-    # force a C++ std::bad_alloc outside Qore exception handling (inside QoreStringValueHelper converting the float
-    # exception err in dbg_embedder_thread()) to exercise the C++ catch handler, ClearXsink with a pending exception,
-    # and foreign-thread deregistration after a catch (qore#8973); count down so the post-invoke C++ allocation in
-    # dbg_embedder_thread() is hit before any allocation inside a native JIT/AOT frame (which intentionally calls
-    # qore_native_allocation_failure() under qore#7466)
-    {
-        *hash<auto> cxx_h;
+    results."embedder-exception" = sprintf("mark=%d after=%d result=%y error=%s dereg_failed=%y", h.mark_rc,
+        h.mark_after_rc, h.result, h.error, h.dereg_failed);
+    # direct fault-injection checks exercising every C++ catch and fallback branch in dbg_embedder_thread()
+    # with a pending Qore exception in xsink (ClearXsink) and verifying clean foreign-thread deregistration (qore#8973)
+    foreach hash<auto> tc in ((
+        {"key": "embedder-cxx-exception",        "mode": 1},
+        {"key": "embedder-cxx-unknown",          "mode": 2},
+        {"key": "embedder-cxx-fallback-std",     "mode": 3},
+        {"key": "embedder-cxx-fallback-unknown", "mode": 4},
+    )) {
         int foreign_tid = -1;
-        for (int n = 20; n >= 1; --n) {
-            int fail_n = n;
-            int tid = -1;
-            hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+        hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+            auto sub () {
+                foreign_tid = gettid();
+                throw "EMBEDDER-ERR", "boom";
+            }, True, tc.mode);
+        bool deregistered = foreign_tid > 0 && !inlist(foreign_tid, thread_list());
+        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%s fallback=%y dereg_failed=%y deregistered=%y",
+            h2.mark_rc, h2.mark_after_rc, h2.result, h2.error, h2.used_fallback, h2.dereg_failed, deregistered);
+    }
+    # deregistration failure paths: real non-zero return (dereg_fault=1) and thrown exception (dereg_fault=2)
+    foreach hash<auto> tc in ((
+        {"key": "embedder-dereg-fail-rc",    "dereg_fault": 1},
+        {"key": "embedder-dereg-fail-throw", "dereg_fault": 2},
+    )) {
+        int foreign_tid = -1;
+        hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+            auto sub () {
+                foreign_tid = gettid();
+                return svc() == "OK";
+            }, True, 0, tc.dereg_fault);
+        bool deregistered = foreign_tid > 0 && !inlist(foreign_tid, thread_list());
+        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%y dereg_failed=%y deregistered=%y",
+            h2.mark_rc, h2.mark_after_rc, h2.result, h2.error, h2.dereg_failed, deregistered);
+    }
+    # negative range validation for throw_after (0..4) and dereg_fault (0..2) on full int64 before narrowing
+    foreach hash<auto> tc in ((
+        {"key": "embedder-throw-after-neg",       "ta": -1,               "df": 0},
+        {"key": "embedder-throw-after-high",      "ta": 5,                "df": 0},
+        {"key": "embedder-throw-after-trunc-1",   "ta": (1 << 32) + 1,    "df": 0},
+        {"key": "embedder-throw-after-trunc-2",   "ta": (1 << 32) + 2,    "df": 0},
+        {"key": "embedder-dereg-fault-neg",       "ta": 0,                "df": -1},
+        {"key": "embedder-dereg-fault-high",      "ta": 0,                "df": 3},
+        {"key": "embedder-dereg-fault-trunc-1",   "ta": 0,                "df": (1 << 32) + 1},
+    )) {
+        bool called = False;
+        try {
+            call_function("dbg_attest_embedder_thread",
                 auto sub () {
-                    tid = gettid();
-                    dbg_fail_allocation(fail_n, 0);
-                    throw 1234567.875, "boom";
-                }, True);
-            if (h2.error == "std::bad_alloc") {
-                cxx_h = h2;
-                foreign_tid = tid;
-                break;
-            }
+                    called = True;
+                    return True;
+                }, True, tc.ta, tc.df);
+            results{tc.key} = sprintf("UNEXPECTED-OK called=%y", called);
+        } catch (hash<ExceptionInfo> ex) {
+            bool desc_ok = tc.df != 0
+                ? (ex.desc =~ /dereg_fault must be in range 0\.\.2/)
+                : (ex.desc =~ /throw_after must be in range 0\.\.4/);
+            results{tc.key} = sprintf("err=%s desc_ok=%y called=%y", ex.err, desc_ok, called);
         }
-        bool deregistered = foreign_tid > 0 && foreign_tid != gettid() && !inlist(foreign_tid, thread_list());
-        results."embedder-cxx-exception" = cxx_h
-            ? sprintf("mark=%d after=%d result=%y error=%s deregistered=%y", cxx_h.mark_rc, cxx_h.mark_after_rc,
-                cxx_h.result, cxx_h.error, deregistered)
-            : "NOT-TRIGGERED";
     }
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
     # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so

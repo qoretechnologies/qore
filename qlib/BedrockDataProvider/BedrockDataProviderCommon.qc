@@ -78,7 +78,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr,
             *AwsRestClient::AwsRestClientIo source_client)
-            : AwsRestClient::AwsRestClientIo(opts, shared_mgr) {
+            : AwsRestClient::AwsRestClientIo(opts + (source_client ? {"url_path_mask_source": source_client} : {}),
+                shared_mgr) {
         self.source_client = source_client;
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
@@ -91,8 +92,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
             if (aws_token.val()) {
                 creds.aws_token = aws_token;
             }
-            createControl(opts - "bedrock_control_url" - RestClient::ServiceTlsOptions - ControlCredentialOptions
-                + creds + {"url": control_url});
+            # the control-plane client masks as this client does, from before it sends a request (qore#8810)
+            createControl(opts - ("bedrock_control_url", "url_path_mask_source") - RestClient::ServiceTlsOptions
+                - ControlCredentialOptions + creds + {"url": control_url, "url_path_mask_source": self});
         }
     }
 
@@ -158,29 +160,34 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         RestClient::AbstractRestClient copy = AwsRestClient::AwsRestClientIo::copyWithUrl(new_url);
         # the copy has the mask of this client (RestClientIo::copyWithUrl()), which its control-plane client gets
         # too; the exceptions of its control-plane requests are masked with the copy's mask in any case
-        *code<string(string)> mask = getUrlPathMask();
-        if (mask && copy instanceof BedrockEndpointRestClientIo) {
-            cast<BedrockEndpointRestClientIo>(copy).setControlUrlPathMask(mask);
+        if (copy instanceof BedrockEndpointRestClientIo) {
+            cast<BedrockEndpointRestClientIo>(copy).inheritControlUrlPathMask();
         }
         return copy;
     }
 
-    #! Sets the URL path mask of the control-plane client of a copy of this client
-    /** Code that may not register a mask with the control plane's connection manager (code that a sandbox restricts
-        and that does not own it, which copies a client lent to it) leaves the control-plane client without it: its
-        exceptions are masked by the router.  That this is safe rests on two assumptions:
+    #! Gives the control-plane client of a copy of this client the URL path mask of the copy
+    /** The mask is given with @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()",
+        the mechanism of the clients derived from a client, so that the mask is never given out (qore#8810): on the
+        connection manager of the copy, which the control-plane client shares unless it has a manager of its own, the
+        registration of the copy's mask is copied with no caller check; nothing is done if the copy has no mask.
+
+        Code that may not change the mask of the control-plane client or register the mask with the control plane's
+        own connection manager (code that a sandbox restricts and that does not own them, which copies a client lent
+        to it) leaves the control-plane client without it: its exceptions are masked by the router.  That this is
+        safe rests on two assumptions:
         - in the cases refused, the control plane's manager is the shared manager of the host, with which the mask
           of the copied client is registered already (RestClientIo::copyWithUrl() registers it for the copy without
           a caller check), so that the manager masks what it logs
         - the control-plane client (an AWS REST client) logs no request paths itself, at the client level, where
           only its own mask would apply
     */
-    private:internal setControlUrlPathMask(code<string(string)> mask) {
+    private:internal inheritControlUrlPathMask() {
         if (!control) {
             return;
         }
         try {
-            control.setUrlPathMask(mask);
+            control.inheritUrlPathMaskFrom(self);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
                 rethrow;

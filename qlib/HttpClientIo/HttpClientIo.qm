@@ -26,6 +26,7 @@
 
 %requires Logger
 %requires AsyncSocketIo
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires Mime
 %requires Util
@@ -74,9 +75,11 @@ module HttpClientIo {
       the pooled connection itself to code that no sandbox restricts or that owns the manager; code that only waits
       for a connection, as a sandboxed borrower of a lent manager does, uses
       @ref HttpClientIo::HttpClientConnectionManager::acquireConnectionStatusAsync() "acquireConnectionStatusAsync()",
-      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  They can
-      cancel a race with
-      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()"
+      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  The
+      manager drives such a race to its end, within its bound, whether or not a caller still waits for it, and pools
+      its winner; a caller that stops waiting leaves nothing behind, and
+      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()" only ends a
+      race early, for every caller that waits for it
     - <b>HTTP/1.1 support</b>: Serial request/response with keep-alive; connection manager creates
       multiple connections for concurrent requests
     - <b>True multiplexing</b>: Multiple concurrent streams on a single connection (HTTP/2, HTTP/3)
@@ -118,6 +121,33 @@ module HttpClientIo {
     \c HTTPCLIENT-REQUEST-BODY-ERROR. Receiving a streaming response to a bodyless GET remains supported.
     Redirects that change the request method to GET discard the original body and content headers.
     Errors give URLs without their passwords.
+
+    @subsection httpclientio_request_headers Framing and Connection Header Fields
+    The client frames every request (\c Content-Length, or chunks or frames for a streamed body) and owns its
+    connection, so a request header field that frames the message or is specific to the connection is refused with
+    \c HTTPCLIENT-REQUEST-HEADER-ERROR before anything is sent, unless it says what the client does itself; the error
+    names a field that is an HTTP token but never gives its value (for a name that is not a token, see below)
+    (qore#9020):
+    |!Field|!Allowed
+    |\c Content-Length|the length of the body that is sent (\c 0 without a body), if the body is not streamed
+    |\c Transfer-Encoding|\c chunked for a streamed body
+    |\c TE|\c trailers
+    |\c Upgrade|over HTTP/1.1, with a value, to ask for a protocol upgrade
+    |\c Connection|\c close, \c keep-alive, and over HTTP/1.1 \c upgrade or \c te with that field
+    |\c Proxy-Connection|\c close and \c keep-alive
+    |\c Keep-Alive|any value
+    |\c Expect|never
+    HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2): over
+    them, an allowed \c Connection, \c Proxy-Connection, \c Keep-Alive or \c Transfer-Encoding field, which says
+    only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
+    not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
+    the name, only its length and the offset of its first character that is not allowed (a field given as
+    <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
+    refused too.
+    @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
+    that differs instead, as a silent replacement would hide a request whose declared framing does not match its
+    body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
+    as given.
 
     @section httpclientio_components Components
 
@@ -621,6 +651,12 @@ public namespace HttpClientIo {
     #! Unified connection manager options
     public hashdecl HttpClientConnectionManagerOptions {
         #! Maximum connections per host
+        /** Counts the open connections of the pool of a host that can take requests: neither closed nor draining (a
+            draining connection finishes its requests and takes no new one).  When a host has this many, a request
+            uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it; a connection that a request or
+            a race created while other connections filled the pool is closed before it carries a request.  0 means
+            no limit
+        */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
         #! Maximum streams per connection
@@ -860,6 +896,22 @@ public namespace HttpClientIo {
             \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR before network I/O.
         */
         *hash<HttpClientOriginTlsCredentials> origin_tls_credentials;
+
+        #! Log masks that the manager applies from its creation, by their registration IDs (see addLogMask())
+        /** The creator of a manager registers them when it creates it, with no caller check, as the new manager logs
+            only for the clients that its creator gives it to (a REST client created from another client registers
+            the URL path mask of that client with the manager that it creates; qoretechnologies/qore#8810).  Each ID
+            is the only proof of its registration: any code that has the manager and the ID can remove the mask
+            (@ref HttpClientConnectionManager::removeLogMask()) or copy its registration
+            (@ref HttpClientConnectionManager::copyLogMask()), with no caller check, so each ID must be random and
+            kept by its creator, such as <tt>get_random_bytes(16).toHex()</tt> (the form that
+            @ref HttpClientConnectionManager::addLogMask() returns: 32 lowercase hexadecimal digits, which the
+            manager requires); a fixed or guessable ID lets other code that has the manager remove the mask.  The
+            masks are not kept in the options of the manager.
+
+            @since HttpClientIo 1.0
+        */
+        *hash<string, code<string(string)>> log_masks;
 
         #! Enable automatic cookie handling (default: True)
         /** When True, the connection manager automatically processes Set-Cookie
@@ -1188,7 +1240,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return proxy;
     }
 
-    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed (qore#6844)
+    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed or its scheme is
+    #! not valid (qore#6844, qore#8912)
     *string sub http_proxy_url_without_credentials(string proxy) {
         hash<UrlInfo> info;
         try {
@@ -1197,6 +1250,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         if (!info.host.val()) {
+            return;
+        }
+        # the URL is rebuilt only from a valid scheme: a protocol that is not one could hold user information
+        # (qore#8912)
+        if (exists info.protocol && get_masked_url_scheme(info.protocol) != info.protocol) {
             return;
         }
         string host = info.host.find(":") >= 0 ? "[" + info.host + "]" : info.host;
@@ -1260,6 +1318,108 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         }
     }
 
+    #! The lower-case names of the request header fields that the client checks (qore#9020)
+    const FramingFields = {
+        "connection": True,
+        "content-length": True,
+        "expect": True,
+        "keep-alive": True,
+        "proxy-connection": True,
+        "te": True,
+        "transfer-encoding": True,
+        "upgrade": True,
+    };
+
+    #! Refuses request header fields that frame the message or are specific to the connection (qore#9020)
+    /** The client frames every request and owns its connection, so a caller's field is refused unless it says
+        what the client does itself; see @ref httpclientio_request_headers.
+
+        @param headers the request header fields of the caller
+        @param http1 @ref True for an HTTP/1.1 connection (or one whose protocol is not known yet)
+        @param body the request body
+        @param body_streaming @ref True if the request body is streamed
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
+        its value; for a name that is not a token, it gives only the name's length and the offset of its first
+        character that is not allowed
+    */
+    sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
+        # the fields named as options by Connection, and the lower-case names already seen
+        hash<string, bool> present;
+        foreach string key in (keys headers) {
+            # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
+            if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                # no character of the name is given, as a value or a secret can be in it (a field given as
+                # "name: value"): only its length and the offset of its first character that is not allowed
+                *string prefix = (key =~ x/^(:?[!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request header field name is not an HTTP token "
+                    "(length %d, first character that is not allowed at offset %d)", key.length(),
+                    (prefix ?? "").length());
+            }
+            string lkey = key.lwr();
+            if (exists present{lkey} && FramingFields{lkey}) {
+                # a field that frames the message is given once
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is given more than once",
+                    key);
+            }
+            # a field without a value is not sent as an option
+            present{lkey} = exists headers{key} && headers{key} !== "";
+        }
+        foreach hash<auto> i in (headers.pairIterator()) {
+            auto v = i.value;
+            bool ok = False;
+            switch (i.key.lwr()) {
+                case "content-length":
+                    # only the length that the client sends itself
+                    ok = !body_streaming && (v.typeCode() == NT_INT || (v.typeCode() == NT_STRING
+                        && trim(v) =~ /^[0-9]+\z/)) && int(v) == (body ? body.size() : 0);
+                    break;
+                case "transfer-encoding":
+                    # only the chunked coding with which the client streams a body over HTTP/1.1 (HTTP/2 and HTTP/3
+                    # stream it in frames, and the field is left out)
+                    ok = body_streaming && v.typeCode() == NT_STRING && trim(v).lwr() == "chunked";
+                    break;
+                case "te":
+                    # the only value allowed by HTTP/2 and HTTP/3
+                    ok = v.typeCode() == NT_STRING && trim(v).lwr() == "trailers";
+                    break;
+                case "upgrade":
+                    ok = http1 && present.upgrade;
+                    break;
+                case "connection":
+                case "proxy-connection":
+                    # close and keep-alive, which change nothing in the framing (over HTTP/2 and HTTP/3 the field is
+                    # left out), and over HTTP/1.1 the options for the Upgrade and TE fields that the request has
+                    if (v.typeCode() == NT_STRING) {
+                        ok = True;
+                        foreach string opt in (v.split(",")) {
+                            opt = trim(opt).lwr();
+                            if (opt != "close" && opt != "keep-alive" && (!http1 || i.key.lwr() != "connection"
+                                    || (opt != "upgrade" && opt != "te") || !present{opt})) {
+                                ok = False;
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                case "keep-alive":
+                    # parameters of a persistent connection, which change nothing in the framing (over HTTP/2 and
+                    # HTTP/3 the field is left out)
+                    ok = True;
+                    break;
+                case "expect":
+                    break;
+                default:
+                    continue;
+            }
+            if (!ok) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y frames the message or is "
+                    "specific to the connection, which the client manages, and is refused with this value or on this "
+                    "protocol", i.key);
+            }
+        }
+    }
+
     #! Returns True if the given connection error is a refused server certificate
     /** A refused certificate is \c SOCKET-SSL-ERROR with the OpenSSL verification result in \c ssl_verify_error of
         the exception argument, over TCP and QUIC alike.  It is never retried as a failed connection: a retry could only
@@ -1287,6 +1447,17 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     */
     bool sub http_is_terminal_connection_error(*hash<auto> err) {
         return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+    }
+
+    #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
+    /** The values of the query parameters with sensitive names are masked as with
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
+        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
+        this
+    */
+    string sub http_client_diagnostic_target(string target) {
+        return mask_sensitive_url_query_values(target);
     }
 
     #! Returns True if the given octet is a hexadecimal digit

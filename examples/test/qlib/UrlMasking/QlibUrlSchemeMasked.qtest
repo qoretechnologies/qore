@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The errors of user modules give the scheme of a URL only if it is a valid scheme (qore#8912); a string without a
+    scheme that has a "://" later, whose text before the "://" holds the user information of the URL, is refused by
+    parse_url(), and so by the user modules, with a message that does not give that text (qore#8959)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ConnectionProvider
+%requires FtpPoller
+%requires HttpClientIo
+%requires ImapClient
+%requires MllpUtil
+%requires Pop3Client
+%requires RedisDataProvider
+%requires ServerSentEventClient
+%requires SmtpClient
+%requires TelnetClient
+%requires WebSocketClient
+
+%exec-class QlibUrlSchemeMaskedTest
+
+public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
+    public {
+        #! the placeholder password, in lower case, as parse_url() gives the scheme in lower case
+        const Secret = "scheme-secret";
+
+        #! a string without a scheme whose text before the first "://" has the user information
+        const Url = "user:" + Secret + "@host/p?u=x://y";
+    }
+
+    constructor() : Test("user module URL scheme masking test", "1.0") {
+        addTestCase("parse_url() gives the user information as the scheme", \parseUrlTest());
+        addTestCase("WebSocketClient", \webSocketClientTest());
+        addTestCase("ServerSentEventClient", \serverSentEventClientTest());
+        addTestCase("HttpClientConnectionManager request URL", \connectionManagerRequestUrlTest());
+        addTestCase("HttpClientConnectionManager proxy URL", \connectionManagerProxyUrlTest());
+        addTestCase("SmtpClient", \smtpClientTest());
+        addTestCase("Pop3Client", \pop3ClientTest());
+        addTestCase("ImapClient", \imapClientTest());
+        addTestCase("get_file_from_url()", \getFileFromUrlTest());
+        addTestCase("MllpClient", \mllpClientTest());
+        addTestCase("RedisClient", \redisClientTest());
+        addTestCase("TelnetClient", \telnetClientTest());
+        addTestCase("InvalidConnection", \invalidConnectionTest());
+        addTestCase("FilesystemConnection", \filesystemConnectionTest());
+        addTestCase("FtpPoller data provider", \ftpPollerTest());
+        addTestCase("a valid scheme is given", \validSchemeTest());
+
+        set_return_value(main());
+    }
+
+    #! the premise of the other cases: parse_url() refuses the string, whose text before the "://" has the password,
+    #! so that no client takes that text for the scheme (qore#8959)
+    parseUrlTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, \parse_url(), Url);
+    }
+
+    webSocketClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new WebSocketClient(sub (*data msg) {}, {"url": Url});
+        });
+    }
+
+    serverSentEventClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new ServerSentEventClient({"url": Url});
+        });
+    }
+
+    connectionManagerRequestUrlTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        # the URL is not given in any form (qore#8959)
+        checkError("HTTPCLIENT-URL-ERROR", "^invalid URL: URL cannot be parsed: the text before \"://\"", NOTHING,
+            \mgr.request(), Url, "GET", "/");
+    }
+
+    connectionManagerProxyUrlTest() {
+        # parse_url() refuses the proxy URL, and the error gives no text of it
+        checkError("HTTPCLIENT-OPTION-ERROR", "^the proxy URL cannot be parsed$", NOTHING, sub () {
+            new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": Url});
+        });
+    }
+
+    smtpClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new SmtpClient(Url, {});
+        });
+    }
+
+    pop3ClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new Pop3Client(Url);
+        });
+    }
+
+    imapClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new ImapClient(Url);
+        });
+    }
+
+    getFileFromUrlTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, \get_file_from_url(), Url);
+    }
+
+    mllpClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new MllpClient(Url, False);
+        });
+    }
+
+    redisClientTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new RedisClient(Url, False);
+        });
+    }
+
+    telnetClientTest() {
+        # the client takes a string as a URL only if there is no ':' before its "://", and parse_url() refuses it
+        string url = "user@host-" + Secret + "/p?u=x://y";
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new TelnetClient(url);
+        });
+    }
+
+    invalidConnectionTest() {
+        # the connection takes a URL that parse_url() refuses as one without parts, and gives no text of it
+        # (qore#8959)
+        InvalidConnection conn("test", "test", Url);
+        # the safe URL has no password and is masked; it is the URL as get_masked_url() gives it, computed here and
+        # not hard-coded, as the masking rule decides its form
+        assertEq(-1, conn.safe_url.lwr().find(Secret), "the safe URL has no password");
+        assertRegex("<masked>", conn.safe_url, "the safe URL is masked");
+        assertEq(get_masked_url(Url), conn.safe_url);
+        checkError("INVALID-CONNECTION", sprintf("url %y", conn.safe_url), NOTHING, \conn.get());
+    }
+
+    #! the data provider parses the URL before it merges it into the options of its poller
+    ftpPollerTest() {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new FtpPollerDataProvider({"url": Url});
+        });
+    }
+
+    filesystemConnectionTest() {
+        # a directory that does not exist
+        string url = "user:" + Secret + "@host/p?u=x://" + get_random_string(20, 1);
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new FilesystemConnection("test", "test", url);
+        });
+    }
+
+    #! a valid scheme is given as it is
+    validSchemeTest() {
+        try {
+            new WebSocketClient(sub (*data msg) {}, {"url": "Gopher+x.1-a://host/p"});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBSOCKET-ERROR", ex.err);
+            assertRegex("schema \"gopher\\+x\\.1-a\" is unknown", ex.desc);
+        }
+        try {
+            new RedisClient("memcached://host", False);
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REDIS-URL-ERROR", ex.err);
+            assertRegex("\"memcached\"", ex.desc);
+        }
+    }
+
+    #! Checks the error of a call: the scheme is given masked, and the message has no password apart from the URL
+    /** @param err the expected error code
+        @param desc_re a regular expression that the message matches, which gives the scheme masked
+        @param shown_url the URL as the message gives it, if it gives it; it can have the password until the
+        masking of the URL finds the password in a string without a scheme, which is not checked here
+        @param c the call
+    */
+    private checkError(string err, string desc_re, *string shown_url, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(err + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            assertRegex(desc_re, ex.desc);
+            string desc = ex.desc;
+            if (shown_url) {
+                desc = replace(desc, sprintf("%y", shown_url), "<url>");
+            }
+            assertEq(-1, desc.lwr().find(Secret), "the password is not given as the scheme: " + ex.desc);
+            if (exists ex.arg) {
+                assertEq(-1, sprintf("%y", ex.arg).lwr().find(Secret), "the password is not in the argument");
+            }
+        }
+    }
+}

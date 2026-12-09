@@ -18,6 +18,8 @@ target_include_directories(avrocppapi PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/include)
+# not linked with libqore, so it gets the include directories of libqore's public headers here (qore#8642)
+qore_add_libqore_include_dirs(avrocppapi)
 target_compile_definitions(avrocppapi PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H

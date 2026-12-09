@@ -3506,6 +3506,11 @@ public class LoggerWrapper inherits LoggerInterface {
 
     A mask that raises an exception fails closed: the text is replaced by \c "<masked>".
 
+    The masks are never given out: no method returns them, and the member that holds them is private to this class,
+    so that code that has the wrapper, such as a subclass of a client that logs through it, can log with them but
+    cannot get them (qoretechnologies/qore#8810).  A subclass replaces them with @ref setMasks(), or, if it checks
+    its callers itself, with @ref replaceMasks().
+
     Each method calls the same method of the logger (a call of @ref debug() calls the logger's \c debug(), for
     example), so that a logger that overrides one of them receives the calls that it would receive without the
     wrapper.  With no masks, the methods pass their arguments to the logger unchanged; with masks, a message is passed
@@ -3518,8 +3523,10 @@ public class LoggerWrapper inherits LoggerInterface {
     @since Logger 1.1
 */
 public class MaskingLoggerWrapper inherits LoggerWrapper {
-    private {
+    private:internal {
         #! The masks; the list is replaced as a whole, so a logging thread uses one consistent set
+        /** Private to this class: the masks are never given out, also not to subclasses (qoretechnologies/qore#8810)
+        */
         transient list<code<string(string)>> masks = ();
     }
 
@@ -3545,6 +3552,16 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
     */
     setMasks(*list<code<string(string)>> masks) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the masks of");
+        self.masks = masks ?? ();
+    }
+
+    #! Replaces the masks, without the caller check of setMasks()
+    /** For a subclass that checks the callers that may change its masks itself, and that so overrides
+        @ref setMasks(); the masks can be replaced but not read
+
+        @param masks the masks to apply, in order; @ref nothing "NOTHING" removes all masks
+    */
+    private final replaceMasks(*list<code<string(string)>> masks) {
         self.masks = masks ?? ();
     }
 

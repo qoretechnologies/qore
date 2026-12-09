@@ -79,6 +79,8 @@ public class ProviderIndexOptionTypesTest inherits QUnit::Test {
     #! Builds the index of the fixture app in a new directory and returns the directory
     private static string build() {
         string dir = make_tmp_dir();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions());
         return dir;
     }

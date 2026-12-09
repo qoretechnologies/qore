@@ -273,8 +273,9 @@ while (true) {
     it a user-provided constructor and destructor (<tt>MyWait() {}</tt>, <tt>~MyWait() {}</tt>, not
     <tt>= default</tt>), or the compiler reports each of its objects as an unused variable, an error with
     <tt>-Werror</tt>.  Modules are loaded with lazy symbol binding, so a module built with the
-    helper loads into an earlier %Qore library with the same module API and fails with a symbol lookup error at its
-    first wait; require the %Qore version that has it where that matters.
+    helper loads into an earlier %Qore library with the same module API, and the dynamic linker ends the whole process
+    with a symbol lookup error at its first wait (with immediate binding, <tt>RTLD_NOW</tt> or <tt>-z now</tt>, the
+    load fails instead); require the %Qore version that has it where that matters.
 
     @section interruptible_io_fork Child Processes Created with fork()
 

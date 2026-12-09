@@ -352,6 +352,38 @@ struct qore_encoding_private {
         };
         return match(bom) || match(swapped_bom);
     }
+
+    //! returns true if text in this generic Unicode encoding starts with the swapped (little-endian) byte order mark
+    /** Returns false immediately for every encoding that has no \c swapped_enc (including UTF-8 and all
+        explicit-endian encodings).
+    */
+    DLLLOCAL bool hasSwappedBom(const char* p, size_t len) const {
+        if (!swapped_enc) {
+            return false;
+        }
+        const size_t bl = swapped_bom.size();
+        if (len < bl) {
+            return false;
+        }
+        for (size_t i = 0; i < bl; ++i) {
+            if (p[i] != swapped_bom[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //! returns the effective encoding of the text: \c swapped_enc (ex: \c "UTF-16LE", \c "UTF-32LE") when this is a
+    //! generic Unicode encoding and the text starts with \c swapped_bom, \c target_enc (ex: \c "UTF-16BE",
+    //! \c "UTF-32BE") when this is a generic Unicode encoding without a swapped BOM, or \a enc itself otherwise
+    DLLLOCAL const QoreEncoding* getEffectiveEncoding(const QoreEncoding* enc, const char* p, size_t len) const {
+        assert(get(*enc) == this);
+        if (!swapped_enc) {
+            return enc;
+        }
+        assert(target_enc);
+        return hasSwappedBom(p, len) ? swapped_enc : target_enc;
+    }
 };
 
 //! Returns the encoding that a character encoding name from untrusted data selects, or nullptr (qore#6460)

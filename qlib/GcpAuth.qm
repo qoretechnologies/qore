@@ -220,7 +220,7 @@ string sub tokenCacheKey(list<string> parts) {
 sub checkEndpointAccess(string endpoint) {
     hash<auto> url = parse_url(endpoint);
     if (!url.host.val()) {
-        throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", endpoint);
+        throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
     }
     SandboxManager::checkNetworkConnect(url.host, url.port ?? (url.protocol == "https" ? 443 : 80));
 }

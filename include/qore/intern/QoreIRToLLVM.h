@@ -1202,7 +1202,11 @@ private:
     //! Returns the predecessor edges of the heads of the merged exit of the function being lowered: the error return
     //! (error_return_block), the exception exit (exception_exit_tail), the shared return (return_tail) and the common
     //! cleanup of the landing pads (function_common_cleanup), which the optimizer merges into one exit
-    size_t exitEdges() const;
+    /** In the size reference mode, those of the lowered code: the exception edges of the checks of the coercions that
+        only that mode makes (ref_only_exception_checks), and the edges from the blocks that only they reach, are not
+        counted, so that both modes make the same decision (finalizeExitFrameSlots(), qore#8143)
+    */
+    size_t exitEdges(const llvm::Function* llvm_func) const;
     //! Makes the allocas that the merged exit of \a llvm_func reads slots of its cleanup frame when the exit has more
     //! edges than getExitFrameSlotEdges() (qore#8382); prints the cleanup-frame line of QORE_IR_OPT_STATS
     /** Every exception check of a function branches to its merged exit, which releases the temporaries that the exits
@@ -1448,6 +1452,43 @@ private:
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
     static size_t getBigFunctionThreshold();
 
+    //! The blocks of \a llvm_func that getBigFunctionThreshold() is compared with
+    /** The number of its blocks, except in the size reference mode with exception checks of coercions that the
+        lowered code leaves out (qore#8143): there the blocks of the lowered code, so that both make the same big-fn
+        decisions: the blocks reachable from the entry without the exception edges of those checks, less one for each
+        of those checks reached so (a check splits its block in two), plus the blocks that cannot be reached from the
+        entry at all.  The blocks that only the exception edges of those checks reach (their release chains, which
+        finalizeOrderedErrorReturnEdges() adds once the function is lowered, among them) are not counted; a block
+        that another exception edge also reaches (the error return, a release chain shared with another check) is.
+    */
+    size_t getBigFunctionBlockCount(const llvm::Function* llvm_func) const;
+
+    //! The blocks of a function that the exception edges of the checks of the coercions that only the size reference
+    //! mode makes (ref_only_exception_checks) change (qore#8143)
+    struct RefOnlyExceptionReach {
+        //! the exception edge (successor 0) of each such check, by the block of its branch
+        std::unordered_map<const llvm::BasicBlock*, const llvm::BasicBlock*> edge;
+        //! the blocks reachable from the entry
+        std::unordered_set<const llvm::BasicBlock*> all;
+        //! the blocks reachable from the entry without those edges
+        std::unordered_set<const llvm::BasicBlock*> main;
+    };
+    //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
+    //! returns false
+    bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
+    //! true if \a bb is reachable from the entry only through the exception edges of the checks of \a reach: a block
+    //! that the lowered code does not have (a block that cannot be reached at all is not one)
+    static bool isRefOnlyBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
+        return reach.all.count(bb) && !reach.main.count(bb);
+    }
+    //! Returns the predecessor edges of \a head (0 if null); with \a reach (in the size reference mode: see
+    //! getRefOnlyExceptionReach()), those of the lowered code only: not the exception edge of a check of \a reach,
+    //! nor an edge from a block that only such edges reach (isRefOnlyBlock()), so that both modes make the same
+    //! decisions on them (exitEdges(), prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray(); qore#8143)
+    /** An edge is counted per branch, as llvm::pred_begin() / llvm::pred_end() count them
+    */
+    static size_t headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach);
+
     //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
     void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
 
@@ -1482,11 +1523,12 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: coerce_cleanup allocas created only for exact scalar stores that normal lowering skips,
-    //! excluded from qore#8411 temp-code budget counts so lowered and reference modes make the same guard decisions
-    std::unordered_set<const llvm::Value*> ref_exact_scalar_cleanups;
-    //! in size_reference_mode: extra basic blocks added by reference-only exact scalar store coercions
-    size_t ref_exact_scalar_extra_blocks = 0;
+    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
+    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! the code after the check (see getBigFunctionBlockCount())
+    std::vector<llvm::WeakVH> ref_only_exception_checks;
+    //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
+    bool ref_only_exception_check = false;
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {
@@ -3205,22 +3247,28 @@ private:
     //! Route boxed exit cleanup through qore_rt_cleanup_run_frame() when the
     //! inline per-slot triples would need (slots x exit_edges) PHIs.
     /** @param llvm_func the function being finalized
-        @param exit_edges the number of edges reaching the shared cleanup block
+        @param exit_edges the number of edges reaching the shared cleanup block that choose the form: in the size
+        reference mode, those of the lowered code (headEdges(), qore#8143)
+        @param phi_edges the number of edges reaching the shared cleanup block, whose PHI operands the inline form
+        adds to the JIT's size budget (addExitPhiInputs()); at least \a exit_edges
 
         @return true if the table was prepared; emitPreinstantiatedCleanup() then
         emits a single runtime call in place of the per-slot triples
     */
-    bool prepareBoxedExitCleanupArray(llvm::Function* llvm_func, size_t exit_edges);
+    bool prepareBoxedExitCleanupArray(llvm::Function* llvm_func, size_t exit_edges, size_t phi_edges);
 
     //! Route iterator cleanup through qore_rt_iterator_cleanup_frame() when the
     //! inline per-iterator sequence would need (iterators x exits) PHIs.
     /** @param llvm_func the function being finalized
-        @param exits the number of return/resume sites that repeat the sequence
+        @param exits the number of return/resume sites that repeat the sequence and edges into the error return
+        that choose the form: in the size reference mode, those of the lowered code (headEdges(), qore#8143)
+        @param phi_exits the number of those sites and edges, whose PHI operands the inline form adds to the JIT's
+        size budget (addExitPhiInputs()); at least \a exits
 
         @return true if the table was prepared; emitIteratorCleanup() then emits a
         single runtime call in place of the per-iterator sequence
     */
-    bool prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits);
+    bool prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits, size_t phi_exits);
 
     //! PHI-operand budget above which local cleanup switches to the array form.
     /** Overridable with QORE_JIT_CLEANUP_PHI_BUDGET; 0 disables the array form.

@@ -2832,27 +2832,47 @@ class DataProviderModuleLoader {
         return ProviderIndexUtil::hasConfiguredIndexDir();
     }
 
-    #! Loads every known data provider factory module unless a provider index directory is configured
-    /** @return True if known factory modules were loaded, False if skipped because a provider index directory is
-        configured
+    #! Loads every known data provider factory module unless a provider index directory is configured or a sandbox
+    #! governs the caller
+    /** A sandboxed caller resolves applications and actions only from already-registered modules or from a provider
+        index configured by the host; on a lookup miss without an index, it must not trigger loading every module in
+        @ref DataProvider::FactoryModuleList (qore#8930, qore#9002).
+
+        Uses @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()" (enforced by
+        @ref loadKnownFactories()) so every sandbox enforcement level — including
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", resource-limit-only sandboxes with uncontrolled APIs allowed,
+        policy barriers, and sandbox-owned objects — avoids mutating process-wide module state on a lookup miss.
+
+        @return True if known factory modules were loaded, False if skipped because a provider index directory is
+        configured or a sandbox governs the caller
     */
     static bool loadKnownFactoriesIfNoIndex() {
         if (DataProviderModuleLoader::hasProviderIndexDir()) {
             return False;
         }
-        DataProviderModuleLoader::loadKnownFactories();
-        return True;
+        return DataProviderModuleLoader::loadKnownFactories();
     }
 
-    #! Loads every known data provider factory module, as DataProvider::registerKnownFactories() does
-    /** Intentionally not cached across calls (qore#8930):
+    #! Loads every known data provider factory module from @ref DataProvider::FactoryModuleList
+    /** No-op returning @ref False when a sandbox governs the caller (qore#9002).  Unlike the explicit public API
+        @ref DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()", this internal bulk
+        discovery helper refuses sandboxed callers unconditionally (including
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" sandboxes).
+
+        Intentionally not cached across calls (qore#8930):
         - the module search path can change at runtime (\c %%prepend-module-path, \c %%append-module-path,
           \c ModuleManager::addModuleDir()) and cannot be observed from Qore code;
-        - caching failed loads could carry a sandboxed caller's module-load denials over to later trusted callers;
+        - caching failed loads could carry a restricted caller's module-load failures over to later trusted callers;
         - \c DataProvider::registerKnownFactoriesWithReport() requires actual load failures on each call.
+
+        @return True if known factory modules were loaded, False if skipped because a sandbox governs the caller
     */
-    static loadKnownFactories() {
+    static bool loadKnownFactories() {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         map DataProviderModuleLoader::tryLoad($1, True), DataProvider::FactoryModuleList;
+        return True;
     }
 
     #! Loads a module and rolls back the registrations that its initialization made if loading it fails

@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The error for a connection identifier that is not known gives it with any password masked, also in the positions
+    of the errors of the connection provider modules (qore#8912)
+*/
+
+%modern
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+
+%exec-class ConnectionIdentifierMaskedTest
+
+public class ConnectionIdentifierMaskedTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each identifier
+        const Secret = "SECRET";
+
+        #! an identifier that is a URL with a password
+        const Identifier = "https://user:" + Secret + "@nohost/x";
+    }
+
+    constructor() : Test("ConnectionProvider identifier masking test", "1.0") {
+        addTestCase("no provider modules", \noProviderTest());
+        addTestCase("provider module error", \providerErrorTest());
+        set_return_value(main());
+    }
+
+    noProviderTest() {
+        Program mp(PO_NO_CHILD_PO_RESTRICTIONS|PO_NEW_STYLE);
+        mp.setGlobalVarValue("ENV", ENV - "QORE_CONNECTION_PROVIDERS");
+        mp.loadApplyToUserModule(getConnectionProviderModulePath(), True);
+        checkError("no connection provider modules are set");
+    }
+
+    providerErrorTest() {
+        Program mp(PO_NO_CHILD_PO_RESTRICTIONS|PO_NEW_STYLE);
+        mp.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS": get_script_dir()
+            + "./TestConnectionProvider.qm"});
+        mp.loadApplyToUserModule(getConnectionProviderModulePath(), True);
+        # the error of the module is given with its position, in a Program whose script path names the identifier
+        checkError("tried the following connection provider modules.*errors: .*ERR");
+    }
+
+    private checkError(string desc_re) {
+        Program p();
+        p.loadModule("ConnectionProvider");
+        # live-provider-optin: the connections of the test's own TestConnectionProvider.qm, or none
+        p.parse("AbstractConnection sub get_obj(string str) { return get_connection(str); }", "");
+        try {
+            p.callFunction("get_obj", Identifier);
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-ERROR", ex.err, ex.desc);
+            assertRegex(desc_re, ex.desc);
+            # the identifier is given, with its password masked
+            assertRegex("<masked>", ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "the password is not given: " + ex.desc);
+        }
+    }
+
+    private string getConnectionProviderModulePath() {
+        string path = get_script_dir() + "../../../../qlib/ConnectionProvider";
+        if (!is_dir(path)) {
+            path = get_script_dir() + "../../../../../qlib/ConnectionProvider";
+        }
+        return path;
+    }
+}

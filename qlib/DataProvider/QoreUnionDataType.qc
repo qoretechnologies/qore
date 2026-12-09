@@ -324,6 +324,48 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         return rv;
     }
 
+    #! Returns True if values of the argument type can be assigned to this type
+    /** @param t the type of the values
+
+        @return @ref True if every value of \a t can be assigned to one of the alternatives: for a union, if each of
+        its alternatives can be assigned to one of the alternatives of this type; otherwise if one of the alternatives
+        of this type can be assigned from \a t
+
+        @since DataProvider 3.14
+    */
+    bool isAssignableFrom(AbstractDataProviderType t) {
+        if (t instanceof QoreUnionDataType) {
+            foreach AbstractDataProviderType other in (cast<QoreUnionDataType>(t).getUnionTypes()) {
+                if (!isAssignableFrom(other)) {
+                    return False;
+                }
+            }
+            return True;
+        }
+        foreach AbstractDataProviderType type in (types) {
+            if (type.isAssignableFrom(t)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns True if values of the argument type can be assigned to this type
+    /** @param t the type of the values
+
+        @return @ref True if one of the alternatives of this type can be assigned from \a t
+
+        @since DataProvider 3.14
+    */
+    bool isAssignableFrom(Type t) {
+        foreach AbstractDataProviderType type in (types) {
+            if (type.isAssignableFrom(t)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns the value if the value can be assigned to any alternative type
     /** @param value value to validate
         @return the value accepted by the first matching alternative

@@ -105,9 +105,11 @@ module HttpServer {
         request body handling and streaming|nothing|the baseline (about 7.8 million user-space instructions of server CPU \
         per request on a Linux x86_64 release build)
     |an inline handler (@ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "canHandleInline()" returns \
-        @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers|the \
-        hand-off to the handler pool, the request context, authentication and logging|about a quarter of the baseline \
-        (about 1.9 million instructions)
+        @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers; \
+        only a handler without an authenticator and without an overridden \c authenticateRequest() or \
+        \c preprocessRequest() is answered inline: any other handler gets the full path, which authenticates|the \
+        hand-off to the handler pool, the request context and logging (authentication does not apply, and \
+        \c preprocessRequest() is not called)|about a quarter of the baseline (about 1.9 million instructions)
     |a fast route (@ref HttpServer::HttpServer::addFastRoute() "addFastRoute()")|is answered on the async I/O thread \
         without calling Qore code|every handler, and so authentication, logging and request preprocessing|a few \
         microseconds of server CPU per request
@@ -780,8 +782,11 @@ log("started listener on %s", lh.desc);
       body, and a \c Content-Length only if it is the length of the \c GET response's message body (it was always
       \c 0), and an error response to a \c HEAD request has no message body; a \c HEAD request to a handler answering
       \c text/event-stream (including a socket SSE handler) now returns the headers of the \c GET response without
-      starting an SSE stream (in 2.2.1, a \c HEAD request to a socket handler answering \c text/event-stream started
-      the dedicated handler)
+      starting an SSE stream, and for \c GET (and other non-\c HEAD requests) a socket handler answering exactly
+      \c text/event-stream starts a dedicated SSE stream only on a bodyless \c 2xx response other than \c 204
+      (responses with a message body, \c 204, \c 3xx, or \c 4xx/5xx are sent as finite responses; in 2.2.1, a socket
+      handler answering \c text/event-stream started the dedicated handler on \c HEAD and on \c GET even with a
+      message body, a \c 3xx, or a \c 4xx)
     - new @ref HttpServer::HttpServer::acceptsHttpMethod() "acceptsHttpMethod()" method
     - the time allowed for an I/O operation of a connection, which was always 30 seconds, can be set with the new
       \c io_operation_timeout option in @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"
@@ -10160,17 +10165,20 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             ? inline_capability.beginRequest(handler)
             : NOTHING;
         on_exit delete request_scope;
-        # a request is answered inline only by a handler that requires no authentication: the inline path does not
+        # a request is answered inline only by a handler without an authenticator: the inline path does not
         # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
         # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
         # request starts, also a deleted one, gets the request on the full path, which authenticates it
         if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
             handler = NOTHING;
         }
+        # the same for a handler whose class authenticates in an overridden authenticateRequest() or
+        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler, after
+        # the handler's own answer so that a handler that does not ask for inline handling is not examined
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
-                : handler.canHandleInline(cx, hdr))) {
+                : handler.canHandleInline(cx, hdr)) && !handler.overridesRequestAuthentication()) {
             rv = processInlineRequest(sock, cx, hdr, handler, header_info);
         }
         remove server_hold;

@@ -243,8 +243,10 @@ public namespace DpqlDenialFixture {
             \runtimeSetEnvironmentVariablePopulatedIndexTest());
         addTestCase("unregistered app action discovers tree-only factory modules via loadKnownFactories",
             \treeOnlyDiscoveryLoadsKnownFactoriesTest());
-        addTestCase("sandboxed caller with PO_NO_EXTERNAL_INFO ignores raw runtime env mutations",
+        addTestCase("PO_NO_EXTERNAL_INFO and sandboxed callers ignore raw runtime env mutations",
             \sandboxedCallerIgnoresRuntimeEnvMutationTest());
+        addTestCase("sandboxed miss without startup index does not load arbitrary factory modules (qore#9002)",
+            \sandboxedMissDoesNotLoadFactoryModulesTest());
 
         set_return_value(main());
     }
@@ -675,10 +677,17 @@ hash<auto> sub run_set_context(string spec) {
         string script_path = dir.path + "/child.qr";
         string out_path = dir.path + "/out.txt";
         string err_path = dir.path + "/err.txt";
+        string mode_path = dir.path + "/exec-mode.txt";
+        # Every child reports its actual active ExecMode so silently dropped --exec-mode forwarding fails immediately
+        string instrumented_script = script + sprintf("\n{\n"
+            "    File _qore_mode_f();\n"
+            "    _qore_mode_f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "    _qore_mode_f.write(string(int((new Program(get_parse_options())).getExecMode())));\n"
+            "}\n", mode_path);
         {
             File f();
             f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(script);
+            f.write(instrumented_script);
             f.close();
         }
         string idx_env = exists index_dir
@@ -694,11 +703,34 @@ hash<auto> sub run_set_context(string spec) {
             idx_env, shellQuote(mod_path), shellQuote(TestInterpreter::qore_interpreter()),
             opt_str, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
         int rc = system(cmd);
-        return {
+        hash<auto> rv = {
             "rc": rc,
             "out": trim(ReadOnlyFile::readTextFile(out_path)),
             "err": trim(ReadOnlyFile::readTextFile(err_path)),
         };
+        if (rc == 0) {
+            hash<string, int> mode_map = {
+                "ast": EM_AST,
+                "ir": EM_IR,
+                "jit": EM_JIT,
+                "tiered": EM_TIERED,
+            };
+            *string req_mode = TestInterpreter::exec_mode(get_script_path());
+            int expected_mode;
+            if (exists req_mode) {
+                assertTrue(mode_map.hasKey(req_mode),
+                    sprintf("recognized requested --exec-mode %y", req_mode));
+                expected_mode = mode_map{req_mode};
+            } else {
+                expected_mode = int((new Program(get_parse_options())).getExecMode());
+            }
+            assertTrue(is_file(mode_path), "child process must report its active exec mode");
+            int actual_mode = int(trim(ReadOnlyFile::readTextFile(mode_path)));
+            assertEq(expected_mode, actual_mode,
+                sprintf("child exec mode must match requested mode (requested=%y expected=%d actual=%d)",
+                    req_mode ?? "default", expected_mode, actual_mode));
+        }
+        return rv;
     }
 
     lookupFirstSkipsLoadKnownFactoriesTest() {
@@ -968,8 +1000,8 @@ printf(\"%s\\n\", make_json({
     }
 
     sandboxedCallerIgnoresRuntimeEnvMutationTest() {
-        # S1: prove sandboxed/PO_NO_EXTERNAL_INFO callers ignore raw runtime environment mutations in BOTH directions
-        # (startup unset + runtime setenv, and startup set + runtime unsetenv), killing any mutant that reads getenv()
+        # S1 (#8930) + #9002: prove PO_NO_EXTERNAL_INFO callers ignore raw runtime environment mutations in BOTH
+        # directions, and that sandboxed callers never fall back to bulk factory discovery when no index is configured
         string probe_src = "
 %requires DataProvider
 hash<auto> sub probe() {
@@ -982,71 +1014,423 @@ hash<auto> sub probe() {
     }
 }
 ";
-        # Case A: startup env UNSET, then raw runtime setenv() -> sandboxed caller still discovers FileDataProvider
+        string sbx_miss_desc = "Application \"Filesystem\" is unknown: its module is not loaded and "
+            "sandboxed code does not load data provider modules on demand without a configured provider index";
+        list<hash<auto>> gate_cases = (
+            {
+                "name": "A1: non-sandboxed PO_NO_EXTERNAL_INFO ignores raw setenv() and loads FileDataProvider",
+                "prefix": "dpql-noextinfo-setenv-",
+                "startup_idx": False,
+                "sandbox": False,
+                "expect_fdp": True,
+                "expect_desc": "Application \"Filesystem\" does not provide action \"no-such-action\"",
+            },
+            {
+                "name": "A2: sandboxed PO_NO_EXTERNAL_INFO ignores raw setenv() and loads no factory modules",
+                "prefix": "dpql-sandbox-setenv-",
+                "startup_idx": False,
+                "sandbox": True,
+                "expect_fdp": False,
+                "expect_desc": sbx_miss_desc,
+            },
+            {
+                "name": "B1: non-sandboxed PO_NO_EXTERNAL_INFO ignores raw unsetenv() and skips discovery",
+                "prefix": "dpql-noextinfo-unsetenv-",
+                "startup_idx": True,
+                "sandbox": False,
+                "expect_fdp": False,
+                "expect_desc": "Application \"Filesystem\" is unknown",
+            },
+            {
+                "name": "B2: sandboxed PO_NO_EXTERNAL_INFO ignores raw unsetenv() and skips discovery",
+                "prefix": "dpql-sandbox-unsetenv-",
+                "startup_idx": True,
+                "sandbox": True,
+                "expect_fdp": False,
+                "expect_desc": "Application \"Filesystem\" is unknown",
+            },
+        );
+        foreach hash<auto> tc in (gate_cases) {
+            TmpDir idx(tc.prefix);
+            string env_op = tc.startup_idx
+                ? "unsetenv(\"QORE_PROVIDER_INDEX_DIR\");\n"
+                    "bool env_ok = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");"
+                : sprintf("setenv(\"QORE_PROVIDER_INDEX_DIR\", %y);\n"
+                    "bool env_ok = getenv(\"QORE_PROVIDER_INDEX_DIR\") == %y;", idx.path, idx.path);
+            string sbx_setup = tc.sandbox ? "SandboxManager sm();\nsp.setSandboxManager(sm);\n" : "";
+            string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+%s
+bool fdp_before = get_module_hash().hasKey(\"FileDataProvider\");
+list<string> mods_before = sort(keys get_module_hash());
+Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_INFO);
+%ssp.parse(%y, %y);
+hash<auto> res = sp.callFunction(\"probe\");
+list<string> mods_after = sort(keys get_module_hash());
+printf(\"%%s\\n\", make_json({
+    \"env_ok\": env_ok,
+    \"fdp_before\": fdp_before,
+    \"fdp_after\": get_module_hash().hasKey(\"FileDataProvider\"),
+    \"mods_before\": mods_before,
+    \"mods_after\": mods_after,
+    \"err\": res.err,
+    \"desc\": res.desc,
+}));
+", env_op, sbx_setup, probe_src, tc.prefix);
+            hash<auto> r = tc.startup_idx ? runTreeOnlyChild(script, idx.path) : runTreeOnlyChild(script);
+            assertEq(0, r.rc, tc.name + " stderr: " + r.err);
+            hash<auto> d = parse_json(r.out);
+            assertTrue(d.env_ok, tc.name + ": precondition raw env mutation succeeded");
+            assertFalse(d.fdp_before, tc.name + ": precondition FileDataProvider not loaded before call");
+            assertEq(tc.expect_fdp, d.fdp_after, tc.name + ": FileDataProvider load expectation");
+            if (!tc.expect_fdp) {
+                assertEq(d.mods_before, d.mods_after, tc.name + ": loaded module set unchanged");
+            }
+            assertEq("CONTEXT-ERROR", d.err, tc.name + ": error code");
+            assertEq(tc.expect_desc, d.desc, tc.name + ": error desc");
+        }
+    }
+
+    sandboxedMissDoesNotLoadFactoryModulesTest() {
+        # qore#9002: without a startup provider index, a sandboxed caller's lookup miss must not trigger
+        # DataProviderModuleLoader bulk discovery of FactoryModuleList; registered apps still resolve and
+        # a startup-configured provider index still resolves indexed apps on demand without scanning
+        # FactoryModuleList.
+        string probe_src = "
+%requires DataProvider
+hash<auto> sub probe(string spec) {
+    DpqlActionSession session();
+    try {
+        hash<auto> rv = session.handleAction(\"dpql-set-context\", {\"provider\": spec});
+        return {\"ok\": True, \"provider\": rv.provider};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+";
+        code sbx_miss_desc = string sub (string app_name) {
+            return sprintf("Application %y is unknown: its module is not loaded and sandboxed code does not "
+                "load data provider modules on demand without a configured provider index", app_name);
+        };
+
+        # 1. No startup index: default sandbox across ast/ir/jit/tiered (unknown app, known-but-unloaded
+        #    @Filesystem/stat, registered app unknown action, registered app hit), plus resource-limit-only,
+        #    QSEL_CODE_SAFETY, createSystemPolicyCall barrier, and sandbox-owned object provenance cases
         {
-            TmpDir idx("dpql-sandbox-setenv-");
             string script = sprintf("%%modern
 %%requires DataProvider
 %%requires json
 
-setenv(\"QORE_PROVIDER_INDEX_DIR\", %y);
-bool env_set = getenv(\"QORE_PROVIDER_INDEX_DIR\") == %y;
-bool before = get_module_hash().hasKey(\"FileDataProvider\");
-SandboxManager sm();
-Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_INFO);
-sp.setSandboxManager(sm);
-sp.parse(%y, \"sandbox-index-setenv\");
-hash<auto> res = sp.callFunction(\"probe\");
-bool after = get_module_hash().hasKey(\"FileDataProvider\");
+string app = sprintf(\"dpql-sbx-reg-%%d\", getpid());
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+    \"name\": app,
+    \"display_name\": \"Sandboxed Registered App\",
+    \"short_desc\": \"Fixture\",
+    \"desc\": \"Fixture\",
+    \"groups\": (AppGroup::DataTransformation,),
+    \"logo\": \"<svg/>\",
+    \"logo_mime_type\": \"image/svg+xml\",
+    \"logo_file_name\": \"f.svg\",
+    \"dynamic\": True,
+});
+on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+    \"app\": app,
+    \"action\": \"ping\",
+    \"path\": \"/\",
+    \"display_name\": \"Ping\",
+    \"short_desc\": \"Ping\",
+    \"desc\": \"Ping\",
+    \"action_code\": DPAT_API,
+    \"cls\": \"DataProvider::NullDataProvider\",
+});
+
+bool env_unset = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");
+list<string> mods_initial = sort(keys get_module_hash());
+bool fdp_initial = get_module_hash().hasKey(\"FileDataProvider\");
+
+code run_case = hash<auto> sub (Program sp, string spec) {
+    hash<auto> res = sp.callFunction(\"probe\", spec);
+    return {\"res\": res, \"mods\": sort(keys get_module_hash())};
+};
+
+hash<auto> mode_results = {};
+foreach hash<auto> mp in ((
+    {\"name\": \"ast\", \"em\": EM_AST},
+    {\"name\": \"ir\", \"em\": EM_IR},
+    {\"name\": \"jit\", \"em\": EM_JIT},
+    {\"name\": \"tiered\", \"em\": EM_TIERED},
+)) {
+    string mode = mp.name;
+    SandboxManager sm();
+    Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+    sp.setSandboxManager(sm);
+    sp.setExecMode(mp.em);
+    sp.parse(%y, \"sbx-miss-\" + mode);
+    mode_results{mode} = {
+        \"miss_app\": run_case(sp, \"@NoSuchSandboxApp/ping\"),
+        \"miss_known\": run_case(sp, \"@Filesystem/stat\"),
+        \"miss_act\": run_case(sp, \"@\" + app + \"/no-such-action\"),
+        \"hit_reg\": run_case(sp, \"@\" + app + \"/ping\"),
+    };
+}
+
+# Variant sandboxes pinning isSandboxed() against isRestricted(), isTenantIsolated(), and isGoverned()
+hash<auto> variant_results = {};
+# Resource-limit-only sandbox (kills isSandboxed -> isRestricted)
+{
+    SandboxManager sm_res();
+    sm_res.setUncontrolledApiPolicy(True);
+    Program sp_res(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+    sp_res.setSandboxManager(sm_res);
+    sp_res.parse(%y, \"sbx-miss-res-only\");
+    variant_results.res_only = run_case(sp_res, \"@NoSuchSandboxApp/ping\");
+}
+# QSEL_CODE_SAFETY sandbox with uncontrolled APIs allowed (kills isSandboxed -> isTenantIsolated; S2)
+{
+    SandboxManager sm_cs();
+    sm_cs.setEnforcementLevel(QSEL_CODE_SAFETY);
+    sm_cs.setUncontrolledApiPolicy(True);
+    Program sp_cs(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+    sp_cs.setSandboxManager(sm_cs);
+    sp_cs.parse(%y, \"sbx-miss-code-safety\");
+    variant_results.code_safety_unknown = run_case(sp_cs, \"@NoSuchSandboxApp/ping\");
+    variant_results.code_safety_known = run_case(sp_cs, \"@Filesystem/stat\");
+}
+# createSystemPolicyCall capability barrier (kills isSandboxed -> isGoverned) and sandbox-owned object provenance
+{
+    code barrier_probe = SandboxManager::createSystemPolicyCall(hash<auto> sub (string spec) {
+        DpqlActionSession s();
+        try {
+            hash<auto> rv = s.handleAction(\"dpql-set-context\", {\"provider\": spec});
+            return {\"ok\": True, \"provider\": rv.provider};
+        } catch (hash<ExceptionInfo> ex) {
+            return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+        }
+    });
+    SandboxManager sm_bar();
+    Program sp_bar(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+    sp_bar.setSandboxManager(sm_bar);
+    sp_bar.parse(\"
+%%requires DataProvider
+hash<auto> sub call_barrier(code cb, string spec) { return cb(spec); }
+DpqlActionSession sub make_session() { return new DpqlActionSession(); }
+\", \"sbx-miss-barrier\");
+    variant_results.barrier = {
+        \"res\": sp_bar.callFunction(\"call_barrier\", barrier_probe, \"@NoSuchSandboxApp/ping\"),
+        \"mods\": sort(keys get_module_hash()),
+    };
+    DpqlActionSession sbx_session = sp_bar.callFunction(\"make_session\");
+    hash<auto> prov_res;
+    try {
+        hash<auto> rv = sbx_session.handleAction(\"dpql-set-context\", {\"provider\": \"@NoSuchSandboxApp/ping\"});
+        prov_res = {\"ok\": True, \"provider\": rv.provider};
+    } catch (hash<ExceptionInfo> ex) {
+        prov_res = {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+    }
+    variant_results.provenance = {\"res\": prov_res, \"mods\": sort(keys get_module_hash())};
+}
+
 printf(\"%%s\\n\", make_json({
-    \"env_set\": env_set,
-    \"before\": before,
-    \"after\": after,
-    \"err\": res.err,
-    \"desc\": res.desc,
+    \"env_unset\": env_unset,
+    \"app\": app,
+    \"fdp_initial\": fdp_initial,
+    \"fdp_final\": get_module_hash().hasKey(\"FileDataProvider\"),
+    \"mods_initial\": mods_initial,
+    \"mode_results\": mode_results,
+    \"variant_results\": variant_results,
 }));
-", idx.path, idx.path, probe_src);
+", probe_src, probe_src, probe_src);
             hash<auto> r = runTreeOnlyChild(script);
             assertEq(0, r.rc, "child stderr: " + r.err);
             hash<auto> d = parse_json(r.out);
-            assertTrue(d.env_set, "precondition: raw setenv() mutated process env");
-            assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
-            assertTrue(d.after, "sandboxed caller ignores raw setenv() and loads FileDataProvider");
-            assertEq("CONTEXT-ERROR", d.err);
-            assertEq("Application \"Filesystem\" does not provide action \"no-such-action\"", d.desc);
+            assertTrue(d.env_unset, "precondition: QORE_PROVIDER_INDEX_DIR unset");
+            assertFalse(d.fdp_initial, "precondition: FileDataProvider not loaded initially");
+
+            code check_miss = sub (hash<auto> entry, string expect_desc, string label) {
+                assertFalse(entry.res.ok, label + ": fails");
+                assertEq("CONTEXT-ERROR", entry.res.err, label + ": err");
+                assertEq(expect_desc, entry.res.desc, label + ": desc");
+                assertEq(d.mods_initial, entry.mods, label + ": must not load any module");
+            };
+
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                hash<auto> m = d.mode_results{mode};
+                check_miss(m.miss_app, sbx_miss_desc("NoSuchSandboxApp"), mode + " unknown app");
+                check_miss(m.miss_known, sbx_miss_desc("Filesystem"), mode + " known-but-unloaded Filesystem");
+                check_miss(m.miss_act,
+                    sprintf("Application %y does not provide action \"no-such-action\"", d.app),
+                    mode + " unknown action on registered app");
+                assertTrue(m.hit_reg.res.ok, mode + ": already-registered app action succeeds under sandbox");
+                assertEq("@" + d.app + "/ping", m.hit_reg.res.provider, mode + ": registered provider spec");
+                assertEq(d.mods_initial, m.hit_reg.mods, mode + ": registered app hit loads no extra module");
+            }
+
+            list<hash<auto>> variant_checks = (
+                {
+                    "key": "res_only",
+                    "desc": sbx_miss_desc("NoSuchSandboxApp"),
+                    "label": "resource-limit-only sandbox",
+                },
+                {
+                    "key": "code_safety_unknown",
+                    "desc": sbx_miss_desc("NoSuchSandboxApp"),
+                    "label": "QSEL_CODE_SAFETY sandbox (unknown app)",
+                },
+                {
+                    "key": "code_safety_known",
+                    "desc": sbx_miss_desc("Filesystem"),
+                    "label": "QSEL_CODE_SAFETY sandbox (known-but-unloaded Filesystem)",
+                },
+                {
+                    "key": "barrier",
+                    "desc": sbx_miss_desc("NoSuchSandboxApp"),
+                    "label": "createSystemPolicyCall barrier",
+                },
+                {
+                    "key": "provenance",
+                    "desc": sbx_miss_desc("NoSuchSandboxApp"),
+                    "label": "sandbox-created DpqlActionSession invoked by host",
+                },
+            );
+            foreach hash<auto> vc in (variant_checks) {
+                check_miss(d.variant_results{vc.key}, vc.desc, vc.label);
+            }
+            # Assert aggregate FileDataProvider status last so per-case failures report directly (N2)
+            assertFalse(d.fdp_final, "FileDataProvider must never be loaded by sandboxed misses");
         }
-        # Case B: startup env SET to empty index, then raw runtime unsetenv() -> sandboxed caller still skips discovery
+
+        # 2. Startup provider index configured: sandboxed caller resolves indexed app on demand (loading only its
+        #    indexed module) and a miss loads zero additional modules
         {
-            TmpDir idx("dpql-sandbox-unsetenv-");
+            TmpDir idx("dpql-sbx-idx-");
+            string prev = getenv(ProviderIndexEnvVar) ?? "";
+            bool had_prev = exists getenv(ProviderIndexEnvVar);
+            on_exit {
+                if (had_prev) {
+                    ProviderIndexUtil::setEnvironmentVariable(prev);
+                } else {
+                    ProviderIndexUtil::setEnvironmentVariable("");
+                    unsetenv(ProviderIndexEnvVar);
+                }
+            }
+            ProviderIndexUtil::setEnvironmentVariable(idx.path);
+            ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
+                "factorymap": {},
+                "appmap": {
+                    "DpqlSbxIndexedApp": {"DpqlSbxIndexedMod": True},
+                },
+                "schememap": {},
+                "appinfomap": {
+                    "DpqlSbxIndexedApp": {
+                        "name": "DpqlSbxIndexedApp",
+                        "display_name": "Sandboxed Indexed App",
+                        "short_desc": "Indexed",
+                        "desc": "Sandboxed Indexed App",
+                        "groups": (AppGroup::DataTransformation,),
+                        "logo": "<svg/>",
+                        "logo_mime_type": "image/svg+xml",
+                        "logo_file_name": "f.svg",
+                    },
+                },
+                "actioninfomap": {
+                    "DpqlSbxIndexedApp": {
+                        "ping": {
+                            "app": "DpqlSbxIndexedApp",
+                            "action": "ping",
+                            "path": "/",
+                            "display_name": "Ping",
+                            "short_desc": "Ping",
+                            "desc": "Ping",
+                            "action_code": DPAT_API,
+                            "cls": "DataProvider::NullDataProvider",
+                        },
+                    },
+                },
+            }, 0ms, {}, True);
+            ProviderIndexUtil::setEnvironmentVariable(prev);
+
+            string mod_src = "%modern
+%requires DataProvider
+module DpqlSbxIndexedMod {
+    version = \"1.0\";
+    desc = \"sandboxed indexed app fixture for qore#9002\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            \"name\": \"DpqlSbxIndexedApp\",
+            \"display_name\": \"Sandboxed Indexed App\",
+            \"short_desc\": \"Indexed\",
+            \"desc\": \"Sandboxed Indexed App\",
+            \"groups\": (AppGroup::DataTransformation,),
+            \"logo\": \"<svg/>\",
+            \"logo_mime_type\": \"image/svg+xml\",
+            \"logo_file_name\": \"f.svg\",
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            \"app\": \"DpqlSbxIndexedApp\",
+            \"action\": \"ping\",
+            \"path\": \"/\",
+            \"display_name\": \"Ping\",
+            \"short_desc\": \"Ping\",
+            \"desc\": \"Ping\",
+            \"action_code\": DPAT_API,
+            \"cls\": \"DataProvider::NullDataProvider\",
+        });
+    };
+}
+";
             string script = sprintf("%%modern
 %%requires DataProvider
 %%requires json
 
-unsetenv(\"QORE_PROVIDER_INDEX_DIR\");
-bool env_unset = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");
-bool before = get_module_hash().hasKey(\"FileDataProvider\");
+list<string> mods_before = sort(keys get_module_hash());
 SandboxManager sm();
-Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_INFO);
+Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
 sp.setSandboxManager(sm);
-sp.parse(%y, \"sandbox-index-unsetenv\");
-hash<auto> res = sp.callFunction(\"probe\");
-bool after = get_module_hash().hasKey(\"FileDataProvider\");
+sp.parse(%y, \"sbx-indexed\");
+
+hash<auto> miss_first = sp.callFunction(\"probe\", \"@NoSuchIndexedSbxApp/ping\");
+list<string> mods_after_miss1 = sort(keys get_module_hash());
+
+hash<auto> hit = sp.callFunction(\"probe\", \"@DpqlSbxIndexedApp/ping\");
+list<string> mods_after_hit = sort(keys get_module_hash());
+
+hash<auto> miss_second = sp.callFunction(\"probe\", \"@AnotherUnknownSbxApp/ping\");
+list<string> mods_after_miss2 = sort(keys get_module_hash());
+
 printf(\"%%s\\n\", make_json({
-    \"env_unset\": env_unset,
-    \"before\": before,
-    \"after\": after,
-    \"err\": res.err,
-    \"desc\": res.desc,
+    \"mods_before\": mods_before,
+    \"miss_first\": miss_first,
+    \"mods_after_miss1\": mods_after_miss1,
+    \"hit\": hit,
+    \"mods_after_hit\": mods_after_hit,
+    \"miss_second\": miss_second,
+    \"mods_after_miss2\": mods_after_miss2,
+    \"fdp_final\": get_module_hash().hasKey(\"FileDataProvider\"),
+    \"idx_mod_loaded\": get_module_hash().hasKey(\"DpqlSbxIndexedMod\"),
 }));
 ", probe_src);
-            hash<auto> r = runTreeOnlyChild(script, idx.path);
+            hash<auto> r = runTreeOnlyChild(script, idx.path, {"DpqlSbxIndexedMod.qm": mod_src});
             assertEq(0, r.rc, "child stderr: " + r.err);
             hash<auto> d = parse_json(r.out);
-            assertTrue(d.env_unset, "precondition: raw unsetenv() cleared process env");
-            assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
-            assertFalse(d.after, "sandboxed caller ignores raw unsetenv() and skips discovery");
-            assertEq("CONTEXT-ERROR", d.err);
-            assertEq("Application \"Filesystem\" is unknown", d.desc);
+            assertFalse(d.miss_first.ok);
+            assertEq("CONTEXT-ERROR", d.miss_first.err);
+            assertEq("Application \"NoSuchIndexedSbxApp\" is unknown", d.miss_first.desc);
+            assertEq(d.mods_before, d.mods_after_miss1, "sandboxed miss with startup index loads zero modules");
+            assertTrue(d.hit.ok, "sandboxed hit resolves indexed app from startup index: " + sprintf("%y", d.hit));
+            assertEq("@DpqlSbxIndexedApp/ping", d.hit.provider);
+            assertTrue(d.idx_mod_loaded, "indexed app module loaded on demand");
+            assertEq(sort(d.mods_before + ("DpqlSbxIndexedMod",)), d.mods_after_hit,
+                "indexed hit loads only the indexed module and no other modules");
+            assertFalse(d.miss_second.ok);
+            assertEq("CONTEXT-ERROR", d.miss_second.err);
+            assertEq("Application \"AnotherUnknownSbxApp\" is unknown", d.miss_second.desc);
+            assertEq(d.mods_after_hit, d.mods_after_miss2, "subsequent sandboxed miss loads zero modules");
+            assertFalse(d.fdp_final, "FileDataProvider not loaded during indexed hit or miss");
         }
     }
 }

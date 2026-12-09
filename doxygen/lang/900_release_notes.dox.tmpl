@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
+    @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
+    @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
+    UTF-8 and raise \c ENCODING-CONVERSION-ERROR on invalid input
+    (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
+
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
@@ -616,6 +622,12 @@
     column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
     first argument of the Oracle \c in expression is bound (issue #6574).
 
+    @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
+    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
+    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
+    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
+    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
     string that is not valid in its encoding, which it took as one that does not match, and a pattern with \c \\C
@@ -660,9 +672,9 @@
     were honored in WebSocketClient 2.3; @ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par The WebSocketClient Raw Callback Is Called Once for a Fragmented Message
-    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message, with
-    its frames joined and \c fin set, where WebSocketClient 2.3 called it for each frame, so
-    @ref WebSocketClient::WSC_Continue "WSC_Continue" skips the whole message
+    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message (frames
+    joined, \c fin set), where 2.3 called it for each frame, so @ref WebSocketClient::WSC_Continue "WSC_Continue" skips
+    the whole message, and for a close frame after the close was processed, where 2.3 called it before
     (@ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
@@ -1187,6 +1199,11 @@
     or loaded at runtime are no longer exported to the importing @ref Qore::Program "Program"; a program using such
     a constant must require the module declaring it, unless a module it requires reexports it; see
     @ref user_module_exports.
+
+    @par A Module Does Not Export the Constants That Its Program Inherited
+    A module loaded with @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" into a
+    @ref Qore::Program "Program" no longer exports the public constants that the Program inherited from the Program
+    that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
 
     @par HttpServer::stop() Lets the Requests in Progress Finish
     @ref HttpServer::HttpServer::stop() "HttpServer::stop()" and
@@ -1762,6 +1779,12 @@
     and is kept in a serialized client; it was ignored before
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
+    @par URLs End Their Host at a Fragment and Need Brackets for an IPv6 Host
+    @ref Qore::parse_url() "parse_url()" ends the host at a \c "#" and rejects ambiguous authorities that end at a raw
+    \c "#", \c "?" or \c "/" before an \c "\@", an IPv6 host without brackets, a non-IPv6 host or a zone with a
+    \c ":" in brackets, a \c "[" or \c "]" outside them and a scheme without \c "//"
+    (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
     @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the
@@ -1773,6 +1796,18 @@
     and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
     from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
     @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+
+    @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
+    @ref Qore::parse_url() "parse_url()", the clients and the user modules refuse a URL whose text before the first
+    \c "://" is not a valid scheme, and their errors for a URL that cannot be parsed no longer give any text of it,
+    which %Qore 2 gave with its password (see @ref url_scheme_refusal and @ref url_refusal_messages;
+    <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
+
+    @par A switch default Label No Longer Matches NOTHING Before Later Cases
+    In a @ref switch "switch statement", a \c default label before other cases no longer matches @ref nothing "NOTHING"
+    ahead of later \c case labels (such as \c case \c NOTHING or <tt>case &lt; 1</tt>), \c default runs only when no
+    case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
+    \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
@@ -1786,6 +1821,10 @@
     \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
+
+    @par URL Schemes in Messages
+    @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
+    log only if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>).
 
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
@@ -3251,7 +3290,10 @@
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
         @ref ProviderIndex::ProviderIndex::cancelWorkers() "ProviderIndex::cancelWorkers()" stops
-      - see @ref providerindex_v1_4 for all changes
+      - the result of @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "createDataProviderIndex()" has the
+        structured diagnostics of the build (see @ref providerindexutil_diagnostics;
+        <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+      - see @ref providerindex_v1_5 for all changes
 
     - @ref qdxintro "Qdx" module
       - the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code
@@ -3259,8 +3301,8 @@
       - %Qore code in the HTML documentation is highlighted as %Qore (see
         @ref Qdx::QoreCodeFragmentHighlighter "QoreCodeFragmentHighlighter";
         <a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
-      - added the \c -B / \c --dot-batch-size option to \c qdx and configured \c DOT_BATCH_SIZE=1 for Doxygen 1.17+ so
-        generated documentation graphs are reproducible across builds
+      - added the \c -B / \c --dot-batch-size option to \c qdx; the CMake helpers pass \c 1 (\c DOT_BATCH_SIZE=1) for
+        Doxygen 1.17+ so generated documentation graphs are reproducible across builds
         (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
       - see @ref qdx_1_1_3 for all changes
 
@@ -3283,6 +3325,11 @@
       - last-resort errors on @ref Qore::stderr "stderr" are left out for code without terminal I/O
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
+      - @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()" returns the warnings and
+        errors of an inspection as bounded structured records with closed reason codes and without error descriptions,
+        paths or URLs (see @ref providerindexutil_diagnostics;
+        <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+      - see @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
@@ -3307,10 +3354,13 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
-      - a client can mask secret URL path segments in its logs and exceptions
-        (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
-        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
-        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+      - a client and the clients derived from it mask secret URL path segments in their logs and exceptions
+        (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()",
+        @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()"; issues
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>, <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
+      - the logs and exception messages of a client mask the values of sensitive query parameters in its request
+        targets (@ref RestClient::RestClient::maskDiagnosticPath() "maskDiagnosticPath()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -3846,6 +3896,15 @@
     - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
+
+    - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
+      modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
+      and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+
+    - deserializing an object of a class with a @ref transient "transient" member whose initializer references
+      another member, \c self, or a method now evaluates the initializer in the deserialized object's context
+      instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
 
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
@@ -6083,6 +6142,16 @@
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)
+    - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
+      in the fragment made another host) nor at a \c "?" followed by a \c "/", took any text in brackets and an IPv6
+      host without brackets as a host (now errors), and the HTTP client sent the fragment, encoded, in the request
+      target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
+      is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
+      parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the C++ API \c QoreURL::parse() with a \c std::string argument read memory that had been freed
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::Logger::LoggerPattern::setPattern() "LoggerPattern::setPattern()" and
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash

@@ -61,15 +61,15 @@ class qdx {
 
         if (exists o.dot_batch) {
             string raw = string(o.dot_batch);
-            if (raw !~ /^[+-]?[0-9]+$/) {
+            if (raw !~ /\A[+-]?[0-9]+\z/) {
                 stderr.printf("OPTION-ERROR: --dot-batch-size value must be an integer between %d and %d (got %y)\n",
                     MinDotBatchSize, MaxDotBatchSize, raw);
                 exit(1);
             }
             int val = raw.toInt();
             if (val < MinDotBatchSize || val > MaxDotBatchSize) {
-                stderr.printf("OPTION-ERROR: --dot-batch-size value must be between %d and %d (got %d)\n",
-                    MinDotBatchSize, MaxDotBatchSize, val);
+                stderr.printf("OPTION-ERROR: --dot-batch-size value must be between %d and %d (got %y)\n",
+                    MinDotBatchSize, MaxDotBatchSize, raw);
                 exit(1);
             }
             o.dot_batch = val;
@@ -106,7 +106,8 @@ class qdx {
   -d,--dox            process doxygen files
   -B,--dot-batch-size=N
                       with -M: replace the {dot_batch_size} template line with
-                      DOT_BATCH_SIZE = N (integer 1..1000; removed without this option)
+                      DOT_BATCH_SIZE = N (integer 1..1000, Doxygen 1.17+;
+                      removed without this option)
   -D,--define=ARG     define symbol for conditional parsing (repeatable)
   -E,--extra-files=ARG
                       with -M: extra file for {extra_files} (repeatable)
@@ -115,6 +116,7 @@ class qdx {
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
   -N,--no-mainpage    change @mainpage to @page
   -p,--post           post process files
+  -x,--posttex=ARG    post-process the given files as TeX (ARG is ignored)
   -k,--keep-dollar    keep $ signs when post-processing
   -S,--strict-tables  treat documentation table issues as errors
   -t,--tag=ARG        tag argument for doxyfile

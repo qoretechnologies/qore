@@ -241,6 +241,16 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "opts": {"ssl_cert_path": root + "/no-such-cert.pem"},
             },
         },
+        # an HTTPS connection that gives a client key file of its own that does not exist (qore#8931)
+        "web-key": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "web-key",
+                "desc": "test HTTPS connection with a client key file",
+                "url": "https://localhost:1/base",
+                "opts": {"ssl_key_path": root + "/no-such-key.pem"},
+            },
+        },
         # an HTTPS connection with a value for each option that it fixes for its locations (qore#8931)
         "web-sec": {
             "class_name": "ConnectionProvider::HttpConnection",

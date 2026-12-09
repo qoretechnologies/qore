@@ -72,8 +72,7 @@ public nothing sub restore_provider_index_dir(*string saved, bool reset_state = 
 
 #! Points ProviderIndexUtil at @p dir and returns a restore closure for use with @c on_exit
 /** @param dir the temporary index directory to activate
-    @param reset_state if @ref True, discards cached index state both after switching to @p dir
-        and after restoring the previous directory
+    @param reset_state if @ref True, discards cached index state on entry and on restore
 
     @return a closure that restores both the process environment and ProviderIndexUtil's module ENV
 */

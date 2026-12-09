@@ -35,7 +35,7 @@
 %allow-weak-references
 
 %requires Mime >= 1.7
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -257,8 +257,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       a callback that masks secret URL path segments in everything that the client logs and in every exception of its
       requests and poll operations, with the methods that apply it (\c maskDiagnosticText(), \c maskDiagnosticPath(),
       \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(), \c maskDiagnosticException(), \c maskDiagnosticValue())
-      and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it
-      (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+      and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it, and
+      @ref RestClient::RestClient::hasUrlPathMask() "RestClient::hasUrlPathMask()"; an asynchronous client created
+      from the client masks with its mask (issues
+      <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a> and
+      <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
+    - the request targets in the logs and exception messages of a client have the values of their sensitive query
+      parameters masked, also without a URL path mask (see @ref RestClient::RestClient::maskDiagnosticPath()
+      "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -1416,7 +1422,11 @@ public hashdecl RestResponseInfo {
     *string request_method;
 
     #! The request path
-    /** @since RestClient 2.4
+    /** A diagnostic value: \c RestClientIo gives it with its secret URL path segments (see the URL path mask of the
+        client) and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
+
+        @since RestClient 2.4
     */
     *string request_path;
 
@@ -1448,14 +1458,17 @@ public hashdecl RestResponseInfo {
     *string status_message;
 
     #! The absolute URL of the request that produced the response, after any redirects, without user information
-    /** Set by \c RestClientIo, which follows redirects with all of its request APIs
+    /** Set by \c RestClientIo, which follows redirects with all of its request APIs; a diagnostic value, with any
+        password, the secret URL path segments and the values of the sensitive query parameters masked as in
+        \c request_path
 
         @since RestClient 2.7
     */
     *string effective_url;
 
     #! The redirects followed to get the response, in the order followed; not set if no redirect was followed
-    /** Set by \c RestClientIo
+    /** Set by \c RestClientIo; diagnostic values: the URLs and locations of the redirects and their \c Location
+        headers are masked as \c effective_url is
 
         @since RestClient 2.7
     */
@@ -2026,7 +2039,8 @@ public final class SealedOAuth2Credentials {
         try {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
             if (body.typeCode() != NT_HASH || !body.access_token.val()) {
-                throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token", token_url);
+                throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
+                    get_masked_url(token_url));
             }
             return SealedOAuth2Credentials::getTokenFields(body);
         } catch (hash<ExceptionInfo> ex) {
@@ -2096,7 +2110,7 @@ public final class SealedOAuth2Credentials {
 
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
     private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
-        string rv = sprintf("the OAuth2 token request to %y failed", token_url);
+        string rv = sprintf("the OAuth2 token request to %y failed", get_masked_url(token_url));
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
         }
@@ -3238,7 +3252,12 @@ rest.addSensitiveHeaders("Qorus-Token");
         The strings in an exception argument are masked at any depth, as is the text in its binary values (such as
         a raw response body).
 
-        Copies made with @ref copyWithUrl() have the callback of the client.  The methods inherited from
+        Copies made with @ref copyWithUrl() have the callback of the client.  An asynchronous client created from
+        this client (from its options) masks with this client's callback through @ref maskDiagnosticPath(), when it
+        is given it with the \c url_path_mask_source constructor option of \c RestClientIo or with
+        \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the Qore distribution
+        derive from their clients are (qoretechnologies/qore#8810); that client keeps a reference to this client while
+        it exists.  The callback itself is never given to code outside of the client.  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
         chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
@@ -3257,6 +3276,18 @@ rest.addSensitiveHeaders("Qorus-Token");
         # the callback sees every diagnostic text of the client: only the owner sets it
         SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
         setUrlPathMaskIntern(mask);
+    }
+
+    #! Returns @ref True if the client has a URL path mask (see @ref setUrlPathMask())
+    /** Public, as the asynchronous clients created from this client (\c RestClientIo with the
+        \c url_path_mask_source option) check whether the client masks; it tells only whether the client has a mask,
+        not the mask, which no method gives out
+
+        @since %RestClient 2.7
+    */
+    bool hasUrlPathMask() {
+        AutoLock al(log_mask_lock);
+        return exists url_path_mask;
     }
 
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
@@ -3310,33 +3341,41 @@ rest.addSensitiveHeaders("Qorus-Token");
         return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
     }
 
-    #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
-    /** Fails closed to \c "/<masked>" if the callback raises an exception.
+    #! Masks secret segments and sensitive query values in a diagnostic URL path
+    /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
+        \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in the
+        result are masked as with @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()"
+        (the default @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode), also without a callback.
 
         @since %RestClient 2.7
     */
     string maskDiagnosticPath(string path) {
         *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+        return mask_sensitive_url_query_values(mask ? RestDiagnostics::maskUrlPath(mask, path) : path);
     }
 
-    #! Masks password and any secret URL path segments in a diagnostic URL string
-    /** @since %RestClient 2.7
+    #! Masks the password, any secret URL path segments and sensitive query values in a diagnostic URL string
+    /** The query values are masked after the path, as with @ref maskDiagnosticPath().
+
+        @since %RestClient 2.7
     */
     string maskDiagnosticUrl(string url_str) {
-        return RestDiagnostics::maskUrl(url_path_mask, url_str);
+        return mask_sensitive_url_query_values(RestDiagnostics::maskUrl(url_path_mask, url_str));
     }
 
     #! Masks sensitive URL path segments in an HTTP request-line string (such as \c "GET /path HTTP/1.1")
     /** @param req_uri the HTTP request-line string from \c info."request-uri"
 
-        @return the request-line string with its request target masked if a URL path mask is configured
+        @return the request-line string with its request target masked with the URL path mask, if one is configured,
+        and then with the values of its sensitive query parameters masked, as with @ref maskDiagnosticPath()
 
         @since %RestClient 2.7
     */
     string maskDiagnosticRequestUri(string req_uri) {
         *code<string(string)> mask = url_path_mask;
-        return mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+        string rv = mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+        *list<string> m = (rv =~ x/^([A-Z]+ )(\S+)( .*)$/);
+        return m ? m[0] + mask_sensitive_url_query_values(m[1]) + m[2] : mask_sensitive_url_query_values(rv);
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
@@ -4630,7 +4669,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         on_error {
             hash<UrlInfo> url_info = parse_url(getSafeURL());
-            string url = sprintf("%s://", url_info.protocol);
+            # the scheme is given only if it is one (qore#8912)
+            string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
             if (url_info.username.val()) {
                 url += sprintf("%s@", url_info.username);
             }
@@ -4797,6 +4837,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Returns the logger for the logging of the object itself, unchecked (see LoggerWrapper::getInternalLogger())
+    /** With a URL path mask, the logger is a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" that masks with
+        it, which gives its masks to no code, so a subclass logs with the mask but does not get it
+        (qoretechnologies/qore#8810).  The method is private rather than private:internal, as it overrides the method
+        of LoggerWrapper with which the logging methods of LoggerWrapper get the logger, and subclasses log with it.
+    */
     private *LoggerInterface getInternalLogger() {
         # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
         return log_masker ?? logger;

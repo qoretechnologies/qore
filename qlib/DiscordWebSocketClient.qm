@@ -96,6 +96,8 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - the log of a reconnect gives the gateway URL with any password masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a host can close a client and know when its gateway connection is closed and its heartbeat has ended: the client
       keeps the close contract of @ref websocketclient_close "WebSocketClient", and \c closingConnection(), also a
       subclass's, runs before the run completes (see @ref discordwebsocketclientclose;
@@ -1332,7 +1334,7 @@ hash<auto> h = ws.getInfo();
             if (!resume_gateway_url) {
                 logWarn("Reconnect message received, but no resume_gateway_url is present");
             } else {
-                logInfo("Reconnect to %y", resume_gateway_url);
+                logInfo("Reconnect to %y", get_masked_url(resume_gateway_url));
                 url = setupUrl(resume_gateway_url);
                 string http_url = url;
                 http_url =~ s/^ws/http/;
@@ -1878,11 +1880,11 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             info = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
         } catch (hash<ExceptionInfo> ex) {
             throw "DISCORD-ERROR", sprintf("invalid gateway discovery response from %y: %s: %s",
-                get_safe_url(discovery_url), ex.err, ex.desc);
+                get_masked_url(discovery_url), ex.err, ex.desc);
         }
         if (info.typeCode() != NT_HASH || info.url.typeCode() != NT_STRING || !info.url.val()) {
             throw "DISCORD-ERROR", sprintf("gateway discovery response from %y has no gateway URL: %y",
-                get_safe_url(discovery_url), info);
+                get_masked_url(discovery_url), info);
         }
         return info.url;
     }

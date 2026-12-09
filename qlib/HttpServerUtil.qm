@@ -31,6 +31,12 @@
 
 %requires json
 
+# decides whether a handler's class overrides its request authentication (see
+# AbstractHttpRequestHandler::overridesRequestAuthentication()); without it every handler is taken to
+%try-module reflection
+%define NO_REFLECTION
+%endtry
+
 %modern
 
 module HttpServerUtil {
@@ -1769,12 +1775,45 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
             || http_get_field(hdr, ":protocol") == "websocket");
 }
 
+#! Returns a bind address with an IPv6 address without brackets enclosed in brackets
+/** A bind address gives an IPv6 address as a socket bind address does: the port follows the last \c ":"
+    (\c "fe80::1:8011"), except in an address that starts with \c "::" and has no other \c ":" (\c "::", \c "::1"),
+    which has no port.  @ref Qore::parse_url() "parse_url()" refuses an IPv6 host without brackets, as its end and the
+    start of the port cannot be told apart in a URL, so the address is put in brackets first (qore#8827)
+*/
+string sub http_bind_ipv6_in_brackets(string bind) {
+    # the scheme, the authority (up to the first "/", "?" or "#") and the rest
+    *list<*string> m = bind =~ x/^([A-Za-z][-A-Za-z0-9+.]*:\/\/)?([^\/?#]*)(.*)$/s;
+    if (!m) {
+        return bind;
+    }
+    string authority = m[1] ?? "";
+    int at = authority.rfind("@");
+    string hostport = at >= 0 ? authority.substr(at + 1) : authority;
+    # an address in brackets, a UNIX domain socket and a host with at most one ":" are left as they are
+    if (hostport =~ /^\[/ || hostport.lwr().equalPartial("socket=") || hostport !~ /:.*:/) {
+        return bind;
+    }
+    int colon = hostport.rfind(":");
+    string rv = (m[0] ?? "") + (at >= 0 ? authority.substr(0, at + 1) : "");
+    if (colon == 1 && hostport[0] == ":") {
+        rv += "[" + hostport + "]";
+    } else {
+        rv += "[" + hostport.substr(0, colon) + "]:" + hostport.substr(colon + 1);
+    }
+    return rv + (m[2] ?? "");
+}
+
 #! returns a complete URL from a bind address
 /** @param bind the bind address; if for any reason there is a path in the bind address, it will be ignored
     @param host the hostname to use in case the bind string is only a port number; if none is passed or the value
     passed is equal to the return value of @ref Qore::gethostname(), then \c "localhost" is used
 
-    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  A bind address that is an absolute
+    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  An IPv6 address without brackets in
+    the bind address is taken as a socket bind address gives it: the port follows the last \c ":" (ex:
+    \c "fe80::1:8011" is the address \c "fe80::1" and the port \c 8011), except in an address that starts with
+    \c "::" and has no other \c ":" (ex: \c "::" or \c "::1"), which has no port; so an address without a port, such
+    as \c "fe80::1", must be given in brackets (\c "[fe80::1]").  A bind address that is an absolute
     path is the path of a UNIX domain socket as it is (it is not parsed as a URL); its URL has \c "socket=" and the path
     with every reserved character URL-encoded, as the HTTP client gives it.
 
@@ -1791,7 +1830,7 @@ public string sub http_get_url_from_bind(softstring bind, *string host) {
     bool host_info = SandboxManager::callerMayReadExternalInfo();
     # an absolute path is that of a UNIX domain socket as it is: it is not parsed as a URL, where a '@', ':', '?' or
     # '#' in it would be read as user information, a port, a query or a fragment (qore#8429)
-    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(bind);
+    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(http_bind_ipv6_in_brackets(bind));
     # if there is only a port number, it will appear in the "host" key
     if (h.size() == 1 && h.host && int(h.host) == h.host) {
         h.port = int(h.host);
@@ -6265,17 +6304,29 @@ class HttpRequestAuthScope {
         #! the authenticator that the handler had when the request started; a deleted object is kept as the value
         #! that it is (it is falsy, and fails closed where it authenticates)
         auto configured;
+
+        #! the state of the scope's entry: invalid once the scope ended on another thread
+        HttpRawRequestState state();
+
+        #! @ref True once any scope has ended on another thread than the one that created it: only then can an entry
+        #! be invalid, so only then do the lookups look for one (it is never reset)
+        static bool invalidated = False;
     }
 
     #! Creates the scope on this thread: reads the handler's authenticator once
     constructor(AbstractHttpRequestHandler handler) {
         configured = handler.auth;
-        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured};
+        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state};
     }
 
-    #! Removes the scope; it ends on the thread that created it
+    #! Removes the scope
+    /** A scope that ends on another thread than the one that created it invalidates its entry, which the thread that
+        created it then drops (it is never used again: its lookups read the member)
+    */
     destructor() {
         if (tid != string(gettid())) {
+            state.valid = False;
+            invalidated = True;
             return;
         }
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
@@ -6292,6 +6343,16 @@ class HttpRequestAuthScope {
         return exists configured;
     }
 
+    #! drops the entries of the scopes that ended on another thread from the entries of this thread
+    /** Does nothing until a scope has ended on another thread; the lookups call it, the constructor does not (an
+        invalid entry is never used, and the next lookup drops it)
+    */
+    private:internal static dropInvalid() {
+        if (invalidated && http_request_auths && (select http_request_auths, !$1.state.valid)) {
+            http_request_auths = select http_request_auths, $1.state.valid;
+        }
+    }
+
     #! Tells the authenticator that the request started with that the request ended
     /** A deleted authenticator is not told
     */
@@ -6306,6 +6367,7 @@ class HttpRequestAuthScope {
         request of the handler has a scope on this thread
     */
     static *hash<auto> get(AbstractHttpRequestHandler handler) {
+        HttpRequestAuthScope::dropInvalid();
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
             if (http_request_auths[i].handler === handler) {
                 return {"authenticator": http_request_auths[i].authenticator};
@@ -6412,6 +6474,9 @@ public class AbstractHttpRequestHandler {
         bool host_code = False;
         #! set by setHandlerSocketView(): the handler's code gets the socket of its HTTP/1.x request (qore#7305)
         bool handler_socket_view = False;
+        #! whether the class of the handler overrides authenticateRequest() or preprocessRequest(); -1 until it is
+        #! decided (see overridesRequestAuthentication())
+        int request_authentication_overridden = -1;
 
         #! the authenticator found trusted and the restriction epoch at which it was (qore#7303); see
         #! authenticateRequest()
@@ -6910,7 +6975,10 @@ public class AbstractHttpRequestHandler {
     }
 
     #! Preproecsses a request before authentication
-    /** @param listener
+    /** @note A handler whose class overrides this method is never answered inline (see canHandleInline()): the inline
+        path does not call it
+
+        @param listener
         @param hdr a reference to request headers
         @param cx a reference to the call context hash
 
@@ -6937,6 +7005,10 @@ public class AbstractHttpRequestHandler {
         @note A subclass that authenticates the request itself calls this method of the base class for the
         authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
         of restricted code the raw request with its credentials, as this method does not filter it then
+
+        @note A handler whose class overrides this method, also one whose base class does, is never answered inline
+        (see canHandleInline()): the inline path does not call it, so the request goes through the full path, which
+        authenticates it
 
         @param listener
         @param hdr a hash of request headers
@@ -7424,9 +7496,13 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         See examples/fast-routes.qr for a complete program that serves a request as a fast route, inline and with an
         ordinary handler.
 
-        @note The inline path does not authenticate the request: a handler that has an authenticator (@ref auth) when
-        the request starts is never asked, and its request is served by the full path, which authenticates it; only a
-        handler that requires no authentication is answered inline
+        @note The inline path does not authenticate the request: it calls neither authenticateRequest() nor
+        preprocessRequest().  A handler that has an authenticator (@ref auth) when the request starts (also one that
+        is deleted later), or whose class overrides authenticateRequest() or preprocessRequest() (also one that a
+        base class of it defines), is never asked, and its request is served by the full path, which authenticates
+        it; only a handler without an authenticator (@ref auth) and without such an override is answered inline.
+        The class of the handler is examined once, with the \c reflection module; without that module no handler is
+        answered inline
 
         @param cx connection context with peer info
         @param hdr parsed HTTP headers
@@ -7445,6 +7521,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         The default implementation calls handleRequest() for compatibility.
         Override for maximum performance.
+
+        @note A handler that has an authenticator (@ref auth) when the request starts, also one that is deleted later,
+        or whose class overrides authenticateRequest() or preprocessRequest(), is never handled inline: the inline
+        path does not authenticate, so its request goes through the normal authenticated path (see
+        canHandleInline())
 
         @note The inline path is only used for requests without a body
         (no \c Content-Length or \c Transfer-Encoding header). Requests with
@@ -7590,6 +7671,46 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         } catch (hash<ExceptionInfo> ex) {
             return True;
         }
+    }
+
+    #! Returns @ref True if the class of this handler overrides authenticateRequest() or preprocessRequest()
+    /** The server does not answer a request of such a handler inline (see canHandleInline()): the inline path calls
+        neither method, so code in them that authenticates the request would be skipped.  The result is decided once
+        for the handler and kept; it fails closed: the result is @ref True if it cannot be decided (the \c reflection
+        module is not available, for example).
+
+        @return @ref True if the class of the handler, or a class that it inherits, other than the base class,
+        defines authenticateRequest() or preprocessRequest()
+
+        @since HttpServerUtil 1.6
+    */
+    final bool overridesRequestAuthentication() {
+        if (request_authentication_overridden < 0) {
+            request_authentication_overridden = decideOverridesRequestAuthentication() ? 1 : 0;
+        }
+        return request_authentication_overridden > 0;
+    }
+
+    #! Decides whether the class of this handler overrides authenticateRequest() or preprocessRequest(); fails closed
+    private:internal bool decideOverridesRequestAuthentication() {
+%ifdef NO_REFLECTION
+        return True;
+%else
+        try {
+            Reflection::Class cls = Reflection::Class::getClass(self);
+            # the class that defines the methods here, not a class of the same name: a subclass in another namespace
+            # or program can have the name of the base class
+            Reflection::Class base = Reflection::Class::forName("HttpServer::AbstractHttpRequestHandler");
+            foreach string name in ("authenticateRequest", "preprocessRequest") {
+                if (!cls.findNormalMethod(name).method.getClass().isEqual(base)) {
+                    return True;
+                }
+            }
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+%endif
     }
 
     #! Returns @ref True if the class of this handler is of a restricted %Program (qore#7303)
@@ -8326,10 +8447,12 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         lets its holder make a request of its own making current for the handlers that it calls (qore#6843).
 
         A host also calls \c beginRequest(handler) of the capability when a request of a handler starts, before any
-        code of the handler runs for the request, and destroys the object that it returns, on the same thread, when
-        the request ends (with its \c endRequest(), the authenticator that the request started with is told that the
-        request ended): the handler's authentication of the request, the request filter and the trailer fields that
-        are read on that thread then use the authenticator that the handler had when the request started, whatever
+        code of the handler runs for the request, calls \c endRequest() of the object that it returns when the request
+        ends, to tell the authenticator that the request started with that the request ended (destroying the object
+        does not), and destroys it on the same thread (an object that is destroyed on another thread is no longer
+        used by the thread that created it): the handler's authentication of the request, the request filter and the
+        trailer fields that are read on that thread then use the authenticator that the handler had when the request
+        started, whatever
         the code of the handler or other threads do with the member \c auth meanwhile.  A host that does not call it
         gets the authenticator of the member at each of those points.
 

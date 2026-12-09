@@ -477,6 +477,23 @@ hash<auto> sub chain2(string root, string host_dir) {
                 }
             }
         }
+
+        # only a root directory URL with nothing after the scheme is given as is: one rebuilt with user information
+        # and no host cannot be parsed, so it is masked whole (qore#8959)
+        FilesystemConnection user_conn("fs-user", "fs", "file://fsuser@" + root);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "conn-user-" + i.key);
+            string label = "user information " + i.key;
+            hash<auto> info = p.callFunction("conn_info", user_conn);
+            assertEq("<masked>", info.getUrl, label);
+            assertEq("<masked>", info.getSafeUrl, label);
+            foreach string k in ("getInfo", "getInfoAsData", "getExtendedInfo", "getConfigHash", "ping") {
+                assertEq("<masked>", info{k}.url, label + " " + k);
+            }
+            assertNoHostPath(sprintf("%y", info), label);
+        }
     }
 
     #! code that may read external information gets the connection's directory as before

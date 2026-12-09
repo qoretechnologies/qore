@@ -1087,16 +1087,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_any(uint64_t left, uint64_t rig
     return qore_rt_result_or_nothing(result, xsink);
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
-// Only the duplicate references to this string, list or hash can be dropped: the deferred tracker can keep
+// Only the duplicate references to this string, list, hash or binary can be dropped: the deferred tracker can keep
 // a previous value live for another SSA use, including an object with an observable destructor.  The local, or the
 // lvalue that a reference that it holds designates (the slots of a read through the reference), holds a reference of
 // its own, so the node stays alive, and a node that it then holds alone is changed in place by
-// qore_rt_add_assign_local_any() (qore#6279, qore#7421)
+// qore_rt_add_assign_local_any() (qore#6279, qore#7421, qore#5578)
 extern "C" DLLEXPORT void qore_rt_drop_local_string_cache(uint64_t left, uint64_t* entry,
         uint64_t* current, uint64_t* previous) {
     QoreValue value = fromBits(left);
     qore_type_t type = value.getType();
-    if (value.isPlainPointer() && (type == NT_STRING || type == NT_LIST || type == NT_HASH)) {
+    if (value.isPlainPointer() && (type == NT_STRING || type == NT_LIST || type == NT_HASH || type == NT_BINARY)) {
         for (uint64_t* slot : {entry, current, previous}) {
             if (slot && *slot == left) {
                 *slot = toBits(QoreValue());
@@ -1130,14 +1130,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64
         // Both operands fit in 48 bits. Their sum fits in int64, and QoreValue boxes it if necessary.
         return toBits(QoreValue(value.getInt() + rhs.getInt()));
     }
-    // a list or a hash that the local holds alone is changed in place, as the AST interpreter changes it: the load
-    // borrows the local's value, and the extra reference of qore_compound_assign_value() would make the operation
-    // change a copy, which a weak reference to the container shows (qore#7421); a container added to itself (x += x)
-    // is shared by the operand, so it takes the copying path, as in the AST interpreter, where the operand's reference
-    // makes the lvalue copy it before the change (qore#8937); the left operand is a plain pointer, so the same
-    // container has the same bits (an opaque or enum value that holds the container owns a reference, so the container
-    // is not unique)
-    if (value.isPlainPointer() && (value.getType() == NT_LIST || value.getType() == NT_HASH)
+    // a list, a hash or a binary that the local holds alone is changed in place, as the AST interpreter changes it:
+    // the load borrows the local's value, and the extra reference of qore_compound_assign_value() would make the
+    // operation change a copy, which a weak reference to the container shows (qore#7421), and which copied a binary
+    // for every change (qore#5578; doPlusEqualsOnLValue() appends to a binary in place); a container added
+    // to itself (x += x) is shared by the operand, so it takes the copying path, as in the AST interpreter, where the
+    // operand's reference makes the lvalue copy it before the change (qore#8937); the left operand is a plain pointer,
+    // so the same container has the same bits (an opaque or enum value that holds the container owns a reference, so
+    // the container is not unique)
+    if (value.isPlainPointer()
+            && (value.getType() == NT_LIST || value.getType() == NT_HASH || value.getType() == NT_BINARY)
             && value.get<const AbstractQoreNode>()->is_unique()) {
         if (right != left) [[likely]] {
             return qore_rt_result_or_nothing(qore_add_assign_unique_container(value, rhs, xsink), xsink);
@@ -8472,6 +8474,7 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         // a list pushed into itself (push l, l) is the value that the operand had: the list is copied first, also
         // when the operand did not take a reference of its own (qore#7622)
         if (l->reference_count() > 1 || push_val.getInternalNode() == l) {
+            qore_trace_cow_copy(l);
             ReferenceHolder<QoreListNode> copy(l->copy(), xsink);
             qore_list_private::pushCanonicalRaising(**copy, push_val.refSelf(), xsink);
             if (xsink && *xsink) {
@@ -13452,8 +13455,13 @@ static uint64_t qore_rt_fold_string_join_checked(
         result_priv->concat(*entry_str, xsink);
         return !(xsink && *xsink);
     };
-    if (!append_value(first)) {
-        return toBits(QoreValue());
+    if (first.getType() == NT_STRING) {
+        QoreStringNodeValueHelper entry_str(first);
+        if (entry_str->getEncoding() == encoding) {
+            result->concat(entry_str->c_str(), entry_str->size());
+        } else if (!append_value(first)) {
+            return toBits(QoreValue());
+        }
     }
 
     // as the AST interpreter's string fold (QoreFoldlOperatorNode), which checks every 100 elements
@@ -13621,9 +13629,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_join_start(
     }
     if (first.getType() == NT_STRING) {
         QoreStringValueHelper first_string(first);
-        result->concat(*first_string, xsink);
-        if (xsink && *xsink) {
-            return toBits(QoreValue());
+        if (first_string->getEncoding() == encoding) {
+            result->concat(first_string->c_str(), first_string->size());
+        } else {
+            result->concat(*first_string, xsink);
+            if (xsink && *xsink) {
+                return toBits(QoreValue());
+            }
         }
     }
     result->concat(*separator, xsink);
@@ -13748,7 +13760,8 @@ static QORE_ALWAYS_INLINE bool qore_rt_string_join_append_raw(qore_string_privat
     }
     // note: safe; an inline short string, which has no node, was appended above
     const qore_string_private* vp = qore_string_private::get(*static_cast<const QoreStringNode*>(node));
-    if (vp->getEncoding() != p->getEncoding()) {
+    if (vp->getEncoding() != p->getEncoding()
+            || (p->getEncoding() != QCS_UTF8 && qore_encoding_private::get(*p->getEncoding())->swapped_enc)) {
         return false;
     }
     p->concat(vp);
@@ -13769,20 +13782,24 @@ static QORE_ALWAYS_INLINE uint64_t qore_rt_string_method_join_step(QoreStringNod
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
         QoreStringValueHelper separator_str(separator);
-        p->concat(*separator_str);
+        if (separator_str->size()) {
+            p->concat_intern(separator_str->c_str(), separator_str->size());
+        }
     }
     if (!qore_rt_string_join_append_raw(p, value)) [[unlikely]] {
         if (value.getType() != NT_STRING) {
             p->terminate(len);
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
-        QoreStringValueHelper string(value, join->getEncoding(), xsink);
+        QoreStringValueHelper string(value, p->getEffectiveEncoding(), xsink);
         if (xsink && *xsink) [[unlikely]] {
             // the join of the values before this one
             p->terminate(len);
             return qore_rt_string_method_join_failed(fromBits(join_bits), value, xsink);
         }
-        p->concat(*string);
+        if (string->size()) {
+            p->concat_intern(string->c_str(), string->size());
+        }
     }
     join->ref();
     return join_bits;
@@ -13803,13 +13820,18 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     if (first.isNothing()) {
         // the start
         QoreStringValueHelper separator(separator_value);
-        QoreStringNodeHolder result(new QoreStringNode(separator->getEncoding()));
+        const qore_string_private* sp = qore_string_private::get(**separator);
+        const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
+        const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : separator->getEncoding();
+        QoreStringNodeHolder result(new QoreStringNode(out_enc));
         if (value.getType() == NT_STRING) {
-            QoreStringValueHelper string(value, separator->getEncoding(), xsink);
+            QoreStringValueHelper string(value, eff_enc, xsink);
             if (xsink && *xsink) [[unlikely]] {
                 return qore_rt_string_method_join_failed(QoreValue(), value, xsink);
             }
-            qore_string_private::get(*result)->concat(*string);
+            if (string->size()) {
+                result->concat(string->c_str(), string->size());
+            }
         }
         return toBits(QoreValue(result.release()));
     }
@@ -14091,6 +14113,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
         return toBits(QoreValue(left_node));
     }
 
+    if (left_node) {
+        qore_trace_cow_copy(left_node);
+    }
     QoreStringValueHelper left_string(left);
     ReferenceHolder<QoreStringNode> result(new QoreStringNode(*left_string), xsink);
     qore_string_private::get(*result)->concatRaising(*right_string, xsink);
@@ -14143,6 +14168,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
         return xsink && *xsink ? toBits(QoreValue()) : left_bits;
     }
 
+    if (left_node) {
+        qore_trace_cow_copy(left_node);
+    }
     QoreStringValueHelper left_string(left);
     ReferenceHolder<QoreStringNode> result(new QoreStringNode(*left_string), xsink);
     qore_string_private::get(*result)->concatRaising(*right_string, xsink);
@@ -14214,7 +14242,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_concat_multi(uint64_t* args, int na
         QoreValue v = fromBits(args[i]);
         if (v.getType() == NT_STRING) {
             QoreStringValueHelper s(v);
-            result->concat(*s, xsink);
+            if (i == 0 && s->getEncoding() == enc) {
+                result->concat(s->c_str(), s->size());
+            } else {
+                result->concat(*s, xsink);
+            }
             if (xsink && *xsink) {
                 result->deref();
                 return toBits(QoreValue());
@@ -14288,6 +14320,10 @@ static int64_t qore_rt_string_concat_multi_measure_work(
                 direct = false;
                 break;
             }
+            if (current != QCS_UTF8 && qore_encoding_private::get(*current)->isGenericUnicode()) {
+                direct = false;
+                break;
+            }
             if (!encoding) {
                 encoding = current;
             } else if (encoding != current) {
@@ -14330,6 +14366,10 @@ static int64_t qore_rt_string_concat_multi_search_work(
                 const QoreStringNode* string = value.get<const QoreStringNode>();
                 current = string ? string->getEncoding() : QCS_DEFAULT;
             } else {
+                same_encoding = false;
+                break;
+            }
+            if (current != QCS_UTF8 && qore_encoding_private::get(*current)->isGenericUnicode()) {
                 same_encoding = false;
                 break;
             }
@@ -14445,7 +14485,11 @@ static int64_t qore_rt_string_concat_multi_pipeline_search_work(
             continue;
         }
         QoreStringValueHelper string(value);
-        concatenated.concat(*string, xsink);
+        if (i == 0 && string->getEncoding() == encoding) {
+            concatenated.concat(string->c_str(), string->size());
+        } else {
+            concatenated.concat(*string, xsink);
+        }
         if (xsink && *xsink) {
             return 0;
         }
@@ -22871,7 +22915,7 @@ QoreValue qore_compound_assign_value(LVCompoundOp op, const QoreValue& left, con
 // documented in QoreIRInterpreter.h
 QoreValue qore_add_assign_unique_container(QoreValue container, const QoreValue& right, ExceptionSink* xsink) {
     assert(container.isPlainPointer());
-    assert(container.getType() == NT_LIST || container.getType() == NT_HASH);
+    assert(container.getType() == NT_LIST || container.getType() == NT_HASH || container.getType() == NT_BINARY);
     assert(container.get<const AbstractQoreNode>()->is_unique());
     // a container added to itself takes the copying path (qore_rt_add_assign_local_any(), qore#8937)
     assert(right.getInternalNode() != container.getInternalNode());
@@ -22888,7 +22932,7 @@ QoreValue qore_add_assign_unique_container(QoreValue container, const QoreValue&
         // as for an "auto" lvalue (see qore_compound_assign_value())
         lvh.setValue(lvalue, autoTypeInfo);
         ValueHolder res(qore_rt_apply_lvalue_compound(lvh, LVCompoundOp::AddAssign, rhs_holder, xsink), xsink);
-        // += never replaces a list or a hash (doPlusEqualsOnLValue()), which the local still holds
+        // += never replaces a list, a hash or a binary (doPlusEqualsOnLValue()), which the local still holds
         assert(lvalue.getInternalNode() == container.getInternalNode());
         if (!*xsink) {
             result = container.refSelf();
@@ -31727,7 +31771,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_predicate_native_work(ui
         return eval_predicate(short_pattern, ::strlen(short_pattern));
     }
 
-    QoreStringValueHelper pattern(arg, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(arg, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;
@@ -31783,7 +31827,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_find_native_work(uint64_
     QoreValue v = fromBits(val_bits);
     QoreStringValueHelper str(v);
     QoreValue substring = fromBits(substring_bits);
-    QoreStringValueHelper pattern(substring, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(substring, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;
@@ -31826,7 +31870,7 @@ static QORE_ALWAYS_INLINE int64_t qore_rt_pseudo_string_rfind_native_work(uint64
     QoreValue v = fromBits(val_bits);
     QoreStringValueHelper str(v);
     QoreValue substring = fromBits(substring_bits);
-    QoreStringValueHelper pattern(substring, str->getEncoding(), xsink);
+    QoreStringValueHelper pattern(substring, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
     if (xsink && *xsink) {
         failed = true;
         return 0;

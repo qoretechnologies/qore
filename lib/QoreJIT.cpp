@@ -2369,9 +2369,16 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     - only step events of a debugger and/or exact scalar stores (qore#8143), which bound the instructions (and exit
       PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
       the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size is
-      already over the budget (the code of the size reference mode is over it as well, since reference-only exact
-      scalar coercions do not flip the qore#8411 temp-code guard decisions) or if its size plus the most instructions
-      that the reductions save is within the budget (the code of the size reference mode is within it as well);
+      already over the budget or if its size plus the most instructions that the reductions save is within the budget
+      (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
+      is over it as well: the step events are made there with all their instructions, and the coercions of the exact
+      scalar stores only add theirs, with their exception checks; their cleanup slots are not registered there, and the
+      blocks and exit edges of their checks are not counted for the big-fn threshold
+      (QoreIRToLLVM::getBigFunctionBlockCount()), the exit frame slots (QoreIRToLLVM::exitEdges()) or the choice of
+      the cleanup tables of the locals and iterators at the exits (QoreIRToLLVM::headEdges()), so the temporaries of
+      both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
+      with QORE_JIT_CHECK_SIZE_REFERENCE) verifies, for every function of a module lowered again, that the code of the
+      size reference mode is at least the lowered code;
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
       (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores

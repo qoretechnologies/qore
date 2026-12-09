@@ -41,8 +41,8 @@ module OneRecordClient {
     url = "http://qore.org";
     license = "MIT";
     init = sub () {
-        ConnectionSchemeCache::registerScheme("1r", OneRecordConnection::ConnectionScheme);
-        ConnectionSchemeCache::registerScheme("1rs", OneRecordConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("onerecord", OneRecordConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("onerecords", OneRecordConnection::ConnectionScheme);
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
     domains = "PROCESS_CONTROL";
@@ -73,7 +73,7 @@ module OneRecordClient {
     - Access delegation requests
     - OAuth 2.0 / OpenID Connect authentication
     - JSON-LD expansion/compaction via the JsonLd module
-    - Connection provider integration with \c 1r:// and \c 1rs:// URL schemes
+    - Connection provider integration with \c onerecord:// and \c onerecords:// URL schemes
 
     @subsection onerecordclientusage Basic Usage
 

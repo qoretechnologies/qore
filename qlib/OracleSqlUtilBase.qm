@@ -5207,6 +5207,15 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         return schema;
     }
 
+    #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+    /** @return the schema of the table, or @ref nothing for a table of a database link, whose own name has the link
+
+        @since %OracleSqlUtilBase 1.7
+    */
+    private *string getOwnTableSchemaName() {
+        return dblink ? NOTHING : schema;
+    }
+
     #! returns the data tablespace name for the table if any or @ref nothing if none is known
     *string getTablespaceName() {
         return tablespace;

@@ -495,7 +495,7 @@ public:
    DLLLOCAL static int lstat(const char* str, struct stat& buf, ExceptionSink* xsink) {
       int rc = ::lstat(str, &buf);
       if (rc) {
-         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "lstat() failed on '%s'", str);
+         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "lstat() failed on '%s'", qore_msg_path(str).c_str());
          return -1;
       }
       return 0;
@@ -505,7 +505,7 @@ public:
    DLLLOCAL static int stat(const char* str, struct stat& buf, ExceptionSink* xsink) {
       int rc = ::stat(str, &buf);
       if (rc) {
-         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "stat() failed on '%s'", str);
+         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "stat() failed on '%s'", qore_msg_path(str).c_str());
          return -1;
       }
       return 0;

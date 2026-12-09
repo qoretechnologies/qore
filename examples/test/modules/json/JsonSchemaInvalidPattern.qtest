@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the binding of a binary module's own C++ template instances (std::regex) when it is loaded
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class JsonSchemaInvalidPatternTest
+
+#! An invalid regular expression in a schema raises an exception in every execution mode (qore#9078)
+/** jsoncons compiles the \c pattern of a schema with \c std::regex, whose compiler throws \c std::regex_error for an
+    invalid expression.  The json module's calls of its own instances of the \c std::regex templates were bound at
+    run time to the first definitions in the process's global scope, those of libLLVM, which is built without
+    exceptions, so the error ended the process with \c abort() instead of raising an exception.  Each mode runs in a
+    child process, so that an abort is reported as a failure of its mode.
+*/
+class JsonSchemaInvalidPatternTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+
+        #! the child: invalid patterns, compiled when the schema is made, then a valid one
+        # whether std::regex rejects a reversed character range such as "[z-a]" depends on the C++ library (some
+        # libc++ versions accept it), so only patterns that every std::regex implementation rejects are used
+        const Child = "%modern
+%requires json
+foreach string pattern in (\"[invalid(regex\", \"a{2,1}\", \"(unclosed\") {
+    try {
+        JsonSchema schema({\"type\": \"string\", \"pattern\": pattern});
+        printf(\"%s: no error: %y\\n\", pattern, schema.validate(\"x\"));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", pattern, ex.err);
+    }
+}
+# the process is still running, and a valid pattern still works
+JsonSchema schema({\"type\": \"string\", \"pattern\": \"^[a-z]+$\"});
+printf(\"valid: %y %y\\n\", schema.validate(\"abc\"), schema.validate(\"ABC\"));
+";
+
+        const Expected = "[invalid(regex: JSON-SCHEMA-ERROR
+a{2,1}: JSON-SCHEMA-ERROR
+(unclosed: JSON-SCHEMA-ERROR
+valid: True False
+";
+    }
+
+    constructor() : QUnit::Test("JsonSchemaInvalidPatternTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        addTestCase("an invalid pattern raises an exception in every execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    testModes() {
+        TmpFile script();
+        script.file.write(Child);
+        script.file.close();
+        # every mode runs before the check, so that a failure shows the result of each of them
+        hash<string, string> results;
+        hash<string, string> expected;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+                "--exec-mode=%s %s", qore_bin, mode, script.path));
+            results{mode} = sprintf("exit status %d, stdout:\n%s", r.rc, r.stdout);
+            expected{mode} = sprintf("exit status 0, stdout:\n%s", Expected);
+        }
+        assertEq(expected, results);
+    }
+}

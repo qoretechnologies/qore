@@ -285,6 +285,7 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setT
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
+gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
@@ -530,6 +531,7 @@ getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.q
 getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
 entry never-handed-out+code qlib/PerplexityDataProvider/PerplexityDataProvider.qc PerplexityDataProvider::registerChild
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::createDataProviderIndex
+gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::index_diagnostics
 gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::module_diagnostic_sink
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::prepareIndexWorker
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::runIndexWorker
@@ -550,6 +552,7 @@ getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderInd
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getFactoryInfoMap
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getFailureMap
 getter handed-out-live:f+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getGlobalLogger provider-index-logger
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexDiagnosticReporters
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexFileReader
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexSha256
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexedFactories
@@ -651,12 +654,14 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
+gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromObject
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::getCached
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserializer
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer

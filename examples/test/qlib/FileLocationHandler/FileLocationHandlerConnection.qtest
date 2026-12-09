@@ -1824,6 +1824,16 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             assertEq("LOCATION-ERROR", ex.err, c[0] + ": " + ex.desc);
             assertRegex("sets the \"" + c[0] + "\" option", ex.desc, c[0]);
         }
+        # an error that reads the connection's certificate or key file does not give its path (qore#8931)
+        foreach list<string> c in (("web-cert", "certificate"), ("web-key", "private key")) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+                (sprintf("conn://%s/f.txt", c[0]),));
+            assertEq("FILE-OPEN2-ERROR", ex.err, c[0] + ": " + ex.desc);
+            assertEq(sprintf("the client %s file of the location cannot be read: %s", c[1], strerror(ENOENT)),
+                ex.desc, c[0]);
+            assertEq(ENOENT, ex.arg, c[0]);
+            assertEq(-1, get_exception_string(ex).find("no-such-"), c[0] + ": the path is given");
+        }
         # leaving them out, or giving no value where the connection has none, is accepted
         foreach list<auto> c in (("conn://web-sec/f.txt", NOTHING), ("conn://web/f.txt", (map {$1: NOTHING},
                 SecretOptions))) {

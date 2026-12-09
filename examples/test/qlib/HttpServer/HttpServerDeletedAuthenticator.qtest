@@ -148,6 +148,87 @@ class InlineHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! the response of a handler that authenticates in its own method: a request without the test credentials is refused
+*hash<HttpResponseInfo> sub refuse_without_credentials(hash<auto> hdr) {
+    if (hdr.authorization != GoodCredentials) {
+        return <HttpResponseInfo>{"code": 401, "body": "refused"};
+    }
+}
+
+#! counts what the server does with it; answers with the way it was reached
+class CountingInline inherits AbstractHttpRequestHandler {
+    public {
+        int inlined = 0;
+        int served = 0;
+        int authenticated = 0;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++inlined;
+        return <HttpResponseInfo>{"code": 200, "body": "inline"};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++served;
+        return <HttpResponseInfo>{"code": 200, "body": "full"};
+    }
+}
+
+#! opts in to inline handling and authenticates nowhere
+class InlineBase inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+}
+
+#! opts in to inline handling and authenticates in its own authenticateRequest()
+class DirectOverride inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! opts in to inline handling and authenticates in its own preprocessRequest()
+class DirectPreprocess inherits CountingInline {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass of a class that opts in: it adds only an authenticateRequest()
+class BaseOverride inherits InlineBase {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass of a class that opts in: it adds only the authentication of preprocessRequest()
+class BasePreprocess inherits InlineBase {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a subclass that adds nothing of its own to a class whose base class overrides authenticateRequest()
+class DeepOverride inherits BaseOverride {
+}
+
 #! removes its authenticator while it serves a request
 class ClearingHandler inherits AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
@@ -241,9 +322,31 @@ class InlineTenantHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
     }
 }
+# opts in to inline handling and authenticates in its own authenticateRequest(), which refuses every request
+class InlineOverrideTenantHandler inherits AbstractHttpRequestHandler {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++calls.authenticate;
+        return <HttpResponseInfo>{\"code\": 401, \"body\": \"refused\"};
+    }
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.inline;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"inline\"};
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.request;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
 AbstractHttpRequestHandler sub make_handler(string name) {
     if (name == \"inline\") {
         return new InlineTenantHandler();
+    }
+    if (name == \"inline-override\") {
+        return new InlineOverrideTenantHandler();
     }
     return name == \"thread\" ? new ThreadClearingTenantHandler() : new ClearingTenantHandler();
 }
@@ -270,8 +373,16 @@ hash<string, int> sub get_calls() {
         addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
         addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
+        addTestCase("an authenticator set after registration stops inline handling", \inlineLateAuthTest());
+        addTestCase("a handler registered on a path is decided the same way", \inlinePathTest());
+        addTestCase("a handler whose class overrides its request authentication is not answered inline",
+            \inlineOverrideTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
+        addTestCase("a handler of restricted code that overrides authenticateRequest() is not answered inline",
+            \restrictedInlineOverrideTest());
+        addTestCase("a request's authenticator is used on its thread, whatever the member holds", \scopeDirectTest());
+        addTestCase("a scope destroyed on another thread is not used", \scopeOtherThreadTest());
         addTestCase("the request filter uses the authenticator that the request started with",
             \preprocessFilterTest());
         addTestCase("the request authenticator E is kept when preprocessRequest() removes it",
@@ -288,10 +399,18 @@ hash<string, int> sub get_calls() {
 
     #! sends a GET request with the given credentials to a server with the handler; returns the status code and
     #! the body
-    private list<auto> send(AbstractHttpRequestHandler handler, *string authorization) {
+    private list<auto> send(AbstractHttpRequestHandler handler, *string authorization, *code after_register,
+            bool on_path = False) {
         HttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
-        server.setDefaultHandler("h", handler);
+        if (on_path) {
+            server.setHandler("h", "x", NOTHING, handler);
+        } else {
+            server.setDefaultHandler("h", handler);
+        }
+        if (after_register) {
+            after_register();
+        }
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
         Socket c();
@@ -491,6 +610,86 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         assertEq(0, g.inlined, "not answered inline");
     }
 
+    inlineLateAuthTest() {
+        # an authenticator that is set after the handler was registered applies to the next request: a handler that
+        # was registered without one and opts in to inline handling is no longer answered inline
+        CountingAuthenticator a();
+        InlineHandler h();
+        assertEq(401, send(h, NOTHING, sub () { h.setAuthenticator(a); })[0], "setAuthenticator()");
+        assertEq(0, h.inlined, "setAuthenticator(): not answered inline");
+        CountingAuthenticator b();
+        InlineHandler g();
+        assertEq(401, send(g, NOTHING, sub () { g.auth = b; })[0], "direct assignment");
+        assertEq(0, g.inlined, "direct assignment: not answered inline");
+        assertEq(200, send(g, GoodCredentials, sub () { g.auth = b; })[0], "direct assignment with credentials");
+        assertEq(1, b.authed, "the authenticator authenticated the request");
+    }
+
+    inlinePathTest() {
+        # a handler that is registered on a path rather than as the default is decided the same way
+        CountingAuthenticator a();
+        InlineHandler h(a);
+        assertEq(401, send(h, NOTHING, NOTHING, True)[0], "on a path: no credentials");
+        assertEq(200, send(h, GoodCredentials, NOTHING, True)[0], "on a path: credentials");
+        assertEq(0, h.inlined, "on a path: not answered inline");
+        # a handler on a path without an authenticator is a candidate for inline handling (the control that shows that
+        # the refusal above is what keeps the handler with one from being answered inline)
+        InlineHandler n();
+        assertEq(200, send(n, NOTHING, NOTHING, True)[0], "without an authenticator on a path");
+        assertEq(1, n.inlined, "without an authenticator on a path: answered inline");
+    }
+
+    inlineOverrideTest() {
+        # the control: a class that opts in and authenticates nowhere is answered inline
+        InlineBase base();
+        list<auto> r = send(base);
+        assertEq(200, r[0], "the control: no override");
+        assertEq("inline", r[1], "the control: answered inline");
+        assertEq(1, base.inlined, "the control: handled inline");
+        # a class that authenticates in an overridden method, its own or a base class's, that opts in to inline
+        # handling is not answered inline: the override runs and refuses a request without credentials
+        # (qore#9066, qore#9041)
+        hash<string, CountingInline> handlers = {
+            "authenticateRequest() of the class": new DirectOverride(),
+            "preprocessRequest() of the class": new DirectPreprocess(),
+            "authenticateRequest() added by a subclass of a class that opts in": new BaseOverride(),
+            "preprocessRequest() added by a subclass of a class that opts in": new BasePreprocess(),
+            "authenticateRequest() of a base class of a base class": new DeepOverride(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            CountingInline h = i.value;
+            string what = i.key;
+            r = send(h);
+            assertEq(401, r[0], what + ": no credentials");
+            assertEq("refused", r[1], what + ": refused by the override");
+            assertEq(1, h.authenticated, what + ": the override ran once");
+            assertEq(0, h.inlined, what + ": not answered inline");
+            assertEq(0, h.served, what + ": not served");
+            r = send(h, GoodCredentials);
+            assertEq(200, r[0], what + ": credentials");
+            assertEq("full", r[1], what + ": served by the full path");
+            assertEq(2, h.authenticated, what + ": the override ran for the second request");
+            assertEq(0, h.inlined, what + ": still not answered inline");
+            assertEq(1, h.served, what + ": served once");
+        }
+    }
+
+    restrictedInlineOverrideTest() {
+        # a handler of restricted code that opts in to inline handling and authenticates in its own
+        # authenticateRequest() gets the request on the full path (qore#9066)
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline-override");
+        list<auto> r = send(h);
+        assertEq(401, r[0], "no credentials");
+        assertEq("refused", r[1], "refused by the override");
+        hash<auto> calls = p.callFunction("get_calls");
+        assertEq(1, calls.authenticate, "the override ran");
+        assertEq(0, calls.inline ?? 0, "not answered inline");
+        assertEq(0, calls.request ?? 0, "not served");
+    }
+
     restrictedInlineTest() {
         # a handler of restricted code with a trusted authenticator that opts in to inline handling gets 401 without
         # credentials and 200 with them (qore#9041)
@@ -508,6 +707,74 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         AbstractHttpRequestHandler n = p.callFunction("make_handler", "inline");
         assertEq(200, send(n)[0], "no authenticator");
         assertEq(1, p.callFunction("get_calls").inline, "answered inline");
+    }
+
+    scopeDirectTest() {
+        # on the thread that started a request, authentication uses the authenticator that the request started with,
+        # whatever the member holds, also when a decision for the member's authenticator is kept; after the request
+        # ends, the member counts again
+        CountingAuthenticator a();
+        CountingAuthenticator b();
+        ServingHandler h(b);
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        hash<auto> hdr = {"authorization": GoodCredentials};
+        code authenticate = sub () {
+            hash<auto> cx = {"handler_name": "h"};
+            assertNothing(h.authenticateRequest(new TestListener(), hdr, \cx));
+        };
+        # a decision is kept for b
+        authenticate();
+        assertEq(1, b.authed, "b authenticates the request");
+        h.auth = a;
+        object request = cap.beginRequest(h);
+        h.auth = b;
+        authenticate();
+        assertEq(1, a.authed, "a, the authenticator that the request started with, authenticates it");
+        assertEq(1, b.authed, "b, which the member holds, does not");
+        request.endRequest();
+        delete request;
+        assertEq(1, a.ended, "the authenticator of the request start is told that it ended");
+        assertEq(0, b.ended, "the member's authenticator is not");
+        authenticate();
+        assertEq(2, b.authed, "after the request ended, the member counts again");
+        assertEq(1, a.authed, "and a does not authenticate");
+    }
+
+    scopeOtherThreadTest() {
+        # a scope that is destroyed on another thread than the one that created it is not used by the thread that
+        # created it
+        CountingAuthenticator a();
+        CountingAuthenticator b();
+        ServingHandler h(a);
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        Queue created();
+        Queue destroyed();
+        Queue result();
+        background sub () {
+            try {
+                created.push(cap.beginRequest(h));
+                destroyed.get(HangGuard);
+                h.auth = b;
+                hash<auto> cx = {"handler_name": "h"};
+                h.authenticateRequest(new TestListener(), {"authorization": GoodCredentials}, \cx);
+                result.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        object request = created.get(HangGuard);
+        delete request;
+        # a lookup of this thread after the scope ended on the other one must not use up what the other thread's lookup
+        # needs (the invalid entry is dropped by the lookup of the thread that created the scope)
+        CountingAuthenticator c();
+        ServingHandler other(c);
+        hash<auto> ocx = {"handler_name": "other"};
+        other.authenticateRequest(new TestListener(), {"authorization": GoodCredentials}, \ocx);
+        assertEq(1, c.authed, "the lookup of this thread works while the other thread's entry is invalid");
+        destroyed.push(True);
+        assertEq(True, result.get(HangGuard), "the authentication ran");
+        assertEq(1, b.authed, "the member's authenticator authenticates: the entry of the destroyed scope is dropped");
+        assertEq(0, a.authed, "the authenticator of the scope that ended does not");
     }
 
     deletedAuthTest() {

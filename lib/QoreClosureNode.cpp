@@ -311,10 +311,11 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
 /** The target of a weak reference to an object, or the list or hash of a weak reference to one, is given.
 
     @return 0 for OK, -1 if the value cannot be read safely now (the current thread holds the variable's write lock)
-    or the variable holds a reference, whose target is not resolved here (fails closed), unless \a skip_references
-    is true: no value is given for it then
+    or the variable holds a reference, whose target is not resolved here (fails closed), unless \a refs is
+    QoreCapturedReferenceMode::Skip (no value is given for it then) or QoreCapturedReferenceMode::Give (the reference
+    itself is given, which the caller follows, qore#9043), -2 if another thread holds its lock and \a try_lock is true
 */
-static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv, bool skip_references,
+static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv, QoreCapturedReferenceMode refs,
         bool try_lock) {
     // the variable that the thread writes: its value is the new value that the walk reads (qore#7937)
     if (cvv == ClosureVarValue::writeWalkCell()) {
@@ -343,7 +344,15 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
     } unlocker{lock ? &l : nullptr};
     switch (cvv->val.getType()) {
         case NT_REFERENCE:
-            return skip_references ? 0 : -1;
+            switch (refs) {
+                case QoreCapturedReferenceMode::Skip:
+                    return 0;
+                case QoreCapturedReferenceMode::Give:
+                    rv = cvv->val.getReferencedValue();
+                    return 0;
+                default:
+                    return -1;
+            }
         case NT_WEAKREF: {
             QoreObject* obj = cvv->val.get<WeakReferenceNode>()->get();
             if (obj) {
@@ -364,6 +373,26 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
 }
 
 #ifdef DEBUG
+//! the count of the reads of the thread of variables that references designate, with try_lock, until the one whose
+//! lock is taken as held by another thread, or 0 (tests, qore#9043)
+static thread_local int qore_dbg_reference_target_busy = 0;
+
+void qore_dbg_set_reference_target_busy(int n) {
+    qore_dbg_reference_target_busy = n > 0 ? n : 0;
+}
+#endif
+
+int qore_closure_var_value_for_mark(const ClosureVarValue* cvv, QoreValue& rv, bool try_lock) {
+#ifdef DEBUG
+    // a test takes the lock of the variable as held by another thread
+    if (try_lock && qore_dbg_reference_target_busy > 0 && !--qore_dbg_reference_target_busy) {
+        return -2;
+    }
+#endif
+    return closure_var_value_for_check(cvv, rv, QoreCapturedReferenceMode::Give, try_lock);
+}
+
+#ifdef DEBUG
 //! the index of the captured variable whose lock the next walk of the thread that runs with a lock held takes as held
 //! by another thread, -2 for the last one, or -1 (tests, qore#7882)
 static thread_local int qore_dbg_closure_capture_busy_index = -1;
@@ -381,7 +410,7 @@ void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReferenceNode* cod
 }
 #endif
 
-int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references,
+int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, QoreCapturedReferenceMode refs,
         const ClosureVarValue** busy, bool with_bound_object) const {
     if (!cvec) {
         return 0;
@@ -406,7 +435,7 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, b
                 rc = -2;
             } else
 #endif
-            rc = closure_var_value_for_check(cvv, values.back(), skip_references, busy != nullptr);
+            rc = closure_var_value_for_check(cvv, values.back(), refs, busy != nullptr);
             if (rc == -2) {
                 *busy = cvv;
                 return -2;
@@ -421,9 +450,9 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, b
     return 0;
 }
 
-int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references,
-        const ClosureVarValue** busy, bool with_bound_object) const {
-    if (int rc = QoreClosureBase::getCapturedValuesForCheck(values, skip_references, busy)) {
+int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values,
+        QoreCapturedReferenceMode refs, const ClosureVarValue** busy, bool with_bound_object) const {
+    if (int rc = QoreClosureBase::getCapturedValuesForCheck(values, refs, busy)) {
         return rc;
     }
     if (obj && with_bound_object) {

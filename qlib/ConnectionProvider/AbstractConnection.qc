@@ -3276,7 +3276,10 @@ scheme://user:pass@hostname:port/path
         @endcode
     */
     private string getSafeUrl(hash<auto> urlh) {
-        string url = urlh.protocol + "://";
+        # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
+        # without a scheme (qore#8912)
+        string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
+        string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
             url += urlh.username;
@@ -3297,7 +3300,53 @@ scheme://user:pass@hostname:port/path
             url += ":" + urlh.port;
         if (urlh.path && urlh.path != "/")
             url += urlh.path;
+        # Qore 2 read a password that parse_url() does not find where a raw '#' now ends the authority, as in a URL
+        # with an empty authority before a raw '#' and user information: get_masked_url() masks it in
+        # the URL as given, which is then returned, as get_safe_url() returns it, as the parts do not have that
+        # password; the rebuilt URL would show it (qore#8827).  This applies only to the parts of the connection's URL:
+        # other parts, such as those of the root directory that FilesystemConnection gives (qore#7954), are rebuilt,
+        # and the rebuilt URL is masked by get_masked_url(); text of a password that Qore 2 read and that the parser
+        # takes for another part (such as the host, when a fragment after the path has an '@' and a ':') then appears
+        # in such a URL as the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
+        if (urlh != self.urlh) {
+            # a URL rebuilt with nothing after the scheme, as the root directory URL of a FilesystemConnection
+            # without a host, has no text of the parts to mask, and the scheme is given only if it is one; it is
+            # returned as is, as get_masked_url() gives "<masked>" for it, since parse_url() needs a host or a path
+            # (qore#8959)
+            if (url == scheme_url) {
+                return url;
+            }
+            return get_masked_url(url);
+        }
+        string masked = get_masked_url(self.url);
+        if (masked != self.url && masked != AbstractConnection::maskParsedPassword(self.url, urlh.password)) {
+            return masked;
+        }
         return url;
+    }
+
+    #! Returns a URL with the password that parse_url() finds in it masked where it appears
+    /** @param url the URL as given
+        @param password the password that @ref Qore::parse_url() "parse_url()" finds in \a url, if any
+
+        @return \a url with \a password masked after the first \c ":" after any scheme where it is followed by an
+        \c "@"; a URL in which it is not found is returned unchanged
+
+        @note the text before the first \c "://" is taken for the scheme without checking its characters, unlike in
+        @ref Qore::get_masked_url() "get_masked_url()"; where they differ, the result differs from the URL that
+        get_masked_url() returns, which getSafeUrl() then returns: the URL with more of it masked
+    */
+    private:internal static string maskParsedPassword(string url, *string password) {
+        if (!password) {
+            return url;
+        }
+        int start = url.find("://");
+        start = start < 0 ? 0 : start + 3;
+        int pos = url.find(":" + password + "@", start);
+        if (pos < 0) {
+            return url;
+        }
+        return url.substr(0, pos + 1) + "<masked>" + url.substr(pos + 1 + password.length());
     }
 
     #! performs options validation in the constructor
@@ -3350,6 +3399,8 @@ scheme://user:pass@hostname:port/path
         url =~ s/[\n\r]+$//;
         # check for control characters
         if (url =~ /[\x00-\x1f]/) {
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
             throw "CONNECTION-URL-ERROR", sprintf("Connection url %y is invalid, because it contains control "
                 "characters", get_masked_url(url));
         }

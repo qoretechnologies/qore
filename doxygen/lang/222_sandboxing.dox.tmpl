@@ -1690,12 +1690,20 @@ authenticate();
     marks the objects that its check walked and then checks the value again, so that a change made in between is
     seen; a registration of code that no sandbox governs marks its graph with no check, each object before what it
     holds is read.  A registration whose graph cannot be read in full at the time of the call is refused (fails
-    closed).  A reference, or a weak reference to a list or a hash, that code that no sandbox governs registers is not
-    followed: what it designates is not part of the registered value.  Likewise, a weak list or hash reference that
+    closed).  A reference that the value of code that no sandbox governs holds (an element of a list or a hash, a
+    member of an object or a value that a closure captured, also nested) is followed: the local variable that it
+    designates (also through an element, a key or a member of
+    its value, or through other references) is registered with what it holds, so that a later write to it is checked
+    as a write of the closure's own captured variables, and the object of a reference to a member is marked, also
+    when the closure is bound to that object (so a host closure over a reference to a member of its own object makes
+    the whole object registered); a registration of a value that holds a reference to any other storage (a global,
+    thread-local or static class variable), which cannot be registered, is refused with
+    \c SANDBOX-REGISTRATION-ERROR.  A weak list or hash reference is not followed: what it designates is not part of
+    the registered value; a weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
     reach it, gives the code that reads it a path to change the target container in place, which no check of the
     registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
-    reference: as with a reference, storing or handing one out is the host's responsibility (qore#8185).  Code that a
+    reference: storing or handing one out is the host's responsibility (qore#8185).  Code that a
     sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
     reference, also into an object that the target holds, which the strong path to that object leaves to the object's
     own rule.  The mark is never cleared
@@ -1745,9 +1753,11 @@ authenticate();
       its use, which stays allowed
 
     A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
-    closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
-    scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
-    object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
+    closed if the governing sandbox cannot be resolved.  A registered object that is not also a
+    @ref sandbox_shared_objects "shared object" gets no update scope
+    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"): the code of its class,
+    also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
+    sandbox governs cannot store in it an object that no registration accepted.  What code that no
     sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
     that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
     of its objects itself, the data of an object cannot be read now, memory
@@ -1828,8 +1838,9 @@ authenticate();
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
     a sandbox (also an object of a library class that restricted code created, see @ref sandbox_provenance), an object
     of a class that sandboxed code declared (also a subclass of a selected class), and code or a callback with origin
-    restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  References, and weak references to lists
-    and hashes, are not followed, as for a registration.
+    restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Weak references to lists and hashes are
+    not followed, as for a registration; a reference is refused for code that a sandbox governs, and a publication of
+    code that no sandbox governs follows it as its registration does.
 
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
@@ -2473,7 +2484,11 @@ authenticate();
       such code may neither set nor get its process-wide logger, which receives the module's diagnostics that name
       them, nor write, replace or hide the index that the host published (see
       @ref providerindexutil_published_index); such code still looks up apps, actions, factories and schemes in the
-      index (see @ref providerindexutil_external_info "the ProviderIndexUtil module")
+      index (see @ref providerindexutil_external_info "the ProviderIndexUtil module").  In
+      @ref DataProvider::DpqlActionSession "DpqlActionSession", sandboxed callers resolve \c \@app/action contexts only
+      from already-registered applications or a host-configured provider index: when no index is configured, a lookup
+      miss does not load data provider modules on demand and raises \c CONTEXT-ERROR explaining that the application's
+      module is not loaded
     - the process-wide logger of the data providers: such code neither gets
       (@ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" returns @ref nothing) nor
       sets it (\c INVALID-FUNCTION-ACCESS), as it receives the messages of every caller, which name host information
@@ -3693,9 +3708,35 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     the provenance of an object or callback created under a sandbox (also when trusted code calls it later), and the
     sandbox that a thread inherits; a system-policy capability that trusted code created
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed,
-    and a policy barrier cannot be established by the sandboxed code itself.  Library module code that runs for
-    sandboxed code is refused as well: a module that makes such calls for its callers refuses them itself first with
-    an error of its own (for example the data provider apps that declare
+    and a policy barrier cannot be established by the sandboxed code itself.  Unlike a policy check, a sandbox that
+    allows uncontrolled APIs does not decide alone for the code of its %Program: code that it governs and that runs for
+    code that a sandbox refusing them governs (called by it, also through trusted code, as a method of an object or a
+    closure of that %Program) is refused them as well, except the sandbox introspection and barrier methods described
+    below, while its own sandbox still applies its I/O policies, limits and interrupts; such code owns, for the owner
+    checks (see @ref sandbox_object_ownership), what its own sandbox owns and what the restricted code that it runs
+    for owns.  Only restricted code that called it counts: a method of another tenant's object that the code calls
+    itself (also a builtin method such as @ref Qore::Serializable::serializeToData() "Serializable::serializeToData()"
+    that serializes its receiver) restricts the code but gives it none of that tenant's objects.  Where such a method
+    calls the code back (a closure or a call reference of the code that the method is given, which it runs with
+    arguments of its choice), the code acts for no restricted code: in the callback it owns only what its own sandbox
+    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it.
+    A method of an object of the restricted code that called it is that code's own, so the code still acts for it in
+    a callback of such a method.  The same holds for the work that it continues for restricted code: a thread that it
+    starts, and a closure, call reference or object that it creates while it runs for restricted code, are restricted
+    whenever they run, also when the host or another caller runs them later and in a policy barrier, which lifts the
+    policy of the callers but not that of work created for restricted code.  Work that code creates inside a policy
+    barrier or a system-policy capability, where the policy of its callers outside does not govern it, is not
+    restricted by that policy when it runs (a datasource that the host's code creates with
+    @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" for a sandboxed
+    request, for example).  So while such code runs for restricted code, it is
+    refused what restricted code is refused, also where the host trusts it otherwise: the loading of native modules,
+    the datasource options that only trusted code may set, the use of the connection socket of a server and process
+    control, for example.  A host that loads such modules or prepares such resources for the requests of restricted
+    code does so beforehand, or in code that does not run for it, and a service that creates long-lived helpers
+    (objects, closures, threads) creates them beforehand as well: one created lazily for the first request of
+    restricted code stays restricted for every later caller.  Library module code
+    that runs for sandboxed code is refused as well: a module that makes such calls for its callers refuses them
+    itself first with an error of its own (for example the data provider apps that declare
     @ref DataProvider::DataProviderAppInfo::external_io "external_io").
 
     A sandbox that allows uncontrolled APIs trusts the code with the whole process: the runtimes that they give access
@@ -3739,7 +3780,9 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @ref True and @ref Qore::SandboxManager::getGoverningPolicies() "getGoverningPolicies()" lists the caller's
     sandbox.  The code of a sandboxed %Program (one that has a sandbox, or that sandboxed code created or loaded by a
     path of its own) is refused them as any uncontrolled API unless every sandbox that governs it allows uncontrolled
-    APIs, so sandboxed code cannot establish a policy barrier of its own.  A closure or a call reference is judged by
+    APIs, so sandboxed code cannot establish a policy barrier of its own; the sandbox of the %Program of the code
+    decides here, not its callers, so the code of a %Program whose own sandbox allows uncontrolled APIs may call them
+    also when it runs for restricted code, which refuses it every other uncontrolled API.  A closure or a call reference is judged by
     the %Program that created it, whoever calls it: one that sandboxed code created is refused also when trusted code
     calls it, and one that trusted code created is allowed also when sandboxed code calls it, as a capability is.
 

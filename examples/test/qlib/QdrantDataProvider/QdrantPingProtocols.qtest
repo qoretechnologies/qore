@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 (TLS with ALPN) and HTTP/3 (QUIC) client connections of a connection ping
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires QdrantDataProvider
+%requires ../../TestCertificates.qm
+
+%exec-class QdrantPingProtocolsTest
+
+#! Answers every request with 200 and records the value of its Connection field
+class PingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(hdr.method + " " + hdr.path + " " + (hdr.connection ?? "-"));
+        return makeResponse(200, "{\"result\": {\"collections\": []}, \"status\": \"ok\"}",
+            {"Content-Type": "application/json"});
+    }
+}
+
+#! The default ping of a Qdrant connection, whose ping header Connection: close says only what the client does anyway
+/** Over HTTP/2 and HTTP/3 the field is left out of the request, as connection-specific fields are not allowed there
+    (qore#9020)
+*/
+public class QdrantPingProtocolsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PingHandler handler();
+        #! protocol -> [URL, http_version]
+        hash<string, list<string>> targets;
+    }
+
+    constructor() : Test("QdrantPingProtocolsTest", "1.0") {
+        addTestCase("the default ping on every protocol", \testPing());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("ping", handler);
+        targets.h1 = (sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port), "1.1");
+        targets.h2 = (sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port), "2.0");
+        try {
+            targets.h3 = (sprintf("https://127.0.0.1:%d", server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1", "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port), "3.0");
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("no HTTP/3: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    testPing() {
+        assertEq({"Connection": "close"}, QdrantRestConnection::DefaultPingHeaders);
+        foreach hash<auto> i in (targets.pairIterator()) {
+            QdrantRestConnection conn("qdrant-" + i.key, "test", i.value[0], {}, {
+                "ssl_verify_cert": False,
+                "http_version": i.value[1],
+            });
+            hash<PingInfo> ping = conn.ping(True);
+            assertTrue(ping.ok, i.key + ": " + ping.info);
+            # the field is sent over HTTP/1.1 only
+            assertEq("GET collections " + (i.key == "h1" ? "close" : "-"), handler.requests.get(30s), i.key);
+        }
+    }
+}
