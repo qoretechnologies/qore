@@ -83,6 +83,7 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         addTestCase("request logs and errors mask query values", \requestsMasked());
         addTestCase("a failed send masks query values", \sendErrorMasked());
         addTestCase("the redirect errors of the HTTP client mask query values", \redirectErrorsMasked());
+        addTestCase("the request line mask does not throw", \requestUriMaskNoThrow());
         set_return_value(main());
     }
 
@@ -189,6 +190,26 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         ex = getException(sub () { hc.get("/loop?token=" + Token); });
         assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
         checkNoSecret((ex.desc,));
+    }
+
+    #! maskDiagnosticRequestUri() masks a request line that is not valid in its encoding and never throws
+    requestUriMaskNoThrow() {
+        # "GET /a?token=ZZ\xff HTTP/1.1", not valid UTF-8
+        string req_uri = binary_to_string(<474554202f613f746f6b656e3d5a5aff20485454502f312e31>, "UTF-8");
+        assertFalse(req_uri.isEncodingValid());
+        RestClient rc({"url": url}, True);
+        string rv = rc.maskDiagnosticRequestUri(req_uri);
+        assertEq("GET /a?token=<masked> HTTP/1.1", rv);
+        assertTrue(rv.isEncodingValid());
+
+        # with a URL path mask
+        rc.setUrlPathMask(string sub (string path) { return regex_subst(path, "^/a", "/<a>"); });
+        assertEq("GET /<a>?token=<masked> HTTP/1.1", rc.maskDiagnosticRequestUri(req_uri));
+
+        # a URL path mask that throws fails closed
+        rc.setUrlPathMask(string sub (string path) { throw "X", path; });
+        rv = rc.maskDiagnosticRequestUri("GET /a?token=" + Token + " HTTP/1.1");
+        checkNoSecret((rv,));
     }
 
     #! Returns the exception that a call throws

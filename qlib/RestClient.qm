@@ -3368,15 +3368,29 @@ rest.addSensitiveHeaders("Qorus-Token");
     /** @param req_uri the HTTP request-line string from \c info."request-uri"
 
         @return the request-line string with its request target masked with the URL path mask, if one is configured,
-        and then with the values of its sensitive query parameters masked, as with @ref maskDiagnosticPath()
+        and then with the values of its sensitive query parameters masked, as with @ref maskDiagnosticPath(); the
+        bytes of a string that is not valid in its encoding are read as ISO-8859-1, and a string that cannot be masked
+        otherwise is returned as \c "<masked>"
+
+        @note this method does not throw exceptions; it is called in exception handlers, where an exception would
+        replace the one that is handled
 
         @since %RestClient 2.7
     */
     string maskDiagnosticRequestUri(string req_uri) {
-        *code<string(string)> mask = url_path_mask;
-        string rv = mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
-        *list<string> m = (rv =~ x/^([A-Z]+ )(\S+)( .*)$/);
-        return m ? m[0] + mask_sensitive_url_query_values(m[1]) + m[2] : mask_sensitive_url_query_values(rv);
+        try {
+            # a regular expression cannot match a string that is not valid in its encoding (qore#9001)
+            if (!req_uri.isEncodingValid()) {
+                req_uri = force_encoding(req_uri, "ISO-8859-1");
+            }
+            *code<string(string)> mask = url_path_mask;
+            string rv = mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
+            *list<string> m = (rv =~ x/^([A-Z]+ )(\S+)( .*)$/);
+            return m ? m[0] + mask_sensitive_url_query_values(m[1]) + m[2] : mask_sensitive_url_query_values(rv);
+        } catch () {
+            # fails closed: no part of the request line is given
+            return "<masked>";
+        }
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
