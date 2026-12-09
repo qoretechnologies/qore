@@ -12,7 +12,9 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpServerUtil
+%requires HttpClientIo
 %requires ServerSentEventHandler
+%requires ../../TestCertificates.qm
 
 %exec-class HttpServerDrainSseSourceTest
 
@@ -330,6 +332,8 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             \testConfiguredContentTypeDrain());
         addTestCase("refusesLongLived() socket branch exercises listener.isDraining() during listener stop (qore#9042)",
             \testSocketBranchListenerDrainCases());
+        addTestCase("refusesLongLived() socket branch matches stream routing on HTTP/2 and HTTP/3 (qore#9042)",
+            \testSocketBranchH2H3DrainCases());
         set_return_value(main());
     }
 
@@ -747,6 +751,96 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             assertEq(tc.dereg, r.dereg_calls, label + ": deregisterConnection() call count");
             if (exists tc.body) {
                 assertEq(tc.body, r.body.toString("utf8"), label + ": finite response body preserved");
+            }
+        }
+    }
+
+    #! Runs one socket-branch request over HTTP/2 or HTTP/3 during stop() drain
+    private hash<auto> runSocketDuringStopProto(string proto, string method, string path) {
+        DrainLogAppender appender();
+        Logger logger("drain-sock-" + proto, LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 30s});
+        DrainSocketSseHandler handler();
+        hs.setDefaultHandler("drain-sock", handler);
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
+        hs.waitForAsyncIo();
+
+        Counter stop_done(0);
+        on_exit {
+            handler.releaseAll();
+            hs.stopImmediate();
+            stop_done.waitForZero(Timeout);
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "logger": new Logger("drain-sock-" + proto + "-client", LoggerLevel::getLevelError()),
+            "request_timeout": Timeout,
+            "connect_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        string url = "https://127.0.0.1:" + port;
+        Queue responses();
+        background sub () {
+            try {
+                responses.push(mgr.request(url, method, path, {"Accept": MimeTypeSse}));
+            } catch (hash<ExceptionInfo> ex) {
+                responses.push(ex);
+            }
+        }();
+
+        assertEq(path, handler.entered.get(Timeout), sprintf("%s %s %s: handler entered", proto, method, path));
+
+        stop_done.inc();
+        background sub () {
+            on_exit stop_done.dec();
+            hs.stop();
+        }();
+        appender.waitFor("drain started", Timeout);
+
+        handler.releaseAll();
+
+        hash<auto> resp = responses.get(Timeout);
+        assertTrue(exists resp.status_code, sprintf("%s %s %s: expected HTTP response, got %y", proto, method, path,
+            resp));
+        mgr.closeAll();
+        assertEq(0, stop_done.waitForZero(Timeout), sprintf("%s %s %s: server stop completed", proto, method, path));
+        return {
+            "code": resp.status_code,
+            "body": resp.body,
+            "setup_calls": handler.getSetupCalls(),
+            "dereg_calls": handler.getDeregCalls(),
+        };
+    }
+
+    testSocketBranchH2H3DrainCases() {
+        list<hash<auto>> cases = (
+            {"method": "GET",  "path": "/sock-sse",             "code": 503, "dereg": 1},
+            {"method": "GET",  "path": "/sock-sse-lwr",         "code": 503, "dereg": 1},
+            {"method": "HEAD", "path": "/sock-sse",             "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-finite-body", "code": 200, "dereg": 0, "body": "data: finite\n\n"},
+            {"method": "GET",  "path": "/sock-sse-204",         "code": 204, "dereg": 0},
+        );
+        foreach string proto in (("h2", "h3")) {
+            foreach hash<auto> tc in (cases) {
+                string label = sprintf("%s %s %s", proto, tc.method, tc.path);
+                hash<auto> r = runSocketDuringStopProto(proto, tc.method, tc.path);
+                assertEq(tc.code, r.code, label + ": status code during stop");
+                assertEq(0, r.setup_calls, label + ": SSE stream never started during stop");
+                assertEq(tc.dereg, r.dereg_calls, label + ": deregisterConnection() call count");
+                if (exists tc.body) {
+                    assertEq(tc.body, r.body.typeCode() == NT_BINARY ? r.body.toString("utf8") : r.body,
+                        label + ": finite response body preserved");
+                }
             }
         }
     }
