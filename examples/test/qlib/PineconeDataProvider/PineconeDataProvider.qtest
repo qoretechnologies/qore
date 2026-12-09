@@ -510,12 +510,13 @@ public class PineconeDataProviderTest inherits QUnit::Test {
                 "\"http://<masked>@idx.svc.pinecone.io\""),
             ("evil.example/x?api_key=fake-key-9001&page=2", "not .* or a subdomain", "fake-key-9001",
                 "\"evil.example/x?api_key=<masked>&page=2\""),
-            # a password with a raw "/", "#" or "?", where the user information cannot be told from the rest
+            # a password with a raw "/", "#" or "?", where the user information cannot be told from the rest: the
+            # URL is refused as a whole, so the whole host is masked
             ("https://u4:fake-pw/9001@idx.svc.pinecone.io", "carries credentials", "fake-pw/9001",
-                "\"https://<masked>@idx.svc.pinecone.io\""),
+                "\"<masked>\""),
             ("https://u5:fake-pw#9001@idx.svc.pinecone.io", "carries credentials", "fake-pw#9001", "<masked>"),
             ("https://u6:fake-pw?9001@idx.svc.pinecone.io", "carries credentials", "fake-pw?9001", "<masked>"),
-            ("u7:fake-pw/9001@evil.example", "carries credentials", "fake-pw/9001", "\"<masked>@evil.example\""),
+            ("u7:fake-pw/9001@evil.example", "carries credentials", "fake-pw/9001", "\"<masked>\""),
         );
         foreach list<string> c in (cases) {
             try {
@@ -527,6 +528,8 @@ public class PineconeDataProviderTest inherits QUnit::Test {
                 assertEq(-1, ex.desc.find(c[2]), c[1] + ": the message has no credential: " + ex.desc);
                 # no part of a password either
                 assertEq(-1, ex.desc.find("fake-pw"), c[1] + ": the message has no part of a password: " + ex.desc);
+                assertEq(-1, ex.desc.find("9001"), c[1] + ": the message has no credential digits: " + ex.desc);
+                assertFalse(ex.desc =~ /\bu[4-7]\b/, c[1] + ": the message has no user name: " + ex.desc);
                 assertNeq(-1, ex.desc.find(c[3]), c[1] + ": the message gives the masked host: " + ex.desc);
             }
         }
