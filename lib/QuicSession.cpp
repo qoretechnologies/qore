@@ -3776,28 +3776,12 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
         });
     };
 
-    // Defensive path normalization: RFC 9114 §4.3.1 requires ":path" to start
-    // with "/" (the only exceptions are the asterisk-form "*" for OPTIONS and
-    // "CONNECT" where ":path" is omitted).  nghttp3 enforces this — a server
-    // receiving a malformed ":path" responds with H3_MALFORMED_HTTP_HEADER
-    // (-105) and closes the QUIC connection before the handler runs, leaving
-    // no clue in the service log.  Silently prepend the slash here and log a
-    // warning so the caller can find and fix the root cause instead of
-    // chasing a mysterious "QUIC connection closed by peer during read".
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9114
+    // section 4.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; an extended CONNECT request is
+    // refused above, so a CONNECT request here keeps its target
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequest: caller passed non-absolute :path %s for "
-            "method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
-    }
+    QoreHttpTargetForm target_form;
+    path = qore_http_request_target(method, path, path_norm, target_form);
 
     // Pseudo-headers
     add_nv(":method", 7, method, strlen(method));
@@ -3933,20 +3917,14 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
         });
     };
 
-    // Defensive path normalization — see submitRequest() for rationale
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form, with a
+    // leading '/' prefixed if missing, except "*" for OPTIONS and the target of a CONNECT request that is not an
+    // extended CONNECT (RFC 9220: with a ":protocol" pseudo-header)
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequestStreaming: caller passed non-absolute "
-            ":path %s for method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
+    QoreHttpTargetForm target_form;
+    {
+        const std::string* protocol = qore_find_http_header(headers, ":protocol");
+        path = qore_http_request_target(method, path, path_norm, target_form, protocol && !protocol->empty());
     }
 
     // Pseudo-headers

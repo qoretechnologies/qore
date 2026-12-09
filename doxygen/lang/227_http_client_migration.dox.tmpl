@@ -63,9 +63,9 @@ if (resp.status_code != 200) {
     deliberately have different meanings for a leading slash, an empty string, and a trailing slash.
 
     |!API|!Meaning of its path or URL argument
-    |\c HTTPClient::send()|an HTTP request target on the configured origin; an empty argument selects the connection/default path. It does not perform URI-reference resolution. Even an absolute URL is sent as a target to the configured origin.
+    |\c HTTPClient::send()|an HTTP request target on the configured origin; an empty argument selects the connection/default path. It does not perform URI-reference resolution. Even an absolute URL is sent as a target to the configured origin, and a target is sent in origin-form: one without a leading slash gets one, so <tt>http://host/path</tt> is sent as <tt>/http://host/path</tt>.
     |\c HTTPClient::sendUrl()|an RFC 3986 URI reference resolved against the complete configured URL, without modifying the client. An absolute URL or <tt>//host/path</tt> can select another origin.
-    |\c HttpClientConnectionManager::request() and its async/stream APIs|the URL argument selects the origin; the separate path argument is the complete request target. The URL's path is not prepended, and an omitted/empty target selects <tt>/</tt>.
+    |\c HttpClientConnectionManager::request() and its async/stream APIs|the URL argument selects the origin; the separate path argument is the complete request target. The URL's path is not prepended, an omitted/empty target selects <tt>/</tt>, and a target without a leading slash gets one.
     |\c RestClientIo string endpoint APIs, and explicit \c RestPathMode::ApiRelative targets in either REST client|append the endpoint to the effective API root. A leading slash or a matching root prefix never makes it absolute.
     |explicit \c RestPathMode::OriginAbsolute targets in either REST client|send the supplied complete path/query on the configured origin, bypassing API-root appending. A leading slash is required; this mode never selects another host.
     |released \c RestClient string APIs|retain their legacy path composition and raw-request behavior; use the explicit target APIs when migrating code that already produces complete paths.

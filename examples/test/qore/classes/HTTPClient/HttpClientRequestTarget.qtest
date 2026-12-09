@@ -1,0 +1,621 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Every HTTP client request is sent with a request target in origin-form, starting with "/" (except "*" for an OPTIONS
+# request and the authority of a CONNECT request), directly and through a proxy, for HTTP/1 and for the ":path" of
+# HTTP/2 and HTTP/3: a target without a leading "/", such as "@evil.invalid/x", would otherwise change the host in the
+# absolute-form of a request through a plain HTTP proxy ("GET http://other.invalid:81@evil.invalid/x"), as Qore 2.x
+# prefixed the "/" (issue #9089).  The clients that take their target from a URL send it encoded, without its fragment.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires McpServerHandler
+%requires McpClient
+%requires A2aClient
+%requires AgUi
+%requires WebSocketClient
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientRequestTargetTest
+
+#! a hang guard only, long enough for a run under valgrind
+const Timeout = 120s;
+
+#! the first line and the Host header of a request that a RawHttpServer received
+hashdecl RawRequestInfo {
+    string line;
+    *string host;
+    *string authorization;
+    *string proxy_authorization;
+}
+
+#! a server on 127.0.0.1 that records the first line and the Host header of each request and answers it
+class RawHttpServer {
+    public {
+        #! the port of the server
+        int port;
+    }
+
+    private {
+        Socket s();
+        #! the requests received
+        Queue requests();
+        #! the server thread is running
+        Counter running(1);
+        #! the responses: one for each request, the last one for any further request
+        list<string> responses;
+    }
+
+    #! creates the server with the response to each request
+    constructor(string response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+            "Connection: close\r\n\r\n{}") {
+        responses = (response,);
+        start();
+    }
+
+    #! creates the server with the responses to the requests in order; the last one is given to any further request
+    constructor(list<string> responses) {
+        self.responses = responses;
+        start();
+    }
+
+    private start() {
+        s.bind("127.0.0.1:0", True);
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    #! stops the server: a connection that sends "STOP" ends its thread
+    stop() {
+        try {
+            Socket c();
+            c.connect(sprintf("127.0.0.1:%d", port), Timeout);
+            c.send("STOP\r\n\r\n");
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server thread has already ended
+        }
+        running.waitForZero();
+        s.close();
+    }
+
+    #! returns the next request received
+    hash<RawRequestInfo> get() {
+        return requests.get(Timeout);
+    }
+
+    #! returns the URL of the server
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket c = s.accept();
+            on_exit c.close();
+            string head;
+            while (head !~ /\r\n\r\n/) {
+                head += c.recv(-1, Timeout);
+            }
+            if (head =~ /^STOP\r\n/) {
+                return;
+            }
+            list<string> lines = head.split("\r\n");
+            # the body, so that closing the connection does not reset it before the client reads the response
+            string body_start = head.substr(head.find("\r\n\r\n") + 4);
+            *string cl = (map $1, lines, $1 =~ /^content-length:/i)[0];
+            if (cl) {
+                int len = int(cl.substr(cl.find(":") + 1)) - body_start.size();
+                if (len > 0) {
+                    c.recvBinary(len, Timeout);
+                }
+            }
+            *string host_line = (map $1, lines, $1 =~ /^host:/i)[0];
+            *string auth_line = (map $1, lines, $1 =~ /^authorization:/i)[0];
+            *string proxy_auth_line = (map $1, lines, $1 =~ /^proxy-authorization:/i)[0];
+            requests.push(<RawRequestInfo>{
+                "line": lines[0],
+                "host": host_line ? trim(host_line.substr(host_line.find(":") + 1)) : NOTHING,
+                "authorization": auth_line ? trim(auth_line.substr(auth_line.find(":") + 1)) : NOTHING,
+                "proxy_authorization": proxy_auth_line
+                    ? trim(proxy_auth_line.substr(proxy_auth_line.find(":") + 1))
+                    : NOTHING,
+            });
+            c.send(responses.size() > 1 ? shift responses : responses[0]);
+        }
+    }
+}
+
+#! records the request target of each request: the ":path" pseudo-header of an HTTP/2 or HTTP/3 request
+class TargetHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the request target of each request received
+        Queue targets();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        targets.push(cx.orig_path ?? cx.raw_path ?? hdr.path);
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! a server handler for extended CONNECT requests that records the request target of each request
+class ConnectRecorder inherits AbstractHttpSocketHandler {
+    public {
+        #! the request target of each request received
+        Queue targets();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        targets.push(cx.orig_path ?? cx.raw_path ?? hdr.path);
+        return <HttpResponseInfo>{"code": 200, "streaming": True};
+    }
+
+    #! ends the tunnel at once
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        code send = cx."header-info".send_stream_data;
+        send(NOTHING, True);
+        return False;
+    }
+}
+
+#! an MCP server that records the request target of each request
+class RecordingMcpServerHandler inherits McpServerHandler {
+    public {
+        #! the method and request target of each request received
+        Queue targets();
+    }
+
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        targets.push(hdr.method + " " + (cx.orig_path ?? cx.raw_path ?? hdr.path));
+        return McpServerHandler::handleRequest(cx, hdr, body);
+    }
+}
+
+class HttpClientRequestTargetTest inherits QUnit::Test {
+    constructor() : Test("HttpClientRequestTargetTest", "1.0") {
+        addTestCase("qore_http_request_target() rule via HTTPClient", \httpClientDirectTest());
+        addTestCase("HTTPClient through a plain HTTP proxy", \httpClientProxyTest());
+        addTestCase("HTTPClient Digest authentication uri", \digestTest());
+        addTestCase("HTTPClient Digest proxy authentication uri", \proxyDigestTest());
+        addTestCase("HTTPClient Digest proxy authentication uri after a redirect", \proxyDigestRedirectTest());
+        addTestCase("CONNECT through a plain HTTP proxy", \connectThroughProxyTest());
+        addTestCase("HttpClientIo low-level APIs directly", \connMgrDirectTest());
+        addTestCase("HttpClientIo low-level APIs through a plain HTTP proxy", \connMgrProxyTest());
+        addTestCase("HTTP/2 :path", \http2Test());
+        addTestCase("HTTP/3 :path", \http3Test());
+        addTestCase("Util::get_http_request_target()", \getHttpRequestTargetTest());
+        addTestCase("AgUi request target", \aguiTest());
+        addTestCase("A2aClient streaming request target", \a2aTest());
+        addTestCase("McpClient request target", \mcpTest());
+        addTestCase("WebSocketClient handshake target", \webSocketTest());
+        set_return_value(main());
+    }
+
+    httpClientDirectTest() {
+        RawHttpServer srv();
+        on_exit srv.stop();
+        HTTPClient hc({"url": srv.getUrl(), "timeout": Timeout});
+
+        # the targets as given, and as they are sent
+        hash<string, string> cases = {
+            "@evil.invalid/x": "/@evil.invalid/x",
+            "?q=1": "/?q=1",
+            "a/b": "/a/b",
+            "/c": "/c",
+            "//d": "//d",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<auto> info;
+            hc.send(NOTHING, "GET", i.key, NOTHING, False, \info);
+            hash<RawRequestInfo> req = srv.get();
+            assertEq("GET " + i.value + " HTTP/1.1", req.line, i.key);
+            # the request line reported is the one sent
+            assertEq("GET " + i.value + " HTTP/1.1", info."request-uri", i.key);
+            assertEq(sprintf("127.0.0.1:%d", srv.port), req.host, i.key);
+        }
+
+        # the asterisk-form of a server-wide OPTIONS request is kept
+        {
+            hash<auto> info;
+            hc.send(NOTHING, "OPTIONS", "*", NOTHING, False, \info);
+            assertEq("OPTIONS * HTTP/1.1", srv.get().line);
+            assertEq("OPTIONS * HTTP/1.1", info."request-uri");
+            # the URL of a server-wide request is the origin alone
+            assertEq(srv.getUrl(), info."effective-url");
+        }
+        # "*" is a path for any other method
+        {
+            hash<auto> info;
+            hc.send(NOTHING, "GET", "*", NOTHING, False, \info);
+            assertEq("GET /* HTTP/1.1", srv.get().line);
+            assertEq(srv.getUrl() + "/*", info."effective-url");
+        }
+    }
+
+    httpClientProxyTest() {
+        RawHttpServer proxy();
+        on_exit proxy.stop();
+        HTTPClient hc({"url": "http://other.invalid:81", "proxy": proxy.getUrl(), "timeout": Timeout});
+
+        # the reported example: the target can never become part of the authority
+        hc.send(NOTHING, "GET", "@evil.invalid/x");
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("GET http://other.invalid:81/@evil.invalid/x HTTP/1.1", req.line);
+        assertEq("other.invalid:81", req.host);
+
+        hc.send(NOTHING, "GET", "?q=1");
+        assertEq("GET http://other.invalid:81/?q=1 HTTP/1.1", proxy.get().line);
+
+        hc.send(NOTHING, "GET", ":82/x");
+        assertEq("GET http://other.invalid:81/:82/x HTTP/1.1", proxy.get().line);
+
+        hc.send(NOTHING, "GET", "/y");
+        assertEq("GET http://other.invalid:81/y HTTP/1.1", proxy.get().line);
+
+        # a server-wide OPTIONS request through a proxy is sent as the origin alone (RFC 9112 section 3.2.4)
+        hc.send(NOTHING, "OPTIONS", "*");
+        assertEq("OPTIONS http://other.invalid:81 HTTP/1.1", proxy.get().line);
+    }
+
+    digestTest() {
+        RawHttpServer srv((
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        ));
+        on_exit srv.stop();
+        HTTPClient hc({"url": sprintf("http://user:pass@127.0.0.1:%d", srv.port), "timeout": Timeout});
+        assertEq(200, hc.send(NOTHING, "GET", "a/b").status_code);
+        assertEq("GET /a/b HTTP/1.1", srv.get().line);
+        hash<RawRequestInfo> req = srv.get();
+        assertEq("GET /a/b HTTP/1.1", req.line);
+        # the uri of the Digest response is the request target as sent (RFC 7616 section 3.4.6)
+        assertRegex("^Digest ", req.authorization);
+        assertEq("/a/b", (req.authorization =~ x/\buri="([^"]*)"/)[0]);
+    }
+
+    proxyDigestTest() {
+        RawHttpServer proxy((
+            "HTTP/1.1 407 Proxy Authentication Required\r\n"
+                "Proxy-Authenticate: Digest realm=\"p\", nonce=\"n2\", qop=\"auth\"\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        ));
+        on_exit proxy.stop();
+        HTTPClient hc({"url": "http://other.invalid:81", "proxy": sprintf("http://puser:ppass@127.0.0.1:%d", proxy.port),
+            "timeout": Timeout});
+        assertEq(200, hc.send(NOTHING, "GET", "a/b").status_code);
+        assertEq("GET http://other.invalid:81/a/b HTTP/1.1", proxy.get().line);
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("GET http://other.invalid:81/a/b HTTP/1.1", req.line);
+        # the uri of the Digest response to the proxy is the request target as sent: the absolute-form
+        assertRegex("^Digest ", req.proxy_authorization);
+        assertEq("http://other.invalid:81/a/b", (req.proxy_authorization =~ x/\buri="([^"]*)"/)[0]);
+    }
+
+    proxyDigestRedirectTest() {
+        # the request is redirected to another origin, whose request the proxy challenges: the uri is the target of
+        # that request, not of the client's URL
+        RawHttpServer proxy((
+            "HTTP/1.1 302 Found\r\nLocation: http://third.invalid/y\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 407 Proxy Authentication Required\r\n"
+                "Proxy-Authenticate: Digest realm=\"p\", nonce=\"n3\", qop=\"auth\"\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        ));
+        on_exit proxy.stop();
+        HTTPClient hc({"url": "http://other.invalid:81", "proxy": sprintf("http://puser:ppass@127.0.0.1:%d", proxy.port),
+            "timeout": Timeout, "max_redirects": 1});
+        assertEq(200, hc.send(NOTHING, "GET", "a").status_code);
+        assertEq("GET http://other.invalid:81/a HTTP/1.1", proxy.get().line);
+        assertEq("GET http://third.invalid/y HTTP/1.1", proxy.get().line);
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("GET http://third.invalid/y HTTP/1.1", req.line);
+        assertEq("http://third.invalid/y", (req.proxy_authorization =~ x/\buri="([^"]*)"/)[0]);
+    }
+
+    connectThroughProxyTest() {
+        RawHttpServer proxy();
+        on_exit proxy.stop();
+        # the authority-form target of a CONNECT request would name the host of the tunnel that the proxy opens
+        HTTPClient hc({"url": "http://other.invalid:81", "proxy": proxy.getUrl(), "timeout": Timeout});
+        assertThrows("HTTP1-REQUEST-ERROR", \hc.send(), (NOTHING, "CONNECT", "evil.invalid:443"));
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": proxy.getUrl(),
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        assertThrows("HTTP1-REQUEST-ERROR", \mgr.submitRequestAsync(), ("http://other.invalid:81", "CONNECT",
+            "evil.invalid:443"));
+
+        # nothing was sent to the proxy: the next request it receives is this one
+        hc.send(NOTHING, "GET", "/after");
+        assertEq("GET http://other.invalid:81/after HTTP/1.1", proxy.get().line);
+    }
+
+    connMgrDirectTest() {
+        RawHttpServer srv();
+        on_exit srv.stop();
+        string url = srv.getUrl();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+
+        hash<auto> result = mgr.submitRequestAsync(url, "GET", "@evil.invalid/x");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("GET /@evil.invalid/x HTTP/1.1", srv.get().line);
+
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "?q=1");
+            on_exit stream.cancel();
+            assertEq("GET /?q=1 HTTP/1.1", srv.get().line);
+        }
+
+        result = mgr.submitRequestAsync(url, "POST", "z", {"Content-Type": "text/plain"}, "body");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("POST /z HTTP/1.1", srv.get().line);
+
+        # an empty target is "/"
+        result = mgr.submitRequestAsync(url, "GET", "");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("GET / HTTP/1.1", srv.get().line);
+
+        # the higher-level request() too
+        assertEq(200, mgr.request(url, "GET", "?r=1").status_code);
+        assertEq("GET /?r=1 HTTP/1.1", srv.get().line);
+    }
+
+    connMgrProxyTest() {
+        RawHttpServer proxy();
+        on_exit proxy.stop();
+        string url = "http://other.invalid:81";
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": proxy.getUrl(),
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+
+        # the reported example
+        hash<auto> result = mgr.submitRequestAsync(url, "GET", "@evil.invalid/x");
+        assertEq(200, result.future.get(Timeout).status_code);
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("GET http://other.invalid:81/@evil.invalid/x HTTP/1.1", req.line);
+        assertEq("other.invalid:81", req.host);
+
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "@evil.invalid/s");
+            on_exit stream.cancel();
+            assertEq("GET http://other.invalid:81/@evil.invalid/s HTTP/1.1", proxy.get().line);
+        }
+
+        result = mgr.submitRequestAsync(url, "GET", "?q=1");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("GET http://other.invalid:81/?q=1 HTTP/1.1", proxy.get().line);
+
+        assertEq(200, mgr.request(url, "GET", "@evil.invalid/r").status_code);
+        assertEq("GET http://other.invalid:81/@evil.invalid/r HTTP/1.1", proxy.get().line);
+    }
+
+    http2Test() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h2", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h2", handler);
+        ConnectRecorder connect_handler();
+        server.setHandler("ext", "/ext", NOTHING, connect_handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+        }).port;
+        server.waitForAsyncIo();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        HTTPClient hc({"url": url, "http_version": "2.0", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit hc.disconnect();
+        assertEq(200, hc.send(NOTHING, "GET", "@evil.invalid/x").status_code);
+        assertTrue(hc.isHttp2Active());
+        assertEq("/@evil.invalid/x", handler.targets.get(Timeout));
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        hash<auto> result = mgr.submitRequestAsync(url, "GET", "?q=1");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("/?q=1", handler.targets.get(Timeout));
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "a/b");
+            on_exit stream.cancel();
+            assertEq("/a/b", handler.targets.get(Timeout));
+        }
+        # a request whose body is streamed
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "POST", "c/d",
+                {"Content-Type": "text/plain"}, True);
+            on_exit stream.cancel();
+            stream.sendData("x", True);
+            assertEq("/c/d", handler.targets.get(Timeout));
+        }
+        # an empty target is "/"
+        result = mgr.submitRequestAsync(url, "GET", "");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("/", handler.targets.get(Timeout));
+
+        # the :path of an extended CONNECT request (RFC 8441) is in origin-form as well
+        {
+            HTTPClient ec({"url": url, "http_version": "2.0", "ssl_verify_cert": False, "timeout": Timeout});
+            on_exit ec.disconnect();
+            ec.connect();
+            hash<auto> resp = ec.sendHttp2Connect("ext", NOTHING, "header-test");
+            assertEq(200, resp.status_code);
+            assertEq("/ext", connect_handler.targets.get(Timeout));
+            # the client ends its side of the tunnel and reads it to the end that the handler sends
+            ec.sendHttp2StreamData(resp.stream_id, NOTHING, True);
+            # the handler ends the stream at once; the loop is capped at 10 reads, each bounded by the timeout
+            for (int i = 0; i < 10 && !ec.isHttp2StreamClosed(resp.stream_id); ++i) {
+                ec.readHttp2StreamData(resp.stream_id);
+            }
+            assertTrue(ec.isHttp2StreamClosed(resp.stream_id));
+        }
+    }
+
+    http3Test() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h3", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h3", handler);
+        int port;
+        try {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("QUIC is not available: %s: %s", ex.err, ex.desc));
+        }
+        server.waitForAsyncIo();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        HTTPClient hc({"url": url, "http_version": "3.0", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit hc.disconnect();
+        assertEq(200, hc.send(NOTHING, "GET", "@evil.invalid/x").status_code);
+        assertEq("/@evil.invalid/x", handler.targets.get(Timeout));
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        # QuicSession::submitRequest()
+        hash<auto> result = mgr.submitRequestAsync(url, "GET", "?q=1");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("/?q=1", handler.targets.get(Timeout));
+        # QuicSession::submitRequest() too: the request body is not streamed
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "a/b");
+            on_exit stream.cancel();
+            assertEq("/a/b", handler.targets.get(Timeout));
+        }
+        # QuicSession::submitRequestStreaming(): a request whose body is streamed
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "POST", "c/d",
+                {"Content-Type": "text/plain"}, True);
+            on_exit stream.cancel();
+            stream.sendData("x", True);
+            assertEq("/c/d", handler.targets.get(Timeout));
+        }
+        # an empty target is "/"
+        result = mgr.submitRequestAsync(url, "GET", "");
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq("/", handler.targets.get(Timeout));
+    }
+
+    getHttpRequestTargetTest() {
+        assertEq("/", get_http_request_target("http://h"));
+        assertEq("/?x=1", get_http_request_target("http://h?x=1"));
+        assertEq("/", get_http_request_target("http://h#f"));
+        assertEq("/p?x=a%7Cb", get_http_request_target("http://h/p?x=a|b#f"));
+    }
+
+    aguiTest() {
+        RawHttpServer srv("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\n"
+            "Connection: close\r\n\r\n");
+        on_exit srv.stop();
+        AgUiHttpAgent conn(srv.getUrl() + "/agui?x=a|b#frag", {"protocol": "h1"});
+        try {
+            conn.run(<AgUiRunAgentInput>{"threadId": "t", "runId": "r"});
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream is empty: only the request target is checked here
+        }
+        assertEq("POST /agui?x=a%7Cb HTTP/1.1", srv.get().line);
+    }
+
+    a2aTest() {
+        RawHttpServer srv("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\n"
+            "Connection: close\r\n\r\n");
+        on_exit srv.stop();
+        A2aClient::A2aClient client(srv.getUrl() + "/a2a?x=a|b#frag", {"http_version": "1.1"});
+        try {
+            client.sendMessageStream({"role": "user", "parts": ({"kind": "text", "text": "hi"},)},
+                auto sub (string event, hash<auto> data) {});
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream is empty: only the request target is checked here
+        }
+        assertEq("POST /a2a?x=a%7Cb HTTP/1.1", srv.get().line);
+    }
+
+    mcpTest() {
+        Logger logger("mcp", LoggerLevel::getLevelWarn());
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+        on_exit http.stop();
+        RecordingMcpServerHandler mcp_server(logger);
+        http.setHandler("mcp-handler", "", MimeTypeJson, mcp_server);
+        http.setDefaultHandler("mcp-handler", mcp_server);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        http.waitForAsyncIo();
+
+        McpClient::McpClient client(sprintf("http://127.0.0.1:%d/mcp?x=a|b#frag", port), {"http_version": "1.1"});
+        on_exit client.close();
+        client.initialize(<McpClientInfo>{"name": "TestClient", "version": "1.0"});
+        # every request is sent with the encoded target of the URL, without its fragment
+        assertGt(0, mcp_server.targets.size());
+        while (mcp_server.targets.size()) {
+            string t = mcp_server.targets.get(Timeout);
+            assertEq("/mcp?x=a%7Cb", (t =~ x/^[A-Z]+ (.*)$/)[0], t);
+        }
+        # the event stream of notifications (SseObservable with the client's request target)
+        try {
+            client.listen({});
+        } catch (hash<ExceptionInfo> ex) {
+            # the server may not support listen; the request target is checked below
+        }
+        string t = mcp_server.targets.get(Timeout);
+        assertEq("POST /mcp?x=a%7Cb", t);
+    }
+
+    webSocketTest() {
+        RawHttpServer srv("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        on_exit srv.stop();
+        WebSocketClient ws(sub (data msg) {}, {"url": sprintf("ws://127.0.0.1:%d/ws?x=a|b#frag", srv.port),
+            "connect_timeout": Timeout});
+        try {
+            ws.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server refuses the handshake: only the request target is checked here
+        }
+        assertEq("GET /ws?x=a%7Cb HTTP/1.1", srv.get().line);
+    }
+}
