@@ -307,6 +307,16 @@ results of each app in one walk:
   either order. A value whose graph reaches a second schema is walked with the owner's lock only. The batch tests
   owners and output types with `exists`: the boolean value of an object is read with its member lock, which a writer
   holds.
+- the wait for the build lock: a type build of the schema in another thread (an action run that builds a type of the
+  schema, a reader of another app) waits while a group's walk and commits run, which the walk bounds limit (the
+  first read of the Exa, Github, Stripe and MistralAi sets, 348 actions, held it 25 to 293 ms in a Release build). It
+  is a wait at the first read: a resolution publishes the pending actions of an app in one batch, in which each
+  schema's group holds its lock once. A later batch takes the lock again only for the actions still pending then:
+  actions registered later (a lazily loaded module, a new `registerActions()`), actions that a callback registered
+  during the resolution (its next round), the actions of another app whose values the schema owns, and actions left
+  pending by a stopped walk. Its walk also reads the shared parts of the schema that its values reach again (the
+  publication check does not stop at objects already shared). An app read action by action (`getAction()`) publishes
+  each output type alone, without a batch and without the build lock.
 - the output types of an app are stored only once all its walks have succeeded, by the last walk, whose commits run
   with its lock still held and without `lck`; the commits of the groups before it run after it, each with the lock of
   its own owner. The apps are published one after the other, each completely: an app published before one whose walk
