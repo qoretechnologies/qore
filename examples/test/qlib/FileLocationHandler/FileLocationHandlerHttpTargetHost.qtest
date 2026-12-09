@@ -1,0 +1,190 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A FileLocationHandler bound to a connection manager or an HTTPClient sends each location to the origin it is
+    bound to (A), with the location as the request target, also when the location has a ':' before an '@' and the
+    address of another server (B) after it: the origin and the target are given to the request separately and are
+    never joined and parsed again as one URL (qore#8827).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires FileLocationHandler
+%requires HttpClientIo
+
+%exec-class FileLocationHandlerHttpTargetHostTest
+
+class TargetRecorder inherits AbstractHttpRequestHandler {
+    public {
+        string name;
+        # each request received, as "<method> <raw target> <Host header>"
+        Queue q();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        q.push(sprintf("%s %s %s", hdr.method, cx.raw_path, hdr.host));
+        return makeResponse(200, name, {"Content-Type": MimeTypeText});
+    }
+}
+
+public class FileLocationHandlerHttpTargetHostTest inherits QUnit::Test {
+    private {
+        HttpServer sa;
+        HttpServer sb;
+        TargetRecorder ha("A");
+        TargetRecorder hb("B");
+        # host:port of A and B
+        string a;
+        string b;
+        HttpClientConnectionManager mgr;
+    }
+
+    constructor() : QUnit::Test("FileLocationHandlerHttpTargetHost", "1.0", \ARGV) {
+        addTestCase("handler bound to a connection manager", \boundManagerTest());
+        addTestCase("handler bound to an HTTPClient", \boundClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sa = new HttpServer(<HttpServerOptionInfo>{});
+        sb = new HttpServer(<HttpServerOptionInfo>{});
+        sa.setDefaultHandler("a", ha);
+        sb.setDefaultHandler("b", hb);
+        a = sprintf("127.0.0.1:%d", sa.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        b = sprintf("127.0.0.1:%d", sb.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+    }
+
+    globalTearDown() {
+        if (mgr) {
+            mgr.closeAll();
+        }
+        delete sa;
+        delete sb;
+    }
+
+    # a case that failed leaves no record to the next one
+    setUp() {
+        ha.q.clear();
+        hb.q.clear();
+    }
+
+    # locations with a ':' before an '@' and B's address after the '@', and the request target that A must receive
+    private list<list<string>> getCases() {
+        return (
+            ("/p?t=12:00&e=a@" + b, "/p?t=12:00&e=a@" + b),
+            ("/p:x@" + b + "/y", "/p:x@" + b + "/y"),
+            ("/x@" + b, "/x@" + b),
+            ("@" + b + "/x", "/@" + b + "/x"),
+            ("?t=1:2@" + b, "/?t=1:2@" + b),
+        );
+    }
+
+    # checks that A received exactly one request with the given method and target, and that B received nothing
+    private checkA(string method, string target, string msg) {
+        *string rec = ha.q.get(30s);
+        assertEq(sprintf("%s %s %s", method, target, a), rec, msg + ": A gets the exact target");
+        assertEq(0, ha.q.size(), msg + ": A gets no other request");
+        assertEq(0, hb.q.size(), msg + ": B gets nothing");
+    }
+
+    # runs every request API of the handler for every case
+    private checkHandler(AbstractFileLocationHandler h, string label) {
+        assertTrue(h.isBound(), label + " is bound");
+        foreach list<string> c in (getCases()) {
+            string loc = c[0];
+            string target = c[1];
+            string msg = sprintf("%s %y", label, loc);
+
+            assertEq("A", h.getTextFile("http", loc), msg + " getTextFile()");
+            checkA("GET", target, msg + " getTextFile()");
+
+            assertEq(binary("A"), h.getBinaryFile("http", loc), msg + " getBinaryFile()");
+            checkA("GET", target, msg + " getBinaryFile()");
+
+            assertEq(binary("A"), runPoller(h.getIoPollerForLocation("http", loc)),
+                msg + " getIoPollerForLocation()");
+            checkA("GET", target, msg + " getIoPollerForLocation()");
+
+            assertEq(binary("A"), h.getResource("http", loc).data, msg + " getResource()");
+            checkA("GET", target, msg + " getResource()");
+
+            assertEq(binary("A"), runPoller(h.getResourcePoller("http", loc)).data, msg + " getResourcePoller()");
+            checkA("GET", target, msg + " getResourcePoller()");
+
+            assertEq(binary("A"), readAll(h.getBinaryStream("http", loc)), msg + " getBinaryStream()");
+            checkA("GET", target, msg + " getBinaryStream()");
+
+            h.writeFile("http", loc, "w");
+            checkA("POST", target, msg + " writeFile()");
+        }
+    }
+
+    boundManagerTest() {
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(mgr, "http://" + a + "/ignored"),
+            "manager-bound handler");
+    }
+
+    boundClientTest() {
+        HTTPClient hc({"url": "http://" + a});
+        checkHandler(FileLocationHandler::getHttpHandlerForClient(hc), "HTTPClient-bound handler");
+    }
+
+    static binary readAll(InputStream is) {
+        binary rv;
+        while (*binary b = is.read(65536)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! Drives a poll operation on this thread until it completes and returns its output
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+}
