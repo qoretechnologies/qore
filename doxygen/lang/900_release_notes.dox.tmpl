@@ -679,9 +679,9 @@
 
     @par WebSocketHandler gotRawMessage() Ignores Control-Frame Return Values and Joins Fragments
     @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
-    ping, pong, and close frames after handling with its return value ignored, and once per reassembled fragmented
-    message with \c fin set, where 2.x called it per frame before handling and honored its return value
-    (@ref websockethandler_v2_8; issue #9048).
+    ping, pong, and close frames after handling (including the client's close answer after a server-initiated close)
+    with its return value ignored, and once per reassembled fragmented message with \c fin set, where 2.x called it
+    per frame before handling and honored its return value (@ref websockethandler_v2_8; issue #9048).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
