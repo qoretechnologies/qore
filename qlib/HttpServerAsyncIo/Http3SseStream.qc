@@ -244,9 +244,6 @@ public class Http3SseStream inherits AbstractSseConnection {
         # abort() is a teardown path: same rationale as close().
         try {
             sock.cancelQuicStream(session_id, stream_id);
-            if (wake_callback) {
-                wake_callback();
-            }
         } catch (hash<ExceptionInfo> ex) {
         }
     }
