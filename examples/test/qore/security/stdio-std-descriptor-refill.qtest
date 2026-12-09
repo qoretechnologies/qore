@@ -238,7 +238,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                     ++took;
                     continue;
                 }
-                # another thread of the process (a library reading a file) can hold the number for a moment when
+                # a descriptor that another thread of the process opens can hold the number for a moment when
                 # the socket is created, which then gets another number (qore#8593): the number is then free again
                 # when the child examines it, or open on neither the null device nor anything else of the child's
                 # own; a number held by the null device would be a descriptor of the process's own
@@ -252,26 +252,48 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
     }
 
     #! without a sandbox, a descriptor that another thread holds on the lowest closed standard number when the socket of
-    #! the code is created (as the C library can, in any thread, for a moment) leaves the socket the next free number:
-    #! the next closed standard descriptor, or one above 2; noSandboxTest() accepts it as such (qore#8593)
+    #! the code is created leaves the socket the next free number; noSandboxTest() accepts it as such (qore#8593)
+    /** The thread's file on the lowest number is deterministic; the number that the socket takes next is not: a
+        descriptor that another thread of the child opens for a moment can hold the next closed standard number too,
+        so the socket then takes a higher one.  What holds the next closed number then is examined: it is free again or
+        another descriptor, never the null device (no descriptor is moved without a sandbox); the runs in which the
+        socket took it are counted.
+    */
     noSandboxHeldTest() {
         foreach string closed in (Closed) {
             list<int> fds = closedFds(closed);
+            # the runs in which the socket took the next closed standard number
+            int took_next = 0;
             foreach string mode in (Modes) {
                 string label = sprintf("closed %s none-held/%s", closed, mode);
                 hash<string, string> r = runChild(closed, mode, "none-held");
                 assertEq(fds[0].toString(), r."held fd", label + ": the other thread holds the lowest closed number");
                 assertEq("closed", r."held close", label + ": the other thread closed its descriptor afterwards");
-                # the next free number: the second closed standard descriptor, or the lowest one above 2
-                if (fds.size() > 1) {
-                    assertEq(fds[1].toString(), r."pgm socket", label + ": the socket takes the next closed standard "
-                        "descriptor");
-                } else {
-                    assertGt(2, r."pgm socket".toInt(), label + ": the socket takes a number above 2");
-                }
                 # what noSandboxTest() checks when the socket did not take the lowest closed number
                 assertEq("other", r."pgm socket-lowest", label + ": the lowest closed number is held by the other "
                     "thread's file");
+                if (fds.size() == 1) {
+                    assertGt(2, r."pgm socket".toInt(), label + ": the socket takes a number above 2");
+                    assertFalse(exists r."pgm socket-next", label + ": no next closed number is examined");
+                    continue;
+                }
+                assertTrue(fds[0].toString() != r."pgm socket", label + ": the socket does not take the held number");
+                if (r."pgm socket-next" == "socket") {
+                    assertEq(fds[1].toString(), r."pgm socket", label + ": the socket takes the next closed standard "
+                        "descriptor");
+                    ++took_next;
+                } else {
+                    # a descriptor that another thread opened for a moment took it: the socket took a higher number
+                    assertTrue(inlist(r."pgm socket-next", ("free", "other")), sprintf("%s: the next closed number "
+                        "is held by another descriptor of the process, not the null device: %y", label,
+                        r."pgm socket-next"));
+                    assertGt(fds[1], r."pgm socket".toInt(), label + ": the socket takes a higher number");
+                }
+            }
+            if (fds.size() > 1) {
+                # nothing else holds the number in nearly every run (each moment is short)
+                assertGt(0, took_next, sprintf("closed %s none-held: the socket took the next closed standard "
+                    "descriptor in some run (%d of %d)", closed, took_next, Modes.size()));
             }
         }
     }
@@ -370,7 +392,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
     #! returns True if the reopening with the failure, whose record has \a prefix in \a r, found one of the
     #! descriptors that the child closed still closed, so that it failed
-    /** Another thread of the process (a library reading a file) can hold a descriptor on each of the closed numbers
+    /** Descriptors that another thread of the process opens can hold each of the closed numbers
         for a moment when they are checked: the reopening then finds them open, reopens nothing, and succeeds
         (qore#8593); each of them must have been found open on another thread's file then
     */
@@ -568,7 +590,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
 
     #! returns True if the thread that the debug plan simulates took descriptor \a fd, which the reopening found
     #! closed, as the plan intends
-    /** Another thread of the process (a library reading a file) can hold the descriptor for a moment (qore#8593):
+    /** A descriptor that another thread of the process opens can hold the number for a moment (qore#8593):
         when it is checked, so that the reopening finds it open and the plan's thread is not simulated, or between
         the check and the simulated thread's open, which then gets a number above the standard descriptors, as the
         reopening opens nothing in between

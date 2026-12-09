@@ -15,8 +15,8 @@
 # - trusted: a manager that the rule allows
 # - none: no manager (no sandbox is activated)
 # - none-held: as none, but another thread of the host holds a file on the lowest of the closed standard descriptors
-#   (which is not closed before) while the code of the Program opens its descriptors, as the C library can for a
-#   moment in any thread; the thread closes it afterwards (qore#8593)
+#   (which is not closed before) while the code of the Program opens its descriptors, as a descriptor that another
+#   thread of the process opens can for a moment; the thread closes it afterwards (qore#8593)
 # - cpp, cpp-xsink: as restricting, with the C++ API variants (debug builds)
 # - failure: the activation while reopening a standard descriptor fails, with the Qore API and both C++ API variants,
 #   then again without the failure (debug builds)
@@ -34,6 +34,9 @@
 
 # the "cppapiuser" test module is built into the build tree and is not installed; the parent's module path has it
 %requires cppapiuser
+
+# the longest wait for a reply of the other thread of the transient and none-held contexts, which then failed
+const HeldReplyTimeout = 60s;
 
 const CaseCode = "%modern
 #! opens a descriptor with the given API and returns the object that holds it, or the error code
@@ -188,6 +191,18 @@ string sub descriptors(auto held) {
         return cpp_api_socket_descriptor(held).toString();
     }
     return held.getPollableDescriptor().toString();
+}
+
+#! what holds standard descriptor fd after the socket v was created: "socket" if v is on it, "free" if it is free
+#! (again), "null" if it is open on the null device (a descriptor of the process's own; closed here, then), else "other"
+string sub std_holder(int fd, auto v) {
+    if (descriptors(v) == fd.toString()) {
+        return "socket";
+    }
+    if (cpp_api_fd_flags(fd) < 0) {
+        return "free";
+    }
+    return cpp_api_fd_write_and_close(fd, "/dev/null", "").same_file ? "null" : "other";
 }
 
 # the manager and the Programs are set up before the descriptors are closed: the activation is giving the manager to
@@ -386,7 +401,13 @@ try {
         # and holds it across the activation: the reopening finds the descriptor open and leaves it to the thread
         Queue to_thread();
         Queue from_thread();
+        # the thread is released however this block is left, so that the child never waits for it
+        on_exit {
+            to_thread.push(True);
+        }
         background sub () {
+            # the replies still owed to the main thread
+            int owed = 2;
             try {
                 # the file that another thread opens in the "branch-" contexts, so that the record of the reopening
                 # shows that it found the thread's descriptor
@@ -395,15 +416,20 @@ try {
                 int fd = cpp_api_fd_dup2(tf.getPollableDescriptor(), closed[0]);
                 tf.close();
                 from_thread.push(fd);
+                --owed;
                 # held until the sandbox is active, then closed by native code, which frees the number
                 to_thread.get();
                 hash<auto> c = cpp_api_fd_write_and_close(fd, race_path, "");
                 from_thread.push(c.same_file && !c.close_rc ? "closed" : sprintf("not closed: %y", c));
+                --owed;
             } catch (hash<ExceptionInfo> ex) {
-                from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+                # every reply still owed is the error, so that each read of the main thread gets one
+                while (owed-- > 0) {
+                    from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
             }
         }();
-        auto transient_fd = from_thread.get();
+        auto transient_fd = from_thread.get(HeldReplyTimeout);
         lines += sprintf("transient fd %s", transient_fd);
         p.setSandboxManager(sm);
         lines += refill_record("refill");
@@ -452,7 +478,7 @@ try {
         }
         # the thread closes its descriptor with the sandbox active
         to_thread.push(True);
-        lines += sprintf("transient close %s", from_thread.get());
+        lines += sprintf("transient close %s", from_thread.get(HeldReplyTimeout));
         # the moves off descriptor 1 from now on (debug builds): once one was made, the null device is on it (qore#8540)
         *int moves_before = Option::HAVE_LIBRARY_DEBUGGING
             ? call_function("dbg_std_descriptor_move_counts")[1]
@@ -517,24 +543,37 @@ try {
         # of the Program opens its descriptors (qore#8593)
         *Queue held_to_thread;
         *Queue held_from_thread;
+        # the thread is released however this block is left, so that the child never waits for it
+        on_exit {
+            if (held_to_thread) {
+                held_to_thread.push(True);
+            }
+        }
         if (run_ctx == "none-held") {
             held_to_thread = new Queue();
             held_from_thread = new Queue();
             background sub () {
+                # the replies still owed to the main thread
+                int owed = 2;
                 try {
                     File tf();
                     tf.open2(race_path, O_RDONLY);
                     int fd = cpp_api_fd_dup2(tf.getPollableDescriptor(), closed[0]);
                     tf.close();
                     held_from_thread.push(fd);
+                    --owed;
                     held_to_thread.get();
                     hash<auto> c = cpp_api_fd_write_and_close(fd, race_path, "");
                     held_from_thread.push(c.same_file && !c.close_rc ? "closed" : sprintf("not closed: %y", c));
+                    --owed;
                 } catch (hash<ExceptionInfo> ex) {
-                    held_from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+                    # every reply still owed is the error, so that each read of the main thread gets one
+                    while (owed-- > 0) {
+                        held_from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
                 }
             }();
-            lines += sprintf("held fd %s", held_from_thread.get());
+            lines += sprintf("held fd %s", held_from_thread.get(HeldReplyTimeout));
         }
         # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
         foreach string api in (("socket", "pipe", "file")) {
@@ -542,26 +581,19 @@ try {
             held += v;
             lines += sprintf("pgm %s %s", api, descriptors(v));
             if (api == "socket" && run_ctx =~ /^none/) {
-                # what holds the lowest closed number when the socket did not take it: another thread of the process
-                # (a library reading a file) can hold it for a moment (qore#8593); "free" if it is free again, "null"
-                # if it is open on the null device (a descriptor of the process's own), else "other"
-                int fd = closed[0];
-                string what;
-                if (descriptors(v) == fd.toString()) {
-                    what = "socket";
-                } else if (cpp_api_fd_flags(fd) < 0) {
-                    what = "free";
-                } else if (cpp_api_fd_write_and_close(fd, "/dev/null", "").same_file) {
-                    what = "null";
-                } else {
-                    what = "other";
+                # what holds the lowest closed number when the socket did not take it: a descriptor that another thread
+                # of the process opens can hold it for a moment (qore#8593)
+                lines += sprintf("pgm socket-lowest %s", std_holder(closed[0], v));
+                # none-held: the other thread holds the lowest one, so the same for the next closed number, which
+                # such a moment can hold as well
+                if (run_ctx == "none-held" && closed.size() > 1) {
+                    lines += sprintf("pgm socket-next %s", std_holder(closed[1], v));
                 }
-                lines += sprintf("pgm socket-lowest %s", what);
             }
         }
         if (held_to_thread) {
             held_to_thread.push(True);
-            lines += sprintf("held close %s", held_from_thread.get());
+            lines += sprintf("held close %s", held_from_thread.get(HeldReplyTimeout));
         }
 
         # the host's next descriptor
