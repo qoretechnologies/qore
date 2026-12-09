@@ -1271,6 +1271,52 @@ authenticate();
       such as the \c Type object of \c Mapper::recordType; the members that the class declares, which its own code
       writes, and the objects that the %Program created itself are not affected (an object that a %Program that it
       created, or a module that it loaded by its path, created is another %Program's)
+    - data provider factory and type bulk-registration APIs
+      (@ref DataProvider::DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()",
+      @ref DataProvider::DataProvider::registerKnownFactoriesWithReport() "DataProvider::registerKnownFactoriesWithReport()",
+      @ref DataProvider::DataProvider::registerKnownTypes() "DataProvider::registerKnownTypes()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironment() "DataProvider::loadProvidersFromEnvironment()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironmentWithReport() "DataProvider::loadProvidersFromEnvironmentWithReport()",
+      and @ref DataProvider::DataProvider::loadTypesFromEnvironment() "DataProvider::loadTypesFromEnvironment()") are
+      refused to all sandbox-governed callers (\c DATA-PROVIDER-REGISTRATION-DENIED, including uncontrolled-API and
+      code-safety sandboxes and policy barriers);
+      @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
+      refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()",
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule() "checkAppModule()" and
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkSchemeModule() "checkSchemeModule()" return @ref False, and
+      @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" is refused
+      (\c PROVIDER-INDEX-REGISTRATION-DENIED), also when the sandbox or \c PO_NO_MODULES does not let the code load
+      modules itself; where a provider index is configured, metadata lookups
+      (@ref DataProvider::DataProvider::tryGetFactoryInfoAsData() "tryGetFactoryInfoAsData()",
+      @ref DataProvider::DataProviderActionCatalog::getApp() "DataProviderActionCatalog::getApp()",
+      @ref DataProvider::DataProviderActionCatalog::getActionProcessing() "getActionProcessing()", and
+      @ref DataProvider::DataProviderActionCatalog::getActionBilling() "getActionBilling()") answer from the index
+      without loading factory modules; the action getters
+      (@ref DataProvider::DataProviderActionCatalog::getActionHash() "DataProviderActionCatalog::getActionHash()",
+      \c getActions(), \c getAppAction(), \c searchAppAction*() and their \c Ex variants) answer a sandboxed
+      caller's lookup of an app that is not loaded from the index, and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" refuses
+      such a caller a provider for an action of such an app (\c PROVIDER-ERROR): the host loads the apps that its
+      sandboxes use;
+      @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv() "DataProvider::tryLoadProviderForConnectionFromEnv()"
+      loads no module of \c QORE_DATA_PROVIDERS for a sandbox-governed caller, and looks the name up with the modules
+      that are loaded already, and @ref DataProvider::DataProvider::getType() "DataProvider::getType()" and
+      @ref DataProvider::DataProvider::getTypeEx() "getTypeEx()" refuse such a caller a type of a type module of
+      @ref DataProvider::DataProvider::TypeMap "TypeMap" that is not loaded (\c PROVIDER-ERROR) and load no type
+      module of the environment; the provider registries of \c QoreLlmTypes and \c QoreRagTypes
+      (\c LlmProviderRegistry::getFactory() and the \c RagProviderRegistry factory getters) load no provider module
+      for such a caller either (\c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR), and neither does the connection scheme
+      registry: @ref ConnectionProvider::ConnectionSchemeCache::getScheme() "ConnectionSchemeCache::getScheme()"
+      returns @ref nothing for a scheme whose module is not loaded (the module of
+      @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap" or one that the provider index names),
+      @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" and the methods that use it throw
+      \c SCHEME-ERROR (\c "... is not loaded and cannot be loaded from a sandbox" for a scheme of \c SchemeMap), and
+      @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "getLoadAll()" returns the schemes that are
+      registered without loading the modules of \c SchemeMap; so a scheme lookup cannot load a provider module that
+      these registries refuse.  The host loads the modules of the factories, apps, types, schemes and providers that
+      its sandboxes use; a sandbox gets the ones that are loaded in the process
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

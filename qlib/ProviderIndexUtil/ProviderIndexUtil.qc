@@ -2507,9 +2507,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required module is loaded for the given factory
     /** @param factory the data provider factory name
 
-        @return @ref True if the module was loaded, @ref False if it was not
+        @return @ref True if the module was loaded, @ref False if it was not (always @ref False for sandbox-governed
+        callers, which cannot load factory modules on demand; see qore#9062)
     */
     static bool checkFactoryModule(string factory) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (exists (*string mod = index.factorymap{factory})) {
@@ -2521,9 +2525,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given data provider application
     /** @param app the data provider application
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load application modules on demand; see qore#9062)
     */
     static bool checkAppModule(string app) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.appmap{app}) {
@@ -2541,9 +2549,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given connection scheme
     /** @param scheme the scheme
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load connection scheme modules on demand; see qore#9062)
     */
     static bool checkSchemeModule(string scheme) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.schememap{scheme}) {
@@ -2562,8 +2574,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param mod the module to load
 
         @return @ref True if the module was loaded, @ref False if it was not
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is governed by a sandbox: sandboxed code cannot load
+        modules through this module, also when its sandbox or its parse options (\c PO_NO_MODULES) do not let it load
+        them itself (qore#9062)
     */
     static bool tryLoadModule(string mod) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        if (SandboxManager::isSandboxed()) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot load module %y with "
+                "ProviderIndexUtil::tryLoadModule(); module loading is restricted to trusted host code", mod);
+        }
         return ProviderIndexUtil::loadIndexModule(mod);
     }
 

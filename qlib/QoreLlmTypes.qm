@@ -1124,6 +1124,8 @@ public class LlmProviderRegistry {
 
         @return the registered factory, or @ref nothing if the mode is
         unknown and no module can be loaded for it
+        @throw LLM-CONFIG-ERROR the module of the mode cannot be loaded, or the caller is governed by a sandbox and the
+        module of the mode is not loaded: sandboxed code loads no provider module on demand (qore#9062)
     */
     static *AbstractLlmProviderFactory getFactory(string mode) {
         if (factory_cache{mode}) {
@@ -1132,6 +1134,14 @@ public class LlmProviderRegistry {
         *string module_name = ProviderModuleMap{mode};
         if (!module_name) {
             return NOTHING;
+        }
+        # sandboxed code loads no provider module (qore#9062)
+        if (SandboxManager::isSandboxed()) {
+            if (get_module_hash().hasKey(module_name)) {
+                return factory_cache{mode};
+            }
+            throw "LLM-CONFIG-ERROR", sprintf("provider module %y for mode %y is not loaded and cannot be loaded "
+                "from a sandbox", module_name, mode);
         }
         try {
             load_module(module_name);
