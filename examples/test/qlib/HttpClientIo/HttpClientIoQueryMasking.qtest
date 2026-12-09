@@ -215,6 +215,7 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("response errors mask query values", \responseErrorsMasked());
         addTestCase("request logs of each protocol mask query values", \protocolLogsMasked());
         addTestCase("the log of a request that waits for its connection masks query values", \connectionWaitMasked());
+        addTestCase("proxy URL errors mask query values", \proxyUrlMasked());
         set_return_value(main());
     }
 
@@ -549,6 +550,27 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
             foreach string secret in (Secrets) {
                 assertEq(-1, text.find(secret), sprintf("no secret in %y", text));
             }
+        }
+    }
+
+    #! the errors for a proxy URL that cannot be used give it with its password and its sensitive query values
+    #! masked (qore#9001)
+    proxyUrlMasked() {
+        string q = "?token=" + Token + "&page=2";
+        # a proxy URL without a host, and one with a scheme that is not HTTP
+        list<list<string>> cases = (
+            ("http://user:" + Sig + "@/" + q, "proxy URL \"http://user:<masked>@/\\?token=<masked>&page=2\" has no "
+                "host"),
+            ("ftp://user:" + Sig + "@127.0.0.1/" + q, "proxy URL \"ftp://user:<masked>@127.0.0.1/\\?token=<masked>&"
+                "page=2\" has unsupported scheme \"ftp\""),
+        );
+        foreach list<string> c in (cases) {
+            hash<ExceptionInfo> ex = getException(sub () {
+                new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": c[0]});
+            });
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, ex.desc);
+            assertRegex(c[1], ex.desc);
+            checkNoSecret((sprintf("%s %y", ex.desc, ex.arg),));
         }
     }
 

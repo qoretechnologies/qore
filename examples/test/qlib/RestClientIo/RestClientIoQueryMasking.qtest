@@ -73,6 +73,19 @@ class QueryHandler inherits AbstractHttpRequestHandler {
 
 #! The logs and exceptions of RestClientIo and HttpClientIo give request targets with the values of sensitive query
 #! parameters masked, after any URL path mask
+#! A client whose URL is replaced by one that names no host, as its Kerberos service name cannot be derived from it;
+#! the client refuses such a URL, and a URL with a query, when it is created
+class HostlessUrlRestClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    #! returns the target of a Negotiate authentication for the given URL
+    hash<auto> getNegotiateTarget(string hostless_url) {
+        url = hostless_url;
+        return getNegotiateTargetInfo();
+    }
+}
+
 class RestClientIoQueryMaskingTest inherits QUnit::Test {
     public {
         # obviously fake values
@@ -99,6 +112,7 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("the redirects of an exception mask query values", \redirectsMasked());
         addTestCase("the SSE response timeout masks query values", \sseTimeoutMasked());
         addTestCase("a failed custom token request masks query values", \customTokenMasked());
+        addTestCase("the Kerberos service name error masks query values", \negotiateTargetMasked());
         set_return_value(main());
     }
 
@@ -335,6 +349,19 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
     }
 
     #! Returns the exception that a call throws
+    #! the error for a URL that no Kerberos service name can be derived from gives the URL with its password and its
+    #! sensitive query values masked (qore#9001)
+    negotiateTargetMasked() {
+        HostlessUrlRestClientIo rest({"url": url});
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.getNegotiateTarget("http://user:" + Sig + "@/api?token=" + Token + "&page=2");
+        });
+        assertEq("NEGOTIATE-AUTH-ERROR", ex.err, ex.desc);
+        assertEq("cannot derive Kerberos HTTP service name from URL \"http://user:<masked>@/api?token=<masked>&"
+            "page=2\"", ex.desc);
+        checkNoSecret((sprintf("%s %y", ex.desc, ex.arg),));
+    }
+
     private hash<ExceptionInfo> getException(code c) {
         try {
             c();
