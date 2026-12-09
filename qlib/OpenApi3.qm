@@ -398,6 +398,15 @@ or a date, and a \c date-time string property of an object alternative a date
 
 #! main namespace for all public %OpenApi3 declarations
 public namespace OpenApi3 {
+#! Returns @ref True if a cache that the validation of a request fills on a miss may be written in the object
+/** A shared or published (registered) schema object is read by other threads and by publication walks, which take its
+    member lock only if it is free; such an object fills its validation caches when it is created or deserialized, and
+    a miss later is computed without caching (qore#6947; as RestSchemaValidator's may_cache_on_validation())
+*/
+bool sub may_cache_on_validation(object obj) {
+    return !SandboxManager::isSharedObject(obj) && !SandboxManager::isRegisteredObject(obj);
+}
+
 #! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
 /** A schema or schema object that trusted code created is shared by every Program of the process, so it can only be
     changed by sandboxed code, or code that acts for it, in an update scope (qore#6843; see
@@ -627,6 +636,9 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             "exclusiveMaxValue", "exclusiveMinValue",
             "maxLength", "minLength", "pattern", "maxItems", "minItems",
             "uniqueItems", "enumValues", "enumValueList", "multipleOf"), exists other.$1;
+
+        # the copy compiles its pattern into its own cache (qore#6947)
+        checkPattern();
     }
 
     #! Private constructor
@@ -3051,7 +3063,7 @@ public class PathComponent inherits Qore::Serializable {
         hash<string, PathComponent> templates;
 
         #! the compiled patterns of \a templates (qore#6603); not serialized: a deserialized component compiles them
-        #! on first use
+        #! when it is deserialized (qore#6947)
         transient *hash<string, Regex> template_res;
     }
 
@@ -3091,10 +3103,14 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
-    /** Its compiled patterns are not restored (see getTemplateRegex())
+    /** Its compiled patterns are not serialized: they are compiled again here, before other code can read the
+        component (see getTemplateRegex(); qore#6947)
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        if (templates) {
+            template_res = map {$1: new Regex($1)}, keys templates;
+        }
         AbstractObjectBase::markShared(self);
     }
 
@@ -3133,8 +3149,11 @@ public class PathComponent inherits Qore::Serializable {
             next = wildcard ?? (wildcard = new PathComponent(full_path, l, offset + 1, oh));
         } else if (index(key, "{") >= 0) {
             string pattern = PathComponent::getTemplatePattern(key);
-            # the pattern is compiled here, not in each request (qore#6603)
-            getTemplateRegex(pattern);
+            # the pattern is compiled here, while the document is built, not in each request (qore#6603, qore#6947)
+            if (!template_res{pattern}) {
+                Regex re(pattern);
+                update_shared_cache(self, sub () { template_res{pattern} = re; });
+            }
             next = templates{pattern} ?? (templates{pattern} = new PathComponent(full_path, l, offset + 1, oh));
         } else {
             next = paths{key} ?? (paths{key} = new PathComponent(full_path, l, offset + 1, oh));
@@ -3144,9 +3163,9 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! Returns the compiled pattern of a partial template of this component
-    /** A deserialized component has no compiled patterns (the cache is transient), so the code of a request can be
-        the first to store one: the write is made with update_shared_cache(), as the component may be shared or
-        registered (qore#8934)
+    /** The patterns are compiled when the component is built (add()) or deserialized; a miss in the code of a request
+        compiles the pattern without caching it for a shared or registered component (see
+        may_cache_on_validation(); qore#6947), and caches it in a private one
     */
     private Regex getTemplateRegex(string pattern) {
         *Regex re = template_res{pattern};
@@ -3154,7 +3173,9 @@ public class PathComponent inherits Qore::Serializable {
             return re;
         }
         re = new Regex(pattern);
-        update_shared_cache(self, sub () { template_res{pattern} = re; });
+        if (may_cache_on_validation(self)) {
+            template_res{pattern} = re;
+        }
         return re;
     }
 
@@ -3519,9 +3540,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
-    /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
-        as the operation may be shared or registered (qore#8934)
+    /** The pattern is compiled when the operation is created or deserialized (compilePathTemplate()), before other
+        code can read it; a miss in the code of a request compiles it without caching it for a shared or registered
+        operation (see may_cache_on_validation(); qore#6947)
     */
     private Regex getPathTemplateRegex() {
         *Regex re = path_template_re;
@@ -3529,8 +3550,25 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             return re;
         }
         re = new Regex(PathComponent::getTemplatePattern(path, True));
-        update_shared_cache(self, sub () { path_template_re = re; });
+        if (may_cache_on_validation(self)) {
+            path_template_re = re;
+        }
         return re;
+    }
+
+    #! Compiles the pattern of the path template into the cache, if the path has a parameter (qore#6603, qore#6947)
+    private compilePathTemplate() {
+        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
+        if (path =~ /\{[^}]+\}/) {
+            Regex re(PathComponent::getTemplatePattern(path, True));
+            update_shared_cache(self, sub () { path_template_re = re; });
+        }
+    }
+
+    #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        compilePathTemplate();
     }
 
     #! Constructor.
@@ -3546,11 +3584,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     public constructor(string path, string method, hash<auto> oh, OpenApi3Schema openapi3) : ObjectBase(oh) {
         self.path = path;
         self.method = method.upr();
-        # the path template is checked and its pattern compiled here, not in each request (qore#6603)
-        # only a path with a parameter uses the pattern (see the check of the path parameters of a request)
-        if (path =~ /\{[^}]+\}/) {
-            getPathTemplateRegex();
-        }
+        # the path template is checked and its pattern compiled here, so that a template that is not valid is an error
+        # of the schema, not of each request (qore#6603, qore#6947)
+        compilePathTemplate();
         string obj_type = "Operation";
         *list<auto> tagsObj;
         if (optional_field(obj_type, oh, "tags", NT_LIST, \tagsObj)) {

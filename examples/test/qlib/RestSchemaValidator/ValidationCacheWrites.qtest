@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaValidator
+%requires AsyncApi
+%requires OpenApi3
+%requires Swagger
+%requires json
+%exec-class ValidationCacheWritesTest
+
+#! An AsyncApi schema base that shows its compiled pattern and validates strings
+class TestAsyncSchema inherits AsyncApi::SchemaBase {
+    constructor(string pattern) : AsyncApi::SchemaBase("Schema", {"type": "string", "pattern": pattern}) {
+    }
+
+    constructor(TestAsyncSchema other) : AsyncApi::SchemaBase(other) {
+    }
+
+    #! the source of the compiled pattern in the cache, if any
+    *string cachedPattern() {
+        return pattern_cache.src;
+    }
+
+    #! validates a string with the pattern of the schema
+    validate(string v) {
+        checkStringIntern("/c", "op", "v", v);
+    }
+}
+
+#! An OpenAPI 3 operation that shows its compiled path template
+class TestOpenApi3Op inherits OpenApi3::OperationObject {
+    constructor(string path, hash<auto> oh, OpenApi3Schema doc) : OpenApi3::OperationObject(path, "get", oh, doc) {
+    }
+
+    bool hasCachedRegex() {
+        return exists path_template_re;
+    }
+
+    clearCachedRegex() {
+        remove path_template_re;
+    }
+
+    bool regexMatches(string path) {
+        return getPathTemplateRegex().match(path);
+    }
+}
+
+#! A Swagger operation that shows its compiled path template
+class TestSwaggerOp inherits Swagger::OperationObject {
+    constructor(string path, hash<auto> oh, SwaggerSchema doc) : Swagger::OperationObject(path, "get", oh, doc) {
+    }
+
+    bool hasCachedRegex() {
+        return exists path_template_re;
+    }
+
+    clearCachedRegex() {
+        remove path_template_re;
+    }
+
+    bool regexMatches(string path) {
+        return getPathTemplateRegex().match(path);
+    }
+}
+
+#! An OpenAPI 3 path component that shows the compiled patterns of its partial templates
+class TestPathComponent inherits OpenApi3::PathComponent {
+    constructor(hash<auto> oh, OpenApi3Schema doc) : OpenApi3::PathComponent(oh, "", doc) {
+    }
+
+    list<string> cachedTemplates() {
+        return (keys template_res) ?? ();
+    }
+
+    clearCachedTemplates() {
+        remove template_res;
+    }
+
+    bool templateMatches(string pattern, string segment) {
+        return getTemplateRegex(pattern).match(segment);
+    }
+}
+
+#! The validation of a shared or published schema writes no cache in it (qore#6947): the compiled patterns are filled
+#! when an object is created, copied or deserialized, and a miss later is computed without caching
+public class ValidationCacheWritesTest inherits QUnit::Test {
+    constructor() : Test("ValidationCacheWritesTest", "1.0") {
+        addTestCase("schema pattern: compiled when created, copied and deserialized", \patternFillTest());
+        addTestCase("schema pattern: a miss is cached only in a private object", \patternMissTest());
+        addTestCase("OpenAPI 3 and Swagger path templates: compiled when created and deserialized; a miss of a "
+            + "shared object is not cached", \pathTemplateTest());
+        addTestCase("OpenAPI 3 partial path templates: compiled when built and deserialized; a miss of a shared "
+            + "object is not cached", \partialTemplateTest());
+        set_return_value(main());
+    }
+
+    patternFillTest() {
+        TestAsyncSchema s("^a+$");
+        assertEq("^a+$", s.cachedPattern(), "an AsyncApi schema compiles its pattern when it is created");
+        TestAsyncSchema c(s);
+        assertEq("^a+$", c.cachedPattern(), "a copy compiles its pattern");
+        TestAsyncSchema d = Serializable::deserialize(Serializable::serialize(s));
+        assertEq("^a+$", d.cachedPattern(), "a deserialized schema compiles its pattern");
+        d.validate("aa");
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () { d.validate("b"); });
+        # a pattern that is not valid is an error of the schema, as for OpenAPI 3 and Swagger
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { TestAsyncSchema bad("("); });
+    }
+
+    patternMissTest() {
+        {
+            # a private object caches the pattern that it compiles on a miss
+            TestAsyncSchema s("^a+$");
+            assertFalse(SandboxManager::isSharedObject(s));
+            s.pattern = "^b+$";
+            s.validate("bb");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^b+$", s.cachedPattern(), "private: the miss is cached");
+        }
+        {
+            # a shared object does not
+            TestAsyncSchema s("^a+$");
+            SandboxManager::shareObject(s);
+            s.pattern = "^c+$";
+            s.validate("cc");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^a+$", s.cachedPattern(), "shared: the miss is not cached");
+        }
+        {
+            # nor does a published (registered) one
+            TestAsyncSchema s("^a+$");
+            SandboxManager::freezePublishedObjects(s, ());
+            assertTrue(SandboxManager::isRegisteredObject(s));
+            assertFalse(SandboxManager::isSharedObject(s));
+            s.pattern = "^d+$";
+            s.validate("dd");
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () { s.validate("a"); });
+            assertEq("^a+$", s.cachedPattern(), "registered: the miss is not cached");
+        }
+    }
+
+    pathTemplateTest() {
+        hash<auto> param = {"name": "id", "in": "path", "required": True, "type": "string"};
+        OpenApi3Schema oa3 = ValidationCacheWritesTest::openApi3();
+        TestOpenApi3Op op("/x/{id}", {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}, oa3);
+        assertTrue(SandboxManager::isSharedObject(op));
+        assertTrue(op.hasCachedRegex(), "OpenAPI 3: compiled when created");
+        TestOpenApi3Op dop = Serializable::deserialize(Serializable::serialize(op));
+        assertTrue(dop.hasCachedRegex(), "OpenAPI 3: compiled when deserialized");
+        op.clearCachedRegex();
+        assertTrue(op.regexMatches("/x/1"));
+        assertFalse(op.hasCachedRegex(), "OpenAPI 3: a miss of a shared operation is not cached");
+
+        SwaggerSchema sw = SwaggerLoader::fromString(make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+        }), True);
+        TestSwaggerOp sop("/x/{id}", {"parameters": (param,), "responses": {"200": {"description": "ok"}}}, sw);
+        assertTrue(SandboxManager::isSharedObject(sop));
+        assertTrue(sop.hasCachedRegex(), "Swagger: compiled when created");
+        TestSwaggerOp dsop = Serializable::deserialize(Serializable::serialize(sop));
+        assertTrue(dsop.hasCachedRegex(), "Swagger: compiled when deserialized");
+        sop.clearCachedRegex();
+        assertTrue(sop.regexMatches("/x/1"));
+        assertFalse(sop.hasCachedRegex(), "Swagger: a miss of a shared operation is not cached");
+    }
+
+    partialTemplateTest() {
+        OpenApi3Schema oa3 = ValidationCacheWritesTest::openApi3();
+        TestPathComponent pc({"/a/x{id}y": {"get": {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}}}, oa3);
+        assertTrue(SandboxManager::isSharedObject(pc));
+        list<string> pats = pc.cachedTemplates();
+        # the template is a child of the component of "a"; the root component has no template of its own
+        assertEq((), pats, "the root has no partial template");
+        TestPathComponent dpc = Serializable::deserialize(Serializable::serialize(pc));
+        assertEq((), dpc.cachedTemplates());
+        # a root component whose own segment is a partial template
+        TestPathComponent tpc({"/x{id}y": {"get": {"parameters": ({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}},), "responses": {"200": {"description": "ok"}}}}}, oa3);
+        list<string> tp = tpc.cachedTemplates();
+        assertEq(1, tp.size(), "compiled when built");
+        TestPathComponent dtpc = Serializable::deserialize(Serializable::serialize(tpc));
+        assertEq(tp, dtpc.cachedTemplates(), "compiled when deserialized");
+        tpc.clearCachedTemplates();
+        assertTrue(tpc.templateMatches(tp[0], "x1y"));
+        assertEq((), tpc.cachedTemplates(), "a miss of a shared component is not cached");
+    }
+
+    #! Returns a minimal OpenAPI 3 document
+    private static OpenApi3Schema openApi3() {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+        }), True);
+    }
+}
