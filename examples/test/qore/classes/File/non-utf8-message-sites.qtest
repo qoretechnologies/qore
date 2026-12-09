@@ -41,6 +41,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("TimeZone: a region with a NUL character and an invalid byte", \tzRegionNulTest());
         addTestCase("TimeZone: code without filesystem access", \tzNoFilesystemTest());
         addTestCase("TimeZone: code restricted from external information", \tzNoExternalInfoTest());
+        addTestCase("%include: code restricted from external information", \includeNoExternalInfoTest());
         addTestCase("TimeZone: sandboxed code", \tzSandboxedTest());
         addTestCase("TimeZone: a path that a sandbox with a time zone budget denies", \tzBudgetDeniedTest());
         addTestCase("TimeZone: a path that a sandbox with a time zone budget cannot load", \tzBudgetPathTest());
@@ -59,8 +60,12 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("SSLTrustStore: default locations without a certificate", \sslDefaultTest());
         addTestCase("Socket: CA locations without a certificate in sandboxed code", \sslCaLocationsTest());
         addTestCase("Socket: a host name that cannot be resolved", \hostNameTest());
+        addTestCase("SandboxManager: a host with a port that is not valid", \sandboxHostTest());
+        addTestCase("HTTPClient: a redirect location", \httpRedirectTest());
+        addTestCase("HTTPClient: a cleartext target with HTTP/3 required", \httpVersion3TargetTest());
         addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
         addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
+        addTestCase("%requires: the module path directories of a Program", \programModulePathTest());
         addTestCase("Datasource: an SQLite file that names a directory", \sqliteDirTest());
         addTestCase("Datasource: an SQLite file in a missing directory", \sqliteMissingDirTest());
         addTestCase("FtpClient: a local file that cannot be written", \ftpLocalFileTest());
@@ -171,6 +176,23 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { p.callFunction("t", bad(dir + "/tz-noext-caf")); }, "TimeZone(PO_NO_EXTERNAL_INFO)");
         assertEq("cannot load a time zone from path '" + dir + "/tz-noext-caf\\xe9': restricted code can load time "
             "zone regions only", ex.desc);
+    }
+
+    #! the errors of %include give code restricted from external information only the file name, also of a path that
+    #! the code passed itself; unrestricted code gets the path as passed
+    includeNoExternalInfoTest() {
+        # the path is given in an environment variable, as source text must be valid
+        setenv("Q9064_INC", bad(dir + "/inc-missing-caf", "/inc-file.q"));
+        on_exit unsetenv("Q9064_INC");
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        hash<ExceptionInfo> ex = assertValid("PARSE-EXCEPTION", "inc-file.q",
+            sub () { p.parse("%include $Q9064_INC\n", "inc"); }, "%include(PO_NO_EXTERNAL_INFO)");
+        assertEq("cannot include \"inc-file.q\"; stat() failed: No such file or directory", ex.desc);
+        Program up(PO_NEW_STYLE);
+        ex = assertValid("PARSE-EXCEPTION", "inc-missing-caf\\xe9/inc-file.q",
+            sub () { up.parse("%include $Q9064_INC\n", "inc"); }, "%include");
+        assertEq("cannot include \"" + dir + "/inc-missing-caf\\xe9/inc-file.q\"; stat() failed: No such file or "
+            "directory", ex.desc);
     }
 
     #! returns a Program whose code a sandbox governs that grants a budget for time zones loaded from paths
@@ -395,6 +417,55 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             sub () { Socket s(); s.connect(bad("nohost-caf", ".invalid:80"), 5s); }, "Socket::connect(host)");
     }
 
+    sandboxHostTest() {
+        hash<ExceptionInfo> ex = assertValid("NETWORK-ACCESS-DENIED", "host 'nohost-caf\\xe9.invalid'",
+            sub () { SandboxManager::checkNetworkConnect(bad("nohost-caf", ".invalid"), 0); },
+            "SandboxManager::checkNetworkConnect()");
+        assertEq("port 0 of host 'nohost-caf\\xe9.invalid' is not a valid TCP port", ex.desc);
+    }
+
+    #! the location of a redirect that is not followed is named in the error
+    httpRedirectTest() {
+        Socket ls();
+        ls.bindINET("127.0.0.1", 0, True);
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getSocketInfo().port;
+        # the server answers one request with a redirect to a location with the byte 0xe9
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            *Socket s = ls.accept(30s);
+            if (!s) {
+                return;
+            }
+            on_exit s.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += s.recv(-1, 30s);
+            }
+            s.send(binary("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" + port + "/redir-caf") + <e9>
+                + binary("?k=v\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        }();
+        on_exit done.waitForZero();
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "max_redirects": 0});
+        hash<ExceptionInfo> ex = assertValid("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "/redir-caf\\xe9?k=<masked>",
+            sub () { hc.get("/x"); }, "HTTPClient::get(redirect)");
+        assertEq("maximum redirections (0) exceeded; redirect code 302 to 'http://127.0.0.1:" + port
+            + "/redir-caf\\xe9?k=<masked>' ignored (message: 'Found')", ex.desc);
+    }
+
+    #! a cleartext target cannot take HTTP/3; the error names the target
+    httpVersion3TargetTest() {
+        hash<ExceptionInfo> ex = assertValid("HTTPCLIENT-HTTP3-SSL-REQUIRED", "'http://nohost-caf\\xe9.invalid:80'",
+            sub () {
+                HTTPClient hc({"url": bad("http://nohost-caf", ".invalid:80"), "http_version": "3"});
+                hc.get("/x");
+            }, "HTTPClient(HTTP/3)");
+        assertEq("HTTP/3 was required for this client, but it runs over QUIC, which requires TLS, and the request "
+            "target 'http://nohost-caf\\xe9.invalid:80' is not a TLS target", ex.desc);
+    }
+
     #! a parse command for a user module, which supports none, names the module and its file
     moduleCmdTest() {
         string mdir = bad(dir + "/mods-caf");
@@ -439,6 +510,31 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         assertTrue(out.find("could be found in the module path: " + dir + "/api-caf\\xe9") >= 0, out);
         assertTrue(out.find("found '" + dir + "/api-caf\\xe9/NonUtf8Api9064-api-0.1.qmod' built for module API 0.1")
             >= 0, out);
+    }
+
+    #! the directories that a Program prepends and appends to the module path are named when a module is not found
+    programModulePathTest() {
+        string pre = bad(dir + "/pre-caf");
+        string app = bad(dir + "/app-caf");
+        mkdir(pre);
+        on_exit rmdir(pre);
+        mkdir(app);
+        on_exit rmdir(app);
+        # the directories are given in environment variables, as source text must be valid
+        setenv("Q9064_PRE", pre);
+        on_exit unsetenv("Q9064_PRE");
+        setenv("Q9064_APP", app);
+        on_exit unsetenv("Q9064_APP");
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = assertValid("LOAD-MODULE-ERROR", "could be found in the module path: " + dir
+            + "/pre-caf\\xe9:",
+            sub () {
+                p.parse("%prepend-module-path \"${Q9064_PRE}\"\n%append-module-path \"${Q9064_APP}\"\n"
+                    "%requires NonUtf8Missing9064\n", "modpath");
+            }, "%requires");
+        # the appended directory ends the list
+        string tail = ":" + dir + "/app-caf\\xe9";
+        assertEq(tail, ex.desc.substr(-tail.length()), "the appended directory");
     }
 
     sqliteDirTest() {

@@ -7940,6 +7940,40 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
+    #! Classifies whether a response is an SSE stream (returns \c SseFlag* bits)
+    /** Single source of truth for SSE stream eligibility used by refusesLongLived(), sendReply(), and
+        takeSseSource() so that drain/stop refusal and stream routing cannot drift (qore#9042).
+
+        @param rv the handler response hash
+        @param content_type the effective \c Content-Type header value (after canonicalization and configured-header
+        merge)
+        @param head @ref True for a HEAD request
+        @param async_sse_available @ref True when an async SSE stream can be started for \c rv.sse_source (HTTP/2,
+        HTTP/3, or HTTP/1.x with \c async_response_out; @ref True in refusesLongLived())
+
+        @return a bitmask of \c SseFlagMediaType, \c SseFlagWouldStream, and \c SseFlagStream
+    */
+    private:internal static int classifySseResponse(hash<auto> rv, auto content_type, bool head,
+            bool async_sse_available = True) {
+        if (!content_type || content_type.typeCode() != NT_STRING
+                || !content_type.lwr().startsWith(MimeTypeSse)
+                || !isEventStreamMediaType(content_type)) {
+            return 0;
+        }
+        int flags = SseFlagMediaType;
+        if (rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
+            if (rv.sse_source) {
+                if (async_sse_available && (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
+                    flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+                }
+            } else if (!exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
+                    && content_type === MimeTypeSse) {
+                flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+            }
+        }
+        return flags;
+    }
+
     #! Returns @ref True if a new long-lived connection is refused while the server stops or the listener drains
     /** A stopping server takes no new long-lived connection, which would hold its drain until the drain timeout: a
         protocol upgrade (HTTP/1.1 101, or an HTTP/2 or HTTP/3 extended CONNECT), a CONNECT tunnel or an event stream
@@ -7954,29 +7988,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!(stopping || listener.isDraining())) {
             return False;
         }
-        bool is_sse_stream = False;
-        if (hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
-            auto ct = rv.hdr."Content-Type";
-            if (!exists ct && rv.hdr) {
-                foreach hash<auto> i in (rv.hdr.pairIterator()) {
-                    if (i.key.lwr() == "content-type") {
-                        ct = i.value;
-                        break;
-                    }
-                }
-            }
-            if (rv.sse_source) {
-                # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
-                # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
-                if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
-                    is_sse_stream = isEventStreamMediaType(ct);
-                }
-            } else if (!exists rv.body && !exists rv.chunked_body && !exists rv.send_callback) {
-                # match sendReply()'s socket-handler stream routing rule: only a bodyless 2xx != 204 non-HEAD
-                # response with Content-Type exactly text/event-stream starts a stream (qore#8851, qore#9030, qore#9042)
-                is_sse_stream = ct === MimeTypeSse;
-            }
+        hash<auto> conf_hdr = self.hdr;
+        *hash<Priv::ConfiguredHeaderInfo> info = self.hdr_info;
+        if (!info || info.hdr !== conf_hdr) {
+            info = getConfiguredHeaderInfo(conf_hdr);
         }
+        hash<auto> merged_hdr = getMergedResponseHeaders(conf_hdr, info, cx."listener-id",
+            http_canonicalize_reply_header_names(rv.hdr));
+        bool is_sse_stream = boolean(classifySseResponse(rv, merged_hdr."Content-Type", hdr.method == "HEAD")
+            & SseFlagStream);
         if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
             # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
             if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
@@ -8135,25 +8155,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             http_canonicalize_reply_header_names(rv.hdr));
 
         # SSE response classification bits (SseFlagMediaType | SseFlagWouldStream | SseFlagStream); replaces the
-        # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851)
+        # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851, qore#9042)
         int sse_flags = 0;
         if (rv.hdr."Content-Type") {
             string ct = rv.hdr."Content-Type".lwr();
             # the exact media type check is made only for a value that can be an event stream, as this runs for every
             # response
-            if (ct.startsWith(MimeTypeSse) && isEventStreamMediaType(ct)) {
-                sse_flags = SseFlagMediaType;
-                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
-                # the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
-                # prepareHeadResponse() so HEAD gets the same UTF-8 charset as GET (qore#8851)
-                cx."response-encoding" = "utf8";
-                # record whether a non-sse_source response is a bodyless 2xx (non-204) socket SSE stream before HEAD
-                # body stripping, so HEAD and finite/streamed text/event-stream bodies (string, binary, InputStream,
-                # send_callback, chunked_body) are never misrouted to setupSseResponse() (qore#8851)
-                if (!rv.sse_source && !exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
-                        && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
-                        && rv.hdr."Content-Type" == MimeTypeSse) {
-                    sse_flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+            if (ct.startsWith(MimeTypeSse)) {
+                sse_flags = classifySseResponse(rv, rv.hdr."Content-Type", head,
+                    (cx."header-info".http2 ?? False) || (cx."header-info".http3 ?? False)
+                    || exists async_response_out);
+                if (sse_flags & SseFlagMediaType) {
+                    # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset
+                    # of the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
+                    # prepareHeadResponse() so HEAD gets the same UTF-8 charset as GET (qore#8851)
+                    cx."response-encoding" = "utf8";
                 }
             }
         }
@@ -8182,13 +8198,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # thread waits for them (qore#5758): it is replaced by its run (see takeSseSource()); no local variable is
         # added to this method, which every response runs
         if (rv.sse_source) {
-            if ((sse_flags & SseFlagMediaType) && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
-                    && (!is_h1 || exists async_response_out)) {
-                sse_flags |= SseFlagWouldStream;
-            }
-            rv.sse_source = takeSseSource(rv, listener, cx, !head && boolean(sse_flags & SseFlagWouldStream));
+            rv.sse_source = takeSseSource(rv, listener, cx, boolean(sse_flags & SseFlagStream));
             if (rv.sse_source.isUsed()) {
-                sse_flags |= SseFlagStream;
                 remove rv.send_callback;
             } else if (sse_flags & SseFlagMediaType) {
                 # the response of an event source that is not sent as a stream is sent by its send_callback, which

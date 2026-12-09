@@ -212,7 +212,8 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
         if (*ptr == '\\') {
             ++ptr;
             if (end - ptr >= 3 && isoctaldigit(*ptr) && isoctaldigit(*(ptr + 1)) && isoctaldigit(*(ptr + 2))) {
-                // Consecutive octal escapes are bytes in the result encoding. One character can span several.
+                // Consecutive octal escapes are bytes in the subject's resolved byte order
+                // (for an LE-BOM generic UTF-16/UTF-32 subject, decoded as LE while the result is written BE).
                 QoreString bytes(result_encoding);
                 do {
                     unsigned val = (*ptr - '0') * 64 + (ptr[1] - '0') * 8 + (ptr[2] - '0');
