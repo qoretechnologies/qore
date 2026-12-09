@@ -530,6 +530,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       \c CONNECTION-OPTION-ERROR and describe it without its value; they raised \c ENCODING-CONVERSION-ERROR (also
       when a list or a hash was compared with an allowed one) or gave its invalid bytes; the module requires
       DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of ConnectionSchemeCache::validateConnectionOptions() name a connection name or an option key that is
+      not valid in its encoding without its bytes (they gave the invalid bytes of UTF-8, and a UTF-16 connection name
+      raised \c ENCODING-CONVERSION-ERROR instead of the option error)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected

@@ -7370,12 +7370,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     #! Describes an argument of an expression that is not an expression, for an error message
     private static string describeExpressionArg(auto arg) {
         if (arg instanceof hash<DataProviderFieldReference>) {
-            return sprintf("field %y", arg.field);
+            return sprintf("field %s", AbstractDataProvider::getErrorName(arg.field));
         }
         if (arg instanceof hash<DataProviderTemplateReference>) {
+            # a string that is not valid in its encoding cannot be written (it raised ENCODING-CONVERSION-ERROR for
+            # UTF-16, whatever the outcome of the verification), qore#9006; only strings are checked: this runs for
+            # every argument of every verified expression
+            if (AbstractDataProvider::isEncodingInvalid(arg.tmpl_context)
+                || AbstractDataProvider::isEncodingInvalid(arg.tmpl_value)) {
+                return "a template value that is not valid in its encoding";
+            }
             return sprintf("template value \"$%s:%s\"", arg.tmpl_context, arg.tmpl_value);
         }
-        return sprintf("value %y", arg);
+        # written with "%y" and the text is checked, which does not walk the value in Qore code
+        return AbstractDataProvider::getErrorValueDesc("value", arg);
     }
 
     #! Returns True if a value of the given type can be used as a condition
@@ -7868,6 +7876,34 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return False;
     }
 
+    #! Returns a name (an option key, a connection name) as written in an error message
+    /** A name is written with \c "%y", which does not write a name that is not valid in its encoding (qore#9006): a
+        UTF-16 name raises \c ENCODING-CONVERSION-ERROR, and the bytes of an invalid UTF-8 name make the message not
+        valid text.  Such a name is described instead, without quotes, so that it does not read as a name
+
+        @param name the name
+
+        @return the name written with \c "%y" (ex: <tt>"x"</tt>), or <tt>a name that is not valid in its
+        encoding</tt> if it is not valid in its encoding
+
+        @since DataProvider 3.14
+    */
+    static string getErrorName(string name) {
+        return name.isEncodingValid() ? sprintf("%y", name) : "a name that is not valid in its encoding";
+    }
+
+    #! Returns a list of names as written in an error message
+    /** @param names the names
+
+        @return the names written as getErrorName() writes each, in the form of a list written with \c "%y" (ex:
+        <tt>["a", "b"]</tt>)
+
+        @since DataProvider 3.14
+    */
+    static string getErrorNames(list<string> names) {
+        return "[" + (names ? (foldl $1 + ", " + $2, (map AbstractDataProvider::getErrorName($1), names)) : "") + "]";
+    }
+
     #! Returns the value written with \c "%y", or @ref nothing if it cannot be written as valid text
     /** A value that holds a string that is not valid in its encoding, in a list, a hash or an object, is written with
         \c "%y" with that string in it (invalid UTF-8 gives text that is not valid, UTF-16 raises
@@ -7930,11 +7966,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         # to ensure that the return value has type "hash<auto>"
         hash<auto> options += uoptions;
         if (!option_desc && options) {
-            error(err, "invalid options: %y; no options are supported",
-                keys options);
+            error(err, "invalid options: %s; no options are supported",
+                AbstractDataProvider::getErrorNames(keys options));
         }
         if (*list<string> invalid_keys = keys (options - (keys option_desc))) {
-            error(err, "invalid options: %y; supported options: %y", invalid_keys, keys option_desc);
+            error(err, "invalid options: %s; supported options: %y", AbstractDataProvider::getErrorNames(invalid_keys),
+                keys option_desc);
         }
         # check types and required keys
         foreach hash<auto> i in (option_desc.pairIterator()) {

@@ -12,6 +12,7 @@
 %requires DataProvider
 %requires ConnectionProvider
 %requires HttpClientDataProvider
+%requires HttpClientIo
 %requires ../../BoolOptionTestValues.qm
 
 %exec-class ConnectionOptionInvalidEncodingTest
@@ -81,6 +82,8 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         addTestCase("connection scheme list and hash options", \schemeContainerOptions());
         addTestCase("data provider list and hash options", \dataProviderContainerOptions());
         addTestCase("data provider options that can hold credentials", \dataProviderRedaction());
+        addTestCase("names in the option errors", \names());
+        addTestCase("expression arguments", \expressionArgs());
         addTestCase("valid strings are still given", \validStrings());
         addTestCase("HttpClientDataProvider constructor options", \httpClientDataProvider());
         addTestCase("data provider element values", \dataProviderElementValues());
@@ -311,6 +314,109 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         assertRegex("option \"plain\" does not accept value \"" + BoolOptionSentinel + "\"", ex.desc);
     }
 
+    #! the names in the option errors: option keys and the connection name
+    names() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            *hash<ExceptionInfo> ex = getError(sub () {
+                ConnectionSchemeCache::validateConnectionOptions(str, Scheme, {"mode": "z"});
+            });
+            checkException("CONNECTION-OPTION-ERROR", "^Connection a name that is not valid in its encoding "
+                "\\(type \"Example\"\\) option \"mode\" was passed with value \"z\"", ex, label, True);
+        }
+        string key = binary_to_string(<c0af>, "UTF-8");
+        *hash<ExceptionInfo> ex = getError(sub () {
+            ConnectionSchemeCache::validateConnectionOptions("example", Scheme, {key: "z"});
+        });
+        checkException("CONNECTION-OPTION-ERROR", "^Connection \"example\" \\(type \"Example\"\\) has unknown "
+            "option \\[a name that is not valid in its encoding\\] \\(known options: ", ex, "invalid key");
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1"});
+        ex = getError(sub () { new HttpClientDataProvider({"url": "http://127.0.0.1:1", key: "z"}); });
+        checkException("CONSTRUCTOR-ERROR", "invalid options: \\[a name that is not valid in its encoding\\]; "
+            "supported options: ", ex, "HttpClientDataProvider key");
+        ex = getError(sub () { dp.checkOptions("TEST-ERROR", NOTHING, {key: "z"}); });
+        checkException("TEST-ERROR", "invalid options: \\[a name that is not valid in its encoding\\]; "
+            "no options are supported", ex, "no options key");
+        # a name that is valid is written as before, with a UTF-16 connection name converted
+        ex = getError(sub () {
+            ConnectionSchemeCache::validateConnectionOptions(convert_encoding("conn", "UTF-16LE"), Scheme,
+                {"mode": "z"});
+        });
+        checkException("CONNECTION-OPTION-ERROR", "^Connection \"conn\" \\(type \"Example\"\\) option \"mode\" ",
+            ex, "valid UTF-16 name", True);
+        # the constructor of a request client: (mgr, url, options)
+        string bad = bool_option_invalid_strings()[0];
+        ex = getError(sub () {
+            new HttpClientDataProvider({"url": "http://127.0.0.1:1", bad: "z", "x": 1});
+        });
+        checkException("CONSTRUCTOR-ERROR", "invalid options: \\[a name that is not valid in its encoding, \"x\"\\]; ",
+            ex, "two keys");
+        ex = getError(sub () {
+            new HttpClientPatchDataProvider(new HttpClientIo::HttpClientConnectionManager(
+                <HttpClientConnectionManagerOptions>{"protocol": "h1"}), "http://127.0.0.1:1", {bad: "z"});
+        });
+        checkException("CONSTRUCTOR-ERROR", "^unsupported request option\\(s\\) \\[a name that is not valid in its "
+            "encoding\\]; supported options: ", ex, "request client constructor key");
+    }
+
+    #! an expression argument that is not valid in its encoding is described without its value
+    /** The description of an argument is built for every argument, so a UTF-16 string raised
+        ENCODING-CONVERSION-ERROR whatever the outcome of the verification; an invalid UTF-8 string gave its bytes
+    */
+    expressionArgs() {
+        hash<string, AbstractDataField> fields = {
+            "n": new QoreDataField("n", "n", AbstractDataProviderType::get("float")),
+        };
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            # an expression that accepts the argument: it verifies
+            assertEq(NOTHING, getError(sub () {
+                AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                    AbstractDataProviderTypeMap."bool", <DataProviderExpression>{
+                        "exp": "eq", "args": (<DataProviderFieldReference>{"field": "n"}, str),
+                    }, fields);
+            }), label);
+            # one that refuses it: the error describes the argument without its bytes
+            *hash<ExceptionInfo> ex = getError(sub () {
+                AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                    AbstractDataProviderTypeMap."any", <DataProviderExpression>{
+                        "exp": "sum", "args": (str, <DataProviderFieldReference>{"field": "n"}),
+                    }, fields);
+            });
+            checkException("DATA-PROVIDER-EXPRESSION-ERROR", "^Value 1 of \"sum\": " + InvalidDesc
+                + " gives \"string\", but ", ex, label);
+            # a field reference whose field is not valid in its encoding (UTF-8: INVALID-ENCODING, raised when the field
+            # path is read, is not the description of the argument)
+            if (str.encoding() != "UTF-8") {
+                ex = getError(sub () {
+                    AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                        AbstractDataProviderTypeMap."bool", <DataProviderExpression>{
+                            "exp": "eq", "args": (<DataProviderFieldReference>{"field": str}, 1),
+                        }, fields);
+                });
+                assertNeq("ENCODING-CONVERSION-ERROR", ex.err, label + ": field");
+                assertTrue(!ex || ex.desc.isEncodingValid(), label + ": field: the message is valid in its encoding");
+            }
+            # a template reference, whose type is not known: its description is not in the error, but is built
+            hash<auto> tmpl = {"tmpl_context": "ctx", "tmpl_value": str};
+            assertEq(NOTHING, getError(sub () {
+                AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                    AbstractDataProviderTypeMap."bool", <DataProviderExpression>{
+                        "exp": "eq", "args": (<DataProviderFieldReference>{"field": "n"},
+                            cast<hash<DataProviderTemplateReference>>(tmpl)),
+                    }, fields);
+            }), label + ": template");
+        }
+        # a valid string is still given
+        *hash<ExceptionInfo> ex = getError(sub () {
+            AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                AbstractDataProviderTypeMap."any", <DataProviderExpression>{
+                    "exp": "sum", "args": ("x", <DataProviderFieldReference>{"field": "n"}),
+                }, fields);
+        });
+        assertRegex("^Value 1 of \"sum\": value \"x\" gives \"string\"", ex.desc);
+    }
+
     #! the shared description of a value in an error
     errorValueDesc() {
         assertEq("value \"x\"", AbstractDataProvider::getErrorValueDesc("value", "x"));
@@ -342,6 +448,12 @@ class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
         string bad8 = binary_to_string(<61ff>, "UTF-8");
         assertTrue(AbstractDataProvider::isAllowedValue((bad8,), (bad8,)));
         assertTrue(AbstractDataProvider::isAllowedValue(bad8, bad8));
+        assertEq("\"n\"", AbstractDataProvider::getErrorName("n"));
+        assertEq(sprintf("%y", ("a", "b")), AbstractDataProvider::getErrorNames(("a", "b")));
+        assertEq(sprintf("%y", ("a",)), AbstractDataProvider::getErrorNames(("a",)));
+        assertEq(sprintf("%y", ()), AbstractDataProvider::getErrorNames(()));
+        assertEq("[\"a\", a name that is not valid in its encoding]", AbstractDataProvider::getErrorNames(("a", bad)));
+        assertEq("a name that is not valid in its encoding", AbstractDataProvider::getErrorName(bad));
         assertFalse(AbstractDataProvider::isEncodingInvalid("x"));
         assertFalse(AbstractDataProvider::isEncodingInvalid(1));
         assertFalse(AbstractDataProvider::isEncodingInvalid(("x",)));
