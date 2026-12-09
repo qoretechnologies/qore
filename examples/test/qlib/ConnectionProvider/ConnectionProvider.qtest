@@ -103,13 +103,13 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     indexedSchemeFallbackTest() {
-        string dir = tmp_location() + "/scheme_index_test_" + get_random_string(8);
-        mkdir(dir);
+        string dir = make_tmp_dir("scheme_index_test_");
         on_exit {
-            unlink(dir + "/qore-data-index.yaml");
-            unlink(dir + "/qore-data-index.msgpack");
-            unlink(dir + "/qore-routing-index.yaml");
-            rmdir(dir);
+            # the index writer adds files with content-hashed names (qore-data-index-<sha256>.msgpack and
+            # qore-data-index-manifest-<sha256>.msgpack): the whole directory is removed, so that no file that it
+            # writes is left, whatever its name (qore#8940)
+            remove_tree(dir);
+            assertFalse(is_dir(dir), "the index directory of the test is removed");
         }
 
         ProviderIndexUtil::setEnvironmentVariable(dir);
