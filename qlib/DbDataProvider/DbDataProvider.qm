@@ -509,6 +509,18 @@ mv.doRequest({"concurrent": True});
     A view is not opened as a top-level child of a database data provider; the top-level fallback for a name that is
     not a child of the provider opens a table only, as before.
 
+    @subsection dbdataprovider_sandbox_lending Lending Data Providers to Restricted Code and Tenants
+
+    A @ref DbDataProvider::DbDataProvider "DbDataProvider" over a database (a datasource or a database object) gives
+    every table, view and materialized view of its connection as a child provider
+    (@ref DataProvider::AbstractDataProvider::getChildProvider() "getChildProvider()"): lending one to restricted
+    code, to code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") or to a tenant lends
+    it structured read and write access to every table of that connection, also to tables that it gets by name and
+    that it would not get from a lent table (see @ref sqlutil_sandbox_table_names).  A host that gives such code only
+    some tables lends it a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" for each of them instead.
+    The provider gives such code no connection and runs no SQL text of its own on a connection that it does not own
+    (see @ref sqlutil_sandbox_connection_owner).
+
     The following classes are provided by this module:
     - @ref DbDataProvider::AbstractDbTableBulkOperation "AbstractDbTableBulkOperation"
     - @ref DbDataProvider::DatasourceConnection "DatasourceConnection"
@@ -529,6 +541,23 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
+    - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object
+      of @ref DbDataProvider::DbDataProviderBase "DbDataProviderBase" (subclasses use \c getDatabaseObject() and
+      \c setDatabaseObject()), and the tables of @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider",
+      @ref DbDataProvider::DbTableRecordIterator "DbTableRecordIterator" and
+      @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider" are \c private:internal, as are the private
+      methods of DbTableDataProvider that run DDL; DbTableDataProvider keeps the database object of its table's
+      connection, which belongs to the table's owner, in a \c private:internal member instead of the member \c db of
+      its base class; code of a tenant gives SQL text (an @ref DbDataProvider::DbExecSqlDataProvider
+      "DbExecSqlDataProvider" request, the \c "sql" search option, an index expression) only on a connection that it
+      may use: a datasource of its own or one that the host provided for it, and on no other (\c PERMISSION-DENIED;
+      see @ref sqlutil_sandbox_connection_owner), and the methods that run it are final, so that restricted code and
+      tenants that were lent a table or a database object get no statement and run no SQL of their own on its
+      connection, also through their own subclasses (see @ref sqlutil_sandbox_subclasses); the table of a view that
+      @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider" gives belongs to the database object's owner; the
+      sequence keys of a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" no longer fail when they are
+      called before @ref DbDataProvider::DbTableDataProvider::getMapperRuntimeKeys() "getMapperRuntimeKeys()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
     - added @ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()",
       which gives a subclass the snapshot of the code that created the connection, bound to its target, for the
       @ref Qore::SQL::DatasourcePool "DatasourcePool" and @ref Qore::SQL::Datasource "Datasource" constructors that

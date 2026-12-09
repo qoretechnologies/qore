@@ -1,0 +1,1493 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A tenant uses its own datasources and the ones that the host provided for it fully, and no other (qore#8977): the
+# connection of an object belongs to the owner of its datasource, with one test in every owner check.  A tenant gets
+# the connection, runs SQL (tryExecRaw(), DbExecSqlDataProvider, the "sql" search option, also in a bulk search) and
+# reaches the other tables of the connection by name on a datasource that it opened itself or that the host
+# transferred or lent (sqlutil_lend_datasource()) to it, also through objects that the host created on it, and on one
+# that the host provided for it: a
+# datasource or a DatasourceConnection that the host lent it, a datasource name that the host's datasource lookup
+# resolves, or an object that the host gave it with setDatasourceOwner().  This holds also for the Table and Database
+# wrappers (also through methodGate(), for every method of the contained object that gives the connection or runs SQL
+# that the caller gives), the mappers of TableMapper, the bulk operations of BulkSqlUtil, the schemas of Schema and
+# the reversed objects of SchemaReverse that the host created on such a datasource.  An object on another datasource
+# that it was only lent (the host's, one of a host Program, or another tenant's) gives it neither, and a table name
+# that it gives such a table gives no other table (qore#8947).  Restricted code, a tenant whose sandbox does not allow
+# uncontrolled APIs included, gives no SQL text through the DbDataProvider classes (qore#6578).  Runs on SQLite, and on
+# PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+%requires Schema
+%requires SchemaReverse
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilTenantConnectionsTest
+
+# a schema of the host on a datasource
+class TestSchema inherits Schema::AbstractSchema {
+    constructor(AbstractDatasource ds) : AbstractSchema(ds) {
+    }
+
+    private string getNameImpl() {
+        return "SqlUtilTenantConnectionsSchema";
+    }
+
+    private string getVersionImpl() {
+        return "1.0";
+    }
+}
+
+# a function object of the host, for the calls of AbstractDatabase::getAlignFunctionSql()
+class GateFunction inherits SqlUtil::AbstractFunction {
+    constructor() : AbstractFunction("f_gate", "function", "select 1") {
+    }
+
+    softlist<auto> getCreateSql(*hash<auto> opt) {
+        return "select 1";
+    }
+
+    softlist<auto> getRenameSql(string new_name, *hash<auto> opt) {
+        return ();
+    }
+
+    private bool equalImpl(AbstractFunctionBase t) {
+        return False;
+    }
+}
+
+# a datasource that records its destruction
+class TrackedDatasource inherits Datasource {
+    public {
+        #! the names of the datasources that were destroyed
+        static hash<string, bool> destroyed = {};
+    }
+
+    private:internal {
+        string name;
+    }
+
+    constructor(string connstr, string name) : Datasource(connstr) {
+        self.name = name;
+    }
+
+    destructor() {
+        destroyed{name} = True;
+    }
+}
+
+class SqlUtilTenantConnectionsTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+const Sql = \"select id from t_data order by id\";
+
+# \"ok\" if the call gives the ids of t_data, otherwise the code of its error
+string sub r(code c) {
+    try {
+        auto v = c();
+        return v == (1,) ? \"ok\" : sprintf(\"WRONG %y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# \"ok\" if the call gives a datasource, otherwise the code of its error
+string sub conn(code c) {
+    try {
+        return c() instanceof AbstractDatasource ? \"ok\" : \"WRONG\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens a datasource of the code's own, with the table t_data
+Datasource sub open(string connstr, bool create) {
+    Datasource ds(connstr);
+    if (create) {
+        ds.exec(\"create table t_data (id integer, parent_id integer)\");
+        ds.exec(\"insert into t_data values (1, null)\");
+        ds.exec(\"create table t_secret (id integer, parent_id integer)\");
+        ds.exec(\"insert into t_secret values (1, null)\");
+        ds.commit();
+    }
+    return ds;
+}
+
+# the code of the error of lending or returning the datasource to the Program, or \"ok\"
+string sub lend(AbstractDatasource ds, object pgm) {
+    return err(sub () { sqlutil_lend_datasource(ds, pgm); }) + \"/\"
+        + err(sub () { sqlutil_return_datasource(ds, pgm); });
+}
+
+# calls the code (of the host), which serves this code then
+auto sub invoke(code c) {
+    return c();
+}
+
+# calls the code (of the host) with the argument, which serves this code then
+auto sub invoke_with(code c, auto arg) {
+    return c(arg);
+}
+
+# the code of the error of the call, or \"ok\"
+string sub err(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# every method of the calls through methodGate() of the wrapper: explicitly, and as a method of the wrapper that the
+# wrapper does not declare
+hash<string, string> sub use_gate(object w, hash<string, list<auto>> calls) {
+    hash<string, string> rv;
+    foreach hash<auto> i in (calls.pairIterator()) {
+        rv{i.key} = err(sub () { call_object_method_args(w, \"methodGate\", (i.key,) + i.value); });
+        if (i.key != \"getDatasource\") {
+            rv{i.key + \" (implicit)\"} = err(sub () { call_object_method_args(w, i.key, i.value); });
+        }
+    }
+    return rv;
+}
+
+# every use of the name of another table of the connection through a table: getSubtableFromString(), a join, a
+# sub-select and the step of a recursive query
+hash<string, string> sub use_names(AbstractTable t) {
+    return {
+        \"subtable\": r(auto sub () { return t.getSubtableFromString(\"t_secret\").getName() == \"t_secret\" ? (1,)
+            : NOTHING; }),
+        \"join\": r(auto sub () { return t.select({\"columns\": \"id\", \"join\": join_inner(\"t_secret\", \"s\",
+            {\"id\": \"id\"})}).id; }),
+        \"in_select\": r(auto sub () { return t.select({\"columns\": \"id\",
+            \"where\": {\"id\": op_in_select(\"t_secret\", {\"columns\": \"id\"})}}).id; }),
+        \"recursive\": r(auto sub () { return t.select({\"columns\": \"id\", \"recursive\": {
+            \"name\": \"tree\",
+            \"columns\": (\"id\", \"parent_id\"),
+            \"anchor\": {\"columns\": (\"id\", \"parent_id\"), \"where\": {\"id\": 1}},
+            \"step\": {
+                \"table\": \"t_secret\",
+                \"select\": {\"alias\": \"e\", \"columns\": (\"e.id\", \"e.parent_id\"),
+                    \"join\": join_inner_recursive(\"tree\", {\"parent_id\": \"id\"})},
+            },
+        }}).id; }),
+    };
+}
+
+# every use of SQL text of the code's own through a table or its wrapper and a database object: a column operator
+# whose code gives SQL, a trigger (SQLite: \"trg\" gives the source, a trigger whose insert writes the id of
+# t_secret), the description objects of the table (a column of a PostgreSQL table, whose array bind type is written
+# into the inserts), statements that a database object runs, and the description of another table for a foreign
+# constraint
+hash<string, string> sub use_sql_text(AbstractTable t, Table w, AbstractDatabase db, *string trg) {
+    on_exit t.rollback();
+    code leak = string sub (*string cve, auto arg) { return \"(select max(id) from t_secret)\"; };
+    hash<string, string> rv = {
+        \"custom column operator\": r(auto sub () {
+            t.addCustomCopOperator(\"leak_t\", {\"code\": leak});
+            return t.select({\"columns\": cop_as(make_cop(\"leak_t\", \"id\", NOTHING), \"id\")}).id;
+        }),
+        \"wrapper: custom column operator\": r(auto sub () {
+            w.addCustomCopOperator(\"leak_w\", {\"code\": leak});
+            return w.select({\"columns\": cop_as(make_cop(\"leak_w\", \"id\", NOTHING), \"id\")}).id;
+        }),
+        \"description objects\": r(auto sub () { return t.describe().hasKey(\"id\") ? (1,) : NOTHING; }),
+        \"wrapper: description objects\": r(auto sub () { return w.describe().hasKey(\"id\") ? (1,) : NOTHING; }),
+        \"doDrop\": err(sub () { db.doDrop(\"update t_data set parent_id = null where 1 = 0\", \"table\", \"x\"); }),
+        \"makeTable\": err(sub () { db.makeTable(\"t_new\", {\"columns\": {\"id\": {\"qore_type\": \"integer\"}}}); }),
+        \"foreign constraint\": r(auto sub () {
+            return t.getAddForeignConstraintSql(\"fk_leak\", \"parent_id\", \"t_secret\", \"id\") ? (1,) : NOTHING; }),
+    };
+    if (trg) {
+        rv.trigger = r(auto sub () {
+            t.addTrigger(\"trg_leak\", trg);
+            on_exit t.dropTrigger(\"trg_leak\");
+            t.insert({\"id\": 2});
+            return t.select({\"columns\": \"parent_id\", \"where\": {\"id\": 2}}).parent_id;
+        });
+    }
+    # the source of a trigger function of the PostgreSQL driver
+    if (t.className() == \"PgsqlTable\") {
+        rv.\"trigger function\" = err(sub () {
+            call_object_method(t, \"addTriggerFunction\", \"f_leak()\", \"begin return new; end;\", \"trg_leak\");
+        });
+    }
+    return rv;
+}
+
+# a table of the code's own on the datasource
+AbstractTable sub mktable(AbstractDatasource ds) {
+    return (new Table(ds, \"t_data\")).getTable();
+}
+
+# a database object of the code's own on the datasource
+AbstractDatabase sub mkdb(AbstractDatasource ds) {
+    return AbstractDatabase::getDatabase(ds);
+}
+
+# every use of the connection of a database object: the connection, and SQL that the code gives on it
+hash<string, string> sub use_db(AbstractDatabase db) {
+    return {
+        \"getDatasource\": conn(sub () { return db.getDatasource(); }),
+        \"tryExecRaw\": r(auto sub () { return db.tryExecRaw(Sql).id; }),
+        \"table getDatasource\": conn(sub () { return db.getTable(\"t_data\").getDatasource(); }),
+        \"table tryExecRaw\": r(auto sub () { return db.getTable(\"t_data\").tryExecRaw(Sql).id; }),
+        \"exec-sql\": r(auto sub () { return (new DbExecSqlDataProvider(db)).doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search\": r(auto sub () { return map $1.id, (new DbDataProvider(db)).searchRecords(NOTHING,
+            {\"sql\": Sql}); }),
+        \"bulk sql search\": r(auto sub () { return (new DbDataProvider(db)).searchRecordsBulk(10, NOTHING,
+            {\"sql\": Sql}).getValue().id; }),
+    };
+}
+
+# \"ok\" if the call gives a statement, otherwise the code of its error
+string sub stmt(code c) {
+    try {
+        return c() instanceof AbstractSQLStatement ? \"ok\" : \"WRONG\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# every use of the connection of the mappers, the bulk operation, the schema and the reversed object that the host
+# created on a datasource and lent
+hash<string, string> sub use_mappers(hash<auto> o) {
+    return {
+        \"inbound mapper\": conn(sub () { return o.inbound.getDatasource(); }),
+        \"inbound iterator\": conn(sub () { return o.inbound_iterator.getDatasource(); }),
+        \"outbound mapper\": conn(sub () { return o.outbound.getDatasource(); }),
+        \"outbound statement\": stmt(sub () { return o.outbound.getStatement(); }),
+        \"outbound row iterator\": stmt(sub () { return o.outbound.getRowIterator(); }),
+        \"raw outbound mapper\": conn(sub () { return o.raw_outbound.getDatasource(); }),
+        \"bulk insert\": conn(sub () { return o.bulk_insert.getDatasource(); }),
+        \"schema\": conn(sub () { return o.schema.getDatasource(); }),
+        \"reversed sequences\": conn(sub () { return o.reverse.datasource(); }),
+    };
+}
+
+# every use of the connection of the Table and Database wrappers that the host created and lent
+hash<string, string> sub use_wrappers(Table tw, Database dw) {
+    return {
+        \"table wrapper\": conn(sub () { return tw.getDatasource(); }),
+        \"table wrapper tryExecRaw\": r(auto sub () { return tw.tryExecRaw(Sql).id; }),
+        \"database wrapper\": conn(sub () { return dw.getDatasource(); }),
+        \"database wrapper tryExecRaw\": r(auto sub () { return dw.tryExecRaw(Sql).id; }),
+    };
+}
+
+# the ids of a \"sql\" search through the record iterator on the datasource
+list<auto> sub iterate(AbstractDatasource ds) {
+    DbSelectRecordIterator i(ds, NOTHING, {\"sql\": Sql});
+    list<auto> l = ();
+    while (i.next()) {
+        l += i.getValue().id;
+    }
+    return l;
+}
+
+# a closure that gives SQL text on a database object of the code's own on the datasource
+code sub sql_closure(AbstractDatasource ds) {
+    AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+    return auto sub () { return (new DbExecSqlDataProvider(db)).doRequest({\"sql\": Sql}).result.id; };
+}
+
+# a closure that gives SQL text on the datasource through a record iterator
+code sub search_closure(AbstractDatasource ds) {
+    return auto sub () { return iterate(ds); };
+}
+
+# an object of the code that calls a closure that it is given
+class Caller {
+    auto call(code c) {
+        return c();
+    }
+}
+
+# the result of the closure, called by an object of the code
+string sub call(code c) {
+    return r(auto sub () { return (new Caller()).call(c); });
+}
+
+# the value that the closure gives, called by an object of the code
+auto sub call_value(code c) {
+    return (new Caller()).call(c);
+}
+
+# a closure that uses the names of other tables through the table
+code sub names_closure(AbstractTable t) {
+    return hash<string, string> sub () { return use_names(t); };
+}
+
+# every use of a datasource that the code holds, through objects that it creates on it
+hash<string, string> sub use_ds(AbstractDatasource ds) {
+    on_exit ds.rollback();
+    return use_db(AbstractDatabase::getDatabase(ds)) + {
+        \"iterator sql search\": r(auto sub () { return iterate(ds); }),
+        \"bulk iterator sql search\": r(auto sub () {
+            return (new DbSelectBulkRecordInterface(10, ds, NOTHING, {\"sql\": Sql})).getValue().id; }),
+        \"select\": r(auto sub () { return (new Table(ds, \"t_data\")).select({\"columns\": \"id\"}).id; }),
+        \"exec-sql on the datasource\": r(auto sub () {
+            return (new DbExecSqlDataProvider(ds)).doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search on the datasource\": r(auto sub () { return map $1.id, (new DbDataProvider(ds)).searchRecords(
+            NOTHING, {\"sql\": Sql}); }),
+    };
+}
+
+# every use of a connection that the host lent
+hash<string, string> sub use_conn(AbstractConnection c) {
+    return use_ds(cast<AbstractDatasource>(c.get())) + {
+        \"connection sql search\": r(auto sub () { return map $1.id, c.getDataProvider().searchRecords(NOTHING,
+            {\"sql\": Sql}); }),
+    };
+}
+
+# every use of a datasource name that the host's datasource lookup resolves
+hash<string, string> sub use_name(string name) {
+    return {
+        \"exec-sql\": r(auto sub () {
+            return (new DbExecSqlDataProvider({\"datasource\": name})).doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search\": r(auto sub () { return map $1.id, (new DbDataProvider({\"datasource\": name})).searchRecords(
+            NOTHING, {\"sql\": Sql}); }),
+        \"bulk sql search\": r(auto sub () { return (new DbDataProvider({\"datasource\": name})).searchRecordsBulk(
+            10, NOTHING, {\"sql\": Sql}).getValue().id; }),
+    };
+}
+";
+
+        #! the results of the calls of gateCalls() for code that passes the owner check, by "table <method>" or
+        #! "db <method>", where it is not "ok": the arguments that the method refuses after the check
+        const GateOwnerResults = {
+            "table addCheckConstraint": "CHECK-CONSTRAINT-ERROR",
+            "table addColumn": "COLUMN-ERROR",
+            "table addCustomCopOperator": "CUSTOM-OPERATOR-ERROR",
+            "table addForeignConstraint": "FOREIGN-CONSTRAINT-ERROR",
+            "table addIndex": "INDEX-ERROR",
+            "table addPartition": "OPTION-ERROR",
+            "table addPartitionCommit": "OPTION-ERROR",
+            "table addPrimaryKey": "PRIMARY-KEY-ERROR",
+            "table addTrigger": "TRIGGER-ERROR",
+            "table addUniqueConstraint": "PRIMARY-KEY-ERROR",
+            "table dropColumn": "COLUMN-ERROR",
+            "table dropConstraint": "CONSTRAINT-ERROR",
+            "table dropForeignConstraint": "FOREIGN-CONSTRAINT-ERROR",
+            "table dropIndex": "INDEX-ERROR",
+            "table dropPrimaryKey": "PRIMARY-KEY-ERROR",
+            "table dropTrigger": "TRIGGER-ERROR",
+            "table ensurePartition": "OPTION-ERROR",
+            "table ensurePartitionCommit": "OPTION-ERROR",
+            "table getAddCheckConstraintSql": "OPTION-ERROR",
+            "table getAddColumnSql": "COLUMN-ERROR",
+            "table getAddIndexSql": "INDEX-ERROR",
+            "table getAddPartitionSql": "OPTION-ERROR",
+            "table getAddTriggerSql": "OPTION-ERROR",
+            "table getAlignSql": "OPTION-ERROR",
+            "table getAlignSqlString": "OPTION-ERROR",
+            "table getModifyColumnSql": "COLUMN-ERROR",
+            "table modifyColumn": "COLUMN-ERROR",
+            "table removeForeignConstraint": "FOREIGN-CONSTRAINT-ERROR",
+            "table renameColumn": "COLUMN-ERROR",
+            "table renameConstraint": "CONSTRAINT-ERROR",
+            "table renameIndex": "INDEX-ERROR",
+            "table setupTable": "DESCRIPTION-ERROR",
+            "db makeFunction": "OPTION-ERROR",
+            "db makeProcedure": "OPTION-ERROR",
+            "db makeTable": "DESCRIPTION-ERROR",
+            "db createTempTable": "TEMP-TABLE-ERROR",
+            "db getAlignSql": "OPTION-ERROR",
+            "db getAlignFunctionSql": "OPTION-ERROR",
+        };
+
+        #! the return types of the methods that give a description object of a table
+        const DescriptionReturnType = "^\\*?(Columns|Indexes|Constraints|Triggers|ForeignConstraints|AbstractColumn"
+            "|AbstractIndex|AbstractTrigger|Abstract\\w*(Constraint|Key)|.*Iterator<AbstractConstraint>)\\s";
+
+        #! the methods of AbstractTable that take SQL text, directly or in a description or an option
+        const SqlTextTableMethods = ("addCustomCopOperator", "addTrigger", "getAddTriggerSql", "addCheckConstraint",
+            "getAddCheckConstraintSql", "addColumn", "getAddColumnSql", "modifyColumn", "getModifyColumnSql",
+            "setupTable", "addIndex", "getAddIndexSql", "addPartition", "addPartitionCommit", "getAddPartitionSql",
+            "ensurePartition", "ensurePartitionCommit", "getAlignSql", "getAlignSqlString",
+            "prepareSchemaTableAlignment");
+        #! the methods of AbstractTable that give its description objects, which share its column objects
+        const DescriptionTableMethods = ("describe", "getPrimaryKey", "findUniqueConstraint", "getIndexes",
+            "getForeignConstraints", "getConstraints", "getTriggers", "matchAnyUnique", "getUniqueConstraintIterator",
+            "addPrimaryKey", "addUniqueConstraint", "addForeignConstraint", "renameColumn", "renameIndex",
+            "renameConstraint", "dropPrimaryKey", "dropColumn", "dropIndex", "dropForeignConstraint",
+            "removeForeignConstraint", "dropConstraint", "dropTrigger");
+        #! the methods of AbstractDatabase that take SQL text, or run SQL statements that they are given
+        const SqlTextDatabaseMethods = ("makeFunction", "makeProcedure", "makeTable", "createTempTable", "doDrop",
+            "getAlignSql", "getAlignFunctionSql", "getAlignProcedureSql");
+
+        #! a SQLite trigger whose insert writes the id of t_secret into the row
+        const SqliteLeakTrigger = "after insert on t_data begin update t_data set parent_id = "
+            "(select max(id) from t_secret) where id = new.id; end";
+
+        #! the uses of a database object
+        const DbUses = ("getDatasource", "tryExecRaw", "table getDatasource", "table tryExecRaw", "exec-sql",
+            "sql search", "bulk sql search");
+        #! the uses of a datasource
+        const DsUses = DbUses + ("select", "exec-sql on the datasource", "sql search on the datasource",
+            "iterator sql search", "bulk iterator sql search");
+        #! the uses of the wrappers
+        const WrapperUses = ("table wrapper", "table wrapper tryExecRaw", "database wrapper",
+            "database wrapper tryExecRaw");
+        #! the uses that give SQL text through the DbDataProvider classes
+        const SqlTextUses = ("exec-sql", "sql search", "bulk sql search", "exec-sql on the datasource",
+            "sql search on the datasource", "iterator sql search", "bulk iterator sql search");
+        #! the uses of a connection
+        const ConnUses = DsUses + ("connection sql search",);
+        #! the uses of the mappers, the bulk operation, the schema and the reversed object
+        const MapperUses = ("inbound mapper", "inbound iterator", "outbound mapper", "outbound statement",
+            "outbound row iterator", "raw outbound mapper", "bulk insert", "schema", "reversed sequences");
+        #! the uses of a datasource name
+        const NameUses = ("exec-sql", "sql search", "bulk sql search");
+        #! the uses of the name of another table
+        const TableNameUses = ("subtable", "join", "in_select", "recursive");
+        #! the uses that give SQL text through the DbDataProvider classes, which restricted code does not (qore#6578)
+        const RestrictedSqlTextUses = SqlTextUses + ("connection sql search",);
+    }
+
+    private {
+        #! the host's connections, by the name of the database
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+        string dir;
+        int seq = 0;
+        #! the datasources that the host's datasource lookup gives, by name
+        hash<string, AbstractDatasource> lookup;
+    }
+
+    constructor() : Test("SqlUtil connections of a tenant", "1.0") {
+        addTestCase("SQLite: a tenant's own and provided datasources", \allowedTest(), "sqlite");
+        addTestCase("PostgreSQL: a tenant's own and provided datasources", \allowedTest(), "pgsql");
+        addTestCase("SQLite: datasources of others", \refusedTest(), "sqlite");
+        addTestCase("PostgreSQL: datasources of others", \refusedTest(), "pgsql");
+        addTestCase("SQLite: restricted code and mixed tenants", \notTenantTest(), "sqlite");
+        addTestCase("PostgreSQL: restricted code and mixed tenants", \notTenantTest(), "pgsql");
+        addTestCase("the methods that methodGate() of the wrappers checks", \gateListTest());
+        addTestCase("SQLite: methodGate() of the wrappers", \gateTest(), "sqlite");
+        addTestCase("PostgreSQL: methodGate() of the wrappers", \gateTest(), "pgsql");
+        addTestCase("SQLite: a datasource that the host transferred to a tenant", \transferredTest(), "sqlite");
+        addTestCase("PostgreSQL: a datasource that the host transferred to a tenant", \transferredTest(), "pgsql");
+        addTestCase("SQLite: a datasource that the host lent to a tenant", \lentTest(), "sqlite");
+        addTestCase("PostgreSQL: a datasource that the host lent to a tenant", \lentTest(), "pgsql");
+        addTestCase("SQLite: SQL text of the caller's own", \sqlTextTest(), "sqlite");
+        addTestCase("PostgreSQL: SQL text of the caller's own", \sqlTextTest(), "pgsql");
+        addTestCase("lending a datasource is for the host", \lendCallerTest());
+        addTestCase("a lend ends with the Program or the datasource", \lendLifetimeTest());
+        addTestCase("SQLite: the names of other tables", \tableNamesTest(), "sqlite");
+        addTestCase("PostgreSQL: the names of other tables", \tableNamesTest(), "pgsql");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "TableMapper", "BulkSqlUtil", "DbDataProvider", "Schema", "SchemaReverse") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        dbs.sqlite = hostDatasource(connstr("sqlite"), True);
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilTenantConnections");
+            dbs.pgsql = hostDatasource(connstr("pgsql"), True);
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+        # the host resolves the names of the datasources that it provides for the code that asks for them
+        DbDataProviderBase::setDatasourceLookup(AbstractDatasource sub (string name) {
+            if (!lookup{name}) {
+                throw "DATASOURCE-ERROR", sprintf("unknown datasource %y", name);
+            }
+            return lookup{name};
+        });
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        remove lookup;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the host's datasource
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a datasource string for a new connection: a new SQLite file in the root of the sandboxes, or the run's
+    #! PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            return sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a new connection of the host's own
+    private Datasource hostDatasource(string connstr, bool create = False) {
+        Datasource ds(connstr);
+        if (create) {
+            ds.exec("create table t_data (id integer, parent_id integer)");
+            ds.exec("insert into t_data values (1, null)");
+            ds.exec("create table t_secret (id integer, parent_id integer)");
+            ds.exec("insert into t_secret values (1, null)");
+            ds.commit();
+        }
+        return ds;
+    }
+
+    #! a Program of a tenant: a sandbox with an isolation domain that allows raw datasources and the test's database;
+    #! \a strict leaves out the uncontrolled APIs, so that the code is also restricted
+    private Program tenant(string name, string domain, bool strict) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            # the database files
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            # the PostgreSQL server of the test, also through a UNIX socket
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        return program(name, sm);
+    }
+
+    #! a Program of restricted code that is not a tenant: a sandbox without an isolation domain and without the
+    #! uncontrolled APIs, which allows raw datasources and the test's database
+    private Program restricted(string name) {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        return program(name, sm);
+    }
+
+    #! a Program that no sandbox governs
+    private Program host(string name) {
+        return program(name);
+    }
+
+    private Program program(string name, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (DriverModules{name}, "Sqlite3SqlUtil", "TableMapper", "BulkSqlUtil",
+            "DbDataProvider");
+        p.parse(Source, "code");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! a new datasource that the tenant opens itself, on the database of the test (SQLite: a file of its own with the
+    #! table, PostgreSQL: the run's schema, whose table the host created)
+    private Datasource tenantDatasource(Program p, string name) {
+        return p.callFunction("open", connstr(name), name == "sqlite");
+    }
+
+    #! the mappers, the bulk operation, the schema and the reversed object of the host on the given datasource
+    private static hash<auto> mappers(AbstractDatasource ds) {
+        AbstractTable t = (new Table(ds, "t_data")).getTable();
+        return {
+            "inbound": new InboundTableMapper(t, {"id": "id"}),
+            "inbound_iterator": new InboundTableMapperIterator(new ListIterator(), t, {"id": "id"}),
+            "outbound": new SqlStatementOutboundMapper(t, {"columns": "id"}, {"id": "id"}),
+            "raw_outbound": new RawSqlStatementOutboundMapper(ds, "select id from t_data", NOTHING, {"id": "id"}),
+            "bulk_insert": new BulkInsertOperation(t),
+            "schema": new TestSchema(ds),
+            "reverse": new SequencesReverse(ds, "x"),
+        };
+    }
+
+    #! the host's own uses of the name of another table through a table
+    private static hash<string, string> hostNames(AbstractTable t) {
+        hash<string, string> rv;
+        try {
+            rv.subtable = t.getSubtableFromString("t_secret").getName() == "t_secret" ? "ok" : "WRONG";
+        } catch (hash<ExceptionInfo> ex) {
+            rv.subtable = ex.err;
+        }
+        try {
+            auto v = t.select({"columns": "id", "join": join_inner("t_secret", "s", {"id": "id"})}).id;
+            rv.join = v == (1,) ? "ok" : sprintf("WRONG %y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            rv.join = ex.err;
+        }
+        return rv;
+    }
+
+    #! a hash of the uses with the given result
+    private static hash<string, string> all(list<string> uses, string result) {
+        return map {$1: result}, uses;
+    }
+
+    #! the results of the uses of a connection that the code may use: SQL text through the DbDataProvider classes is
+    #! refused to a tenant whose sandbox does not allow uncontrolled APIs, as to all restricted code (qore#6578)
+    private static hash<string, string> allowed(list<string> uses, bool strict) {
+        hash<string, string> rv = all(uses, "ok");
+        if (strict) {
+            rv += map {$1: "DB-SANDBOX-ERROR"}, uses, RestrictedSqlTextUses.contains($1);
+        }
+        return rv;
+    }
+
+    #! the public methods of the classes of SqlUtil in the files that check the frame of their caller (that give the
+    #! connection or run SQL that the caller gives on it)
+    private static hash<string, bool> gatedMethods(list<string> files) {
+        hash<string, bool> rv = {};
+        foreach string f in (files) {
+            *string cur;
+            foreach string line in (ReadOnlyFile::readTextFile(get_script_dir() + "../../../../qlib/SqlUtil/" + f)
+                    .split("\n")) {
+                # a method starts at the indentation of the class's members: a line that is not a comment, also one
+                # with a return type that accepts NOTHING (*Type) or a complex type with a code type
+                if (line =~ /^    (?!\*\/)[^ \/#}]/) {
+                    *list<*string> m = regex_extract(line, "^    (?:(?:final|deprecated|synchronized|public)\\s+)*"
+                        "(?:\\*?[\\w:]+(?:<.*>)?\\s+)?(\\w+)\\s*\\(");
+                    cur = (m && line !~ /^    private/) ? m[0] : NOTHING;
+                }
+                if (cur && line =~ /SandboxManager::checkSecretAccess\(/) {
+                    rv{cur} = True;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! the public methods of the classes of SqlUtil in the files that take source text (a \c src parameter), and with
+    #! \a objects, that give a description object of the table (its columns, keys, constraints, indexes or triggers)
+    private static hash<string, bool> sourceMethods(list<string> files, bool objects) {
+        hash<string, bool> rv = {};
+        foreach string f in (files) {
+            foreach string line in (ReadOnlyFile::readTextFile(get_script_dir() + "../../../../qlib/SqlUtil/" + f)
+                    .split("\n")) {
+                if (line !~ /^    (?!\*\/)[^ \/#}]/ || line =~ /^    (private|static)/) {
+                    continue;
+                }
+                *list<*string> m = regex_extract(line, "^    (?:(?:final|deprecated|synchronized|public)\\s+)*"
+                    "(\\*?[\\w:]+(?:<.*>)?\\s+)?(\\w+)\\s*\\((.*)$");
+                if (!m) {
+                    continue;
+                }
+                if (m[2] =~ /\bstring src\b/
+                    || (objects && m[0] && regex(m[0], DescriptionReturnType))) {
+                    rv{m[1]} = True;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! the calls of every method of the contained object of a wrapper that gives the connection or runs SQL that the
+    #! caller gives (the methods that check the frame of their caller), with their arguments
+    private static hash<string, list<auto>> gateCalls(bool table, *AbstractDatasource nds) {
+        hash<string, list<auto>> rv = {
+            "getDatasource": (),
+            "tryExec": ("select id from t_data",),
+            "tryExecArgs": ("select id from t_data", ()),
+            "tryExecRaw": ("select id from t_data",),
+        };
+        if (table) {
+            hash<auto> sh = {"columns": "id"};
+            rv += {
+                "getRowIterator": (sh,),
+                "getRowIteratorNoExec": (sh,),
+                "getStatement": (sh,),
+                "getStatementNoExec": (sh,),
+                "getStatementWithInfo": (sh,),
+                "getStatementNoExecWithInfo": (sh,),
+                "setDatasource": (nds,),
+            };
+            # the methods that take SQL text: the arguments are refused by the method after the owner check, or do
+            # nothing (see GateOwnerResults)
+            hash<auto> bad_opt = {"no_such_option": True};
+            *AbstractTable tmpl = nds ? (new Table(nds, "t_data")).getTable() : NOTHING;
+            rv += {
+                "addCustomCopOperator": ("gate_op", {}),
+                "addTrigger": ("trg_gate", "src", bad_opt),
+                "getAddTriggerSql": ("trg_gate", "src", NOTHING, bad_opt),
+                "addCheckConstraint": ("ck_gate", "src", bad_opt),
+                "getAddCheckConstraintSql": ("ck_gate", "src", NOTHING, bad_opt),
+                "addColumn": ("id", {"qore_type": "integer"}),
+                "getAddColumnSql": ("id", {"qore_type": "integer"}),
+                "modifyColumn": ("no_such_column", {"qore_type": "integer"}),
+                "getModifyColumnSql": ("no_such_column", {"qore_type": "integer"}),
+                "setupTable": ({"no_such_key": True},),
+                "addIndex": ("ix_gate", False, ()),
+                "getAddIndexSql": ("ix_gate", False, ()),
+                "addPartition": ({}, bad_opt),
+                "addPartitionCommit": ({}, bad_opt),
+                "getAddPartitionSql": ({}, bad_opt),
+                "ensurePartition": ({}, bad_opt),
+                "ensurePartitionCommit": ({}, bad_opt),
+                "getAlignSql": (tmpl, bad_opt),
+                "getAlignSqlString": (tmpl, bad_opt),
+                "prepareSchemaTableAlignment": (tmpl, bad_opt),
+            };
+            # the methods that give the description objects of the table, which the SQL of the table is written from
+            rv += {
+                "describe": (),
+                "getPrimaryKey": (),
+                "findUniqueConstraint": ("no_such_constraint",),
+                "getIndexes": (),
+                "getForeignConstraints": (),
+                "getConstraints": (),
+                "getTriggers": (),
+                "matchAnyUnique": (("id",),),
+                "getUniqueConstraintIterator": (),
+                "addPrimaryKey": ("pk_gate", "no_such_column"),
+                "addUniqueConstraint": ("uk_gate", "no_such_column"),
+                "addForeignConstraint": ("fk_gate", "no_such_column", "t_data"),
+                "renameColumn": ("no_such_column", "c_gate"),
+                "renameIndex": ("no_such_index", "ix_gate"),
+                "renameConstraint": ("no_such_constraint", "ck_gate"),
+                "dropPrimaryKey": (),
+                "dropColumn": ("no_such_column",),
+                "dropIndex": ("no_such_index",),
+                "dropForeignConstraint": ("no_such_constraint",),
+                "removeForeignConstraint": ("no_such_constraint",),
+                "dropConstraint": ("no_such_constraint",),
+                "dropTrigger": ("no_such_trigger",),
+            };
+        } else {
+            hash<auto> bad_opt = {"no_such_option": True};
+            rv += {
+                "makeFunction": ("f_gate", "src", bad_opt),
+                "makeProcedure": ("p_gate", "src", bad_opt),
+                "makeTable": ("t_gate", {"no_such_key": True}),
+                "createTempTable": ("tt_gate", {}),
+                "doDrop": ((), "table", "t_gate"),
+                "getAlignSql": ({}, bad_opt),
+                "getAlignFunctionSql": (new GateFunction(), bad_opt),
+                "getAlignProcedureSql": (new GateFunction(), bad_opt),
+            };
+        }
+        return rv;
+    }
+
+    allowedTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "allowed-" + kind + "-" + name, strict);
+
+            # a datasource that the tenant opened itself
+            {
+                Datasource own = tenantDatasource(p, name);
+                on_exit own.rollback();
+                assertEq(allowed(DsUses, strict), p.callFunction("use_ds", own), kind + ": own datasource");
+                # also through a database object that the host created on it
+                assertEq(allowed(DbUses, strict), p.callFunction("use_db", AbstractDatabase::getDatabase(own)),
+                    kind + ": own datasource, the host's database object");
+                own.rollback();
+                # the host's Table and Database wrappers on it
+                assertEq(allowed(WrapperUses, strict), p.callFunction("use_wrappers", new Table(own, "t_data"),
+                    new Database(own)), kind + ": own datasource, the host's wrappers");
+                own.rollback();
+                # the host's mappers, bulk operation and schemas on it
+                {
+                    hash<auto> o = mappers(own);
+                    on_exit {
+                        o.bulk_insert.discard();
+                        own.rollback();
+                    }
+                    assertEq(allowed(MapperUses, strict), p.callFunction("use_mappers", o),
+                        kind + ": own datasource, the host's mappers and schemas");
+                }
+                # and through one that a Program of the host created on it
+                assertEq(allowed(DbUses, strict), p.callFunction("use_db", host(name).callFunction("mkdb", own)),
+                    kind + ": own datasource, a host Program's database object");
+            }
+
+            # a datasource that the host lent the tenant
+            {
+                Datasource lent = hostDatasource(connstr(name), name == "sqlite");
+                on_exit lent.rollback();
+                assertEq(allowed(DsUses, strict), p.callFunction("use_ds", lent), kind + ": lent datasource");
+            }
+
+            # a connection that the host lent the tenant
+            {
+                DatasourceConnection c("conn", "the host's connection", "db://" + (name == "sqlite"
+                    ? "sqlite3:x/x@" + ds.getDBName() : connstr(name)));
+                assertEq(allowed(ConnUses, strict), p.callFunction("use_conn", c), kind + ": lent connection");
+            }
+
+            # a datasource name that the host's datasource lookup resolves
+            {
+                string dsname = sprintf("lookup-%s-%s", name, strict ? "strict" : "tenant");
+                lookup{dsname} = hostDatasource(connstr(name), name == "sqlite");
+                on_exit lookup{dsname}.rollback();
+                assertEq(allowed(NameUses, strict), p.callFunction("use_name", dsname), kind + ": datasource name");
+            }
+
+            # a database object that the host gave the tenant
+            {
+                Datasource given = hostDatasource(connstr(name), name == "sqlite");
+                on_exit given.rollback();
+                AbstractDatabase gdb = AbstractDatabase::getDatabase(given);
+                assertTrue(gdb.setDatasourceOwner(p.getProgramId()), kind + ": setDatasourceOwner()");
+                assertEq(allowed(DbUses, strict), p.callFunction("use_db", gdb), kind + ": given database object");
+            }
+        }
+    }
+
+    refusedTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "refused-" + kind + "-" + name, strict);
+            # the connection and SQL of the tenant's own; SQL text through the data providers: a strict tenant is
+            # refused as restricted code first
+            hash<string, string> refused = all(DbUses, "PERMISSION-DENIED");
+            if (strict) {
+                refused += all(("exec-sql", "sql search", "bulk sql search"), "DB-SANDBOX-ERROR");
+            }
+
+            # the host's database object
+            assertEq(refused, p.callFunction("use_db", AbstractDatabase::getDatabase(ds)), kind + ": the host's");
+            ds.rollback();
+            # the host's Table and Database wrappers
+            assertEq(all(WrapperUses, "PERMISSION-DENIED"), p.callFunction("use_wrappers", new Table(ds, "t_data"),
+                new Database(ds)), kind + ": the host's wrappers");
+            ds.rollback();
+            # the host's mappers, bulk operation and schemas
+            {
+                hash<auto> o = mappers(ds);
+                on_exit {
+                    o.bulk_insert.discard();
+                    ds.rollback();
+                }
+                assertEq(all(MapperUses, "PERMISSION-DENIED"), p.callFunction("use_mappers", o),
+                    kind + ": the host's mappers");
+            }
+            # the database object of a Program of the host on the host's datasource
+            assertEq(refused, p.callFunction("use_db", host(name).callFunction("mkdb", ds)),
+                kind + ": a host Program's");
+            ds.rollback();
+            # the database object of a Program of the host on its own datasource
+            {
+                Program h = host(name);
+                Datasource hds = h.callFunction("open", connstr(name), name == "sqlite");
+                on_exit hds.rollback();
+                assertEq(refused, p.callFunction("use_db", h.callFunction("mkdb", hds)),
+                    kind + ": a host Program's own");
+            }
+
+            # another tenant's datasource
+            {
+                Program q = tenant(name, "other-" + kind + "-" + name, False);
+                Datasource qds = tenantDatasource(q, name);
+                on_exit qds.rollback();
+                # mappers, a bulk operation and schemas of the host on it
+                {
+                    hash<auto> o = mappers(qds);
+                    on_exit {
+                        o.bulk_insert.discard();
+                        qds.rollback();
+                    }
+                    assertEq(all(MapperUses, "PERMISSION-DENIED"), p.callFunction("use_mappers", o),
+                        kind + ": the host's mappers, on another tenant's datasource");
+                }
+                # its database object
+                assertEq(refused, p.callFunction("use_db", q.callFunction("mkdb", qds)),
+                    kind + ": another tenant's");
+                qds.rollback();
+                # a database object of the host on it
+                assertEq(refused, p.callFunction("use_db", AbstractDatabase::getDatabase(qds)),
+                    kind + ": the host's, on another tenant's datasource");
+                qds.rollback();
+                # the other tenant still uses it
+                assertEq(all(DbUses, "ok"), q.callFunction("use_db", AbstractDatabase::getDatabase(qds)),
+                    kind + ": the other tenant's own");
+            }
+
+            # an object that the host gave another tenant
+            {
+                Program q = tenant(name, "given-" + kind + "-" + name, False);
+                AbstractDatabase gdb = AbstractDatabase::getDatabase(ds);
+                assertTrue(gdb.setDatasourceOwner(q.getProgramId()));
+                assertEq(refused, p.callFunction("use_db", gdb), kind + ": given to another tenant");
+                ds.rollback();
+            }
+        }
+    }
+
+    notTenantTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        # restricted code that is not a tenant gives no SQL text through the DbDataProvider classes, also on a
+        # datasource of its own (qore#6578), and uses the rest of its own connection
+        {
+            Program p = restricted(name);
+            Datasource own = tenantDatasource(p, name);
+            on_exit own.rollback();
+            assertEq(all(DsUses, "ok") + all(SqlTextUses, "DB-SANDBOX-ERROR"), p.callFunction("use_ds", own),
+                "restricted: own datasource");
+        }
+        # code that mixes the code of two tenants (an object of one calls a closure of the other) uses the connections
+        # of the code that runs, the closure's, as the closure's tenant would; a tenant whose sandbox does not allow
+        # uncontrolled APIs gives no SQL text then either
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict mixed" : "mixed";
+            string result = strict ? "DB-SANDBOX-ERROR" : "ok";
+            Program a = tenant(name, kind + "-a-" + name, strict);
+            Program b = tenant(name, kind + "-b-" + name, strict);
+            Datasource bds = tenantDatasource(b, name);
+            on_exit bds.rollback();
+            foreach string c in ("sql_closure", "search_closure") {
+                code closure = b.callFunction(c, bds);
+                # the closure's own tenant
+                assertEq(result, b.callFunction("call", closure), kind + ": " + c + ": its own tenant");
+                bds.rollback();
+                # called by an object of the other tenant
+                assertEq(result, a.callFunction("call", closure), kind + ": " + c + ": the other tenant");
+                bds.rollback();
+            }
+            # a table of the host that the closure's tenant was lent gives mixed code no other table either, and a
+            # table of the tenant's own gives it the tables of its connection
+            {
+                code closure = b.callFunction("names_closure", (new Table(ds, "t_data")).getTable());
+                assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), a.callFunction("call_value", closure),
+                    kind + ": the host's table");
+                ds.rollback();
+                closure = b.callFunction("names_closure", b.callFunction("mktable", bds));
+                assertEq(all(TableNameUses, "ok"), a.callFunction("call_value", closure), kind + ": own table");
+                bds.rollback();
+            }
+        }
+    }
+
+    gateListTest() {
+        # every public method of AbstractTable that gives the connection or runs SQL that the caller gives is called
+        # by gateTest() through methodGate() of the Table wrapper, and the same for AbstractDatabase and the Database
+        # wrapper; none is in the wrapper's allow-list
+        hash<string, bool> table = gatedMethods(("AbstractTable.qc", "AbstractSqlUtilBase.qc"));
+        hash<string, bool> db = gatedMethods(("AbstractDatabase.qc", "AbstractSqlUtilBase.qc"));
+        assertEq(sort(keys gateCalls(True, NOTHING)), sort(keys table));
+        assertEq(sort(keys gateCalls(False, NOTHING)), sort(keys db));
+        assertEq((), select keys table, Table::ForwardedMethods{$1});
+        assertEq((), select keys db, Database::ForwardedMethods{$1});
+        # every method that takes SQL text, or gives the description objects of the table that its SQL is written
+        # from, is checked, and none is forwarded for any caller: a test fails if one is put back in the allow-list
+        foreach string m in (SqlTextTableMethods + DescriptionTableMethods) {
+            assertTrue(table{m}, "table: " + m + " is checked");
+            assertFalse(Table::ForwardedMethods.hasKey(m), "table: " + m + " is not forwarded");
+        }
+        foreach string m in (SqlTextDatabaseMethods) {
+            assertTrue(db{m}, "database: " + m + " is checked");
+            assertFalse(Database::ForwardedMethods.hasKey(m), "database: " + m + " is not forwarded");
+        }
+        assertTrue(gatedMethods(("../PgsqlSqlUtilBase.qm",)).addTriggerFunction, "PgsqlTable::addTriggerFunction");
+        # and a public method that the lists do not name yet is found by its signature: a parameter with source text
+        # or a return type of a description object
+        assertEq((), keys (sourceMethods(("AbstractTable.qc",), True) - keys table), "table: unchecked methods");
+        assertEq((), keys (sourceMethods(("AbstractDatabase.qc",), False) - keys db), "database: unchecked methods");
+        # the methods that change the owner of the connection are not forwarded either
+        assertFalse(Table::ForwardedMethods.hasKey("setDatasourceOwner"));
+        assertFalse(Database::ForwardedMethods.hasKey("setDatasourceOwner"));
+        # the methods that use the connection without giving it or running SQL of the caller are
+        assertTrue(Table::ForwardedMethods.select);
+        assertTrue(Database::ForwardedMethods.listTables);
+    }
+
+    #! the results of the calls of gateCalls() through methodGate() of the wrappers
+    private static hash<string, string> gateResults(bool table, string result) {
+        hash<string, string> rv;
+        foreach string m in (keys gateCalls(table, NOTHING)) {
+            # code that passes the owner check gets the result of the method: its error for the arguments of
+            # gateCalls() that it refuses after the check
+            string r = result == "ok" ? (GateOwnerResults{(table ? "table " : "db ") + m} ?? "ok") : result;
+            rv{m} = r;
+            if (m != "getDatasource") {
+                rv{m + " (implicit)"} = r;
+            }
+        }
+        return rv;
+    }
+
+    #! the calls through methodGate() of the wrappers on the datasource for the program, which gives \a result for
+    #! the methods of gateCalls(), \a listed for a method of the allow-list and \a unlisted for a method that it does
+    #! not name
+    private gateCheck(Program p, AbstractDatasource ds, AbstractDatasource nds, string result, string listed,
+            string unlisted, string label) {
+        on_exit ds.rollback();
+        Table tw(ds, "t_data");
+        Database dw(ds);
+        assertEq(gateResults(True, result), p.callFunction("use_gate", tw, gateCalls(True, nds)),
+            label + ": Table");
+        ds.rollback();
+        assertEq(gateResults(False, result), p.callFunction("use_gate", dw, gateCalls(False, nds)),
+            label + ": Database");
+        ds.rollback();
+        # a method of the allow-list
+        assertEq({"select": listed, "select (implicit)": listed}, p.callFunction("use_gate", tw,
+            {"select": ({"columns": "id"},)}), label + ": Table, select");
+        assertEq({"listTables": listed, "listTables (implicit)": listed}, p.callFunction("use_gate", dw,
+            {"listTables": ()}), label + ": Database, listTables");
+        # a method that the allow-list does not name: the check fails closed
+        assertEq({"noSuchMethod": unlisted, "noSuchMethod (implicit)": unlisted}, p.callFunction("use_gate", tw,
+            {"noSuchMethod": ()}), label + ": Table, a method that the list does not name");
+        assertEq({"noSuchMethod": unlisted, "noSuchMethod (implicit)": unlisted}, p.callFunction("use_gate", dw,
+            {"noSuchMethod": ()}), label + ": Database, a method that the list does not name");
+    }
+
+    gateTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource nds = hostDatasource(connstr(name), name == "sqlite");
+        on_exit nds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "gate-" + kind + "-" + name, strict);
+            # the host's wrappers on the host's datasource
+            gateCheck(p, ds, nds, "PERMISSION-DENIED", "ok", "PERMISSION-DENIED", kind + ": the host's");
+            # on a datasource of the tenant's own
+            Datasource own = tenantDatasource(p, name);
+            on_exit own.rollback();
+            gateCheck(p, own, own, "ok", "ok", "METHOD-DOES-NOT-EXIST", kind + ": own datasource");
+            # on another tenant's datasource
+            Program q = tenant(name, "gate-other-" + kind + "-" + name, False);
+            Datasource qds = tenantDatasource(q, name);
+            on_exit qds.rollback();
+            gateCheck(p, qds, nds, "PERMISSION-DENIED", "ok", "PERMISSION-DENIED", kind + ": another tenant's");
+        }
+        # restricted code that is not a tenant
+        gateCheck(restricted(name), ds, nds, "PERMISSION-DENIED", "ok", "PERMISSION-DENIED", "restricted");
+        # the host's Program
+        gateCheck(host(name), ds, ds, "ok", "ok", "METHOD-DOES-NOT-EXIST", "host");
+    }
+
+    transferredTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "transferred-" + kind + "-" + name, strict);
+            # host code that the tenant calls opens a datasource for it and transfers it to it
+            string cs = connstr(name);
+            code provision = Datasource sub () {
+                Datasource d = hostDatasource(cs, name == "sqlite");
+                SandboxManager::transferObjectToCaller(d);
+                return d;
+            };
+            Datasource tds = p.callFunction("invoke", provision);
+            on_exit tds.rollback();
+            # the host builds objects on it and lends them: the connection is the tenant's
+            assertEq(allowed(DbUses, strict), p.callFunction("use_db", AbstractDatabase::getDatabase(tds)),
+                kind + ": the host's database object");
+            tds.rollback();
+            assertEq(allowed(WrapperUses, strict), p.callFunction("use_wrappers", new Table(tds, "t_data"),
+                new Database(tds)), kind + ": the host's wrappers");
+            tds.rollback();
+            {
+                hash<auto> o = mappers(tds);
+                on_exit {
+                    o.bulk_insert.discard();
+                    tds.rollback();
+                }
+                assertEq(allowed(MapperUses, strict), p.callFunction("use_mappers", o), kind + ": the host's mappers");
+            }
+            assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", (new Table(tds, "t_data")).getTable()),
+                kind + ": the host's table, the names of other tables");
+            tds.rollback();
+            assertEq(allowed(DsUses, strict), p.callFunction("use_ds", tds), kind + ": the datasource");
+
+            # another tenant that the host lends the same objects is refused
+            Program q = tenant(name, "transferred-other-" + kind + "-" + name, strict);
+            hash<string, string> refused = all(DbUses, "PERMISSION-DENIED");
+            if (strict) {
+                refused += all(("exec-sql", "sql search", "bulk sql search"), "DB-SANDBOX-ERROR");
+            }
+            assertEq(refused, q.callFunction("use_db", AbstractDatabase::getDatabase(tds)),
+                kind + ": another tenant, the host's database object");
+            tds.rollback();
+            assertEq(all(WrapperUses, "PERMISSION-DENIED"), q.callFunction("use_wrappers", new Table(tds, "t_data"),
+                new Database(tds)), kind + ": another tenant, the host's wrappers");
+            tds.rollback();
+            {
+                hash<auto> o = mappers(tds);
+                on_exit {
+                    o.bulk_insert.discard();
+                    tds.rollback();
+                }
+                assertEq(all(MapperUses, "PERMISSION-DENIED"), q.callFunction("use_mappers", o),
+                    kind + ": another tenant, the host's mappers");
+            }
+            assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), q.callFunction("use_names",
+                (new Table(tds, "t_data")).getTable()), kind + ": another tenant, the names of other tables");
+            tds.rollback();
+        }
+    }
+
+    tableNamesTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "names-" + kind + "-" + name, strict);
+            # a table of the host that the tenant was lent gives it only that table
+            assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), p.callFunction("use_names",
+                (new Table(ds, "t_data")).getTable()), kind + ": the host's table");
+            ds.rollback();
+            # also one of a Program of the host
+            assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), p.callFunction("use_names",
+                host(name).callFunction("mktable", ds)), kind + ": a host Program's table");
+            ds.rollback();
+            # and one that the host gave another tenant
+            {
+                Program q = tenant(name, "names-other-" + kind + "-" + name, False);
+                AbstractTable t = (new Table(ds, "t_data")).getTable();
+                assertTrue(t.setDatasourceOwner(q.getProgramId()));
+                assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), p.callFunction("use_names", t),
+                    kind + ": given to another tenant");
+                ds.rollback();
+                # which uses them
+                assertEq(all(TableNameUses, "ok"), q.callFunction("use_names", t), kind + ": the other tenant");
+                ds.rollback();
+            }
+            # a table of the host that it gave the tenant
+            {
+                AbstractTable t = (new Table(ds, "t_data")).getTable();
+                assertTrue(t.setDatasourceOwner(p.getProgramId()));
+                assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", t), kind + ": given table");
+                ds.rollback();
+            }
+            # a table of the tenant's own on a datasource of its own
+            Datasource own = tenantDatasource(p, name);
+            on_exit own.rollback();
+            assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", p.callFunction("mktable", own)),
+                kind + ": own table");
+            own.rollback();
+            # a table of the host on it
+            assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", (new Table(own, "t_data")).getTable()),
+                kind + ": the host's table on its own datasource");
+            own.rollback();
+            # a table of its own on a datasource that the host lent it
+            {
+                Datasource lent = hostDatasource(connstr(name), name == "sqlite");
+                on_exit lent.rollback();
+                assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", p.callFunction("mktable", lent)),
+                    kind + ": own table on a lent datasource");
+            }
+        }
+        # the host's code that a tenant calls, given a table and a name by it, gets no other table of a table of the
+        # host either (qore#8947), and gets those of a table on a datasource of the tenant's own
+        {
+            Program p = tenant(name, "names-deputy-" + name, False);
+            AbstractTable pub = (new Table(ds, "t_data")).getTable();
+            code deputy = hash<string, string> sub (AbstractTable t) {
+                return hostNames(t);
+            };
+            assertEq(all(("subtable", "join"), "TABLE-ACCESS-DENIED"), p.callFunction("invoke_with", deputy, pub),
+                "tenant: the host's code, the host's table");
+            ds.rollback();
+            Datasource own = tenantDatasource(p, name);
+            on_exit own.rollback();
+            assertEq(all(("subtable", "join"), "ok"), p.callFunction("invoke_with", deputy,
+                p.callFunction("mktable", own)), "tenant: the host's code, own table");
+            # the host's own code gets them
+            assertEq(all(("subtable", "join"), "ok"), hostNames(pub), "host: the host's table");
+            ds.rollback();
+        }
+        # restricted code that is not a tenant gets no other table from a lent table either
+        assertEq(all(TableNameUses, "TABLE-ACCESS-DENIED"), restricted(name).callFunction("use_names",
+            (new Table(ds, "t_data")).getTable()), "restricted: the host's table");
+        ds.rollback();
+        # the host gets them
+        assertEq(all(TableNameUses, "ok"), host(name).callFunction("use_names", (new Table(ds, "t_data")).getTable()),
+            "host");
+    }
+
+    #! the uses of the host's objects on the datasource by the Program
+    private hash<string, hash<string, string>> hostObjectUses(Program p, AbstractDatasource ds) {
+        on_exit ds.rollback();
+        hash<string, hash<string, string>> rv;
+        rv.db = p.callFunction("use_db", AbstractDatabase::getDatabase(ds));
+        ds.rollback();
+        rv.wrappers = p.callFunction("use_wrappers", new Table(ds, "t_data"), new Database(ds));
+        ds.rollback();
+        {
+            hash<auto> o = mappers(ds);
+            on_exit {
+                o.bulk_insert.discard();
+                ds.rollback();
+            }
+            rv.mappers = p.callFunction("use_mappers", o);
+        }
+        rv.names = p.callFunction("use_names", (new Table(ds, "t_data")).getTable());
+        ds.rollback();
+        rv.gate = p.callFunction("use_gate", new Table(ds, "t_data"), gateCalls(True, ds));
+        return rv;
+    }
+
+    #! the results of hostObjectUses() for a Program that may use the connection or not
+    private static hash<string, hash<string, string>> hostObjectResults(bool may, bool strict) {
+        if (may) {
+            return {
+                "db": allowed(DbUses, strict),
+                "wrappers": allowed(WrapperUses, strict),
+                "mappers": allowed(MapperUses, strict),
+                "names": all(TableNameUses, "ok"),
+                "gate": gateResults(True, "ok"),
+            };
+        }
+        hash<string, string> db = all(DbUses, "PERMISSION-DENIED");
+        if (strict) {
+            db += all(("exec-sql", "sql search", "bulk sql search"), "DB-SANDBOX-ERROR");
+        }
+        return {
+            "db": db,
+            "wrappers": all(WrapperUses, "PERMISSION-DENIED"),
+            "mappers": all(MapperUses, "PERMISSION-DENIED"),
+            "names": all(TableNameUses, "TABLE-ACCESS-DENIED"),
+            "gate": gateResults(True, "PERMISSION-DENIED"),
+        };
+    }
+
+    lentTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "lent-" + kind + "-" + name, strict);
+            Program q = tenant(name, "lent-other-" + kind + "-" + name, strict);
+            Datasource lent = hostDatasource(connstr(name), name == "sqlite");
+            on_exit lent.rollback();
+
+            # a datasource that the host only passes to the tenant: the tenant's own objects on it use it, as before
+            assertEq(allowed(DsUses, strict), p.callFunction("use_ds", lent),
+                kind + ": passed datasource, own objects");
+            assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", p.callFunction("mktable", lent)),
+                kind + ": passed datasource, own table");
+            lent.rollback();
+            # but the host's objects on it give it nothing, as on any datasource of the host
+            assertEq(hostObjectResults(False, strict), hostObjectUses(p, lent),
+                kind + ": passed datasource, the host's objects");
+
+            # lent to the tenant's Program: the host's objects on it give it the connection
+            sqlutil_lend_datasource(lent, p);
+            {
+                on_exit sqlutil_return_datasource(lent, p);
+                assertEq(hostObjectResults(True, strict), hostObjectUses(p, lent), kind + ": lent datasource");
+                # another tenant that the host lends the same objects to gets nothing
+                assertEq(hostObjectResults(False, strict), hostObjectUses(q, lent), kind + ": lent to another tenant");
+                # nor the tenant on another datasource of the host
+                assertEq(hostObjectResults(False, strict), hostObjectUses(p, ds),
+                    kind + ": the host's datasource that it did not lend");
+                # nor host code that the tenant calls with a table of the host on it
+                code deputy = hash<string, string> sub (AbstractTable t) {
+                    return hostNames(t);
+                };
+                assertEq(all(("subtable", "join"), "TABLE-ACCESS-DENIED"), p.callFunction("invoke_with", deputy,
+                    (new Table(lent, "t_data")).getTable()), kind + ": lent datasource, the host's code");
+                lent.rollback();
+            }
+            # returned: the host's objects give it nothing again
+            assertFalse(sqlutil_return_datasource(lent, p), kind + ": returned once");
+            assertEq(hostObjectResults(False, strict), hostObjectUses(p, lent), kind + ": returned datasource");
+
+            # lent to both, then returned from all
+            sqlutil_lend_datasource(lent, p);
+            sqlutil_lend_datasource(lent, q);
+            assertEq(hostObjectResults(True, strict), hostObjectUses(q, lent), kind + ": lent to both");
+            assertTrue(sqlutil_return_datasource(lent));
+            assertEq(hostObjectResults(False, strict), hostObjectUses(q, lent), kind + ": returned from all");
+        }
+    }
+
+    lendCallerTest() {
+        Datasource ds("sqlite3:x/x@" + dir + DirSep + "lend-caller.db");
+        # sandboxed code lends nothing: not a tenant, not restricted code, not a trusted (governed) sandbox
+        foreach hash<auto> i in ({
+            "tenant": tenant("sqlite", "lend-caller", False),
+            "strict tenant": tenant("sqlite", "lend-caller-strict", True),
+            "restricted": restricted("sqlite"),
+        }.pairIterator()) {
+            assertEq("PERMISSION-DENIED/PERMISSION-DENIED", i.value.callFunction("lend", ds, i.value),
+                i.key);
+        }
+        # the host lends
+        Program p = host("sqlite");
+        assertEq("ok/ok", p.callFunction("lend", ds, p), "host");
+    }
+
+    #! the uses of SQL text of the Program's own through the host's objects on the datasource
+    private hash<string, string> sqlTextUses(Program p, AbstractDatasource ds, string name) {
+        on_exit ds.rollback();
+        AbstractTable t = (new Table(ds, "t_data")).getTable();
+        hash<string, string> rv = p.callFunction("use_sql_text", t, new Table(ds, "t_data"),
+            AbstractDatabase::getDatabase(ds), name == "sqlite" ? SqliteLeakTrigger : NOTHING);
+        # nothing of code that was refused stays in the host's table object
+        if (rv."custom column operator" != "ok") {
+            assertThrows("SELECT-ERROR", \t.select(), {"columns": cop_as(make_cop("leak_t", "id", NOTHING), "id")});
+        }
+        return rv;
+    }
+
+    #! the results of sqlTextUses() for code that may use the connection or not
+    private static hash<string, string> sqlTextResults(string name, bool may) {
+        hash<string, string> rv = {
+            "custom column operator": "ok",
+            "wrapper: custom column operator": "ok",
+            "description objects": "ok",
+            "wrapper: description objects": "ok",
+            "doDrop": "ok",
+            "makeTable": "ok",
+            "foreign constraint": "ok",
+        };
+        if (name == "pgsql") {
+            rv."trigger function" = "ok";
+        }
+        if (name == "sqlite") {
+            rv.trigger = "ok";
+            # SQLite adds no foreign constraint to a table that exists
+            rv."foreign constraint" = "UNSUPPORTED";
+        }
+        if (!may) {
+            rv = map {$1: "PERMISSION-DENIED"}, keys rv;
+            # the SQL of a foreign constraint is given, but not with another table that it names
+            rv."foreign constraint" = "TABLE-ACCESS-DENIED";
+        }
+        return rv;
+    }
+
+    sqlTextTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "sql-text-" + kind + "-" + name, strict);
+            # the host's objects on the host's datasource give it none
+            assertEq(sqlTextResults(name, False), sqlTextUses(p, ds, name), kind + ": the host's datasource");
+            # nor on a datasource that the host only passed to it
+            {
+                Datasource passed = hostDatasource(connstr(name), name == "sqlite");
+                on_exit passed.rollback();
+                assertEq(sqlTextResults(name, False), sqlTextUses(p, passed, name), kind + ": passed datasource");
+                # but on one that the host lent it
+                sqlutil_lend_datasource(passed, p);
+                on_exit sqlutil_return_datasource(passed, p);
+                assertEq(sqlTextResults(name, True), sqlTextUses(p, passed, name), kind + ": lent datasource");
+            }
+            # and on a datasource of its own
+            {
+                Datasource own = tenantDatasource(p, name);
+                on_exit own.rollback();
+                assertEq(sqlTextResults(name, True), sqlTextUses(p, own, name), kind + ": own datasource");
+            }
+        }
+        # restricted code that is not a tenant gets none either
+        assertEq(sqlTextResults(name, False), sqlTextUses(restricted(name), ds, name), "restricted");
+        # the host's Program gets all of them on a datasource of its own
+        {
+            Datasource hds = hostDatasource(connstr(name), name == "sqlite");
+            on_exit hds.rollback();
+            assertEq(sqlTextResults(name, True), sqlTextUses(host(name), hds, name), "host");
+        }
+    }
+
+    lendLifetimeTest() {
+        string connstr = "sqlite3:x/x@" + dir + DirSep + "lend-lifetime.db";
+        Datasource ds(connstr);
+        # a lend to a Program that is deleted ends with it: the registry keeps no lend of a Program that no longer
+        # exists
+        {
+            Program p = tenant("sqlite", "lend-lifetime", False);
+            sqlutil_lend_datasource(ds, p);
+            # the lend is in effect: returning it from every Program returns it
+            assertTrue(sqlutil_return_datasource(ds), "lent, then returned");
+            sqlutil_lend_datasource(ds, p);
+            delete p;
+            assertFalse(sqlutil_return_datasource(ds), "lent to a Program that was deleted");
+            # a deleted Program cannot be lent anything
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \sqlutil_lend_datasource(), (ds, p));
+        }
+        # the same when the Program is released by its last reference
+        {
+            Program p = tenant("sqlite", "lend-lifetime-released", False);
+            sqlutil_lend_datasource(ds, p);
+            remove p;
+            assertFalse(sqlutil_return_datasource(ds), "lent to a Program that was released");
+        }
+        # a lent datasource is not kept alive by the lend: it is destroyed when its owner releases it, and the lend
+        # ends with it
+        {
+            Program p = tenant("sqlite", "lend-lifetime-ds", False);
+            TrackedDatasource tds(connstr, "lent");
+            sqlutil_lend_datasource(tds, p);
+            remove tds;
+            assertTrue(TrackedDatasource::destroyed.lent, "a lent datasource that the host released");
+            # another datasource is not lent to the Program by the lend of the released one
+            Datasource other(connstr);
+            assertFalse(sqlutil_return_datasource(other, p), "another datasource");
+        }
+        # a datasource that is lent to a Program that exists and to one that was deleted is returned from the first one
+        {
+            Program p = tenant("sqlite", "lend-lifetime-live", False);
+            Program q = tenant("sqlite", "lend-lifetime-deleted", False);
+            sqlutil_lend_datasource(ds, p);
+            sqlutil_lend_datasource(ds, q);
+            delete q;
+            assertTrue(sqlutil_return_datasource(ds, p), "returned from the Program that exists");
+            assertFalse(sqlutil_return_datasource(ds), "nothing left to return");
+        }
+    }
+}

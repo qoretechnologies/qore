@@ -50,6 +50,13 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         transient *list<string> driver_option_keys;
     }
 
+    private:internal {
+        # the ID of the Program whose code created the object (SandboxManager::getCallerProgramId()), or nothing if it
+        # is unknown, which getDatasource() needs to refuse the connection to restricted code that was only lent the
+        # object (qore#8977); it is never taken from serialized data: the code that deserializes an object owns it
+        transient *int ds_owner = SandboxManager::getCallerProgramId();
+    }
+
     # assigs the object's members after deserialization
     private:internal deserializeMembers(hash<auto> members) {
         # create datasource
@@ -61,6 +68,9 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         AbstractDatabase::loadModule(ds);
 
         l = new Mutex();
+        # the code that deserializes the object owns it, as it owns an object that it creates: the datasource that the
+        # data describes is chosen under its own policy (sqlutil_get_ds())
+        ds_owner = SandboxManager::getCallerProgramId();
 
         self += members;
     }
@@ -614,8 +624,158 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     }
 
     #! gets the underlying AbstractDatasource
+    /** Restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code of a
+        tenant, that did not create this object gets no connection from it unless its sandbox created the datasource
+        (see getCallerConnectionOwner() and @ref sqlutil_sandbox_connection_owner): the connection runs any SQL, so a
+        table, database or schema object on another datasource that the host lent it gives it no more than the
+        object's own methods, which the policy of the sandbox governs.  The code of the library that acts for its
+        caller, and code that no sandbox restricts, get it as before
+
+        @return the underlying datasource
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
+        datasource and is not library code (see
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()")
+
+        @since %SqlUtil 3.11.0 the restriction
+    */
     Qore::SQL::AbstractDatasource getDatasource() {
+        # the decision reads the frame of this method: the check is not in a helper (qore#8977); the immediate caller
+        # is read only for code that is restricted from database access, as the check needs it only then
+        *int owner = sqlutil_connection_owner(ds_owner, ds);
+        SandboxManager::checkSecretAccess(owner, "datasource");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return ds;
+    }
+
+    #! Returns the owner of the object's connection for the calling code
+    /** The calling code owns the connection if its sandbox created the object's datasource, whoever created the
+        object; otherwise the object's owner does (see getDatasourceOwner() and @ref sqlutil_sandbox_connection_owner).
+        The library's methods that give the connection, or run SQL that the caller gives on it, decide with it
+
+        @return the ID of the Program of the calling code if its sandbox created the datasource (or no sandbox governs
+        it) and it is not restricted from database access (see @ref SqlUtil::sqlutil_connection_owner()
+        "sqlutil_connection_owner()"), otherwise the ID of the owner's Program, or @ref nothing if it is unknown
+
+        @since %SqlUtil 3.11.0
+    */
+    final *int getCallerConnectionOwner() {
+        return sqlutil_connection_owner(ds_owner, ds);
+    }
+
+    #! Returns @ref True if the given datasource is this object's datasource
+    /** It gives nothing that the caller does not have: the caller has the datasource that it compares.  Library code
+        that decides whether two objects use the same connection uses it instead of getDatasource(), which restricted
+        code that did not create the object may not call
+
+        @param other the datasource to compare with
+
+        @return @ref True if \a other is the datasource of this object
+
+        @note final: the library calls it on objects that its callers give with the datasource of another object, which
+        a subclass would receive (qore#8977)
+
+        @since %SqlUtil 3.11.0
+    */
+    final bool usesDatasource(AbstractDatasource other) {
+        return ds == other;
+    }
+
+    #! Returns the ID of the Program whose code owns the object, to which getDatasource() gives the connection
+    /** The owner is the code that created the object, or for an object that the library created on the connection of
+        another object (a table of a database object, for example), the owner of that object.  The ID tells nothing
+        more than which code the object belongs to; the library's objects that use the connection of an object that
+        they are given (the mappers of @ref TableMapper, for example) take it as their own owner, so that they give
+        the connection to no other code than the object does
+
+        @return the ID of the owner's Program (see
+        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), or @ref nothing if it
+        is unknown
+
+        @since %SqlUtil 3.11.0
+    */
+    final *int getDatasourceOwner() {
+        return ds_owner;
+    }
+
+    #! Returns @ref True if the code that the library acts for may use this object's connection itself
+    /** The library calls it before it runs SQL that its caller gives on this object's connection, or calls code of its
+        caller with the connection, where the code of the library, not the caller, calls the methods that give the
+        connection (as getDatasource() does when the caller calls it, the decision is about the code that the
+        library acts for, the first caller outside the modules): such code may use the connection if it owns this
+        object (see getDatasourceOwner()), if its sandbox created the connection, or if it is neither restricted
+        (also from database access) nor code of a tenant.  It tells the caller nothing but whether it may use the
+        connection
+
+        @return @ref True if the calling code may use this object's connection itself
+
+        @since %SqlUtil 3.11.0
+    */
+    final bool callerMayUseConnection() {
+        # the owner of this object or of its connection (qore#8977)
+        if (sqlutil_caller_owns_object_connection(ds_owner, ds)) {
+            return True;
+        }
+        if (sqlutil_caller_lacks_host_data_access()) {
+            return False;
+        }
+        # a tenant: the code of a sandbox with an isolation domain; getCallerIsolationDomain() raises
+        # SANDBOX-ISOLATION-ERROR when the calling code mixes the code of several tenants, which may not use it either
+        try {
+            return !exists SandboxManager::getCallerIsolationDomain();
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! Gives this object, which the calling code owns, another owner (for the library)
+    /** An object gets the code that creates it as its owner.  An object that the library creates on the connection of
+        another object, which the calling code may only have been lent (a table of a database object, for example),
+        belongs to the owner of that object instead, so that its getDatasource() gives the connection to no other code
+        than that object's does (qore#8977): the library gives it that owner with this method.  The owner of an object
+        that the calling code does not own is not changed, so that the call can give other code only the connection
+        of an object that the calling code could give it itself; an application does not call it
+
+        @param owner the ID of the Program of the new owner (see getDatasourceOwner())
+
+        @return @ref True if the owner was changed, @ref False if the calling code does not own the object
+
+        @since %SqlUtil 3.11.0
+    */
+    final bool setDatasourceOwner(*int owner) {
+        # an object whose owner is unknown is not given one by code whose Program is unknown as well
+        if (!exists ds_owner || ds_owner != SandboxManager::getCallerProgramId()) {
+            return False;
+        }
+        ds_owner = owner;
+        return True;
+    }
+
+    # gives an object that the library created on this object's connection this object's owner (qore#8977): the
+    # library calls it on an object that it has just created on this object's connection, before the object is put in
+    # a table cache or reaches any other code.  A subclass can call it, also one that restricted code declared, so it
+    # changes only the owner of an object of this object's own connection: such a subclass is created on a connection
+    # that its code holds, and gives an object of that connection only an owner that it could give it itself
+    final private passDatasourceOwner(AbstractSqlUtilBase obj) {
+        if (obj.ds != ds) {
+            throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not given to an object of "
+                "another connection (%y)", dsdesc, obj.dsdesc);
+        }
+        obj.ds_owner = ds_owner;
+    }
+
+    # gives this object, which the library has just created on the connection of the given object, that object's owner
+    # (qore#8977; see AbstractTable::getTable()); as passDatasourceOwner(), only from an object of this object's own
+    # connection
+    final private takeDatasourceOwnerOf(AbstractSqlUtilBase src) {
+        if (src.ds != ds) {
+            throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not taken by an object of "
+                "another connection (%y)", src.dsdesc, dsdesc);
+        }
+        ds_owner = src.ds_owner;
     }
 
     #! returns the database driver name

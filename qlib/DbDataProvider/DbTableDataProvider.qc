@@ -334,11 +334,20 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     }
 
     private {
-        #! the table
+        #! lock for the database object of the table's connection
+        Mutex db_lock();
+    }
+
+    private:internal {
+        # the table; private:internal, as a subclass that put a table that it was lent in place of a table of a class of
+        # its own would have the library act on the lent table's connection with what the class of its own gives it,
+        # such as the template that alignTable() gives getAlignSql() (qore#8977)
         AbstractTable table;
 
-        #! lock for "db"
-        Mutex db_lock();
+        # the database object of the table's connection (see getTableDatabase()); it is not kept in the member db of
+        # DbDataProviderBase, which a subclass reads: a subclass that restricted code declares over a table that it
+        # was lent would get a database object of the table's connection, which gives any table of it (qore#8977)
+        *AbstractDatabase table_db;
     }
 
     #! Creates the object
@@ -460,16 +469,50 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     /** @return custom data mapper runtime keys
     */
     *hash<string, hash<MapperRuntimeKeyInfo>> getMapperRuntimeKeys() {
-        # make sure the database object is in place
-        if (!db) {
+        # the sequence keys use the database object of the table's connection (see doSequenceKey())
+        *hash<string, hash<MapperRuntimeKeyInfo>> rv = DbDataProviderBase::getMapperRuntimeKeys();
+        rv.sequence.handler = \doSequenceKey();
+        rv.sequence_currval.handler = \doSequenceCurrvalKey();
+        return rv;
+    }
+
+    #! Processes the \c sequence runtime key in mappers as a mapper key handler
+    /** The sequence is of the table's connection
+
+        @since DbDataProvider 2.5 the database object of the table's connection is not kept in the member \c db
+    */
+    int doSequenceKey(string sequence_name, hash<auto> ctx, *reference<bool> missing_input) {
+        on_error rethrow $1.err, sprintf("%s (mapper 'sequence' error; sequence: %y)", $1.desc, sequence_name);
+        return getTableDatabase().getNextSequenceValue(sequence_name);
+    }
+
+    #! Processes the \c sequence_currval runtime key in mappers as a mapper key handler
+    /** The sequence is of the table's connection
+
+        @since DbDataProvider 2.5 the database object of the table's connection is not kept in the member \c db
+    */
+    int doSequenceCurrvalKey(string sequence_name, hash<auto> ctx, *reference<bool> missing_input) {
+        on_error rethrow $1.err, sprintf("%s (mapper 'sequence_currval' error; sequence: %y)", $1.desc,
+            sequence_name);
+        return getTableDatabase().getCurrentSequenceValue(sequence_name);
+    }
+
+    # returns the database object of the table's connection, which belongs to the table's owner from its creation, as
+    # a table of a database object belongs to the database's owner (qore#8977)
+    private:internal AbstractDatabase getTableDatabase() {
+        if (!table_db) {
             db_lock.lock();
             on_exit db_lock.unlock();
 
-            if (!db) {
-                db = AbstractDatabase::getDatabase(table.getDatasource());
+            if (!table_db) {
+                # the connection and the owner are those of the same table
+                AbstractTable t = table;
+                AbstractDatabase tdb = AbstractDatabase::getDatabase(t.getDatasource());
+                tdb.setDatasourceOwner(t.getDatasourceOwner());
+                table_db = tdb;
             }
         }
-        return DbDataProviderBase::getMapperRuntimeKeys();
+        return table_db;
     }
 
     #! Returns the search condition for a where hash, which may be a SqlUtil where clause
@@ -934,10 +977,7 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
             throw "ADD-FIELD-ERROR", sprintf("field %y already exists in %y", field.getName(), table.getName());
         }
 
-        if (!db) {
-            db = AbstractDatabase::getDatabase(table.getDatasource());
-        }
-        hash<GenericColumnInfo> col = DbDataProvider::getColumnDesc(db, field, field_add_options);
+        hash<GenericColumnInfo> col = DbDataProvider::getColumnDesc(getTableDatabase(), field, field_add_options);
         table_desc.columns{field.getName()} = col;
 
         alignTable(table_desc);
@@ -957,10 +997,8 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 table.getName(), keys table_desc.columns);
         }
 
-        if (!db) {
-            db = AbstractDatabase::getDatabase(table.getDatasource());
-        }
-        hash<GenericColumnInfo> col = DbDataProvider::getColumnDesc(db, field, field_update_options);
+        hash<GenericColumnInfo> col = DbDataProvider::getColumnDesc(getTableDatabase(), field,
+            field_update_options);
         hash<auto> align_opts;
         if (name != field.getName()) {
             if (table_desc.columns{field.getName()}) {
@@ -998,27 +1036,29 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
                 table.getName(), keys table_desc.columns);
         }
 
-        if (!db) {
-            db = AbstractDatabase::getDatabase(table.getDatasource());
-        }
-
         if (*list<auto> sqll = table.getDropColumnSql(name)) {
             execDdlSql(sqll);
         }
     }
 
-    #! Align table with the given description
-    private alignTable(hash<auto> table_desc, *hash<auto> align_opts) {
-        AbstractTable new_table = AbstractTable::getTable(table.getDatasource(), table.getName());
+    # aligns the table with the given description; private:internal, as it runs the SQL that the table gives on the
+    # table's connection (qore#8977)
+    private:internal alignTable(hash<auto> table_desc, *hash<auto> align_opts) {
+        # the template belongs to the table's owner, as the tables that the library creates on the connection of
+        # another object do, and it is made on the connection of the table that aligns it (qore#8977)
+        AbstractTable t = table;
+        AbstractTable new_table = AbstractTable::getTable(t.getDatasource(), t.getName(), {"datasource_of": t});
         new_table.setupTable(table_desc);
 
-        if (*list<auto> sqll = table.getAlignSql(new_table, align_opts)) {
+        if (*list<auto> sqll = t.getAlignSql(new_table, align_opts)) {
             execDdlSql(sqll);
         }
     }
 
-    #! Executes the given DDL SQL string list
-    private execDdlSql(list<auto> sqll) {
+    # executes the given DDL SQL string list on the table's connection; private:internal, as it runs any SQL that it
+    # is given: a subclass that restricted code declares over a table that it was lent would run SQL of its own on the
+    # lent table's connection (qore#8977)
+    private:internal execDdlSql(list<auto> sqll) {
         AbstractDatasource ds = table.getDatasource();
         {
             bool in_trans = ds.currentThreadInTransaction();

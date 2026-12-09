@@ -420,8 +420,21 @@ t.tryExec("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
+        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
         */
     auto tryExec(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return tryExecArgsImpl(sql, argv);
     }
 
@@ -435,8 +448,21 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
         @param args the bind / placeholder or other arguments corresponding to the SQL string
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
+        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
         */
     auto tryExecArgs(string sql, *softlist<auto> args) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return tryExecArgsImpl(sql, args);
     }
 
@@ -451,8 +477,21 @@ t.tryExecRaw("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
+        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
         */
     auto tryExecRaw(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return tryExecRawImpl(sql);
     }
 
@@ -488,6 +527,18 @@ list l = db.getAlignSql(schema_hash);
         caller
     */
     list<auto> getAlignSql(hash schema_hash, *hash<auto> opt, *Tables table_cache) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
         validateHashKeysForWhitespaces(schema_hash);
@@ -497,6 +548,13 @@ list l = db.getAlignSql(schema_hash);
 
         if (!table_cache)
             table_cache = new Tables();
+        # the table objects that the alignment creates on this object's connection belong to this object's owner from
+        # their creation, before they are put in the caller's table cache or its callbacks run (qore#8977); this is a
+        # backstop for an object that a driver creates otherwise, also when the alignment raises an error
+        *hash<auto> cached_before = table_cache.getHash();
+        on_exit passDatasourceOwnerToNewTables(table_cache, cached_before);
+        # the options of the tables that the alignment creates on this object's connection
+        hash<auto> table_opts = {"datasource_of": self};
 
         # setup db table cache
         opt.db_table_cache = new Tables();
@@ -519,8 +577,8 @@ list l = db.getAlignSql(schema_hash);
 
             # the tables of the alignment are created with the datasource that the calling code gave with this
             # object (qore#8947)
-            Table t(ds, th.key, {"caller_datasource": True});
-            if (t.checkExistence() && !(new Table(ds, th.value)).checkExistence()) {
+            Table t(ds, th.key, table_opts + {"caller_datasource": True});
+            if (t.checkExistence() && !(new Table(ds, th.value, table_opts)).checkExistence()) {
                 table_renames{th.value} = t;
             }
         }
@@ -530,7 +588,7 @@ list l = db.getAlignSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.tables, drv);
         hash<string, code<list<auto>()>> prepared_tables;
         if (schema_hash.tables) {
-            table_cache.populate(ds, schema_hash.tables, copt);
+            table_cache.populate(ds, schema_hash.tables, copt + table_opts);
             *hash<string, bool> renamed = map {$1: True}, keys table_renames;
             opt.foreign_constraint_alignment = getForeignConstraintAlignmentUnlocked(schema_hash, table_cache,
                 opt.db_table_cache, renamed);
@@ -619,7 +677,7 @@ list l = db.getAlignSql(schema_hash);
             if (opt.db_table_cache.hasKey(name))
                 t = opt.db_table_cache{name};
             else {
-                t = (new Table(ds, name)).getTable();
+                t = (new Table(ds, name, table_opts)).getTable();
                 # store in db_table_cache
                 opt.db_table_cache.add(name, t);
             }
@@ -724,14 +782,14 @@ list l = db.getDropSchemaSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.procedures, drv);
 
         # drop procedures
-        tl = dropSqlUnlocked("procedure", schema_hash, \getProcedure(), \makeProcedure(), opt, Type::String);
+        tl = dropSqlUnlocked("procedure", schema_hash, \getProcedure(), \makeProcedureIntern(), opt, Type::String);
         if (tl) l += tl;
 
         # now process DB functions
         AbstractDatabase::checkDriverOptions(\schema_hash.functions, drv);
 
         # drop functions
-        tl = dropSqlUnlocked("function", schema_hash, \getFunction(), \makeFunction(), opt, Type::String);
+        tl = dropSqlUnlocked("function", schema_hash, \getFunction(), \makeFunctionIntern(), opt, Type::String);
         if (tl) l += tl;
 
         # now process DB tables
@@ -1125,6 +1183,16 @@ AbstractTable table = db.makeTable("table", th);
         @see SqlUtil::AbstractTable::constructor()
     */
     AbstractTable makeTable(string name, hash<auto> desc, *hash<auto> opts) {
+        # the method takes SQL text from the caller (a table description: native column types and default values, the
+        # source of triggers and check constraints, index expressions and partition bounds), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         # issue #4396: convert letters to lower case if necessary
         if (!opts.native_case) {
             name = name.lwr();
@@ -1132,9 +1200,23 @@ AbstractTable table = db.makeTable("table", th);
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
         # which it shares through the template cache (issue #5584)
         Tables cache = opts.table_cache ?? new Tables();
-        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache, "caller_datasource": True});
+        # the table belongs to this object's owner from its creation (qore#8977), as do the target tables that its
+        # cache gets
+        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache, "caller_datasource": True,
+            "datasource_of": self});
         t.setupTable(desc, opts + {"table_cache": cache});
         return t;
+    }
+
+    # gives the table objects of this object's connection in the given table cache that are not in the given hash of
+    # its previous objects, which the schema alignment created, this object's owner (qore#8977): a backstop, as the
+    # alignment creates its tables with this owner (see getAlignSql())
+    private:internal passDatasourceOwnerToNewTables(Tables cache, *hash<auto> before) {
+        foreach hash<auto> i in (cache.getHash().pairIterator()) {
+            if (before{i.key} != i.value && i.value.usesDatasource(ds)) {
+                passDatasourceOwner(i.value);
+            }
+        }
     }
 
     #! returns @ref True "True" if the database driver supports temporary tables
@@ -1208,6 +1290,16 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
         @since %SqlUtil 3.1
     */
     AbstractTable createTempTable(string name, hash<auto> columns, *hash<auto> opts) {
+        # the method takes SQL text from the caller (a table description: native column types and default values, the
+        # source of triggers and check constraints, index expressions and partition bounds), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         if (!supportsTempTables()) {
             throw "TEMP-TABLE-ERROR", sprintf("the %y driver does not support temporary tables", getDriverName());
         }
@@ -1282,6 +1374,21 @@ AbstractFunction f = db.makeFunction("update_queue", src);
         @throw OPTION-ERROR invalid or unsupported option passed
     */
     AbstractFunction makeFunction(string name, string src, *hash<auto> opts) {
+        # the method takes SQL text from the caller (the source of a function or a procedure, which the object that it
+        # gives writes), which runs on the connection: only code that may take the connection (getDatasource()) calls
+        # it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method
+        # that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return makeFunctionIntern(name, src, opts);
+    }
+
+    #! makeFunction() without the check of the caller, for the library's own SQL (qore#8977)
+    private AbstractFunction makeFunctionIntern(string name, string src, *hash<auto> opts) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opts);
 
         # issue #4396: convert letters to lower case if necessary
@@ -1308,6 +1415,21 @@ AbstractFunction f = db.makeProcedure("get_queue_info", src);
         @throw OPTION-ERROR invalid or unsupported option passed
     */
     AbstractFunction makeProcedure(string name, string src, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the source of a function or a procedure, which the object that it
+        # gives writes), which runs on the connection: only code that may take the connection (getDatasource()) calls
+        # it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method
+        # that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return makeProcedureIntern(name, src, opt);
+    }
+
+    #! makeProcedure() without the check of the caller, for the library's own SQL (qore#8977)
+    private AbstractFunction makeProcedureIntern(string name, string src, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opt);
 
         # issue #4396: convert letters to lower case if necessary
@@ -1335,7 +1457,7 @@ db.dropFunctionIfExists(name);
         *AbstractFunction f = getFunction(name);
         if (!f)
             return False;
-        return AbstractDatabase::doDrop(f.getDropSql(opt), "function", name, opt);
+        return doDropIntern(f.getDropSql(opt), "function", name, opt);
     }
 
     #! drops the given procedure if it exists; returns @ref True "True" if the procedure was dropped, @ref False "False" if not
@@ -1356,7 +1478,7 @@ db.dropProcedureIfExists(name);
         *AbstractFunction f = getProcedure(name);
         if (!f)
             return False;
-        return AbstractDatabase::doDrop(f.getDropSql(opt), "procedure", name, opt);
+        return doDropIntern(f.getDropSql(opt), "procedure", name, opt);
     }
 
     #! drops the given sequence if it exists; returns @ref True "True" if the sequence was dropped, @ref False "False" if not
@@ -1377,7 +1499,7 @@ db.dropSequenceIfExists(name);
         *AbstractSequence seq = getSequence(name);
         if (!seq)
             return False;
-        return AbstractDatabase::doDrop(seq.getDropSql(opt), "sequence", name, opt);
+        return doDropIntern(seq.getDropSql(opt), "sequence", name, opt);
     }
 
     #! drops the given view if it exists; returns @ref True "True" if the view was dropped, @ref False "False" if not
@@ -1398,7 +1520,7 @@ db.dropViewIfExists(name);
         *AbstractView obj = getView(name);
         if (!obj)
             return False;
-        return AbstractDatabase::doDrop(obj.getDropSql(opt), "view", name, opt);
+        return doDropIntern(obj.getDropSql(opt), "view", name, opt);
     }
 
     #! drops the given table if it exists; returns @ref True "True" if the table was dropped, @ref False "False" if not
@@ -1516,6 +1638,20 @@ string sql = db.getDropTableSqlIfExists(name);
     }
 
     bool doDrop(*softlist l, string type, string name, *hash<auto> opt) {
+        # the method takes SQL text from the caller (SQL statements, which it runs), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return doDropIntern(l, type, name, opt);
+    }
+
+    #! doDrop() without the check of the caller, for the library's own SQL (qore#8977)
+    private bool doDropIntern(*softlist l, string type, string name, *hash<auto> opt) {
         if (l) {
             AbstractDatabase::doCallback(opt, l, AC_Drop, type, name);
             on_success ds.commit();
@@ -1540,6 +1676,18 @@ list l = db.getAlignFunctionSql(f);
         @throw OPTION-ERROR invalid or unsupported option passed
         */
     list<auto> getAlignFunctionSql(AbstractFunction f, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
 
         *AbstractFunction of = getFunctionImpl(f.name);
@@ -1571,6 +1719,18 @@ list l = db.getAlignProcedureSql(f);
         @throw OPTION-ERROR invalid or unsupported option passed
         */
     list<auto> getAlignProcedureSql(AbstractFunction f, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         *AbstractFunction of = getProcedureImpl(f.name);
 
         list l = ();
@@ -1595,9 +1755,27 @@ list l = db.getAlignProcedureSql(f);
 
         @return an AbstractTable argument for the given table name or @ref nothing if the table cannot be found
         */
-    *AbstractTable getTable(string name) {
-        AbstractTable t = AbstractTable::getTable(ds, name);
+    final *AbstractTable getTable(string name) {
+        AbstractTable t = getTableImpl(name);
+        # a table of this object's connection belongs to this object's owner (qore#8977), whichever driver created it
+        if (t.usesDatasource(ds)) {
+            passDatasourceOwner(t);
+        }
         return t.checkExistence() ? t : NOTHING;
+    }
+
+    #! returns an AbstractTable object for the given table name, which may not exist; for getTable()
+    /** A driver reimplements it to create the table with options of its own; getTable() gives the table this object's
+        owner and checks that it exists
+
+        @param name the uniquely-identifying name of the table
+
+        @return the table object, created on this object's connection
+
+        @since %SqlUtil 3.11.0
+    */
+    private AbstractTable getTableImpl(string name) {
+        return AbstractTable::getTable(ds, name, {"datasource_of": self});
     }
 
     #! returns an AbstractSequence argument for the given sequence name or @ref nothing if the sequence cannot be found

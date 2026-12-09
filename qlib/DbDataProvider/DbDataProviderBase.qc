@@ -26,9 +26,14 @@
 public namespace DbDataProvider {
 #! The database data provider base class
 public class DbDataProviderBase inherits AbstractDataProvider {
-    private {
-        #! the database object, if required
+    private:internal {
+        # the database object, if required; private:internal, as a subclass that put a database object that it was lent
+        # in place of one of its own would act on the lent object's connection with the decisions taken for its own
+        # (qore#8977): subclasses read it with getDatabaseObject(), and set it once with setDatabaseObject()
         AbstractDatabase db;
+    }
+
+    private {
 
         #! Constructor options
         const ConstructorOptions = {
@@ -107,6 +112,30 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     */
     bool requiresTransactionManagement() {
         return True;
+    }
+
+    #! Returns the database object of the provider (for subclasses)
+    /** @return the database object that the provider was created with, if any
+
+        @since DbDataProvider 2.5
+    */
+    final private *AbstractDatabase getDatabaseObject() {
+        return db;
+    }
+
+    #! Sets the database object of a provider that was created without one (for the constructors of subclasses)
+    /** @param new_db the database object of the provider
+
+        @throw DB-PROVIDER-ERROR the provider already has a database object: it is not replaced
+
+        @since DbDataProvider 2.5
+    */
+    final private setDatabaseObject(AbstractDatabase new_db) {
+        if (db) {
+            throw "DB-PROVIDER-ERROR", sprintf("data provider %y already has a database object; it is not replaced",
+                self.className());
+        }
+        db = new_db;
     }
 
     #! Begins a transaction in the datasource
@@ -188,10 +217,36 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         }
     }
 
+    #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
+    /** Restricted code may give no SQL text (see checkRawSqlAllowed()); code of a tenant, and other code that the
+        library acts for, may give it only on the connection of a database object that it owns, or on a connection that
+        its sandbox created (see @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
+        "AbstractSqlUtilBase::callerMayUseConnection()"): SQL text runs on the connection as it is, with every table of
+        the connection, as @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it,
+        which such code may not call on a database object that it was only lent (qore#8977)
+
+        @param what what the caller gives, for the error message
+
+        @throw DB-SANDBOX-ERROR a sandbox governs the caller
+        @throw PERMISSION-DENIED the calling code may not use the connection of the database object
+
+        @since DbDataProvider 2.5
+    */
+    final private checkSqlOnConnection(string what) {
+        DbDataProviderBase::checkRawSqlAllowed(what);
+        *AbstractDatabase d = db;
+        if (d && !d.callerMayUseConnection()) {
+            throw "PERMISSION-DENIED", sprintf("code of a tenant that was only lent the database object of %y cannot "
+                "give %s: it is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
+        }
+    }
+
     #! Returns a table description hash from a field description
     /** @throw TABLE-DESC-ERROR error in table description
         @throw DB-SANDBOX-ERROR a sandbox governs the caller and an index column is not a field (it would be written
         into the SQL as an expression)
+        @throw PERMISSION-DENIED an index column is not a field, and the calling code may not use the connection of the
+        database object (see checkSqlOnConnection(); since DbDataProvider 2.5)
     */
     hash<auto> makeTableDesc(string name, hash<string, AbstractDataField> fields, *hash<auto> opts) {
         hash<string, hash<GenericColumnInfo>> cols = map {$1.key: getColumnDesc(db, $1.value, opts)},
@@ -220,14 +275,13 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         }
         # process indexes
         if (opts.indexes) {
-            # an index column that is not a column is written into the SQL as an expression (qore#6578)
-            if (SandboxManager::isRestricted()) {
-                foreach hash<auto> ix in (opts.indexes.pairIterator()) {
-                    foreach auto col in (ix.value.typeCode() == NT_HASH ? ix.value.columns : ()) {
-                        if (col.typeCode() != NT_STRING || !fields{col}) {
-                            DbDataProviderBase::checkRawSqlAllowed(sprintf("the index expression %y of index %y "
-                                "(an index column must be a field)", col, ix.key));
-                        }
+            # an index column that is not a column is written into the SQL as an expression (qore#6578), which code
+            # of a tenant gives only on the connection of a database object that it owns (qore#8977)
+            foreach hash<auto> ix in (opts.indexes.pairIterator()) {
+                foreach auto col in (ix.value.typeCode() == NT_HASH ? ix.value.columns : ()) {
+                    if (col.typeCode() != NT_STRING || !fields{col}) {
+                        checkSqlOnConnection(sprintf("the index expression %y of index %y (an index column must be a "
+                            "field)", col, ix.key));
                     }
                 }
             }
@@ -310,8 +364,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
           of an insert-select; see @ref SqlUtil::AbstractTable::getSubtableFromObject()
           "AbstractTable::getSubtableFromObject()"); an object that the lookup creates when it is called for such code
           is not one that the code was given
-        - a table object gives its connection to the code that holds it
-          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        - a table object that the lookup returns for such code and that the code does not own gives it no connection
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()"), nor any SQL or
+          statement of its own on the connection (the \c tryExec*() and \c getStatement*() methods of
+          @ref SqlUtil::AbstractTable "AbstractTable"); only a table object that the code owns
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()") gives
+          it the connection
 
         A lookup that serves such code therefore returns only the tables that the code may use; it can tell such code
         from the host's own (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" and

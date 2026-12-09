@@ -145,8 +145,24 @@ public namespace Schema {
             return getVersionImpl();
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
         #! returns the datasource used for the schema
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
+            datasource and is not library code: the connection is not given to code that was only lent the object (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return ds;
         }
 

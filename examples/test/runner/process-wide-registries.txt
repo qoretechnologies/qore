@@ -423,7 +423,6 @@ gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
-gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::makeTableDesc
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
@@ -673,10 +672,13 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
+helper - qlib/SqlUtil/SqlUtil.qm sqlutil_check_lending_caller
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_lend_datasource lent-datasources
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserializer
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer
 entry handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_table_resolver table-resolver
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_return_datasource lent-datasources
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types

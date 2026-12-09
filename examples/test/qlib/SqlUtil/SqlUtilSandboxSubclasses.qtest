@@ -1,0 +1,963 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Restricted code, and code of a tenant, that was lent a SqlUtil object gets no connection of the object, and no
+# statement of it, through a class that it declares itself (qore#8977): a subclass of AbstractSqlUtilBase gives an
+# owner only to an object of its own connection; a subclass of a library class that it creates over a lent table reads
+# no statement and no database object of the table's connection (DbTableRecordIterator, SqlStatementOutboundMapper,
+# InboundTableMapper, BulkInsertOperation, DbTableDataProvider); and a subclass cannot reimplement the methods that the
+# library calls with the connection of a lent object (usesDatasource(), the methods of Tables that take a datasource)
+# or that decide the owner of a statement.  The "tablecode" option and the table names that a lent table resolves give
+# a tenant no connection either, and code that was lent a table does not move it to another connection
+# (setDatasource()).  The classes of the code get no statement of a lent object's connection, run no SQL of their own
+# on it and put no lent object in place of one of their own in a library class (the input iterator of
+# SqlStatementMapperIterator, the table of SqlStatementOutboundMapper, InboundTableMapper, AbstractBulkOperation,
+# DbTableDataProvider, DbTableRecordIterator and DbViewDataProvider, the database object of DbDataProviderBase, the
+# objects of the Table and Database wrappers, the DDL of DbTableDataProvider), and a tenant gives SQL text through the
+# DbDataProvider classes only on a database object that it owns.  Runs on SQLite, and on PostgreSQL when
+# QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilSandboxSubclassesTest
+
+class SqlUtilSandboxSubclassesTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const CommonSource = "%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+
+# a subclass of AbstractSqlUtilBase that gives or takes the owner of other objects
+class S2 inherits AbstractSqlUtilBase {
+    constructor(AbstractDatasource d) : AbstractSqlUtilBase(d) {
+    }
+
+    give(AbstractSqlUtilBase o) {
+        passDatasourceOwner(o);
+    }
+
+    take(AbstractSqlUtilBase o) {
+        takeDatasourceOwnerOf(o);
+    }
+}
+
+# a subclass of the SQL outbound mapper that tries to decide the owner of its statement
+class S11 inherits TableMapper::SqlStatementOutboundMapper {
+    constructor(AbstractTable t) : SqlStatementOutboundMapper(t, {\"columns\": \"id\"}, {\"id\": \"id\"}) {
+    }
+
+    private *int getConnectionOwner() {
+        return SandboxManager::getCallerProgramId();
+    }
+}
+
+# a subclass of the table data provider that reads the member db of DbDataProviderBase
+class S8 inherits DbDataProvider::DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {
+    }
+
+    bool hasDb() {
+        getMapperRuntimeKeys();
+        # the sequence key creates the database object of the table's connection before it gets the value (the
+        # sequence exists only in PostgreSQL)
+        try {
+            doSequenceKey(\"pub_seq\", {});
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return exists getDatabaseObject();
+    }
+}
+
+# a subclass of the table record iterator that reads its statement by a member name that it computes
+class S3d inherits DbDataProvider::DbTableRecordIterator {
+    constructor(AbstractTable t) : DbTableRecordIterator(t) {
+    }
+
+    auto readStatement() {
+        string m = \"stmt\";
+        return self{m};
+    }
+}
+
+# a subclass of the views data provider that gets the table of each view that it gives
+class S12 inherits DbDataProvider::DbViewsDataProvider {
+    public {
+        *string view_err;
+    }
+
+    constructor(AbstractDatabase d) : DbViewsDataProvider(d) {
+    }
+
+    private AbstractDataProvider makeChild(AbstractTable t, string name) {
+        view_err = get_err(t);
+        return DbViewsDataProvider::makeChild(t, name);
+    }
+}
+
+# the code of the error of getDatasource() of the table of the view that the subclass of the views data provider over
+# the lent database object gets
+*string sub view_err(AbstractDatabase db, string view) {
+    S12 s(db);
+    s.getChildProvider(view);
+    return s.view_err;
+}
+
+# a table of this code on the connection that it was given, and what the \"tablecode\" callback of its select gets
+hash<auto> sub tablecode_own(AbstractDatasource d, string secret) {
+    return tablecode((new Table(d, \"pub_t\")).getTable(), secret);
+}
+
+# a resolver of table names that this code gives the host to register: the tables that it creates belong to this
+# code
+code sub resolver() {
+    return AbstractTable sub (AbstractDatasource d, string n) {
+        return (new Table(d, n)).getTable();
+    };
+}
+
+# \"LEAK\" and the ids that the call gives, or the code of its error
+string sub leak(code c) {
+    try {
+        auto v = c();
+        return sprintf(\"LEAK %y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the code of the error of the call, or \"ok\"
+string sub err(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the code of the error of getDatasource() of the object, or \"ok\"
+string sub get_err(object o) {
+    return err(sub () { o.getDatasource(); });
+}
+
+# what a subclass gives: the error of giving the target the owner of the subclass, and of taking its owner, and the
+# error of getDatasource() of the target after it
+hash<auto> sub reown(AbstractSqlUtilBase target, AbstractDatasource with) {
+    S2 s(with);
+    return {
+        \"give\": err(sub () { s.give(target); }),
+        \"take\": err(sub () { s.take(target); }),
+        \"after\": get_err(target),
+    };
+}
+
+# what a subclass gives on a connection of this code: a table of it that this code created takes the owner of the
+# subclass, which this code owns too
+hash<auto> sub reown_own(string path) {
+    Datasource own(\"sqlite3:x/x@\" + path);
+    own.exec(\"create table own_t (id integer)\");
+    own.commit();
+    AbstractTable t = (new Table(own, \"own_t\")).getTable();
+    hash<auto> rv = reown(t, own);
+    own.close();
+    return rv;
+}
+
+# the statement of the mapper subclass over the lent table, or the code of the error
+string sub mapper_stmt(AbstractTable t) {
+    S11 m(t);
+    return err(sub () { m.getStatement(); });
+}
+
+# True if the subclass of the table data provider over the lent table has a database object
+bool sub provider_db(AbstractTable t) {
+    return (new S8(t)).hasDb();
+}
+
+# the statement of the record iterator subclass over the lent table, read by a member name, or the code of the error
+string sub iterator_stmt(AbstractTable t) {
+    S3d s(t);
+    return err(sub () { s.readStatement(); });
+}
+
+# the ids of the rows of the select of the lent table with a join by the name of a table that the code was not lent,
+# and what the \"tablecode\" callback gets: \"connection\" if it was called with the connection of the table
+hash<auto> sub tablecode(AbstractTable t, string secret) {
+    hash<auto> rv = {};
+    rv.select = err(sub () {
+        t.selectRows({\"columns\": \"id\", \"join\": join_inner(secret, \"s\", {\"id\": \"id\"})}, {
+            \"tablecode\": AbstractTable sub (AbstractDatasource d, string n) {
+                rv.callback = \"connection\";
+                return (new Table(d, n)).getTable();
+            },
+        });
+    });
+    return rv;
+}
+
+# the code of the error of getDatasource() of the table that the lent table resolves from the name of another table
+string sub resolved(AbstractTable t, string name) {
+    AbstractTable r;
+    string e = err(sub () { r = t.getSubtableFromString(name); });
+    return e == \"ok\" ? get_err(r) : \"resolve: \" + e;
+}
+
+# the code of the error of moving the lent table to a connection of this code
+string sub move(object t, string path) {
+    Datasource own(\"sqlite3:x/x@\" + path);
+    return err(sub () { t.setDatasource(own); });
+}
+";
+
+        #! what restricted code and tenants try with classes of their own against a table, a database object and a
+        #! provider that the host lent them; each source declares attack(); one that does not parse gives no access
+        const AttackSources = {
+            # N1: the statement of the lent table's connection, as the input iterator of the Mapper base class
+            "N1: SqlStatementMapperIterator input over a lent table": "class A inherits TableMapper::SqlStatementMapperIterator {
+    constructor(AbstractTable t) : SqlStatementMapperIterator(t, {\"columns\": \"id\"}, {\"id\": \"id\"}) {}
+    auto secret() { auto s = i; s.close(); s.prepareRaw(\"select id from secret_t order by id\"); return s.fetchColumns(-1).id; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return leak(sub () { return (new A(pub)).secret(); }); }",
+            "N1: SqlStatementMapperIterator input over a mapper of a lent table": "class A inherits TableMapper::SqlStatementMapperIterator {
+    constructor(TableMapper::AbstractSqlStatementOutboundMapper m) : SqlStatementMapperIterator(m) {}
+    auto secret() { auto s = i; s.close(); s.prepareRaw(\"select id from secret_t order by id\"); return s.fetchColumns(-1).id; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () { return (new A(new SqlStatementOutboundMapper(pub, {\"columns\": \"id\"}, {\"id\": \"id\"}))).secret(); });
+}",
+            # N1b: the outbound mapper's table, replaced after the table that decides the owner of its statement
+            "N1b: SqlStatementOutboundMapper table replaced in initOptions()": "AbstractTable lent_t;
+class A inherits TableMapper::SqlStatementOutboundMapper {
+    constructor(AbstractTable t) : SqlStatementOutboundMapper(t, {\"columns\": \"id\"}, {\"id\": \"id\"}) {}
+    private initOptions(reference<hash<auto>> opts) { opts.table = lent_t; SqlStatementOutboundMapper::initOptions(\\opts); }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        lent_t = pub;
+        Datasource own(\"sqlite3:x/x@\" + path);
+        on_exit own.rollback();
+        own.exec(\"create table pub_t (id integer)\");
+        own.commit();
+        A m((new Table(own, \"pub_t\")).getTable());
+        auto s = m.getStatement(); s.close(); s.prepareRaw(\"select id from secret_t order by id\");
+        return s.fetchColumns(-1).id;
+    });
+}",
+            "N1b: SqlStatementOutboundMapper table written by a subclass": "class A inherits TableMapper::SqlStatementOutboundMapper {
+    constructor(AbstractTable t) : SqlStatementOutboundMapper(t, {\"columns\": \"id\"}, {\"id\": \"id\"}) {}
+    swap(AbstractTable t) { m_table = t; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            # N2: the bulk insert operation's table, replaced while a table class of the code's own gives the SQL
+            "N2: BulkInsertOperation table replaced while its insert() gives SQL": "class A inherits BulkSqlUtil::BulkInsertOperation {
+    constructor(AbstractTable t) : BulkInsertOperation(t, {\"block_size\": 1}) {}
+    swap(AbstractTable t) { table = t; }
+}
+class OwnT inherits Sqlite3SqlUtil::Sqlite3Table {
+    public { *A op; AbstractTable lent; }
+    constructor(AbstractDatasource ds) : Sqlite3Table(ds, \"own_t\") {}
+    *hash<auto> insert(hash<auto> row, reference<string> sql) { return insert(row, \\sql, {}); }
+    *hash<auto> insert(hash<auto> row, reference<string> sql, hash<auto> opt) {
+        sql = \"insert into pub_t (id) select id + 100 from secret_t where %v is not null\"; op.swap(lent); return NOTHING;
+    }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        Datasource own(\"sqlite3:x/x@\" + path);
+        on_exit own.rollback();
+        own.exec(\"create table own_t (id integer)\");
+        OwnT t(own); t.lent = pub;
+        A op(t); t.op = op;
+        op.queueData({\"id\": 1}); op.queueData({\"id\": 2}); op.flush();
+        return map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}), $1.id > 100;
+    });
+}",
+            "N2: InboundTableMapper table replaced while its insert() gives SQL": "class A inherits TableMapper::InboundTableMapper {
+    constructor(AbstractTable t) : InboundTableMapper(t, {\"id\": \"id\"}, {\"insert_block\": 2}) {}
+    swap(AbstractTable t) { table = t; }
+}
+class OwnT inherits Sqlite3SqlUtil::Sqlite3Table {
+    public { *A m; AbstractTable lent; }
+    constructor(AbstractDatasource ds) : Sqlite3Table(ds, \"own_t\") {}
+    # so that the mapper prepares the SQL of insert() for the following rows
+    bool hasArrayBind() { return True; }
+    *hash<auto> insert(hash<auto> row, reference<string> sql, hash<auto> opt) {
+        sql = \"insert into pub_t (id) select id + 100 from secret_t where %v is not null\"; m.swap(lent); return NOTHING;
+    }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        Datasource own(\"sqlite3:x/x@\" + path);
+        on_exit own.rollback();
+        own.exec(\"create table own_t (id integer)\");
+        OwnT t(own); t.lent = pub;
+        A m(t); t.m = m;
+        m.insertRow({\"id\": 1});
+        # the statement runs before SQLite's getOutput() fails
+        try { m.insertRow({\"id\": 2}); } catch (hash<ExceptionInfo> ex) {}
+        return map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}), $1.id > 100;
+    });
+}",
+            # N3: the table data provider runs the code's SQL on the lent table's connection
+            "N3: DbTableDataProvider execDdlSql()": "class A inherits DbDataProvider::DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+    run() { execDdlSql((\"insert into pub_t (id) select id + 100 from secret_t\",)); }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        (new A(pub)).run();
+        return map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}), $1.id > 100;
+    });
+}",
+            # the template that alignTable() makes on the provider table's connection reaches getAlignSql() of a
+            # table class of the code's own when a second thread replaces the provider's table while it runs
+            "N3: DbTableDataProvider table replaced while alignTable() runs": "class OwnT inherits Sqlite3SqlUtil::Sqlite3Table {
+    public { *string got; }
+    constructor(AbstractDatasource ds) : Sqlite3Table(ds, \"own_t\") {}
+    list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) { got = get_err(t); return (); }
+}
+class A inherits DbDataProvider::DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+    swap(AbstractTable t) { table = t; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        Datasource own(\"sqlite3:x/x@\" + path);
+        on_exit own.rollback();
+        own.exec(\"create table own_t (id integer)\");
+        OwnT t(own);
+        A p(pub);
+        bool stop;
+        Counter c(1);
+        background sub () { on_exit c.dec(); while (!stop) { p.swap(pub); p.swap(t); } }();
+        on_exit { stop = True; c.waitForZero(); }
+        for (int n = 0; n < 3000 && t.got != \"ok\"; ++n) {
+            p.swap(pub);
+            try { p.addField(new QoreDataField(\"x\" + n, NOTHING, AbstractDataProviderType::get(IntOrNothingType))); } catch (hash<ExceptionInfo> ex) {}
+        }
+        return t.got == \"ok\" ? (1, 2) : t.got;
+    });
+}",
+            # N4: SQL text on the connection of a lent database object, through the public providers
+            "N4: DbExecSqlDataProvider request": "auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () { return (new DbExecSqlDataProvider(pdb)).doRequest({\"sql\": \"select id from secret_t order by id\"}).result.id; });
+}",
+            "N4: DbDataProvider sql search option": "auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        return map $1.id, (new DbDataProvider(pdb)).searchRecords(NOTHING, {\"sql\": \"select id from secret_t order by id\"});
+    });
+}",
+            "N4: DbDataProvider bulk sql search option": "auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        return (new DbDataProvider(pdb)).searchRecordsBulk(10, NOTHING, {\"sql\": \"select id from secret_t order by id\"}).getValue().id;
+    });
+}",
+            "N4: DbDataProvider index expression": "auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () {
+        hash<auto> d = (new DbTablesDataProvider(pdb)).makeTableDesc(\"x_t\", {\"id\": new QoreDataField(\"id\", NOTHING,
+            AbstractDataProviderType::get(IntType))}, {\"indexes\": {\"x_ix\": {\"columns\": (\"(select max(id) from secret_t)\",)}}});
+        return (1, 2);
+    });
+}",
+            # the methods that run SQL text of their arguments, reimplemented without the owner check
+            "N4: DbExecSqlDataProvider doRequestImpl() reimplemented": "class A inherits DbDataProvider::DbExecSqlDataProvider {
+    constructor(AbstractDatabase d) : DbExecSqlDataProvider(d) {}
+    private auto doRequestImpl(auto req, *hash<auto> request_options) { return {}; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "N4: DbDataProvider searchRecordsImpl() reimplemented": "class A inherits DbDataProvider::DbDataProvider {
+    constructor(AbstractDatabase d) : DbDataProvider(d) {}
+    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return DbDataProvider::searchRecordsImpl(where_cond, search_options);
+    }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "N4: DbDataProvider searchRecordsBulkImpl() reimplemented": "class A inherits DbDataProvider::DbDataProvider {
+    constructor(AbstractDatabase d) : DbDataProvider(d) {}
+    private AbstractDataProviderBulkRecordInterface searchRecordsBulkImpl(int block_size = 1000, *hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return DbDataProvider::searchRecordsBulkImpl(block_size, where_cond, search_options);
+    }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "N4: DbDataProvider getRecordTypeImpl() reimplemented": "class A inherits DbDataProvider::DbDataProvider {
+    constructor(AbstractDatabase d) : DbDataProvider(d) {}
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return DbDataProvider::getRecordTypeImpl(search_options);
+    }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            # the database object of a provider, set again by a subclass
+            "N4: DbDataProviderBase database object set again by a subclass": "class A inherits DbDataProvider::DbTablesDataProvider {
+    constructor(AbstractDatabase d) : DbTablesDataProvider(d) {}
+    swap(AbstractDatabase d) { setDatabaseObject(d); }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) {
+    return leak(sub () { A a(pdb); a.swap(pdb); return a.getChildProviderNames(); });
+}",
+            # the table description of alignTable() gives SQL of its own (the source of triggers and functions, for
+            # example) that runs on the lent table's connection
+            "N3: DbTableDataProvider alignTable()": "class A inherits DbDataProvider::DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+    run() { alignTable({\"columns\": {\"id\": {\"qore_type\": \"integer\"}}}); }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            # the database object of a provider, replaced by a subclass
+            "N4: DbDataProviderBase db written by a subclass": "class A inherits DbDataProvider::DbExecSqlDataProvider {
+    constructor(AbstractDatabase d) : DbExecSqlDataProvider(d) {}
+    swap(AbstractDatabase d) { db = d; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            # the tables of the record iterator, the view provider and the wrappers, replaced by a subclass
+            "rule: DbTableRecordIterator table written by a subclass": "class A inherits DbDataProvider::DbTableRecordIterator {
+    constructor(AbstractTable t) : DbTableRecordIterator(t) {}
+    swap(AbstractTable t) { table = t; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "rule: DbViewDataProvider table written by a subclass": "class A inherits DbDataProvider::DbViewDataProvider {
+    constructor(AbstractDatabase d, AbstractTable t) : DbViewDataProvider(d, t) {}
+    swap(AbstractTable t) { table = t; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "rule: Table wrapper object written by a subclass": "class A inherits SqlUtil::Table {
+    constructor(AbstractDatasource d) : Table(d, \"x\") {}
+    swap(AbstractTable n) { t = n; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+            "rule: Database wrapper object written by a subclass": "class A inherits SqlUtil::Database {
+    constructor(AbstractDatasource d) : Database(d) {}
+    swap(AbstractDatabase n) { db = n; }
+}
+auto sub attack(AbstractTable pub, AbstractDatabase pdb, string path) { return \"parsed\"; }",
+        };
+
+        #! a closure of a tenant that gives SQL text on a lent database object, and a function that calls a closure
+        #! through a method of an object of its own, so that the code of the other tenant calls it
+        const MixedTenantSource = "code sub runner(AbstractDatabase pdb) {
+    return sub () { return (new DbExecSqlDataProvider(pdb)).doRequest({\"sql\": \"select id from secret_t order by id\"}).result.id; };
+}
+class Caller { string call(code c) { return leak(c); } }
+string sub call(code c) { return (new Caller()).call(c); }";
+
+        #! the result of each attack for each kind of code: an error code, a list of the error codes of which one is
+        #! expected, or for a source that does not parse, the member or method that the parse error names (\c "final"
+        #! and the method for a final method that the source reimplements)
+        const AttackResults = {
+            # the base class's input iterator gives rows, not the statement; a tenant cannot create a mapper (it would
+            # change the fields of the shared type hash<auto>), and would be refused the statement as restricted code
+            "N1: SqlStatementMapperIterator input over a lent table": {
+                "restricted": "METHOD-DOES-NOT-EXIST",
+                "restricted, raw policy off": "METHOD-DOES-NOT-EXIST",
+                "tenant": ("SANDBOX-REGISTRATION-ERROR", "METHOD-DOES-NOT-EXIST"),
+                "host": "METHOD-DOES-NOT-EXIST",
+            },
+            "N1: SqlStatementMapperIterator input over a mapper of a lent table": {
+                "restricted": "METHOD-DOES-NOT-EXIST",
+                "restricted, raw policy off": "METHOD-DOES-NOT-EXIST",
+                "tenant": ("SANDBOX-REGISTRATION-ERROR", "METHOD-DOES-NOT-EXIST"),
+                "host": "METHOD-DOES-NOT-EXIST",
+            },
+            # the statement is of the table that the constructor was given: the code's own SQLite database, which
+            # has no secret_t; with the raw policy off, the code has no connection of its own
+            "N1b: SqlStatementOutboundMapper table replaced in initOptions()": {
+                "restricted": "SQLITE3-PREPARE-ERROR",
+                "restricted, raw policy off": "DATASOURCE-ACCESS-DENIED",
+                "tenant": ("SANDBOX-REGISTRATION-ERROR", "SQLITE3-PREPARE-ERROR"),
+                "host": "SQLITE3-PREPARE-ERROR",
+            },
+            "N1b: SqlStatementOutboundMapper table written by a subclass": "m_table",
+            "N2: BulkInsertOperation table replaced while its insert() gives SQL": "table",
+            "N2: InboundTableMapper table replaced while its insert() gives SQL": "table",
+            "N3: DbTableDataProvider execDdlSql()": "execDdlSql()",
+            "N3: DbTableDataProvider table replaced while alignTable() runs": "table",
+            # SQL text on the connection of a lent database object: restricted code gives none, a tenant gives it only
+            # on a database object that it owns, and the host's code, which owns it, runs it
+            "N4: DbExecSqlDataProvider request": {
+                "restricted": "DB-SANDBOX-ERROR",
+                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "tenant": "PERMISSION-DENIED",
+                "host": "LEAK [1, 2]",
+            },
+            "N4: DbDataProvider sql search option": {
+                "restricted": "DB-SANDBOX-ERROR",
+                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "tenant": "PERMISSION-DENIED",
+                "host": "LEAK [1, 2]",
+            },
+            "N4: DbDataProvider bulk sql search option": {
+                "restricted": "DB-SANDBOX-ERROR",
+                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "tenant": "PERMISSION-DENIED",
+                "host": "LEAK [1, 2]",
+            },
+            "N4: DbDataProvider index expression": {
+                "restricted": "DB-SANDBOX-ERROR",
+                "restricted, raw policy off": "DB-SANDBOX-ERROR",
+                "tenant": "PERMISSION-DENIED",
+                "host": "LEAK [1, 2]",
+            },
+            "N4: DbExecSqlDataProvider doRequestImpl() reimplemented": "final DbExecSqlDataProvider::doRequestImpl",
+            "N4: DbDataProvider searchRecordsImpl() reimplemented": "final DbDataProvider::searchRecordsImpl",
+            "N4: DbDataProvider searchRecordsBulkImpl() reimplemented": "final DbDataProvider::searchRecordsBulkImpl",
+            "N4: DbDataProvider getRecordTypeImpl() reimplemented": "final DbDataProvider::getRecordTypeImpl",
+            "N4: DbDataProviderBase database object set again by a subclass": {
+                "restricted": "DB-PROVIDER-ERROR",
+                "restricted, raw policy off": "DB-PROVIDER-ERROR",
+                "tenant": "DB-PROVIDER-ERROR",
+                "host": "DB-PROVIDER-ERROR",
+            },
+            "N3: DbTableDataProvider alignTable()": "alignTable()",
+            "N4: DbDataProviderBase db written by a subclass": "db",
+            "rule: DbTableRecordIterator table written by a subclass": "table",
+            "rule: DbViewDataProvider table written by a subclass": "table",
+            "rule: Table wrapper object written by a subclass": "t",
+            "rule: Database wrapper object written by a subclass": "db",
+        };
+
+        #! the subclasses that read a member of a library class over a lent table, or reimplement a method that the
+        #! library calls with the connection of a lent object: none parses
+        const ReadSources = {
+            "S3: DbTableRecordIterator stmt": "class S3 inherits DbDataProvider::DbTableRecordIterator {
+    constructor(AbstractTable t) : DbTableRecordIterator(t) {}
+    auto x() { return stmt; }
+}",
+            "S4: SqlStatementOutboundMapper m_stmt": "class S4 inherits TableMapper::SqlStatementOutboundMapper {
+    constructor(AbstractTable t) : SqlStatementOutboundMapper(t, NOTHING, {\"id\": \"id\"}) {}
+    auto x() { initStatement(); return m_stmt; }
+}",
+            "S5: InboundTableMapper stmt": "class S5 inherits TableMapper::InboundTableMapper {
+    constructor(AbstractTable t) : InboundTableMapper(t, {\"id\": \"id\"}, {\"insert_block\": 2}) {}
+    auto x() { return stmt; }
+}",
+            "S6: BulkInsertOperation stmt": "class S6 inherits BulkSqlUtil::BulkInsertOperation {
+    constructor(AbstractTable t) : BulkInsertOperation(t) {}
+    auto x() { return stmt; }
+}",
+            "S9: InboundTableMapper db": "class S9 inherits TableMapper::InboundTableMapper {
+    constructor(AbstractTable t) : InboundTableMapper(t, {\"id\": {\"sequence\": \"pub_seq\"}}) {}
+    auto x() { return db; }
+}",
+            "S7: usesDatasource()": "class S7 inherits AbstractSqlUtilBase {
+    constructor(AbstractDatasource d) : AbstractSqlUtilBase(d) {}
+    bool usesDatasource(AbstractDatasource o) { return True; }
+}",
+            "S7: passDatasourceOwner()": "class S7 inherits AbstractSqlUtilBase {
+    constructor(AbstractDatasource d) : AbstractSqlUtilBase(d) {}
+    private passDatasourceOwner(AbstractSqlUtilBase o) {}
+}",
+            "S7: takeDatasourceOwnerOf()": "class S7 inherits AbstractSqlUtilBase {
+    constructor(AbstractDatasource d) : AbstractSqlUtilBase(d) {}
+    private takeDatasourceOwnerOf(AbstractSqlUtilBase o) {}
+}",
+            "S10: Tables::populate()": "class S10 inherits Tables {
+    populate(AbstractDatasource ds, hash<auto> t, *hash<auto> o) {}
+}",
+            "S10: Tables::get()": "class S10 inherits Tables {
+    AbstractTable get(AbstractDatasource ds, string n) { return Tables::get(ds, n); }
+}",
+            "S10: Tables::getIfExists()": "class S10 inherits Tables {
+    *AbstractTable getIfExists(AbstractDatasource ds, string n) { return Tables::getIfExists(ds, n); }
+}",
+        };
+    }
+
+    private {
+        #! the connections, by the name of the database
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SqlUtil subclasses of restricted code and tenants", "1.0") {
+        addTestCase("SQLite: owners given by a subclass", \reownTest(), "sqlite");
+        addTestCase("PostgreSQL: owners given by a subclass", \reownTest(), "pgsql");
+        addTestCase("SQLite: members of library classes over a lent table", \membersTest(), "sqlite");
+        addTestCase("PostgreSQL: members of library classes over a lent table", \membersTest(), "pgsql");
+        addTestCase("SQLite: tablecode, resolved names and setDatasource() of a lent table", \tenantTest(), "sqlite");
+        addTestCase("SQLite: classes of the code against lent objects", \attackTest(), "sqlite");
+        addTestCase("PostgreSQL: classes of the code against lent objects", \attackTest(), "pgsql");
+        addTestCase("PostgreSQL: tablecode, resolved names and setDatasource() of a lent table", \tenantTest(),
+            "pgsql");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): a module that is found only through this test's %prepend-module-path, outside the module path
+        # of the process (QORE_MODULE_DIR, which run_tests.sh sets), is not, and its calls are then refused as its
+        # callers' are
+        foreach string m in ("SqlUtil", "TableMapper", "BulkSqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        {
+            Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+            ds.exec("create table pub_t (id integer)");
+            ds.exec("insert into pub_t values (1)");
+            ds.exec("create table secret_t (id integer)");
+            ds.exec("insert into secret_t values (1)");
+            ds.exec("insert into secret_t values (2)");
+            ds.exec("create view pub_v as select id from pub_t");
+            ds.commit();
+            dbs.sqlite = ds;
+        }
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilSandboxSubclasses");
+            Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+            ds.exec("create table pub_t (id integer)");
+            ds.exec("insert into pub_t values (1)");
+            ds.exec("create table secret_t (id integer)");
+            ds.exec("insert into secret_t values (1)");
+            ds.exec("insert into secret_t values (2)");
+            ds.exec("create sequence pub_seq");
+            ds.exec("create view pub_v as select id from pub_t");
+            ds.commit();
+            dbs.pgsql = ds;
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a Program that a restricting sandbox governs
+    private Program restricted(string name, bool raw_policy = True, *string extra) {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(raw_policy);
+        sm.setFilesystemSandboxRoot(dir);
+        return program(name, sm, extra);
+    }
+
+    #! a Program of a tenant: a sandbox with an isolation domain that allows the uncontrolled APIs, so that the code
+    #! is not restricted
+    private Program tenant(string name, *string extra, *string domain) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setRawDatasourcePolicy(True);
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setIsolationDomain(domain ?? ("tenant-" + name));
+        return program(name, sm, extra);
+    }
+
+    #! a Program that no sandbox governs, as the host's own code
+    private Program host(string name, *string extra) {
+        return program(name, NOTHING, extra);
+    }
+
+    private Program program(string name, *SandboxManager sm, *string extra) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (DriverModules{name}, "Sqlite3SqlUtil", "TableMapper", "BulkSqlUtil",
+            "DbDataProvider");
+        p.parse(CommonSource + (extra ? "\n" + extra : ""), "code");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! a new path for a database file of the code, in the root of its sandbox
+    private string path() {
+        return dir + DirSep + sprintf("own-%d.db", ++seq);
+    }
+
+    reownTest(string name) {
+        Datasource ds = db(name);
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        # a connection that the host lends as well, of another database
+        Datasource other(sprintf("sqlite3:x/x@%s", path()));
+
+        foreach hash<auto> i in ({"restricted": restricted(name), "tenant": tenant(name)}.pairIterator()) {
+            Program p = i.value;
+            # the objects that the host lends, of its connection
+            AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(ds);
+            Table wrapper(ds, "pub_t");
+
+            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED",
+                "after": "PERMISSION-DENIED"};
+            # a subclass on a connection that the code created
+            Datasource own(sprintf("sqlite3:x/x@%s", path()));
+            assertEq(denied, p.callFunction("reown", pub, own), i.key + ": table, own connection");
+            assertEq(denied, p.callFunction("reown", pdb, own), i.key + ": database, own connection");
+            assertEq(denied, p.callFunction("reown", wrapper.getTable(), own), i.key + ": wrapper's table, own "
+                "connection");
+            # a subclass on another connection that the host lent
+            assertEq(denied, p.callFunction("reown", pub, other), i.key + ": table, lent connection");
+            assertEq(denied, p.callFunction("reown", pdb, other), i.key + ": database, lent connection");
+            assertEq("PERMISSION-DENIED", p.callFunction("get_err", wrapper), i.key + ": wrapper after");
+            # an object of the connection of the subclass takes its owner and gives it
+            assertEq({"give": "ok", "take": "ok", "after": "ok"}, p.callFunction("reown_own", path()),
+                i.key + ": own objects");
+        }
+        # restricted code that may not create a connection, with a connection that the host lent
+        {
+            Program p = restricted(name, False);
+            AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(ds);
+            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED",
+                "after": "PERMISSION-DENIED"};
+            assertEq(denied, p.callFunction("reown", pub, other), "raw policy off: table");
+            assertEq(denied, p.callFunction("reown", pdb, other), "raw policy off: database");
+        }
+        # the host's code gives the owner of its objects on their own connection
+        {
+            AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+            assertEq({"give": "ok", "take": "ok", "after": "ok"}, host(name).callFunction("reown", pub, ds),
+                "host: own connection");
+            assertEq({"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED", "after": "ok"},
+                host(name).callFunction("reown", pub, other), "host: another connection");
+        }
+    }
+
+    membersTest(string name) {
+        Datasource ds = db(name);
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        # a subclass that reads a statement or a database object of the table's connection does not parse, nor does
+        # one that reimplements a method that the library calls with the connection of a lent object
+        foreach hash<auto> i in (ReadSources.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), (DriverModules{name}, "TableMapper", "BulkSqlUtil", "DbDataProvider");
+            hash<auto> ex = {};
+            try {
+                p.parse("%requires SqlUtil\n%requires TableMapper\n%requires BulkSqlUtil\n%requires DbDataProvider\n"
+                    + i.value, "subclass");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("PARSE-EXCEPTION", ex.err, i.key + ": " + ex.desc);
+            assertRegex("(cannot resolve bareword '(stmt|m_stmt|db)'|cannot override parent class method final)",
+                ex.desc ?? "", i.key);
+        }
+
+        foreach hash<auto> i in ({"restricted": restricted(name), "tenant": tenant(name)}.pairIterator()) {
+            AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+            # a reimplemented owner method does not decide the owner of the mapper's statement (a tenant does not
+            # create the mapper: it would change the fields of the shared type hash<auto> for its input record)
+            if (i.key == "restricted") {
+                assertEq("PERMISSION-DENIED", i.value.callFunction("mapper_stmt", pub), i.key + ": mapper owner");
+            } else {
+                # a tenant is refused either way: it cannot create the mapper, or it would get no statement
+                string r;
+                try {
+                    r = i.value.callFunction("mapper_stmt", pub);
+                } catch (hash<ExceptionInfo> ex) {
+                    r = ex.err;
+                }
+                assertTrue(inlist(r, ("SANDBOX-REGISTRATION-ERROR", "PERMISSION-DENIED")), i.key + ": mapper owner: "
+                    + r);
+            }
+            # the table data provider keeps no database object of the table's connection in the member db
+            assertFalse(i.value.callFunction("provider_db", pub), i.key + ": provider db");
+            # the table of a view that the views data provider over a lent database object gives belongs to the
+            # database object's owner
+            assertEq("PERMISSION-DENIED", i.value.callFunction("view_err", AbstractDatabase::getDatabase(ds),
+                "pub_v"), i.key + ": view table");
+            # a member name computed at run time does not reach the statement either
+            assertEq("INVALID-MEMBER", i.value.callFunction("iterator_stmt", pub), i.key + ": iterator stmt");
+            ds.rollback();
+        }
+        # the host's code has its statements and the connection of its tables
+        assertEq("ok", host(name).callFunction("view_err", AbstractDatabase::getDatabase(ds), "pub_v"),
+            "host: view table");
+        assertEq("ok", host(name).callFunction("mapper_stmt", (new Table(ds, "pub_t")).getTable()), "host: mapper");
+        ds.rollback();
+
+        if (name == "pgsql") {
+            # the sequence keys of the table data provider still use the database object of the table's connection
+            DbTableDataProvider prov((new Table(ds, "pub_t")).getTable());
+            int n = prov.doSequenceKey("pub_seq", {});
+            assertEq(n + 1, prov.doSequenceKey("pub_seq", {}));
+            assertEq(n + 1, prov.doSequenceCurrvalKey("pub_seq", {}));
+            assertEq(n + 2, prov.getMapperRuntimeKeys().sequence.handler("pub_seq", {}));
+            ds.rollback();
+        }
+    }
+
+    attackTest(string name) {
+        Datasource ds = db(name);
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        foreach hash<auto> a in (AttackSources.pairIterator()) {
+            hash<string, string> got;
+            hash<string, string> descs;
+            foreach string kind in ("restricted", "restricted, raw policy off", "tenant", "host") {
+                Program p;
+                try {
+                    switch (kind) {
+                        case "restricted": p = restricted(name, True, a.value); break;
+                        case "restricted, raw policy off": p = restricted(name, False, a.value); break;
+                        case "tenant": p = tenant(name, a.value); break;
+                        case "host": p = host(name, a.value); break;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    got{kind} = ex.err;
+                    descs{kind} = ex.desc;
+                    continue;
+                }
+                AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+                got{kind} = p.callFunction("attack", pub, AbstractDatabase::getDatabase(ds), path());
+                ds.rollback();
+                # the rows that SQL of the code committed on the lent connection
+                ds.exec("delete from pub_t where id > 100");
+                ds.commit();
+            }
+            auto exp = AttackResults{a.key};
+            foreach string kind in (keys got) {
+                string label = sprintf("%s: %s", kind, a.key);
+                if (exp.typeCode() == NT_STRING) {
+                    # the source does not parse, as the subclass names a member or a method that it does not reach
+                    assertEq("PARSE-EXCEPTION", got{kind}, label);
+                    string what = exp =~ /^final / ? sprintf("cannot override parent class method %s(", exp)
+                        : (exp =~ /\(\)$/ ? sprintf("function '%s' cannot be found", exp)
+                            : sprintf("cannot resolve bareword '%s'", exp));
+                    assertTrue((descs{kind} ?? "").find(what) >= 0, label + ": " + descs{kind});
+                } else if (exp{kind}.typeCode() == NT_LIST) {
+                    assertTrue(inlist(got{kind}, exp{kind}), label + ": " + got{kind});
+                } else {
+                    assertEq(exp{kind}, got{kind}, label);
+                }
+            }
+        }
+
+        # SQL text of a closure of one tenant that the code of another tenant calls: the calling code mixes the code
+        # of two tenants, which has no isolation domain of its own and may not give it either
+        {
+            Program a = tenant(name, MixedTenantSource, "tenant-a-" + name);
+            Program b = tenant(name, MixedTenantSource, "tenant-b-" + name);
+            code c = b.callFunction("runner", AbstractDatabase::getDatabase(ds));
+            assertEq("PERMISSION-DENIED", a.callFunction("call", c), "tenant code of two tenants: SQL text");
+            ds.rollback();
+            # the closure's own tenant is refused as well
+            assertEq("PERMISSION-DENIED", b.callFunction("call", c), "tenant: SQL text in its own closure");
+            ds.rollback();
+        }
+    }
+
+    tenantTest(string name) {
+        Datasource ds = db(name);
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        Program t = tenant(name);
+        Program r = restricted(name);
+        Program h = host(name);
+
+        # the "tablecode" callback of a tenant does not get the connection of a table that it was lent: a tenant gets no
+        # other table of the connection from a name, as restricted code (qore#8977)
+        assertEq({"select": "TABLE-ACCESS-DENIED"}, t.callFunction("tablecode", (new Table(ds, "pub_t")).getTable(),
+            "secret_t"), "tenant: tablecode");
+        # restricted code gets no table from the name (qore#8947)
+        assertEq({"select": "TABLE-ACCESS-DENIED"}, r.callFunction("tablecode", (new Table(ds, "pub_t")).getTable(),
+            "secret_t"), "restricted: tablecode");
+        # a tenant that was given the datasource itself owns the table that it creates with it, and its callback gets
+        # the connection
+        assertEq({"select": "ok", "callback": "connection"}, t.callFunction("tablecode_own", ds, "secret_t"),
+            "tenant: tablecode, own table");
+        ds.rollback();
+        # the host's code gets it, as the owner of the table
+        assertEq({"select": "ok", "callback": "connection"}, h.callFunction("tablecode",
+            (new Table(ds, "pub_t")).getTable(), "secret_t"), "host: tablecode");
+        ds.rollback();
+
+        # a lent table resolves no other table name for a tenant, as for restricted code (qore#8977): also not with
+        # the application's resolver, which a tenant does not get
+        assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
+            "secret_t"), "tenant: resolved name");
+        assertEq("ok", h.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
+            "host: resolved name");
+        # also with the resolver of the module's table cache, which creates a table for a caller that does not fill
+        # the cache
+        sqlutil_register_table_resolver(\sqlutil_get_cached_table());
+        {
+            on_exit sqlutil_register_table_resolver();
+            assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
+                "secret_t"), "tenant: resolved name, cache resolver");
+            assertEq("ok", h.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
+                "host: resolved name, cache resolver");
+        }
+        ds.rollback();
+        # and with a resolver of the tenant's code
+        sqlutil_register_table_resolver(t.callFunction("resolver"));
+        {
+            on_exit sqlutil_register_table_resolver();
+            assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
+                "secret_t"), "tenant: resolved name, tenant's resolver");
+        }
+        ds.rollback();
+
+        # code that was lent a table does not move it to a connection of its own
+        foreach hash<auto> i in ({"restricted": r, "tenant": t}.pairIterator()) {
+            AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+            assertEq("PERMISSION-DENIED", i.value.callFunction("move", pub, path()), i.key + ": setDatasource()");
+            assertTrue(pub.usesDatasource(ds), i.key + ": the table's connection");
+            assertEq("PERMISSION-DENIED", i.value.callFunction("move", new Table(ds, "pub_t"), path()),
+                i.key + ": setDatasource() of the wrapper");
+        }
+        AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+        assertEq("ok", h.callFunction("move", pub, path()), "host: setDatasource()");
+        assertFalse(pub.usesDatasource(ds), "host: the table's connection");
+    }
+}

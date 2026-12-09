@@ -26,9 +26,13 @@
 public namespace DbDataProvider {
 #! Defines the record iterator class for Table-based iterators
 public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterator<hash<auto>> {
-    private {
-        #! the statement being iterated
+    private:internal {
+        # the statement being iterated; private:internal, as a subclass that restricted code declares over a table
+        # that it was lent would read it, and the statement of the table's connection runs any SQL (qore#8977)
         AbstractSQLStatement stmt;
+    }
+
+    private {
 
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;

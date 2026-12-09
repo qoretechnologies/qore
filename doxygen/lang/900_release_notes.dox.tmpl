@@ -623,10 +623,32 @@
     first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
-    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
-    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
-    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
-    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+    In @ref sqlutilintro "SqlUtil", restricted code, tenants and code that may not access a database
+    (\c PO_NO_DATABASE) get only the tables that they were given or created in a query (else \c TABLE-ACCESS-DENIED)
+    and give a lent table no \c "tablecode" option (see @ref sqlutil_sandbox_table_names; issues #8947 and #8977).
+
+    @par A Lent SqlUtil Object Gives No Connection to Code That Does Not Own It
+    The \c getDatasource(), \c tryExec*(), \c getStatement*(), \c getRowIterator*() and \c setDatasource() methods
+    of SqlUtil, TableMapper, BulkSqlUtil and Schema objects, also through \c methodGate() of the wrappers, raise
+    \c PERMISSION-DENIED for restricted code, tenants and \c PO_NO_DATABASE code that owns neither the object nor its
+    datasource (see @ref sqlutil_sandbox_connection_owner; issue #8977).
+
+    @par A Lent SqlUtil Object Runs No SQL Text of Code That Does Not Own It
+    The SqlUtil table and database methods that take SQL text (ex: \c addTrigger(), \c addCustomCopOperator(),
+    \c addColumn(), \c makeFunction(), \c doDrop(), \c getAlignSql()) or give a table's description objects (ex:
+    \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
+    @ref sqlutil_sandbox_connection_sql_text; issue #8977).
+
+    @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
+    The members that hold their table, database object or statement are \c private:internal; \c getTable() of
+    AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
+    Tables that take a datasource and those of the DbDataProvider classes that run SQL text are final (see
+    @ref sqlutil_sandbox_subclasses; issue #8977).
+
+    @par A Tenant Uses Its Own and Provided Datasources Only
+    A tenant's SqlUtil and DbDataProvider objects give it the connection and run its SQL on a datasource that it
+    created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
+    another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a

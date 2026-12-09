@@ -367,15 +367,15 @@ bool sub provider_ds(string dsn) {
         assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
 
         # the host deserializes for sandboxed code with a capability: the datasource is the resolver's (the host's)
-        # choice, and the sandboxed code that gets it opens it under its denying sandbox
+        # choice, so the table object that the capability gives is the host's, not the sandboxed code's: the
+        # sandboxed code gets no datasource from it (qore#8977), as from any object that it was only lent
         code cap = SandboxManager::createSystemPolicyCall(auto sub (hash<SerializationInfo> d) {
             return Serializable::deserializeTrusted(d);
         });
-        assertEq(True, call(p, "cap_open", cap, data), "a resolved datasource");
+        assertEq("PERMISSION-DENIED", call(p, "cap_open", cap, data), "a resolved datasource");
         assertEq(1, calls, "the resolver was called");
-        assertEq(True, call(p, "cap_open", cap, pool_data), "a resolved pool");
+        assertEq("PERMISSION-DENIED", call(p, "cap_open", cap, pool_data), "a resolved pool");
         assertEq(2, calls, "the resolver was called");
-        assertTrue(DbiTargetProbe::opens() >= 3, "the driver connected");
 
         # trusted code with no sandbox: the resolver gives the datasource, which sandboxed code opens
         AbstractSqlUtilBase obj = Serializable::deserialize(data);

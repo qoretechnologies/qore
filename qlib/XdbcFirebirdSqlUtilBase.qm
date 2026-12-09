@@ -2662,7 +2662,7 @@ string sql = db.getSqlIdentifier("Order Date");
                     if (!t) {
                         return;
                     }
-                    Columns cols = t.describe();
+                    Columns cols = t.describeIntern();
                     string col = name.substr(alias.length() + 1);
                     if (cols.hasKey(col)) {
                         c = cols{col};

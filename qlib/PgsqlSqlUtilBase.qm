@@ -5037,6 +5037,16 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     PgsqlFunction addTriggerFunction(string tfname, string src, string trigger) {
+        # the method takes SQL text from the caller (the source of a trigger function, which the table writes when it is
+        # created or aligned), which runs on the connection: only code that may take the connection (getDatasource())
+        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
@@ -5725,7 +5735,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (v.typeCode() != NT_LIST) {
             return False;
         }
-        Columns cols = describe();
+        Columns cols = describeIntern();
         foreach hash<auto> i in (row.pairIterator()) {
             *AbstractColumn col = cols{i.key} ?? cols{i.key.lwr()};
             if (!col || col.native_type != "ARRAY") {
@@ -5753,7 +5763,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
         *hash<auto> bound;
         foreach hash<auto> i in (row.pairIterator()) {
-            if (i.value.typeCode() == NT_LIST && isArrayColumn(describe(), i.key)) {
+            if (i.value.typeCode() == NT_LIST && isArrayColumn(describeIntern(), i.key)) {
                 if (!exists bound) {
                     # A caller's hash can have a narrower value type (for example, hash<string, list>).
                     bound = {};
@@ -5794,7 +5804,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)
     private bool hasArrayColumnValue(hash<auto> row) {
-        Columns cols = describe();
+        Columns cols = describeIntern();
         foreach string k in (keys row) {
             if (isArrayColumn(cols, k)) {
                 return True;
@@ -5825,7 +5835,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 continue;
             }
             if (!cols) {
-                cols = describe();
+                cols = describeIntern();
             }
             if (!isArrayColumn(cols, i.key) || (i.value && i.value[0].typeCode() == NT_LIST)) {
                 return True;
@@ -8555,7 +8565,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private softlist getDropSqlImpl(*hash<auto> opt) {
-        getTriggers();
+        getTriggersIntern();
         list l = ();
         if (opt.cascade_constraints) {
             throw "OPTION-ERROR", sprintf("%s: table drop option %y is not supported by database driver %y",
