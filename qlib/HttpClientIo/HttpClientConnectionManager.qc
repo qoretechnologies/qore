@@ -6054,14 +6054,16 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 reuse = findAsyncReusableLocked(key, pinned, \dead_conns);
             }
+            # dead connections are evicted outside the read lock, as in getConnection()'s first scan, so that they do
+            # not count against max_connections_per_host when a connection is created below (qore#8964); also when a
+            # reusable connection is returned, as the scan adds every dead connection that it finds, also after the one
+            # returned (see pickPooledConnectionLocked(); qore#8896)
+            if (dead_conns) {
+                evictConnections(key, dead_conns, True);
+            }
             if (reuse) {
                 conn_out = reuse;
                 return getAsyncReadyNotifier(reuse);
-            }
-            # dead connections are evicted outside the read lock, as in getConnection()'s first scan, so that they do
-            # not count against max_connections_per_host when a connection is created below (qore#8964)
-            if (dead_conns) {
-                evictConnections(key, dead_conns, True);
             }
         }
 
