@@ -44,6 +44,7 @@
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreOpenFlags.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1240,7 +1241,7 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
 int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, int flags, int mode) {
     assert(pin);
     // the access of the open must be one that the path was checked for
-    bool write = (flags & O_ACCMODE) != O_RDONLY || (flags & O_TRUNC) || (flags & O_CREAT);
+    bool write = (flags & QORE_OPEN_ACCESS_MODE) != O_RDONLY || (flags & O_TRUNC) || (flags & O_CREAT);
     if ((write && !(pin->mode & QSEC_WRITE)) || ((flags & O_CREAT) && !(pin->mode & QSEC_CREATE))) {
         errno = EACCES;
         return -1;

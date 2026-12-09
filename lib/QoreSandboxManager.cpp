@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreOpenFlags.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
@@ -8659,12 +8660,6 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
 #endif
 }
 #endif
-
-//! the access mode bits of open(2) flags: exactly O_RDONLY, O_WRONLY and O_RDWR
-/** O_ACCMODE is not used for this: musl defines it as (03 | O_SEARCH), and its O_SEARCH is O_PATH, so with it the
-    pinned-path code would accept O_PATH as part of the access mode (glibc defines O_ACCMODE as 03)
-*/
-static constexpr int QORE_OPEN_ACCESS_MODE = O_RDONLY | O_WRONLY | O_RDWR;
 
 int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS
