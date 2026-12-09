@@ -18,8 +18,8 @@
 %exec-class NoSystemApiLoadedModuleTest
 
 #! a child Program that is not given the system API gets the API of a binary module that it loads (qore#8863)
-/** The child inherits the parent's list of features, but not the namespaces of the parent's binary modules
-    (PO_NO_SYSTEM_API): a binary module that the process has loaded already must be merged into the child by
+/** The child inherits neither the namespaces of the parent's binary modules nor their features (PO_NO_SYSTEM_API; it
+    has the builtin features of the library): a binary module that the process has loaded already must be merged into the child by
     Program::loadModule() and by \c %requires as one that the process has not, and a module that the child inherits
     completely must not be merged again
 */
@@ -27,9 +27,6 @@ class NoSystemApiLoadedModuleTest inherits QUnit::Test {
     private {
         #! the namespace that cppapiuser adds
         const NsPath = "Qore::CppApiTest";
-
-        #! a function of cppapiuser's dependency that proves that the module's functions are present
-        const FuncName = "cpp_api_add";
     }
 
     constructor() : QUnit::Test("NoSystemApiLoadedModuleTest", "1.0", \ARGV) {

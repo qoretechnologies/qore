@@ -4202,6 +4202,11 @@ private:
 };
 }
 
+// the module name equality and the committed feature are defensive: a definition of a binary module is in the root
+// namespace of a Program only if the Program merged the module, which commits its feature (only the Program's own load
+// does, an inherited or imported feature is never committed), and a name that differs from the importing Program's own
+// module would be another module's definition, which is a real conflict; no state is reachable where a test could tell
+// either condition from the other (qore#8863)
 bool qore_import_is_own_module_definition(const char* source_module, const char* target_module) {
     return source_module && target_module && !strcmp(source_module, target_module) && import_target_pgm
         && import_target_pgm->hasCommittedFeature(source_module);
