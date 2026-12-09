@@ -169,6 +169,394 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
 */
 thread_local *hash<string, int> http_client_manager_thread_calls;
 
+#! The number of the deferred-log sections that the current thread is inside of; module-private
+/** See HttpClientDeferredLog (qore#8913).  It is declared before http_client_manager_deferred_logs, so that the
+    variables of a Program are destroyed in this order (in the order of their declaration): once the list cannot be
+    assigned, neither can the depth, so a section is never entered again after its list could not be cleared, and
+    the messages of that list are not passed on twice (see HttpClientDeferredLog::deliverPending())
+*/
+thread_local *int http_client_manager_deferred_log_depth;
+
+#! The logger calls that the current thread made in its deferred-log sections, in their order; module-private
+/** See HttpClientDeferredLog (qore#8913)
+*/
+thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred_logs;
+
+#! The exceptions of the logger for a deferred message that are raised, not discarded; module-private
+/** A cancellation of the thread, an interrupt of its Program, or a limit of its sandbox (qore#8913)
+*/
+const HttpClientDeferredLogStopErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+};
+
+#! A logger call deferred until the current thread leaves its deferred-log sections; module-private
+hashdecl HttpClientDeferredLogCall {
+    #! The object called: the masking logger of a connection manager
+    LoggerInterface logger;
+    #! The method called
+    string method;
+    #! The arguments of the call
+    list<auto> args = ();
+}
+
+#! The deferred-log sections of a thread, in which the logging of a connection manager is deferred; module-private
+/** A connection manager holds its locks (its manager locks: the lock of its pool, of its races, of its creation claims,
+    ...) in deferred-log sections: it takes them with lock(), readLock() or writeLock() and releases them with unlock(),
+    readUnlock() or writeUnlock() in an \c on_exit block, and the steps of its races (async races, and the races that
+    went on in the background) run in a section of their own (enter() and leave()).  The messages that the manager, its
+    connections and its streams log in a section are kept, in their order, and passed to the manager's logger when the
+    thread leaves its outermost section, after the lock is released, or before the thread waits on a Condition in the
+    section (wait()).  So the code of the logger (its appenders and filters, the log masks of the manager) never runs
+    under a lock of the manager, and can call the manager, including closeAll(), or delete it (qore#8913).
+
+    The messages are passed on in \c on_exit blocks, not in destructors, so that a cancellation of the thread ends a
+    logger that blocks as anywhere else, except in the cleanups that the manager runs with the cancellation of the
+    thread deferred.  The level methods of the logger (as \c isEnabledFor()) are called at once.  An exception that the
+    logger raises for a deferred message is discarded, as the work that logged the message has been done by then; only a
+    \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED, \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised,
+    after the other messages were passed on.  A deferred message is passed on later than it was logged, so its event has
+    the time of its delivery, and the messages of two sections of different threads can reach the logger in another
+    order than they were logged.
+
+    The state of a thread is kept in thread-local variables.  When they can no longer be assigned (\c DESTRUCTOR-ERROR:
+    the thread is ending, or the variables of the Program were destroyed, as when a connection manager is deleted in the
+    cleanup of the modules at the end of the process), the thread enters no section and logs at once.  The messages that
+    it kept before are passed on once: when it leaves its outermost section, or, if a section cannot be left, then (if
+    they can be taken; possibly under a lock of the manager); they are dropped if neither the section can be left nor
+    their list cleared.
+*/
+class HttpClientDeferredLog {
+    #! Enters a deferred-log section of the current thread
+    /** Enters none if the thread-local variables of the thread can no longer be assigned (see the class)
+    */
+    static enter() {
+        try {
+            http_client_manager_deferred_log_depth = (http_client_manager_deferred_log_depth ?? 0) + 1;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Leaves a deferred-log section of the current thread; passes the deferred messages on when it was the outermost
+    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message
+    */
+    static leave() {
+        # no section was entered when the variables of the thread could no longer be assigned
+        if (!http_client_manager_deferred_log_depth) {
+            return;
+        }
+        try {
+            if (--http_client_manager_deferred_log_depth > 0) {
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+            # the section cannot be left; the thread logs at once from now on (see add()); the messages kept before
+            # are passed on now, also if an outer section is still entered, if they can be taken: the depth stays,
+            # so a list that cannot be cleared would be passed on again at every later leave()
+            HttpClientDeferredLog::deliverPending(True);
+            return;
+        }
+        HttpClientDeferredLog::deliverPending();
+    }
+
+    #! Returns @ref True if the current thread is inside a deferred-log section
+    static bool active() {
+        return http_client_manager_deferred_log_depth > 0;
+    }
+
+    #! Keeps a logger call of the current thread until it leaves its outermost deferred-log section
+    /** @return @ref False if the call cannot be kept, as the variables of the thread can no longer be assigned: the
+        caller makes it at once
+    */
+    static bool add(LoggerInterface logger, string method, list<auto> args) {
+        try {
+            push http_client_manager_deferred_logs, <HttpClientDeferredLogCall>{
+                "logger": logger,
+                "method": method,
+                "args": args,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
+    }
+
+    #! Locks @a m and enters a section; returns @a m, which the caller keeps for unlock()
+    /** The caller releases the lock with \c on_exit HttpClientDeferredLog::unlock() on the value returned, so that a
+        manager deleted while the lock is held does not keep the lock from being released
+    */
+    static Mutex lock(Mutex m) {
+        m.lock();
+        HttpClientDeferredLog::enter();
+        return m;
+    }
+
+    #! Unlocks @a m and leaves the section that lock() entered, which passes the deferred messages on
+    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message
+    */
+    static unlock(Mutex m) {
+        on_exit HttpClientDeferredLog::leave();
+        m.unlock();
+    }
+
+    #! Takes the read lock of @a rwl and enters a section; returns @a rwl, which the caller keeps for readUnlock()
+    static RWLock readLock(RWLock rwl) {
+        rwl.readLock();
+        HttpClientDeferredLog::enter();
+        return rwl;
+    }
+
+    #! Releases the read lock of @a rwl and leaves the section that readLock() entered
+    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message
+    */
+    static readUnlock(RWLock rwl) {
+        on_exit HttpClientDeferredLog::leave();
+        rwl.readUnlock();
+    }
+
+    #! Takes the write lock of @a rwl and enters a section; returns @a rwl, which the caller keeps for writeUnlock()
+    static RWLock writeLock(RWLock rwl) {
+        rwl.writeLock();
+        HttpClientDeferredLog::enter();
+        return rwl;
+    }
+
+    #! Releases the write lock of @a rwl and leaves the section that writeLock() entered
+    /** @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message
+    */
+    static writeUnlock(RWLock rwl) {
+        on_exit HttpClientDeferredLog::leave();
+        rwl.writeUnlock();
+    }
+
+    #! Waits on @a cond with @a m held in a section of lock(), as Condition::wait()
+    /** When the section is the outermost one of the thread and messages were deferred in it, they are passed on with
+        @a m released first, so that the messages logged before a wait are not held for its time: @a m is taken again
+        (with the cancellation of the thread deferred, as the caller's \c on_exit releases it) and, if @a waiting
+        returns @ref False then, the call returns 0 without waiting, as for a wakeup; the caller checks its state
+        again after every return, as after any Condition wait
+
+        @return 0 or \c ETIMEDOUT as Condition::wait()
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message
+    */
+    static int wait(Condition cond, Mutex m, timeout timeout_ms, code waiting) {
+        if (http_client_manager_deferred_log_depth == 1 && http_client_manager_deferred_logs
+            && HttpClientDeferredLog::setDepth(0)) {
+            m.unlock();
+            on_exit {
+                HttpClientDeferredLog::setDepth(1);
+                defer_thread_cancel(sub () { m.lock(); });
+            }
+            HttpClientDeferredLog::deliverPending();
+        }
+        if (!waiting()) {
+            return 0;
+        }
+        return cond.wait(m, timeout_ms);
+    }
+
+    #! Sets the depth of the sections of the current thread; returns @ref False if it cannot be assigned
+    private static bool setDepth(int depth) {
+        try {
+            http_client_manager_deferred_log_depth = depth;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
+    }
+
+    #! Passes the messages deferred by the current thread on; called with no section of the thread open, or, with
+    #! @p only_if_taken, when a section cannot be left
+    /** The messages are taken before they are passed on, so that the messages that the logger's own calls of the
+        manager log are passed on in the logger's calls of their own
+
+        @param only_if_taken @ref True to pass nothing on if the list cannot be cleared (\c DESTRUCTOR-ERROR): its
+        messages are dropped then
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
+            raised it for a message (the first one)
+    */
+    private static deliverPending(bool only_if_taken = False) {
+        *list<hash<HttpClientDeferredLogCall>> calls;
+        try {
+            calls = remove http_client_manager_deferred_logs;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+            if (only_if_taken) {
+                return;
+            }
+            # the list cannot be cleared: the calls are made, and no later call is kept (the depth is zero and cannot
+            # be raised again, as it is destroyed before the list: see http_client_manager_deferred_log_depth)
+            calls = http_client_manager_deferred_logs;
+        }
+        *hash<ExceptionInfo> stop;
+        foreach hash<HttpClientDeferredLogCall> call in (calls) {
+            try {
+                call_object_method_args(call.logger, call.method, call.args);
+            } catch (hash<ExceptionInfo> ex) {
+                # the work that logged the message has been done: only a cancellation, an interrupt or a sandbox
+                # limit is raised
+                if (!stop && HttpClientDeferredLogStopErrors{ex.err}) {
+                    stop = ex;
+                }
+            }
+        }
+        if (stop) {
+            throw stop.err, stop.desc, stop.arg;
+        }
+    }
+}
+
+#! The logger that a connection manager, its connections and its streams log into; module-private
+/** It passes every logging call to the manager's masking logger (HttpClientLogMasker), at once, or, in a deferred-log
+    section of the thread, when the thread leaves its outermost section (see HttpClientDeferredLog; qore#8913).  The
+    level methods are passed on at once.
+*/
+class HttpClientDeferringLogger inherits Logger::LoggerWrapper {
+    #! Creates the object for the masking logger of a manager
+    constructor(HttpClientLogMasker masker) : Logger::LoggerWrapper(masker) {
+    }
+
+    #! Refuses: the logger of the object is the masking logger of its manager
+    /** @throw HTTP-CLIENT-LOG-MASK-ERROR always
+    */
+    setLogger(*LoggerInterface logger) {
+        throw "HTTP-CLIENT-LOG-MASK-ERROR", "the logger of a connection manager is changed only by the manager";
+    }
+
+    #! Logs a message using the provided logging level
+    log(Qore::Logger::LoggerLevel level, string message, ...) {
+        send("log", (level, message) + argv);
+    }
+
+    #! Logs a message using the provided logging level
+    log(int level, string message, ...) {
+        send("log", (level, message) + argv);
+    }
+
+    #! Logs a message using the provided logging level
+    log(string level, string message, ...) {
+        send("log", (level, message) + argv);
+    }
+
+    #! Logs a message using the provided logging level
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        send("logArgs", (level, message, args));
+    }
+
+    #! Logs a message using the provided logging level
+    logArgs(int level, string message, *softlist<auto> args) {
+        send("logArgs", (level, message, args));
+    }
+
+    #! Logs a message using the provided logging level
+    logArgs(string level, string message, *softlist<auto> args) {
+        send("logArgs", (level, message, args));
+    }
+
+    #! Logs a message as it is, with no formatting
+    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+        send("logPreformatted", (level, message));
+    }
+
+    #! Logs a message as it is, with no formatting
+    logPreformatted(int level, string message) {
+        send("logPreformatted", (level, message));
+    }
+
+    #! Logs a message as it is, with no formatting
+    logPreformatted(string level, string message) {
+        send("logPreformatted", (level, message));
+    }
+
+    #! Logs an event
+    logEvent(Logger::LoggerEvent event) {
+        send("logEvent", (event,));
+    }
+
+    #! Logs a message at the \c TRACE level
+    trace(string message, ...) {
+        send("trace", (message,) + argv);
+    }
+
+    #! Logs a message at the \c DEBUG level
+    debug(string message, ...) {
+        send("debug", (message,) + argv);
+    }
+
+    #! Logs a message at the \c DETAIL level
+    detail(string message, ...) {
+        send("detail", (message,) + argv);
+    }
+
+    #! Logs a message at the \c INFO level
+    info(string message, ...) {
+        send("info", (message,) + argv);
+    }
+
+    #! Logs a message at the \c WARN level
+    warn(string message, ...) {
+        send("warn", (message,) + argv);
+    }
+
+    #! Logs a message at the \c ERROR level
+    error(string message, ...) {
+        send("error", (message,) + argv);
+    }
+
+    #! Logs a message at the \c FATAL level
+    fatal(string message, ...) {
+        send("fatal", (message,) + argv);
+    }
+
+    #! Logs a message at the \c ERROR level if the assertion fails
+    assertLog(bool assertion, string message, ...) {
+        if (!assertion) {
+            send("assertLog", (assertion, message) + argv);
+        }
+    }
+
+    #! Logs a variable at the \c TRACE level
+    traceVar(string var_name, auto value) {
+        send("traceVar", (var_name, value));
+    }
+
+    #! Logs a variable at the \c DEBUG level
+    debugVar(string var_name, auto value) {
+        send("debugVar", (var_name, value));
+    }
+
+    #! Passes the call on now, or keeps it until the thread leaves its outermost deferred-log section
+    private:internal send(string method, list<auto> args) {
+        if (HttpClientDeferredLog::active() && HttpClientDeferredLog::add(logger, method, args)) {
+            return;
+        }
+        call_object_method_args(logger, method, args);
+    }
+}
+
 #! The calls and other work in flight in a connection manager, which its closeAll() drains; module-private
 /** A count like a Qore::Thread::Counter's, which a thread can also wait for to fall to the number of the calls that it
     is itself inside of (waitForOthers()): those calls cannot end while it waits, and they stay counted, so that
@@ -221,9 +609,26 @@ class HttpClientInFlightCalls {
         return self;
     }
 
-    #! Ends a call of the current thread that enter() counted
+    #! Ends a call of the current thread that enter() counted, or work that adopt() made one
     leave() {
         defer_thread_cancel(\leaveIntern());
+    }
+
+    #! Makes work counted with inc() a call of the current thread, which leave() ends or disown() gives back
+    /** The step of a race that a callback worker takes is counted from the time that its watch was armed; while the
+        worker takes it, a closeAll() that its logger or other user code calls in the worker does not wait for it
+        (waitForOthers(); qore#8913)
+
+        @return this object: the caller keeps it in a local variable and calls leave() or disown() on it
+    */
+    HttpClientInFlightCalls adopt() {
+        defer_thread_cancel(\adoptIntern());
+        return self;
+    }
+
+    #! Ends the call of the current thread that adopt() made of counted work; the work stays counted
+    disown() {
+        defer_thread_cancel(\disownIntern());
     }
 
     #! Returns the count
@@ -274,17 +679,46 @@ class HttpClientInFlightCalls {
     #! Counts a call of the current thread; called with the cancellation of the thread deferred
     private:internal enterIntern() {
         incIntern();
-        http_client_manager_thread_calls{key} = (http_client_manager_thread_calls{key} ?? 0) + 1;
+        adoptIntern();
     }
 
     #! Ends a call of the current thread; called with the cancellation of the thread deferred
     private:internal leaveIntern() {
-        if (http_client_manager_thread_calls{key} > 1) {
-            --http_client_manager_thread_calls{key};
-        } else {
-            remove http_client_manager_thread_calls{key};
-        }
+        disownIntern();
         decIntern();
+    }
+
+    #! Makes counted work a call of the current thread; called with the cancellation of the thread deferred
+    /** Records nothing if the thread-local variables of the thread can no longer be assigned (\c DESTRUCTOR-ERROR:
+        the thread is ending, or the variables of the Program were destroyed, as in the cleanup of the modules at the
+        end of the process): the call stays counted, and waitForOthers() of the thread waits for it as for another
+        thread's, at most until its timeout
+    */
+    private:internal adoptIntern() {
+        try {
+            http_client_manager_thread_calls{key} = (http_client_manager_thread_calls{key} ?? 0) + 1;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Ends a call of the current thread, leaving its work counted; called with the cancellation of the thread deferred
+    /** Changes nothing if the thread-local variables of the thread can no longer be assigned (see adoptIntern())
+    */
+    private:internal disownIntern() {
+        try {
+            if (http_client_manager_thread_calls{key} > 1) {
+                --http_client_manager_thread_calls{key};
+            } else if (exists http_client_manager_thread_calls{key}) {
+                remove http_client_manager_thread_calls{key};
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     #! Returns the count; called with the cancellation of the thread deferred
@@ -452,6 +886,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         HttpClientLogMasker log_masker;
 
+        #! Passes what the manager, its connections and its streams log to @ref log_masker
+        /** In a deferred-log section of the thread (a lock of the manager is held, or a step of an async race runs),
+            what is logged is passed on when the thread leaves the section or waits in it, so that the code of the
+            logger never runs under a lock of the manager (see HttpClientDeferredLog; qore#8913).  Created in
+            initManager().
+        */
+        HttpClientDeferringLogger log_front;
+
         #! The log masks registered with the manager, by their registration IDs (see @ref addLogMask())
         hash<string, code<string(string)>> log_masks = {};
 
@@ -497,7 +939,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! AsyncSocketIoController for async operations
         AsyncSocketIo::AsyncSocketIoController controller;
 
-        #! The logger that the manager, its connections and its streams log into: @ref log_masker with a logger
+        #! The logger that the manager, its connections and its streams log into: @ref log_front with a logger
         /** See @ref setLogger() and @ref addLogMask().
         */
         *LoggerInterface logger;
@@ -683,7 +1125,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             The calls that the thread of @ref closeAll() is itself inside of
             (user code that a call of the manager runs in its own thread, the
             first-connection callback or an appender of the manager's logger
-            for example, that closes the manager) cannot end while it waits:
+            for example, that closes the manager), and the step of a race that
+            a callback worker takes (HttpClientInFlightCalls::adopt()), cannot
+            end while it waits:
             the drain waits only for the others
             (HttpClientInFlightCalls::waitForOthers()), and they stay counted,
             so that a concurrent closeAll() or destructor in another thread
@@ -824,6 +1268,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         creator_checked = True;
         log_masker_key = get_random_bytes(16).toHex();
         log_masker = new HttpClientLogMasker(log_masker_key);
+        log_front = new HttpClientDeferringLogger(log_masker);
         self.opts = opts ?? <HttpClientConnectionManagerOptions>{};
         # a trust store verifies server certificates: it implies verification unless a verification mode is given, so
         # that it is not ignored (qoretechnologies/qore#7248)
@@ -850,7 +1295,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
         if (self.opts.logger) {
             log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
-            self.logger = log_masker;
+            self.logger = log_front;
         }
         origin_tls_credentials = remove self.opts.origin_tls_credentials;
         if (origin_tls_credentials) {
@@ -884,7 +1329,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 self.opts.max_request_retries);
         }
         {
-            AutoLock al(manager_id_lock);
+            Mutex al = HttpClientDeferredLog::lock(manager_id_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             owner_id = sprintf("HttpClientConnectionManager:%d:%s",
                 ++next_manager_id, self.uniqueHash());
         }
@@ -1198,7 +1644,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         list<code<string(string)>> masks;
         {
             # the current logger and masks, which setLogger() and addLogMask() change after the manager was created
-            AutoLock al(log_lock);
+            Mutex al = HttpClientDeferredLog::lock(log_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             *LoggerInterface current_logger = log_masker.getLoggerIntern(log_masker_key);
             if (current_logger) {
                 new_opts.logger = current_logger;
@@ -1324,7 +1771,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             throw "PERMISSION-DENIED", "a connection that code that a sandbox restricts took out of the pool cannot be "
                 "pinned";
         }
-        AutoLock al(pin_lock);
+        Mutex al = HttpClientDeferredLog::lock(pin_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         pinned_conn = conn;
     }
 
@@ -1335,7 +1783,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     unpinConnection() {
         checkPinCaller();
-        AutoLock al(pin_lock);
+        Mutex al = HttpClientDeferredLog::lock(pin_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         remove pinned_conn;
     }
 
@@ -1476,7 +1925,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Returns the pinned persistent-session connection, or @ref nothing
     private *HttpClientConnection getPinnedConnection() {
-        AutoLock al(pin_lock);
+        Mutex al = HttpClientDeferredLog::lock(pin_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         return pinned_conn;
     }
 
@@ -1625,7 +2075,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     setFirstConnectionCallback(*code<nothing()> cb, *HttpClientCreatorProof proof) {
         checkStateCaller("set the first connection callback of", proof);
-        AutoLock al(first_connection_lock);
+        Mutex al = HttpClientDeferredLog::lock(first_connection_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         first_connection_callback = cb;
     }
 
@@ -1633,7 +2084,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     private:internal notifyFirstConnection() {
         *code<nothing()> cb;
         {
-            AutoLock al(first_connection_lock);
+            Mutex al = HttpClientDeferredLog::lock(first_connection_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             cb = remove first_connection_callback;
         }
         if (cb) {
@@ -2342,7 +2794,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     HttpAuthenticator getAuthenticator(string url, hash<HttpClientCredentials> credentials) {
         string key = HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url)) + "\n"
             + credentials.username;
-        AutoLock al(auth_lock);
+        Mutex al = HttpClientDeferredLog::lock(auth_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         *HttpAuthenticator auth = authenticators{key};
         if (!auth || !auth.hasCredentials(credentials.username, credentials.password)) {
             auth = authenticators{key} = new HttpAuthenticator(credentials.username, credentials.password);
@@ -2405,7 +2858,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         }
         *string sent;
         {
-            AutoLock al(auth_lock);
+            Mutex al = HttpClientDeferredLog::lock(auth_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             sent = connect_auth{getPoolKey(parseRequestUrl(url))};
         }
         return proxy_auth.processChallenge(err.headers, sent);
@@ -2422,7 +2876,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             # brackets (qore#8645)
             authorization = proxy_auth.getAuthorization("CONNECT", sprintf("%s:%d", format_url_host(url_info.host),
                 url_info.port));
-            AutoLock al(auth_lock);
+            Mutex al = HttpClientDeferredLog::lock(auth_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             connect_auth{getPoolKey(url_info)} = authorization;
         } else {
             # plain HTTP requests through the proxy carry Digest credentials in each request; see
@@ -2933,7 +3388,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
-        AutoReadLock al(pool_lock);
+        RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+        on_exit HttpClientDeferredLog::readUnlock(al);
 
         int total_connections = 0;
         int total_usable_connections = 0;
@@ -2985,7 +3441,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         @since HttpClientIo 1.0
     */
     list<hash<auto>> getRecentCloses() {
-        AutoLock al(recent_closes_lock);
+        Mutex al = HttpClientDeferredLog::lock(recent_closes_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         return recent_closes;
     }
 
@@ -3040,7 +3497,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         {
             # Pin @c pool_lock across this block: see @ref pool_lock_pin.
             RWLock pool_lock_pin = pool_lock;
-            AutoReadLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+            on_exit HttpClientDeferredLog::readUnlock(al);
             foreach string key in (keys pool) {
                 if (exists filter_key && key != filter_key) {
                     continue;
@@ -3058,13 +3516,22 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
     #! Closes all connections
     /** Waits for the calls of other threads that are inside the manager to end (at most the connect timeout plus 5
-        seconds).  Called by user code that a call of the manager runs on the same thread inside the call (the
-        first-connection callback (setFirstConnectionCallback()) or an appender of the manager's logger, for example;
-        not the completion callback of an asynchronous request, which
-        runs on a callback worker of the I/O controller outside the call that started the request), it does not wait
-        for that call, which goes on with the manager shut down; a closeAll() or
-        destructor in another thread still waits for it.  If that user code deletes the manager, the call that runs
-        it ends with an \c OBJECT-ALREADY-DELETED exception when it next uses the manager (qore#8913).
+        seconds).
+
+        User code that the manager runs can call it, also when the manager runs it in a call of its own or in the step
+        of a race that it drives on a callback worker of the I/O controller:
+        - the first-connection callback (setFirstConnectionCallback())
+        - the logger of the manager (its appenders and filters, and the log masks of the manager): the manager calls
+          it with none of its locks held, also for a message that the manager, a connection or a stream logs under a
+          lock of the manager or in the step of a race; such a message is passed to the logger, on the thread that
+          logged it, when the lock is released or the step is done (see @ref setLogger(); qore#8913)
+
+        Called in a call of the manager or in a step of a race, on the same thread, it does not wait for that call or
+        step, which goes on with the manager shut down; a closeAll() or destructor in another thread still waits for
+        it.  If that user code deletes the manager, the call or step that runs it ends with an
+        \c OBJECT-ALREADY-DELETED exception when it next uses the manager (qore#8913).  The completion callback of an
+        asynchronous request runs on a callback worker outside the call that started the request: closeAll() there
+        waits for the calls of other threads as anywhere else.
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7828):
         the manager's connections serve the requests of all of its callers
@@ -3077,7 +3544,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     #! Closes all connections; the manager closes its own, whoever's code runs (see closeAll())
     private:internal closeAllIntern() {
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             shutdown = True;
         }
 
@@ -3092,7 +3560,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # cancelByOwner().  The drain comes before the callback barrier: the barrier discards the callbacks of the
         # manager's owner that complete while it waits, so a watch that completed then would never get its step.
         {
-            AutoLock al(async_race_lock);
+            Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             foreach string race_key in (keys async_races) {
                 abandonAsyncRaceLocked(race_key, <ExceptionInfo>{
                     "err": "HTTPCLIENT-SHUTDOWN",
@@ -3111,7 +3580,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         {
             list<hash<auto>> races;
             {
-                AutoLock al(create_mutex);
+                Mutex al = HttpClientDeferredLog::lock(create_mutex);
+                on_exit HttpClientDeferredLog::unlock(al);
                 # The creators can no longer publish a usable connection. Wake their waiters before draining
                 # in-flight calls, including waiters without a deadline.
                 remove creating;
@@ -3172,7 +3642,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         #
         # The calls of the manager that the calling thread is inside of (user code that a call runs in its own thread,
         # the first-connection callback or an appender of the manager's logger for example, that closes or deletes the
-        # manager) cannot end while it waits here: the drain waits
+        # manager), and the step of a race that the calling callback worker takes (HttpClientInFlightCalls::adopt()),
+        # cannot end while it waits here; the logger is called with no lock of the manager held (HttpClientDeferredLog),
+        # so the teardown takes its locks as in any other thread (qore#8913).  The drain waits
         # only for the others.  They stay counted, so that a closeAll() or the destructor in another thread goes on
         # waiting for them; a call in which the manager is deleted ends its count on its own local reference to the
         # counter (qore#8913).  Two threads that each close the manager in a call of their own wait for each other's
@@ -3204,7 +3676,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # Copy the pool and release the lock before closing connections
         hash<string, list<HttpClientConnection>> pool_copy;
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (pool) {
                 pool_copy = pool;
                 remove pool;
@@ -3515,7 +3988,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
         list<HttpClientConnection> to_close = ();
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             foreach string key in (keys pool) {
                 list<HttpClientConnection> conns = pool{key};
                 list<HttpClientConnection> keep = ();
@@ -3588,7 +4062,8 @@ printf("%d connection(s) migrated\n", migrated);
         on_exit in_flight_call.leave();
         list<hash<auto>> to_migrate = ();
         {
-            AutoReadLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+            on_exit HttpClientDeferredLog::readUnlock(al);
             foreach string key in (keys pool) {
                 foreach HttpClientConnection conn in (pool{key}) {
                     if (conn.isReady()) {
@@ -3978,7 +4453,8 @@ printf("%d connection(s) migrated\n", migrated);
                 list<HttpClientConnection> dead_conns = ();
                 *HttpClientConnection live_conn;
                 {
-                    AutoReadLock al(pool_lock);
+                    RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+                    on_exit HttpClientDeferredLog::readUnlock(al);
                     if (shutdown) {
                         throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                     }
@@ -4044,7 +4520,8 @@ printf("%d connection(s) migrated\n", migrated);
                 }
             }
             {
-                AutoLock al(create_mutex);
+                Mutex al = HttpClientDeferredLog::lock(create_mutex);
+                on_exit HttpClientDeferredLog::unlock(al);
                 if (*int owner_claim = creating{key}) {
                     int wait_ms = opts.connect_timeout;
                     if (wait_ms > 0) {
@@ -4072,7 +4549,8 @@ printf("%d connection(s) migrated\n", migrated);
                         log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
                             key);
                         waited = True;
-                        rc = create_cond.wait(create_mutex, wait_ms);
+                        rc = HttpClientDeferredLog::wait(create_cond, al, wait_ms,
+                            bool sub () { return creating{key} == owner_claim; });
                     }
                     if (rc == ETIMEDOUT && deadline_bound) {
                         throwAcquireTimeout(key, "another request is creating the connection");
@@ -4095,7 +4573,8 @@ printf("%d connection(s) migrated\n", migrated);
             string protocol;
             list<HttpClientConnection> checkout_evictions;
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
@@ -4182,7 +4661,8 @@ printf("%d connection(s) migrated\n", migrated);
                 closeOutsidePool(conn, "its creation failed");
             }
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 if (shutdown) {
                     recordClose(conn, "the manager is shutting down");
                     try { conn.close(); } catch () {}
@@ -4235,7 +4715,8 @@ printf("%d connection(s) migrated\n", migrated);
         @return the URL info for the H3 candidate
     */
     private hash<auto> prepareH3Probe(hash<auto> url_info, string key) {
-        AutoWriteLock al(pool_lock);
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
         h3_probe_times{key} = clock_get_monotonic_us();
         # (a manager bound to the target of a lent client keeps its port for the callers that the binding governs, see
         # HttpClientCreatorProof and getBindingProof())
@@ -4259,7 +4740,8 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private *list<int> getH3AvoidedFamilies(string key) {
         int now = clock_get_monotonic_us();
-        AutoWriteLock al(pool_lock);
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
         # A connection is closed, and the request waiting for it woken, before its failure is processed by
         # handleConnectionResult(), which records the family and only then removes the connection from the pool; a
         # failed connection still in the pool is recorded here, so that a new connection, such as the retry of that
@@ -4286,7 +4768,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param err the error code of the failure
     */
     private recordH3FamilyFailure(string key, HttpClientConnection conn, *string err) {
-        AutoWriteLock al(pool_lock);
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
         recordH3FamilyFailureLocked(key, conn, err, clock_get_monotonic_us());
     }
 
@@ -4487,7 +4970,8 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             cacheProtocol(key, proto);
         }
     }
@@ -4818,7 +5302,8 @@ printf("%d connection(s) migrated\n", migrated);
             heCloseLegs(h3conn);
             # H3 not available — just return H2
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
             }
             return createConnection(url_info, key, "h2");
@@ -5047,7 +5532,8 @@ printf("%d connection(s) migrated\n", migrated);
             Http2ClientConnection h2conn, *Http1ClientConnection h1conn, EventNotifier race_notifier,
             int race_deadline, int claim) {
         {
-            AutoLock al(create_mutex);
+            Mutex al = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(al);
             bg_races{claim} = {
                 "key": key,
                 "url_info": url_info,
@@ -5086,7 +5572,8 @@ printf("%d connection(s) migrated\n", migrated);
     private heWatchBackgroundRace(int claim, EventNotifier race_notifier, int race_deadline) {
         int seq;
         {
-            AutoLock al(create_mutex);
+            Mutex al = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(al);
             if (!bg_races{claim}) {
                 return;
             }
@@ -5120,7 +5607,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
         bool stale;
         {
-            AutoLock al(create_mutex);
+            Mutex al = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(al);
             # the watch may have completed already
             stale = !bg_races{claim} || bg_races{claim}.watch_seq != seq || bg_races{claim}.stepped_seq == seq;
             if (!stale) {
@@ -5153,7 +5641,8 @@ printf("%d connection(s) migrated\n", migrated);
         *hash<auto> race;
         *int safety_timer;
         {
-            AutoLock al(create_mutex);
+            Mutex al = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(al);
             race = bg_races{claim};
             # one step per watch: the completion of the watch or its safety timer, whichever comes first
             if (!race || race.watch_seq != seq || race.stepped_seq == seq) {
@@ -5162,12 +5651,6 @@ printf("%d connection(s) migrated\n", migrated);
             bg_races{claim}.stepped_seq = seq;
             safety_timer = remove bg_races{claim}.safety_timer;
         }
-        if (from_timer) {
-            log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background did "
-                "not complete in time; stepping the race", race.key);
-        } else if (safety_timer) {
-            controller.cancelTimer(safety_timer);
-        }
         string key = race.key;
         Http3ClientConnection h3conn = race.h3conn;
         Http2ClientConnection h2conn = race.h2conn;
@@ -5175,13 +5658,39 @@ printf("%d connection(s) migrated\n", migrated);
         EventNotifier race_notifier = race.race_notifier;
         int race_deadline = race.race_deadline;
         bool ended = True;
+        # the race's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
+        # other user code) calls in the step does not wait for the step (qore#8913); adopt() raises no exception
+        HttpClientInFlightCalls race_call = in_flight.adopt();
         on_exit {
             if (ended) {
-                heEndBackgroundRace(key, claim);
-                in_flight.dec();
+                # the count is released also if the race cannot be ended (user code in the step deleted the manager)
+                try {
+                    heEndBackgroundRace(key, claim);
+                } catch () {
+                    race_call.leave();
+                    rethrow;
+                }
+                race_call.leave();
             }
         }
+        # the step is a deferred-log section, left (on_exit blocks run in reverse order) before the race is ended and
+        # its count released: an exception of the logger does not stop the race or close the connection that it
+        # pooled, and a closeAll() that the logger calls does not wait for the step (see HttpClientDeferredLog)
+        HttpClientDeferredLog::enter();
+        on_exit HttpClientDeferredLog::leave();
+        # a step that watched the race again gives the race's count back before its messages are passed on: the count
+        # is the next watch's then, and a closeAll() that the logger calls waits for the step of that watch, which ends
+        # the race, instead of discarding it in its callback barrier
+        on_exit if (!ended) {
+            race_call.disown();
+        }
         try {
+            if (from_timer) {
+                log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background "
+                    "did not complete in time; stepping the race", key);
+            } else if (safety_timer) {
+                controller.cancelTimer(safety_timer);
+            }
             race_notifier.acknowledge();
             while (True) {
                 if (shutdown) {
@@ -5193,7 +5702,8 @@ printf("%d connection(s) migrated\n", migrated);
                     heCommitWinner(w, h3conn, h2conn, h1conn, key);
                     bool pooled;
                     {
-                        AutoWriteLock al(pool_lock);
+                        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                        on_exit HttpClientDeferredLog::writeUnlock(al);
                         if (shutdown) {
                             try { w.close(); } catch () {}
                             return;
@@ -5219,7 +5729,8 @@ printf("%d connection(s) migrated\n", migrated);
                     h1conn.registerReadyNotifier(notifier: race_notifier);
                     race_deadline = clock_get_monotonic_us() + (opts.connect_timeout + AsyncQueueSafetyGraceMs) * 1000;
                     {
-                        AutoLock al(create_mutex);
+                        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+                        on_exit HttpClientDeferredLog::unlock(al);
                         if (bg_races{claim}) {
                             bg_races{claim}.h1conn = h1conn;
                             bg_races{claim}.race_deadline = race_deadline;
@@ -5248,7 +5759,8 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: records the HTTP/1.1 candidate of a race that goes on in the background, so that closeAll() closes it
     private heNoteBackgroundH1Leg(int claim, Http1ClientConnection h1conn) {
-        AutoLock al(create_mutex);
+        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+        on_exit HttpClientDeferredLog::unlock(al);
         if (bg_races{claim}) {
             bg_races{claim}.h1conn = h1conn;
         }
@@ -5264,7 +5776,8 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: ends a happy-eyeballs race that went on in the background; see @ref heEndBackgroundRace()
     private heEndBackgroundRaceIntern(string key, int claim) {
-        AutoLock al(create_mutex);
+        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+        on_exit HttpClientDeferredLog::unlock(al);
         remove bg_races{claim};
         releaseCreationLocked(key, claim);
     }
@@ -5285,7 +5798,8 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: releases a claim of the creation of a connection for the key; see @ref releaseCreation()
     private releaseCreationIntern(string key, int claim) {
-        AutoLock al(create_mutex);
+        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+        on_exit HttpClientDeferredLog::unlock(al);
         releaseCreationLocked(key, claim);
     }
 
@@ -5480,7 +5994,8 @@ printf("%d connection(s) migrated\n", migrated);
             *HttpClientConnection reuse;
             list<HttpClientConnection> dead_conns = ();
             {
-                AutoReadLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+                on_exit HttpClientDeferredLog::readUnlock(al);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
@@ -5504,7 +6019,8 @@ printf("%d connection(s) migrated\n", migrated);
         *AsyncRace driven_race;
         *EventNotifier rv;
         {
-            AutoLock arl(async_race_lock);
+            Mutex arl = HttpClientDeferredLog::lock(async_race_lock);
+            on_exit HttpClientDeferredLog::unlock(arl);
 
             if (*AsyncRace race = async_races{key}) {
                 # Brand-new-key race already in flight, driven by the manager: the caller waits for its end (qore#8913)
@@ -5521,7 +6037,8 @@ printf("%d connection(s) migrated\n", migrated);
 
             string protocol;
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
@@ -5609,9 +6126,11 @@ printf("%d connection(s) migrated\n", migrated);
         # operation, not here), close connections (which waits only for the calls in progress on the connection, short
         # and non-blocking, and for the connection's I/O thread to cancel and close its operation; the manager's code
         # runs on callback workers, never on an I/O thread), add and cancel timers (which wait for no callback) and
-        # notify notifiers.  None waits on the network or on the caller of a race; the only code of another party that
-        # runs then is the manager's logger (log(), as below), which the application provides.
-        AutoLock al(async_race_lock);
+        # notify notifiers.  None waits on the network or on the caller of a race, and no code of another party runs
+        # then: what is logged under the lock (log(), as below) is passed to the application's logger after the lock
+        # is released (see HttpClientDeferredLog; qore#8913).
+        Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         if (!async_races.hasKey(key)) {
             return;
         }
@@ -5729,7 +6248,8 @@ printf("%d connection(s) migrated\n", migrated);
             releaseCreation(key, claim);
         }
         {
-            AutoLock cl(create_mutex);
+            Mutex cl = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(cl);
             if (!creating{key}) {
                 claim = claimCreationLocked(key);
             }
@@ -5742,7 +6262,8 @@ printf("%d connection(s) migrated\n", migrated);
         {
             *HttpClientConnection found;
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
@@ -5770,7 +6291,8 @@ printf("%d connection(s) migrated\n", migrated);
         callAsyncRaceStepHook(key, "single");
         *HttpClientConnection pooled_conn;
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (shutdown) {
                 recordClose(new_conn, "the manager is shutting down");
                 try { new_conn.close(); } catch () {}
@@ -5933,7 +6455,8 @@ printf("%d connection(s) migrated\n", migrated);
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             {
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
             }
             return startSingleConnectionAsync(url_info, key, "h2", pinned, \conn_out);
@@ -5957,7 +6480,8 @@ printf("%d connection(s) migrated\n", migrated);
         # getConnection() for the same brand-new key waits on create_cond and
         # then reuses our pooled winner instead of starting a duplicate race.
         {
-            AutoLock cl(create_mutex);
+            Mutex cl = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(cl);
             if (!creating{key}) {
                 race.creating_claim = claimCreationLocked(key);
             }
@@ -5972,7 +6496,8 @@ printf("%d connection(s) migrated\n", migrated);
         race.stagger_timer_id = controller.addTimerDelay(
             milliseconds(HappyEyeballsStaggerMs),
             sub () {
-                AutoLock al(async_race_lock);
+                Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+                on_exit HttpClientDeferredLog::unlock(al);
                 if (async_races{key} !== race) {
                     return;
                 }
@@ -6140,7 +6665,8 @@ printf("%d connection(s) migrated\n", migrated);
         int seq;
         int wait_ms;
         {
-            AutoLock al(async_race_lock);
+            Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             # a race that has ended has nothing to watch
             if (async_races{race.key} !== race) {
                 return;
@@ -6186,7 +6712,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
         bool stale;
         {
-            AutoLock al(async_race_lock);
+            Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             # the watch may have completed already, or the race ended
             stale = race.watch_seq != seq || race.stepped_seq == seq || async_races{race.key} !== race;
             if (!stale) {
@@ -6203,7 +6730,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param err the error, which every caller that waits for the race sees
     */
     private heFailAsyncRace(AsyncRace race, hash<ExceptionInfo> err) {
-        AutoLock al(async_race_lock);
+        Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         if (async_races{race.key} === race) {
             abandonAsyncRaceLocked(race.key, err);
         }
@@ -6249,20 +6777,42 @@ printf("%d connection(s) migrated\n", migrated);
     private heStepAsyncRace(AsyncRace race, int seq, bool from_timer) {
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
+        # the step is a deferred-log section: what it logs, also under the lock of the races, is logged when it is
+        # done, after it armed the next watch, so that the code of the logger does not run under the lock and does not
+        # stop the race (see HttpClientDeferredLog; qore#8913)
+        *HttpClientInFlightCalls step_call;
+        HttpClientDeferredLog::enter();
+        on_exit {
+            # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed
+            # the next watch, which is counted itself (see heWatchAsyncRaceIntern()), and after it logged what it
+            # logged, also if the logger raises a cancellation
+            try {
+                HttpClientDeferredLog::leave();
+            } catch () {
+                if (step_call) {
+                    step_call.leave();
+                }
+                rethrow;
+            }
+            if (step_call) {
+                step_call.leave();
+            }
+        }
         int begin = defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer);
         if (begin == AsyncRaceStepStale) {
             return;
         }
-        # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed the
-        # next watch, which is counted itself (see heWatchAsyncRaceIntern())
-        on_exit in_flight.dec();
+        # the watch's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
+        # other user code) calls in the step does not wait for the step (qore#8913)
         if (begin == AsyncRaceStepEnded) {
+            step_call = in_flight.adopt();
             callAsyncRaceStepHook(race.key, "ended");
             return;
         }
         bool watch;
         {
             on_exit async_race_lock.unlock();
+            step_call = in_flight.adopt();
             watch = heStepAsyncRaceLocked(race);
         }
         if (watch) {
@@ -6430,7 +6980,8 @@ printf("%d connection(s) migrated\n", migrated);
         race.race_recheck_timer_id = controller.addTimerDelay(
             milliseconds(AsyncHappyEyeballsRaceRecheckMs),
             sub () {
-                AutoLock al(async_race_lock);
+                Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+                on_exit HttpClientDeferredLog::unlock(al);
                 if (async_races{key} !== race) {
                     return;
                 }
@@ -6499,7 +7050,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
         bool full;
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (shutdown) {
                 try { winner.close(); } catch () {}
                 hash<ExceptionInfo> err = <ExceptionInfo>{
@@ -6706,7 +7258,8 @@ printf("%d connection(s) migrated\n", migrated);
             in_flight.dec();
         }
         on_exit if (race.creating_claim) {
-            AutoLock cl(create_mutex);
+            Mutex cl = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(cl);
             releaseCreationLocked(key, race.creating_claim);
         }
         heAbandonTimers(race);
@@ -6744,7 +7297,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (!candidate) {
             return False;
         }
-        AutoLock al(async_race_lock);
+        Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         foreach AsyncRace race in (async_races.iterator()) {
             if (race.h3conn === candidate || (race.h2conn && race.h2conn === candidate)
                     || (race.h1conn && race.h1conn === candidate)) {
@@ -6854,7 +7408,8 @@ printf("%d connection(s) migrated\n", migrated);
             # on the I/O thread and cannot see the sibling H3 candidate)
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", key);
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
             }
             recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err, result.ex.desc));
@@ -6878,7 +7433,8 @@ printf("%d connection(s) migrated\n", migrated);
             recordH3FamilyFailure(key, conn, op_err.err);
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", key);
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
             }
             log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
@@ -6925,7 +7481,8 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: removes a connection from the pool
     private removeConnectionFromPool(string key, HttpClientConnection conn) {
-        AutoWriteLock al(pool_lock);
+        RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+        on_exit HttpClientDeferredLog::writeUnlock(al);
         if (!pool.hasKey(key)) {
             return;
         }
@@ -7368,7 +7925,8 @@ printf("%d connection(s) migrated\n", migrated);
             log(LoggerLevel::DEBUG,
                 "Alt-Svc: H3 advertised for origin %s via alt-port %d",
                 key, alt_port);
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (alt_port != url_info.port) {
                 alt_svc_port_map{key} = alt_port;
             } else {
@@ -7413,7 +7971,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (url_info.protocol != "https" && isH2cIncompatible(err)) {
             # Plain HTTP: h2c failed → server doesn't support HTTP/2 prior knowledge
             log(LoggerLevel::DEBUG, "h2c failed for %s (%s), falling back to HTTP/1.1", key, err);
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             cacheProtocol(key, "h1");
         } else if (url_info.protocol == "https") {
             bool is_h3_err = err == "HTTP3-CONNECT-ERROR" || err == "HTTP3-STATE-ERROR"
@@ -7431,13 +7990,15 @@ printf("%d connection(s) migrated\n", migrated);
             bool is_h3_conn_err = False;
             if (!is_h3_err
                     && (err == "HTTPCLIENT-CONNECT-ERROR" || err == "HTTPCLIENT-TIMEOUT")) {
-                AutoReadLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+                on_exit HttpClientDeferredLog::readUnlock(al);
                 is_h3_conn_err = protocol_cache{key} == "h3";
             }
             if (is_h3_err || is_h3_conn_err) {
                 # HTTPS: H3 failed → fall back to H2
                 log(LoggerLevel::DEBUG, "H3 failed for %s (%s), falling back to HTTP/2", key, err);
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
             } else if (opts.protocol == "auto" && isDefinitiveH2AlpnRefusal(err_arg)) {
                 # HTTPS: the endpoint completed the TLS handshake but refused
@@ -7451,7 +8012,8 @@ printf("%d connection(s) migrated\n", migrated);
                 # Not applied when a protocol was explicitly configured: an
                 # explicit "h2" must fail loudly rather than silently downgrade.
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1", key);
-                AutoWriteLock al(pool_lock);
+                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
             }
         }
@@ -7616,7 +8178,8 @@ printf("%d connection(s) migrated\n", migrated);
         };
         log(LoggerLevel::DEBUG, "closing %s connection %d with %d active stream(s): %s", entry.protocol,
             entry.connection_id, entry.active_streams, entry.reason);
-        AutoLock al(recent_closes_lock);
+        Mutex al = HttpClientDeferredLog::lock(recent_closes_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         # a connection is recorded once
         foreach hash<auto> e in (recent_closes) {
             if (e.connection_id == entry.connection_id) {
@@ -7670,7 +8233,8 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private evictConnections(string key, list<HttpClientConnection> conns, *bool keep_reserved) {
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (keep_reserved) {
                 conns = select conns, $1.isClosed() || $1.getPollOperation().hasError()
                     || $1.getOutstandingStreamCount() == 0;
@@ -7716,7 +8280,8 @@ printf("%d connection(s) migrated\n", migrated);
 
         list<HttpClientConnection> to_close = ();
         {
-            AutoWriteLock al(pool_lock);
+            RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+            on_exit HttpClientDeferredLog::writeUnlock(al);
             if (!pool.hasKey(key)) {
                 return;
             }
@@ -7794,6 +8359,17 @@ printf("%d connection(s) migrated\n", migrated);
         logs; the connections created after the logger is set log into it (through the masks of the manager, see
         @ref addLogMask())
 
+        @note the manager does not call the logger with one of its locks held (except as below), so that the logger can
+        call the manager, including @ref closeAll(), or delete it: a message that the manager, a connection or a stream
+        logs under a lock of the manager or in the step of a race is passed to the logger later, on the thread that
+        logged it, when the lock is released, before the thread waits for another request's connection, or when the step
+        is done; its log event then has the time at which it is passed on.  An exception that the logger raises for such
+        a message is discarded, as the work that logged it has been done; a \c THREAD-CANCELLED, \c PROGRAM-INTERRUPTED,
+        \c SANDBOX-TIMEOUT or \c SANDBOX-MEMORY-LIMIT exception is raised after the other messages were passed on.  The
+        level methods of the logger are called at once, and a thread whose thread-local variables can no longer be
+        assigned (a thread that is ending, or the cleanup of the modules at the end of the process) logs at once
+        (qore#8913)
+
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
@@ -7804,10 +8380,11 @@ printf("%d connection(s) migrated\n", migrated);
         checkStateCaller("set the logger of");
         # the manager can be shared by the clients of several owners (issue 6842)
         SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
-        AutoLock al(log_lock);
+        Mutex al = HttpClientDeferredLog::lock(log_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         # the connections and streams that have the masking logger log into the new logger, masked
         log_masker.setLoggerIntern(log_masker_key, logger);
-        self.logger = logger ? log_masker : NOTHING;
+        self.logger = logger ? log_front : NOTHING;
     }
 
     #! Registers a mask that the manager applies to everything that it, its connections and its streams log
@@ -7856,7 +8433,8 @@ printf("%d connection(s) migrated\n", migrated);
     final string copyLogMask(string id) {
         *code<string(string)> mask;
         {
-            AutoLock al(log_lock);
+            Mutex al = HttpClientDeferredLog::lock(log_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
             mask = log_masks{id};
         }
         if (!mask) {
@@ -7875,7 +8453,8 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     final bool removeLogMask(string id) {
-        AutoLock al(log_lock);
+        Mutex al = HttpClientDeferredLog::lock(log_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         if (!log_masks.hasKey(id)) {
             return False;
         }
@@ -7887,7 +8466,8 @@ printf("%d connection(s) migrated\n", migrated);
     #! Registers a mask
     private:internal string addLogMaskIntern(code<string(string)> mask) {
         string id = get_random_bytes(16).toHex();
-        AutoLock al(log_lock);
+        Mutex al = HttpClientDeferredLog::lock(log_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
         log_masks{id} = mask;
         log_masker.setMasksIntern(log_masker_key, log_masks.values());
         return id;
