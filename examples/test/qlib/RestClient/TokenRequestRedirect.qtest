@@ -230,6 +230,7 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("the client of a non-blocking token request used for an SSE observable", \tokenClientSseTest());
         addTestCase("a non-blocking token request started inside a token request of the same thread",
             \nestedStartTest());
+        addTestCase("a connection's ping uses a client of its own", \pingClientTest());
         set_return_value(main());
     }
 
@@ -625,5 +626,16 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         string blocking = tryStart(sub () { rc.getNewToken(); });
         assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", blocking, "a blocking token request of another thread");
         assertEq(3, rc.getMaxRedirects(), "the client keeps its own limit");
+    }
+
+    pingClientTest() {
+        # the ping of a connection is made with a new client each time, which no other thread uses, so its token
+        # request never meets another thread's token request (RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS) and a connection
+        # monitor does not read that temporary condition as the connection being down (qore#9035)
+        RestConnection conn("ping", "", redirect.url, {}, oauth2Options() - "url");
+        object first = conn.getPollImpl();
+        object second = conn.getPollImpl();
+        assertTrue(first != second, "each ping has a client of its own");
+        assertTrue(first != conn.get(False), "the ping's client is not the connection's client");
     }
 }

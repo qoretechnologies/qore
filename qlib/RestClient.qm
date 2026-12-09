@@ -8644,6 +8644,16 @@ public class RestConnection inherits AbstractRestConnection {
 
 #! REST ping polling I/O class with OAuth2 authentication
 /** Ensures a 200 response to the polling send/receive operation
+
+    The token request that the ping starts when it has no token, or after a 401 response, is non-blocking: if another
+    thread's token request is in progress on the same client, @ref continuePoll() raises
+    \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS (see @ref restclient_token_redirects).  The ping does not retry it
+    itself, as it has no I/O to wait for until the other request ends, and waiting would block the event loop; a
+    connection's own ping
+    (@ref RestClient::AbstractRestConnection::startPollConnect() "AbstractRestConnection::startPollConnect()") is
+    made with a client of its own for each ping, which no other thread uses, so it never meets this condition and a
+    connection monitor never reads it as the connection being down.  Code that gives a ping a client that other
+    threads also use takes this error as temporary: the ping can be started again.
 */
 public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     public {
@@ -8789,6 +8799,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 
     #! Returns a hash to be used for I/O polling or @ref nothing in case the poll operation is complete
+    /** @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS another thread's token request is in progress on the ping's
+        client when the ping starts its token request (see the class description)
+    */
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);
         # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
@@ -9048,6 +9061,10 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     - \c AUTH_RETRY: Retry the request with the new token
     - \c COMPLETE: The request is complete
 
+    The token request after a 401 response is non-blocking: if another thread's token request is in progress on the
+    same client, @ref continuePoll() raises \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS (see
+    @ref restclient_token_redirects); the request can be started again when that token request has ended.
+
     @since %RestClient 2.4
 */
 public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
@@ -9143,6 +9160,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     #! Drives the poll operation forward
     /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if the operation needs more I/O,
         or @ref nothing if complete
+
+        @throw RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS the request needs a new token after a 401 response while another
+        thread's token request is in progress on the client (see the class description)
     */
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);
