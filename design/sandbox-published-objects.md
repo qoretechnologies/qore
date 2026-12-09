@@ -239,6 +239,33 @@ for a deferred initialization of trusted code: the publication decides with the 
   published as trusted, and a type that the type cache would store unpublished (its code cannot create shared
   objects) is refused (`DataProviderTypeEntry::freezeShared()`).
 
+- **What a trusted deferred initialization may reach.** A deferred initialization that code without restrictions and
+  without a sandbox registers (the four catalog registrations and `registerPendingScheme()`) runs later as that code.
+  Two rules keep restricted code from getting its rights through it:
+  - *Registration.* `DataProviderSandboxState::checkTrustedInitialization()` (and the scheme cache's own copy) refuses
+    the initialization if `SandboxManager::checkUnrestrictedOrigin()` refuses it. That check is a walk of its own
+    (`QoreDetachedValueCheck::setRestrictedOrigin()`), not the publication's walk with its first refusal's cause. It
+    refuses any value whose origin is restricted, wherever it reaches it: the restrictions of the creating, declaring
+    or running code, including the creator of a sandboxed Program, which keeps them in its parse options; and the
+    provenance of restricted code. The provenance of a sandbox is accepted (qore#6843). The walk also follows what
+    a publication of host code skips: references and weak containers, the contents of a Queue, the bound objects of
+    closures and method references. It fails closed on a limit, a stop, a held lock, and data it cannot read. The
+    private data of a builtin class with no rule is accepted only if the class holds no values
+    (`qore_private_data_holds_no_values()`: `EventNotifier`, `SandboxManager`, the string iterators, ...); any other
+    such class (list and hash iterators, wrapping streams, `Socket`, the poll operations, ...) is refused, except
+    `Program`, which is judged by its own restricting parse options: its values are global state, which the walk
+    does not follow, like static variables.
+  - *Run.* The trusted flags (`inTrustedDeferredInit()`, `ConnectionSchemeCache::trustedSchemeInit()`) cover only
+    code that is not the code of a sandboxed Program (`SandboxManager::isCallingCodeSandboxed()`, the nearest
+    non-module caller's Program, not the thread: a trusted init can run on a sandboxed reader's thread) and that is not
+    restricted. Code of a sandboxed or restricted Program that the
+    initialization calls is checked as itself, and registers nothing it could not register itself. This also covers
+    code that the first rule cannot see, such as code reached through a static or global variable.
+
+  Only such trusted code may also attribute a pending app to a module other than its own (`module_context` of
+  `registerPendingApp()`, `checkModuleContext()`). The module an app is attributed to owns it, and for an app with
+  uncontrolled external I/O that module is marked as uncontrolled.
+
 - **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
   if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
   initialization is refused by the admission check (as before), and one with a restricting parse option (such as

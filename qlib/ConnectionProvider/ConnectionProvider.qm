@@ -286,8 +286,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" runs the
       initialization of code with a restricting parse option and no sandbox at once, not as trusted code, and raises
-      its error to the caller; code without restrictions cannot register an initialization that restricted code
-      created (see @ref sandbox_deferred_registrations)
+      its error to the caller; code without restrictions cannot register an initialization that reaches what
+      restricted code created, and the code of a sandboxed or restricted Program that a trusted initialization calls
+      is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
       \c ssl_pinned_cert option, which pins the certificate of the server, also for the \c conn:// file locations of

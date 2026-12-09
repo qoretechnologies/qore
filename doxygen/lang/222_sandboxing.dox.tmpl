@@ -1919,10 +1919,17 @@ authenticate();
     trusted code, and what it creates would be refused for the restrictions that it records, as a failure of that
     reader.  The initialization of a library module has no restrictions, whichever code loads it first, and keeps its
     deferred registrations.  Code without restrictions that no sandbox governs cannot register an initialization that
-    records the restrictions of the code that created it (\c DATA-PROVIDER-REGISTRATION-DENIED, with the cause that
-    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" gives as
-    \c "creator-restrictions" or \c "restricted-provenance"); one that calls the code of a sandboxed %Program, such as
-    a module's reader of its private value, is still accepted.
+    reaches what restricted code created, however it reaches it (what closures captured, the objects that they are
+    bound to, references, the contents of a @ref Qore::Thread::Queue "Queue", ...), nor one that cannot be checked
+    (\c DATA-PROVIDER-REGISTRATION-DENIED; see
+    @ref Qore::SandboxManager::checkUnrestrictedOrigin() "SandboxManager::checkUnrestrictedOrigin()", which fails
+    closed).  The provenance of a sandbox is no restricted origin: an initialization that calls the code of a sandboxed
+    %Program that code without restrictions created, such as a module's reader of its private value, is accepted, but
+    the trust of the initialization extends only to the registrant's own code: code of a sandboxed or restricted
+    %Program that it calls is checked as itself, so that it registers nothing that it could not register itself.  Only
+    code without restrictions that no sandbox governs can attribute a pending app to a module other than the one that
+    its registration belongs to (the \c module_context argument of
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()").
 
     The provider factory registries of the LLM, RAG, media and speech modules (\c QoreLlmUtils::LlmProviderRegistry,
     \c QoreRagUtils::RagProviderRegistry, \c QoreMediaUtils::MediaProviderRegistry and

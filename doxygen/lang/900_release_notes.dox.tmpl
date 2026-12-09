@@ -140,9 +140,9 @@
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par The Deferred Data Provider Registrations of Restricted Code Run at Once
-    For code with a restricting parse option and no sandbox, and a module that it loads first by its path,
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
-    registrations now run at once and raise their error to the caller (see @ref sandbox_deferred_registrations;
+    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
+    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type

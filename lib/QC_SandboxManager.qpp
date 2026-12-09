@@ -2803,6 +2803,42 @@ static bool SandboxManager::isSandboxed() [flags=RET_VALUE_ONLY] {
     return static_cast<bool>(governing);
 }
 
+//! Returns @ref True if the calling code is the code of a sandboxed %Program, whatever governs the thread
+/** The calling code is the nearest code on the call stack that is not a module's (the code of a module acts for its
+    caller), as for isCallerRestricted(); it is sandboxed if its %Program is sandboxed (it has a sandbox, or sandboxed
+    code created it or parsed code in it), also when that code runs in another %Program.  Unlike isSandboxed(), which
+    is @ref True for any code on a thread that a sandbox governs (also trusted code that sandboxed code calls), it
+    tells trusted code that runs on such a thread from the code of a sandboxed %Program: library code that runs a
+    callback of trusted code with the rights of that code uses it to check the code of a sandboxed %Program that the
+    callback calls as itself.
+
+    It reveals only whether the calling code is sandboxed, so it is not restricted itself.
+
+    @return @ref True if the calling code is the code of a sandboxed %Program; @ref False if not, or if there is no
+    calling code that is not a module's
+
+    @par Example:
+    @code{.py}
+# the rights of a trusted callback extend only to trusted code
+bool trusted = in_trusted_callback && !SandboxManager::isCallingCodeSandboxed()
+    && !SandboxManager::isCallerRestricted(-1);
+    @endcode
+
+    @see
+    - isSandboxed()
+    - isCallerRestricted()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallingCodeSandboxed() [flags=RET_VALUE_ONLY] {
+    const QoreProgram* foreign = qore_foreign_calling_code_program();
+    if (foreign && qore_program_is_sandboxed(foreign)) {
+        return true;
+    }
+    const QoreProgram* pgm = qore_get_calling_program();
+    return pgm && qore_program_is_sandboxed(pgm);
+}
+
 //! Returns @ref True if the owner rules apply to the calling code
 /** The owner rules keep the code of a sandbox at the enforcement level @ref QSEL_TENANT_ISOLATION from changing or
     reading the state of objects that its sandbox did not create (see @ref sandbox_enforcement_level).  They apply if
@@ -3440,6 +3476,74 @@ static publish(string name, AbstractDataType type) {
 */
 static nothing SandboxManager::checkPublication(auto value) {
     qore_check_publication_intern(value, xsink);
+    return QoreValue();
+}
+
+//! Refuses a value that reaches what restricted code created, which code without restrictions would run as its own
+/** Library code that stores code or a value of its caller, to run it later as its own code for other callers (a
+    deferred initialization that runs with the rights of the code that registered it, for example), uses this check
+    when its caller is not restricted: what restricted code created would otherwise run, or be used, with rights that
+    restricted code does not have (see @ref sandbox_published_objects).
+
+    The value is refused if anything that it reaches records a restricted origin:
+    - an object or call reference that restricted code created (the restrictions that its creator recorded), an object
+      of a class that restricted code declared, or code of a %Program with restrictions, also of a sandboxed %Program
+      that restricted code created, which keeps the restrictions of its creator
+    - an object or call reference that records the provenance of restricted code whose restrictions are not parse
+      options
+
+    The provenance of a sandbox, and the code of a sandboxed %Program that code without restrictions created, are
+    not a restricted origin: such code is checked as itself when it runs (it registers nothing that it could not
+    register itself), and a value that it gives can be read (qore#6843).
+
+    The walk reaches everything that the value can run with: lists, hashes, the members of objects at every access
+    level, what closures captured, the objects that closures and method references are bound to (also objects of
+    the calling code), the storage that references designate, the lists and hashes of weak references, the contents
+    of a @ref Qore::Thread::Queue "Queue" and the private data that the visitors of builtin classes read (the private
+    data of a lock or a counter holds no values).  The private data of a builtin class that declares no rule for the
+    walk is accepted only for a class whose private data holds no values (such as an
+    @ref Qore::Thread::EventNotifier "EventNotifier", a SandboxManager or a string iterator); for any other such class
+    (an iterator of a list or a hash, a stream that wraps another stream, a @ref Qore::Socket "Socket", ...) the value
+    is refused, as what it holds cannot be read.  A @ref Qore::Program "Program" is judged by its own restrictions, as
+    its code is: one with restricting parse options is a restricted origin; the values of a %Program are its global
+    state, which the walk does not follow (as it does not follow the static variables of classes).
+
+    The check fails closed: a value that is nested more than 256 levels deep or holds more than 1,000,000 values, a
+    check that the cancellation or an interrupt of the thread stopped, a lock that another thread holds (no lock is
+    waited for), and data that cannot be read now refuse the value.  Nothing is marked, and nothing is kept after the
+    call returns; the check gives no authority beyond the moment that it runs.
+
+    When the value is refused for a restricted origin, the exception's \c arg is a hash whose \c cause key gives
+    the cause as a stable code, as for checkPublication(): \c "creator-restrictions" or \c "restricted-provenance".
+    A refusal because the value cannot be checked has no \c arg.
+
+    It reveals only whether a value holds what restricted code created, so it is not restricted itself.
+
+    @param value the value to check
+
+    @throw SANDBOX-REGISTRATION-ERROR the value reaches what restricted code created, or it cannot be checked (the
+    description names the cause)
+
+    @par Example:
+    @code{.py}
+static registerDeferred(string name, code init) {
+    if (!SandboxManager::isCallerRestricted(-1) && !SandboxManager::isSandboxed()) {
+        # it runs later as trusted code: refused if it holds what restricted code created
+        SandboxManager::checkUnrestrictedOrigin(init);
+    }
+    AutoLock al(lck);
+    pending{name} = init;
+}
+    @endcode
+
+    @see
+    - checkPublication()
+    - isCallerRestricted()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkUnrestrictedOrigin(auto value) {
+    qore_check_unrestricted_origin_intern(value, xsink);
     return QoreValue();
 }
 

@@ -4,6 +4,7 @@
 
 %modern
 %no-child-restrictions
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -242,6 +243,67 @@ public auto sub scheme_init(string scheme) {
     };
 }
 
+# returns a call reference to the given function of a sandboxed Program that this code creates (qore#8245)
+public code sub sandboxed_child(string src, string func) {
+    SandboxManager sm();
+    Program c(PO_NEW_STYLE);
+    c.setSandboxManager(sm);
+    c.parse(src, 'child');
+    return c.getCallReference(func);
+}
+
+# returns a hash whose callback registers the app, beside lists nested deeper than a walk follows (qore#8245)
+public hash<auto> sub deep_hash(hash<auto> app) {
+    list<auto> l = ();
+    for (int i = 0; i < 300; ++i) {
+        l = (l,);
+    }
+    return {'deep': l, 'cb': pending_app_init(app)};
+}
+
+# returns a list that holds restricted code only past the depth that a walk follows (qore#8245)
+public list<auto> sub deep_only(hash<auto> app) {
+    list<auto> l = (pending_app_init(app),);
+    for (int i = 0; i < 300; ++i) {
+        l = (l,);
+    }
+    return l;
+}
+
+# an object of a class of the registrant that holds no code, only data (qore#8245)
+class AppHolder {
+    public {
+        hash<auto> app;
+    }
+
+    constructor(hash<auto> app) {
+        self.app = app;
+    }
+}
+
+# returns an object of a class of the registrant that holds the app (qore#8245)
+public object sub app_holder(hash<auto> app) {
+    return new AppHolder(app);
+}
+
+# returns a closure that calls the given code with the argument (qore#8245)
+public code sub call_init(code c, auto arg) {
+    return sub () {
+        init_ran = True;
+        c(arg);
+    };
+}
+
+# registers a pending app attributed to the given module path (qore#8245)
+public auto sub pending_app_ctx(hash<auto> app, string module_context) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            init_ran = True;
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        }, module_context);
+    });
+}
+
 public auto sub register_type(string path) {
     return run(sub () { DataProvider::registerType(path, new HashDataType()); });
 }
@@ -345,6 +407,20 @@ public class Fixture {
 }
 ";
 
+#! the code of a sandboxed reader of the connection scheme registry
+const SchemeReaderSource = "
+%requires ConnectionProvider
+
+public auto sub get(string scheme) {
+    try {
+        ConnectionSchemeCache::getSchemeEx(scheme);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
 #! the code of a sandboxed reader of the catalog
 const ReaderSource = "
 %requires DataProvider
@@ -357,6 +433,56 @@ public auto sub read(string app) {
     }
 }
 ";
+
+#! a data provider factory of the host (qore#8245)
+class HostFactory inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{"name": name, "desc": "qore#8245 fixture"};
+    }
+
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"type": "HostFactory"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("HostFactory");
+    }
+}
+
+#! an object of the host that holds code that it is given (qore#8245)
+class Holder {
+    public {
+        #! a hash that a weak reference designates, kept alive here
+        static *hash<auto> keep;
+        #! the objects that the initializations of the test are bound to, kept alive here as the state of a
+        #! registrant would be (a call reference to a method does not keep its object alive)
+        static list<Holder> alive = ();
+    }
+
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    run() {
+        c();
+    }
+
+    code getInit() {
+        return sub () { c(); };
+    }
+}
 
 class RestrictedPendingRegistrationsTest inherits QUnit::Test {
     private {
@@ -381,6 +507,17 @@ class RestrictedPendingRegistrationsTest inherits QUnit::Test {
         addTestCase("a deferred registration of restricted code does not run as trusted code", \notTrustedTest());
         addTestCase("a pending connection scheme of restricted code is registered now, not as trusted code",
             \pendingSchemeTest());
+        addTestCase("code of a sandboxed or restricted Program that a trusted initialization calls is checked as "
+            "itself",
+            \trustedCallsUntrustedTest());
+        addTestCase("an initialization that reaches what restricted code created is refused to the registrant",
+            \reachedRestrictedTest());
+        addTestCase("an initialization that reaches only objects of the registrant with no values is accepted",
+            \valueFreeObjectsTest());
+        addTestCase("an initialization that reaches data that cannot be read is refused to the registrant",
+            \valueHoldingObjectsTest());
+        addTestCase("only code without restrictions attributes a pending app to a module that is not its own",
+            \moduleContextTest());
         set_return_value(main());
     }
 
@@ -688,6 +825,341 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         assertFalse(p.callFunction("init_ran"), "unrestricted: not run at once");
         assertTrue(exists ConnectionSchemeCache::getScheme(scheme4), "unrestricted: registered on lookup");
         assertTrue(p.callFunction("init_ran"), "unrestricted: run on lookup");
+    }
+
+    trustedCallsUntrustedTest() {
+        # the trust of a deferred initialization that trusted code registered extends only to the registrant's own
+        # code: a sandboxed Program's code that it calls registers nothing, as when the registrant calls it directly
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+        code reg = s.getCallReference("reg");
+        hash<auto> app = newApp("trusted-sandboxed");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        bool ran;
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            ran = True;
+            reg(app);
+        });
+        assertEq("none", read("host", app.name), "sandboxed: not registered");
+        assertTrue(ran, "sandboxed: run");
+        list<hash<DataProviderInitializationFailureInfo>> failures =
+            DataProviderActionCatalog::getInitializationFailures((app.name,));
+        assertEq(1, failures.size(), "sandboxed: failure recorded");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", failures[0].error, "sandboxed: failure");
+
+        # an action and a lazy action registration of the same kind
+        foreach string kind in ("action", "lazy") {
+            hash<auto> owner = newApp("trusted-sandboxed-" + kind);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(owner.name);
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(owner));
+            hash<auto> other = newApp("trusted-sandboxed-" + kind + "-other");
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(other.name);
+            ran = False;
+            code init = sub () {
+                ran = True;
+                reg(other);
+            };
+            if (kind == "action") {
+                DataProviderActionCatalog::registerPendingAppAction(owner.name, "a1", init);
+            } else {
+                DataProviderActionCatalog::registerLazyAppActions(owner.name, init);
+            }
+            # reading the actions of the app runs the initialization
+            try {
+                DataProviderActionCatalog::getActions(owner.name);
+            } catch (hash<ExceptionInfo> ex) {
+                # a failure of the initialization is recorded, and may be raised to the reader
+            }
+            assertTrue(ran, kind + ": run");
+            assertEq("none", read("host", other.name), kind + ": not registered");
+        }
+
+        # a static initializer
+        hash<auto> st = newApp("trusted-sandboxed-static");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(st.name);
+        ran = False;
+        DataProvider::registerStaticInitializer(sub () {
+            ran = True;
+            reg(st);
+        });
+        try {
+            DataProvider::checkStaticInit();
+        } catch (hash<ExceptionInfo> ex) {
+            # the refusal of the sandboxed code is raised to the caller of checkStaticInit()
+        }
+        assertTrue(ran, "static: run");
+        assertEq("none", read("host", st.name), "static: not registered");
+
+        # a pending connection scheme
+        string scheme = newName("trusted-sandboxed-scheme");
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(scheme);
+            ConnectionSchemeCache::deregisterScheme(scheme + "-sandboxed");
+        }
+        code reg_scheme = s.getCallReference("reg_scheme");
+        ran = False;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ran = True;
+            reg_scheme(scheme);
+        });
+        try {
+            ConnectionSchemeCache::getScheme(scheme);
+        } catch (hash<ExceptionInfo> ex) {
+            # the refusal of the sandboxed code is raised to the reader
+        }
+        assertTrue(ran, "scheme: run");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
+
+        # the registrant's own code keeps its trust when the initialization runs on the thread of a sandboxed reader
+        string scheme2 = newName("trusted-scheme-sandboxed-reader");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme2);
+        ConnectionSchemeCache::registerPendingScheme(scheme2, sub () {
+            ConnectionSchemeCache::registerScheme(scheme2, <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+        });
+        Program sr(PO_NEW_STYLE);
+        sr.setSandboxManager(sm);
+        sr.parse(SchemeReaderSource, "scheme-reader");
+        assertEq("ok", sr.callFunction("get", scheme2), "sandboxed reader: the trusted initialization registered");
+
+        # the same for a pending app of the registrant, which registers the app and a factory when a sandboxed reader
+        # of the catalog runs it
+        hash<auto> tapp = newApp("trusted-app-sandboxed-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(tapp.name);
+        DataProviderActionCatalog::registerPendingApp(tapp.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(tapp));
+            DataProvider::registerFactory(new HostFactory(tapp.name));
+        });
+        assertEq("app", read("sandbox", tapp.name), "sandboxed catalog reader: the trusted initialization registered");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((tapp.name,)),
+            "sandboxed catalog reader: no initialization failure");
+        assertEq(tapp.name, DataProvider::getFactory(tapp.name).getName(),
+            "sandboxed catalog reader: the trusted initialization registered its factory");
+
+    }
+
+    reachedRestrictedTest() {
+        # an initialization that the registrant made, but that reaches code or values that restricted code created,
+        # is refused to the registrant, however it reaches them
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        on_exit {
+            remove Holder::keep;
+            Holder::alive = ();
+        }
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+
+        hash<string, code> probes = {
+            # restricted code creates its own sandboxed Program, and gives the code of that Program
+            "child": code sub (hash<auto> app) {
+                code reg = p.callFunction("sandboxed_child", SandboxedRegistrantSource, "reg");
+                return sub () { reg(app); };
+            },
+            # a hash of restricted code with lists nested deeper than a walk follows
+            "deep": code sub (hash<auto> app) {
+                hash<auto> h = p.callFunction("deep_hash", app);
+                return sub () { h.cb(); };
+            },
+            # restricted code only past the depth that a walk follows: the walk refuses what it cannot follow
+            "deep-only": code sub (hash<auto> app) {
+                list<auto> l = p.callFunction("deep_only", app);
+                return sub () { auto v = l; while (v.typeCode() == NT_LIST) { v = v[0]; } code c = v; c(); };
+            },
+            # an object that restricted code created, of a class that it declared, which holds only data
+            "object": code sub (hash<auto> app) {
+                object o = p.callFunction("app_holder", app);
+                return sub () { DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(o.app)); };
+            },
+            # restricted code in a Queue
+            "queue": code sub (hash<auto> app) {
+                Queue q();
+                q.push(p.callFunction("pending_app_init", app));
+                return sub () { code c = q.get(); c(); };
+            },
+            # restricted code in a member of an object of the registrant: a call reference to its method
+            "member": code sub (hash<auto> app) {
+                Holder h(p.callFunction("pending_app_init", app));
+                Holder::alive += h;
+                return \h.run();
+            },
+            # ... and a closure that its method made
+            "method-closure": code sub (hash<auto> app) {
+                Holder h(p.callFunction("pending_app_init", app));
+                Holder::alive += h;
+                return h.getInit();
+            },
+            # a reference to restricted code
+            "reference": code sub (hash<auto> app) {
+                code rc = p.callFunction("pending_app_init", app);
+                reference<code> r = \rc;
+                return sub () { code c = r; c(); };
+            },
+            # restricted code in a hash that a weak reference in a hash designates
+            "weak-hash": code sub (hash<auto> app) {
+                Holder::keep = {"cb": p.callFunction("pending_app_init", app)};
+                hash<auto> h = {};
+                h.w := Holder::keep;
+                return sub () { code c = h.w.cb; c(); };
+            },
+            # a Program with restrictions
+            "restricted-program": code sub (hash<auto> app) {
+                return sub () { p.callFunction("direct", app); };
+            },
+            # restricted code that calls a sandboxed Program's code, in a Queue
+            "queue-sandboxed": code sub (hash<auto> app) {
+                Queue q();
+                q.push(p.callFunction("call_init", s.getCallReference("reg"), app));
+                return sub () { code c = q.get(); c(); };
+            },
+        };
+        foreach hash<auto> i in (probes.pairIterator()) {
+            hash<auto> app = newApp("reached-" + i.key);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            code init = i.value(app);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of application .* cannot be "
+                "registered to run later as the code of the registrant: .*restrict",
+                \DataProviderActionCatalog::registerPendingApp(), (app.name, init), i.key);
+            assertEq("none", read("host", app.name), i.key + ": not registered");
+        }
+
+        # the code of a sandboxed Program that restricted code created, given as a pending scheme
+        string scheme = newName("reached-scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme + "-sandboxed");
+        code reg_scheme = p.callFunction("sandboxed_child", SandboxedRegistrantSource, "reg_scheme");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", NOTHING, \ConnectionSchemeCache::registerPendingScheme(),
+            (scheme, sub () { reg_scheme(scheme); }), "scheme");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
+    }
+
+    valueFreeObjectsTest() {
+        # objects of the registrant whose private data holds no values are not refused as data that cannot be read:
+        # a lock and a counter, whose classes declare it, and a string iterator and an event notifier, whose classes
+        # declare no rule for the walks
+        Mutex m();
+        Counter cnt();
+        StringIterator si("abc");
+        EventNotifier en();
+        hash<auto> app = newApp("value-free");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            m.lock();
+            on_exit m.unlock();
+            cnt.inc();
+            si.reset();
+            en.isValid();
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        });
+        assertEq("app", read("host", app.name), "registered");
+        assertEq(1, cnt.getCount(), "run");
+
+        # plain data that a weak reference in a hash designates is read, not refused as a value that cannot be checked
+        Holder::keep = {"n": 1};
+        on_exit remove Holder::keep;
+        hash<auto> h = {};
+        h.w := Holder::keep;
+        hash<auto> app2 = newApp("value-free-weak");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        DataProviderActionCatalog::registerPendingApp(app2.name, sub () {
+            if (h.w.n == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+            }
+        });
+        assertEq("app", read("host", app2.name), "weak: registered");
+
+        # a Program without restrictions (a sandboxed one that the registrant created, whose code is checked as itself
+        # when it runs): its global state is not walked
+        SandboxManager sm();
+        Program tenant(PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.parse("public int sub one() { return 1; }", "tenant");
+        hash<auto> app4 = newApp("value-free-program");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app4.name);
+        DataProviderActionCatalog::registerPendingApp(app4.name, sub () {
+            if (tenant.callFunction("one") == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app4));
+            }
+        });
+        assertEq("app", read("host", app4.name), "program: registered");
+
+        # and plain data that a reference that the initialization captured designates
+        int n = 1;
+        reference<int> r = \n;
+        hash<auto> app3 = newApp("value-free-reference");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3.name);
+        DataProviderActionCatalog::registerPendingApp(app3.name, sub () {
+            if (r == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app3));
+            }
+        });
+        assertEq("app", read("host", app3.name), "reference: registered");
+    }
+
+    valueHoldingObjectsTest() {
+        # the private data of a builtin class that can hold values and declares no rule cannot be read: refused,
+        # whatever it holds (fails closed), so that restricted code cannot be reached through it
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        hash<string, code> probes = {
+            "list-iterator-restricted": code sub (hash<auto> app) {
+                ListIterator i((p.callFunction("pending_app_init", app),));
+                return sub () { i.next(); code c = i.getValue(); c(); };
+            },
+            "tree-map-restricted": code sub (hash<auto> app) {
+                TreeMap<code> t();
+                t.put("init", p.callFunction("pending_app_init", app));
+                return sub () { code c = t.get("init"); c(); };
+            },
+            "list-iterator-plain": code sub (hash<auto> app) {
+                ListIterator i((1, 2, 3));
+                return sub () {
+                    while (i.next()) {
+                    }
+                    DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                };
+            },
+        };
+        foreach hash<auto> i in (probes.pairIterator()) {
+            hash<auto> app = newApp("value-holding-" + i.key);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of application .* cannot be "
+                "registered to run later as the code of the registrant: SANDBOX-REGISTRATION-ERROR: .*private data "
+                "cannot be read", \DataProviderActionCatalog::registerPendingApp(), (app.name, i.value(app)), i.key);
+            assertEq("none", read("host", app.name), i.key + ": not registered");
+        }
+    }
+
+    moduleContextTest() {
+        # the module that an app is attributed to owns it (and is marked uncontrolled for an app with uncontrolled
+        # external I/O): restricted code cannot name a module that is not its own
+        string other = get_module_hash().DataProvider.filename;
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        hash<auto> app = newApp("module-context-restricted");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: code that is restricted or that a sandbox governs cannot "
+            "attribute application", p.callFunction("pending_app_ctx", app, other));
+        assertFalse(p.callFunction("init_ran"), "restricted: not run");
+        assertEq("none", read("host", app.name), "restricted: not registered");
+        assertEq((), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? (), "restricted: not attributed");
+
+        # no module path given: the registration's own (none outside a module)
+        hash<auto> app2 = newApp("module-context-own");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("pending_app", app2, False), "restricted: no module path given");
+        assertTrue(p.callFunction("init_ran"), "restricted: no module path given: run");
+
+        # code without restrictions may name another module
+        hash<auto> app3 = newApp("module-context-trusted");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3.name);
+        DataProviderActionCatalog::registerPendingApp(app3.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app3));
+        }, other);
+        assertEq("app", read("host", app3.name), "trusted: registered");
+        assertEq((other,), DataProviderActionCatalog::getModulePathsForApp(app3.name), "trusted: attributed");
     }
 
     #! returns the result of a reader of the app: the host's code, or a sandboxed Program's

@@ -239,6 +239,18 @@ DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const q
 */
 DLLLOCAL int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink);
 
+//! The check of the restricted origin of a value that code without restrictions registers to run later as its own
+//! code (SandboxManager::checkUnrestrictedOrigin(); qore#8245)
+/** Walks \a value with QoreDetachedValueCheck::setRestrictedOrigin(): refuses it if anything that it reaches records
+    the restrictions of the code that created it or declared its class (also the creator of a sandboxed Program), or
+    the provenance of restricted code, and fails closed on what cannot be checked.  Nothing is marked, and no lock is
+    waited for.
+
+    @return 0 if the value passes, -1 if \c SANDBOX-REGISTRATION-ERROR (with \c arg.cause for a refusal for an
+    origin) or another exception was raised in \a xsink
+*/
+DLLLOCAL int qore_check_unrestricted_origin_intern(const QoreValue value, ExceptionSink* xsink);
+
 //! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
 /** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not
 */

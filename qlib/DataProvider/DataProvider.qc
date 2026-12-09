@@ -1166,26 +1166,6 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         DataProviderSandboxState::checkSharedRegistrationOf(registry, what, name, value, removal);
     }
 
-    #! Refuses a deferred initialization that records the restrictions of the code that created it, for a registrant
-    #! that no sandbox governs and that has no restrictions (qore#8245)
-    /** For a process-wide registry of a standard module that stores an initialization to run later, for another
-        caller, as the deferred initialization of trusted code: one that restricted code created, or that holds what
-        restricted code created, would run with the rights of the registrant (see @ref sandbox_deferred_registrations).
-        The initialization is refused when Qore::SandboxManager::checkPublication() refuses it for these restrictions;
-        its other causes are left to checkSharedRegistrationOf()
-
-        @param what the kind of entry, for the error
-        @param name the name of the entry
-        @param init the initialization
-
-        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init records the restrictions of the code that created it
-
-        @since DataProvider 3.14
-    */
-    static checkTrustedInitialization(string what, string name, code init) {
-        DataProviderSandboxState::checkTrustedInitialization(what, name, init);
-    }
-
     #! Returns True if the calling code may register the given value in a process-wide registry or cache
     /** The value-aware form of mayRegisterShared() (see checkSharedRegistrationOf())
 
@@ -2259,7 +2239,8 @@ if (action.data_provider_info) {
         created (qore#8245).
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED code that no sandbox governs and that has no restrictions registers
-        an initializer that records the restrictions of the code that created it (since %DataProvider 3.14)
+        an initializer that reaches what restricted code created or that cannot be checked (see
+        Qore::SandboxManager::checkUnrestrictedOrigin(); since %DataProvider 3.14)
 
         @since DataProvider 3.0
     */

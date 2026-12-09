@@ -464,8 +464,10 @@ public class ConnectionSchemeCache {
         The initialization runs later, when the scheme is first looked up, as the deferred initialization of trusted
         code.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
         code loads first by its path, it runs at once, on the calling thread and not as trusted code, and its error is
-        raised to the caller; other code that no sandbox governs cannot register an initialization that records the
-        restrictions of the code that created it (see @ref sandbox_deferred_registrations; qore#8245)
+        raised to the caller; other code that no sandbox governs cannot register an initialization that reaches what
+        restricted code created, or that cannot be checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
+        @ref sandbox_deferred_registrations; qore#8245); code of a sandboxed or restricted Program that a trusted
+        initialization calls is checked as itself when it runs
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
         @throw SCHEMA-ERROR the scheme is already registered or pending
@@ -488,7 +490,7 @@ public class ConnectionSchemeCache {
         if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
             restricted_registrant = SandboxManager::isCallerRestricted(-1);
             if (!restricted_registrant) {
-                DataProvider::checkTrustedInitialization("connection scheme", scheme, init);
+                ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
             }
         }
         {
@@ -593,10 +595,39 @@ public class ConnectionSchemeCache {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
     */
     private:internal static checkRegistration(string scheme, auto value, *bool removal) {
-        if (!Priv::_trusted_scheme_init) {
+        if (!ConnectionSchemeCache::trustedSchemeInit()) {
             DataProvider::checkSharedRegistrationOf("connection scheme registry", "connection scheme", scheme, value,
                 removal);
         }
+    }
+
+    #! Refuses the initialization of a pending scheme that reaches what restricted code created, for a registrant
+    #! that no sandbox governs and that has no restrictions (qore#8245)
+    /** The initialization would run later, for another caller, as trusted code (see
+        DataProvider::DataProviderSandboxState::checkTrustedInitialization(), whose rule it follows)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init reaches what restricted code created, or cannot be checked
+    */
+    private:internal static checkTrustedInitialization(string scheme, code init) {
+        try {
+            SandboxManager::checkUnrestrictedOrigin(init);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR") {
+                rethrow;
+            }
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("the initialization of connection scheme %y cannot "
+                "be registered to run later as the code of the registrant: %s: %s", scheme, ex.err, ex.desc), ex.arg;
+        }
+    }
+
+    #! Returns True while the current thread runs the initialization of a pending scheme that trusted code
+    #! registered, for code that is neither the code of a sandboxed Program nor restricted (qore#8245)
+    /** The trust of the initialization extends only to the registrant's own code: code of a sandboxed or restricted
+        Program that it calls is checked as itself (see DataProvider::DataProviderSandboxState::inTrustedDeferredInit())
+    */
+    private:internal static bool trustedSchemeInit() {
+        return Priv::_trusted_scheme_init && !SandboxManager::isCallingCodeSandboxed()
+            && !SandboxManager::isCallerRestricted(-1);
     }
 
     #! Returns True if a registration that the value-aware check allowed runs detached (see runDetached())
@@ -604,7 +635,8 @@ public class ConnectionSchemeCache {
         initialization of a pending scheme; restricted code registers nothing itself
     */
     private:internal static bool detachRegistration() {
-        return !Priv::_detached_scheme_registration && !Priv::_trusted_scheme_init && SandboxManager::isSandboxed()
+        return !Priv::_detached_scheme_registration && !ConnectionSchemeCache::trustedSchemeInit()
+            && SandboxManager::isSandboxed()
             && !SandboxManager::isRestricted();
     }
 
@@ -634,7 +666,8 @@ public class ConnectionSchemeCache {
         it runs as the deferred initialization of trusted code
     */
     private:internal static runPendingInit(code init) {
-        if (!Priv::_trusted_scheme_init && !Priv::_detached_scheme_registration && SandboxManager::isSandboxed()
+        if (!ConnectionSchemeCache::trustedSchemeInit() && !Priv::_detached_scheme_registration
+                && SandboxManager::isSandboxed()
                 && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
             ConnectionSchemeCache::runDetached(sub () { init(); });
             return;
@@ -950,7 +983,7 @@ public class ConnectionSchemeCache {
             # the loader of a sandboxed caller gives the scheme to that caller only: the process-wide registry keeps
             # the schemes of trusted code (qore#6747); any manager: the loader builds the entry on the caller's thread
             # (qore#7838)
-            if (Priv::_trusted_scheme_init || DataProvider::mayRegisterShared()) {
+            if (ConnectionSchemeCache::trustedSchemeInit() || DataProvider::mayRegisterShared()) {
                 if (rv = scheme_loader(scheme)) {
                     cache{scheme} = rv;
                     ++registry_revision;

@@ -1911,7 +1911,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProvider::registerStaticInitializer() "registerStaticInitializer()") of code with a
       restricting parse option and no sandbox, also of a module that it loads first by its path, run at once, not as
       trusted code, and raise their errors to the caller; code without restrictions cannot register an initialization
-      that restricted code created (see @ref sandbox_deferred_registrations)
+      that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
+      initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
