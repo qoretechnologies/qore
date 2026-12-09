@@ -8940,8 +8940,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Uses \c "<cx.id>:<stream_id>" on HTTP/2 and HTTP/3, and \c "<cx.id>" on HTTP/1.x.
     */
     private:internal static string getSseCid(hash<auto> cx) {
-        if ((cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id) {
-            return sprintf("%d:%d", cx.id, cx."header-info".stream_id);
+        if (cx."header-info".http2 || cx."header-info".http3) {
+            int stream_id = cx."header-info".stream_id;
+            return sprintf("%d:%d", cx.id, stream_id);
         }
         return string(cx.id);
     }
