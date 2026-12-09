@@ -16,6 +16,8 @@
 %requires RestClientIo
 %requires EmpathicBuildingDataProvider
 %requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
 %requires ../../TestCertificates.qm
 
 %modern
@@ -149,6 +151,23 @@ class InterleavedTokenClient inherits RestClient::RestClient {
     }
 }
 
+#! Reports the close event of an SSE observable
+class SseCloseObserver inherits DataProvider::Observer {
+    private {
+        Queue closed;
+    }
+
+    constructor(Queue closed) {
+        self.closed = closed;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            closed.push(data_);
+        }
+    }
+}
+
 class TokenRequestRedirectTest inherits QUnit::Test {
     private {
         #! the redirect target, which must never get a token request
@@ -174,6 +193,7 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         addTestCase("token requests of clients that return redirect responses", \redirectPassthruTest());
         addTestCase("the client of a non-blocking token request used synchronously", \tokenClientSyncTest());
         addTestCase("non-blocking token requests during another thread's token request", \nonBlockingStartTest());
+        addTestCase("the client of a non-blocking token request used for an SSE observable", \tokenClientSseTest());
         set_return_value(main());
     }
 
@@ -515,5 +535,34 @@ class TokenRequestRedirectTest inherits QUnit::Test {
         both.release_a.push(True);
         done_a.waitForZero();
         assertEq("RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", custom, "startPollCustomGetToken()");
+    }
+
+    tokenClientSseTest() {
+        # the asynchronous SSE start operation of the client that startOAuth2PollRefreshToken() returns takes the
+        # client's redirect limit too: on a shared manager that follows redirects, the request is not moved to the
+        # target of the redirect (qore#9035)
+        HttpClientConnectionManager bound(<HttpClientConnectionManagerOptions>{
+            "max_redirects": 5,
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": redirect.url,
+                "additional_origins": (target.url,),
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            },
+        });
+        on_exit bound.closeAll();
+        RestClientIo brcio(oauth2Options() + {"skip_login": True}, bound);
+        hash<auto> h = brcio.startOAuth2PollRefreshToken();
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        HttpClientStreamingIo::SseObservable obs = h.rcio.restObserveSse("POST", h.path, h.body, h.headers);
+        Queue closed();
+        obs.registerObserver(new SseCloseObserver(closed));
+        obs.observersReady();
+        on_exit obs.stopEvents();
+        hash<auto> evt = closed.get(EventTimeout);
+        assertEq(before + 1, redirect.getHits(), "the endpoint is reached once");
+        assertEq(target_before, target.getHits(), "the redirect target never gets the request");
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", evt.error.err, sprintf("%y", evt));
     }
 }

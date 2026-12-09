@@ -8332,7 +8332,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         if (!rf) {
             # redirects are followed with the request as it was sent
             rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
-                rcio.getSensitiveHeaders());
+                rcio.getSensitiveHeaders(), rcio.getRequestMaxRedirects());
         }
         if (rf.isFollowed(status_code)) {
             rf.follow(status_code, response.status_message, response_headers);
