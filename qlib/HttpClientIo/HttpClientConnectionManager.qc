@@ -220,7 +220,9 @@ hashdecl HttpClientDeferredLogCall {
 
     The state of a thread is kept in thread-local variables.  When they can no longer be assigned (\c DESTRUCTOR-ERROR:
     the thread is ending, or the variables of the Program were destroyed, as when a connection manager is deleted in the
-    cleanup of the modules at the end of the process), the thread enters no section and logs at once.
+    cleanup of the modules at the end of the process), the thread enters no section and logs at once; the messages that
+    it kept before are passed on then if they can be taken, possibly under a lock of the manager, and are dropped
+    otherwise.
 */
 class HttpClientDeferredLog {
     #! Enters a deferred-log section of the current thread
@@ -253,8 +255,11 @@ class HttpClientDeferredLog {
             if (ex.err != "DESTRUCTOR-ERROR") {
                 rethrow;
             }
-            # the section cannot be left; the thread logs at once from now on (see add()), and the messages kept
-            # before are passed on now, also if an outer section is still entered
+            # the section cannot be left; the thread logs at once from now on (see add()); the messages kept before
+            # are passed on now, also if an outer section is still entered, if they can be taken: the depth stays,
+            # so a list that cannot be cleared would be passed on again at every later leave()
+            HttpClientDeferredLog::deliverPending(True);
+            return;
         }
         HttpClientDeferredLog::deliverPending();
     }
@@ -380,10 +385,13 @@ class HttpClientDeferredLog {
     /** The messages are taken before they are passed on, so that the messages that the logger's own calls of the
         manager log are passed on in the logger's calls of their own
 
+        @param only_if_taken @ref True to pass nothing on if the list cannot be cleared (\c DESTRUCTOR-ERROR): its
+        messages are dropped then
+
         @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT if the logger
             raised it for a message (the first one)
     */
-    private static deliverPending() {
+    private static deliverPending(bool only_if_taken = False) {
         *list<hash<HttpClientDeferredLogCall>> calls;
         try {
             calls = remove http_client_manager_deferred_logs;
@@ -391,7 +399,11 @@ class HttpClientDeferredLog {
             if (ex.err != "DESTRUCTOR-ERROR") {
                 rethrow;
             }
-            # the list cannot be cleared: the calls are made, and no later call is kept (see add())
+            if (only_if_taken) {
+                return;
+            }
+            # the list cannot be cleared: the calls are made, and no later call is kept (the depth is zero and cannot
+            # be raised again, see enter() and add())
             calls = http_client_manager_deferred_logs;
         }
         *hash<ExceptionInfo> stop;

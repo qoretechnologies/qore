@@ -434,6 +434,8 @@ class HttpClientBackgroundRacePoolLimitTest inherits QUnit::Test {
         assertEq(1, winners.size(), "the race made one HTTP/1.1 candidate");
         assertEq((), appender.getMessages("timed out"), "closeAll() and the destructor never time out in their drain");
         if (action == "close-watching") {
+            # the step that closed the manager watched the race again: no step pooled a winner
+            assertEq((), appender.getMessages("pooled"), "the race ended without a winner");
             assertEq(NOTHING, result.err, sprintf("closeAll() in the step succeeds: %y", result.err));
             foreach HttpClientConnection conn in (mgr.getMade()) {
                 assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
