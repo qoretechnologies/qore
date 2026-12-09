@@ -1004,8 +1004,10 @@ public class HttpRedirectFollower {
             throw "HTTP-CLIENT-URL-ERROR", "invalid URL: the URL scheme is not valid";
         }
         if (!info.host) {
+            # the query and fragment values are masked: the URL can be a request URL whose query carries a credential
+            # (qore#9001)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("invalid URL %y: missing host",
-                HttpRedirectFollower::removeUserInfo(url));
+                HttpRedirectFollower::maskQueryValues(HttpRedirectFollower::removeUserInfo(url)));
         }
         info -= ("username", "password", "path");
         if (HttpRedirectFollower::isUnixSocket(info)) {
@@ -1091,6 +1093,26 @@ public class HttpRedirectFollower {
     private static string removeUserInfo(string url) {
         url = get_masked_url(url);
         return url =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1") : url;
+    }
+
+    #! Returns the URL with every value of its query and fragment parameters masked, for error messages
+    /** A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; an empty
+        value is kept, and a parameter without a \c "=" is replaced as a whole.  This module cannot use the sensitive
+        parameter names of HttpServer::mask_sensitive_url_query_values(), as its module requires this one, so every
+        value is masked (qore#9001); a URL that cannot be masked, as it is not valid in its encoding, is given as
+        \c "<masked>".
+    */
+    private static string maskQueryValues(string url) {
+        try {
+            *list<*string> parts = (url =~ x/^([^?#]*)([?#].*)$/s);
+            if (!parts) {
+                return url;
+            }
+            string tail = regex_subst(parts[1], "([?#&;][^=&;#]*=)[^&;#]+", "$1<masked>", RE_Global);
+            return parts[0] + regex_subst(tail, "([?#&;])[^=&;#]+(?=[&;#]|$)", "$1<masked>", RE_Global);
+        } catch () {
+            return "<masked>";
+        }
     }
 }
 

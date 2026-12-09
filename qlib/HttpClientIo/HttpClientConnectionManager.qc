@@ -2884,7 +2884,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         && processProxyConnectFailureIntern(url, ex.arg)) {
                     proxy_connect_retried = True;
                     log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s",
-                        get_masked_url(url));
+                        http_client_diagnostic_target(get_masked_url(url)));
                     evictDeadConnections(url);
                     retried_error = ex;
                     retried_stream = stream;
@@ -3678,7 +3678,8 @@ printf("%d connection(s) migrated\n", migrated);
             throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %s", ex.desc);
         }
         if (!url_info.host) {
-            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)", get_masked_url(url));
+            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)",
+                http_client_diagnostic_target(get_masked_url(url)));
         }
         if (isUnixSocketTarget(url_info)) {
             if (!url_info.protocol) {
