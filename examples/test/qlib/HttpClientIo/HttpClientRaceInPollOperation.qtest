@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - HTTP/3 (QUIC) and HTTP/2 (TLS) connection races driven by the async I/O controller's poll operation workers, and the QUIC close error of a TLS alert
+# test-loopback: localhost - TLS host name verification needs a DNS name the test certificates are issued for; the TLS servers listen on both loopback addresses with the same port (add_loopback_listeners()), and the plain HTTP server, on 127.0.0.1 only, is reached by 127.0.0.1
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
