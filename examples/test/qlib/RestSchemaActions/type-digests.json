@@ -59,7 +59,7 @@
     "customer-subscription-deleted": "metadata:dbdf0f55a772ad6a output:fffe9037284288f1 options:-"
   },
   "GenericRest": {
-    "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:630333b9ca1f222e"
+    "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:3ab99e85107e123a"
   },
   "AzureOpenAI": {
     "make-api-call": "metadata:0f04848395c249bb output:b0803866b9749bbb options:b2c0be246b034726",
