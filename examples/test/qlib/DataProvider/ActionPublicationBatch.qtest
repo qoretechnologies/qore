@@ -107,6 +107,29 @@ class Slot {
             Slot::committed{name} = v;
         });
     }
+
+    #! Builds a value in a callback and defers it with the given owner, as a schema object of that schema does
+    static deferOwned(string name, PublishedSchemaObject owner) {
+        HashDataType v("PubBatchDeferred-" + name);
+        Slot::values{name} = v;
+        Slot::deferred{name} = DataProvider::deferPublishedObject(v, sub () {
+            ++Slot::commits{name};
+            Slot::committed{name} = v;
+        }, owner);
+    }
+}
+
+#! An owner of deferred values that records the publications run with its lock
+class RecordingOwner inherits PublishedSchemaObject {
+    public {
+        #! The number of publications run with the owner's lock
+        int runs = 0;
+    }
+
+    auto runPublication(code publish) {
+        ++runs;
+        return publish();
+    }
 }
 
 #! A type whose destructor reads and registers actions of an app, then raises an exception (qore#6947, n1 of the fu6
@@ -267,6 +290,7 @@ sub run(code reg, string app, bool batch, bool dup) {
         addTestCase("the deferred values of a callback are published with the batch", \deferredValueTest());
         addTestCase("an action resolved while its callback ran commits nothing", \resolvedDuringCallbackTest());
         addTestCase("a stopped or busy batch publication is raised", \busyBatchTest());
+        addTestCase("the batch of a callback holds the values of one owner", \oneOwnerBatchTest());
 
         set_return_value(main());
     }
@@ -1245,6 +1269,46 @@ string sub run_with_lock() {
         assertTrue(SandboxManager::isSharedObject(Slot::values.y), "the committed value is shared");
         assertTrue(SandboxManager::isRegisteredObject(Slot::values.y), "the committed value is registered");
         assertTrue(SandboxManager::isSharedObject(DataProviderActionCatalog::getAppActionEx(c_app, "c").output_type));
+    }
+
+    #! qore#6947 fu11 item 5: a value of a second owner is not deferred, so that each walk of a batch reads only
+    #! the values of the owner whose lock it holds
+    oneOwnerBatchTest() {
+        RecordingOwner first();
+        RecordingOwner second();
+        string app = registerTempApp("PubBatchOwners");
+        DataProviderActionCatalog::registerAction(action(app, "a", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::deferOwned("own_first", first);
+                Slot::defer("own_none");
+                Slot::deferOwned("own_first2", first);
+                Slot::deferOwned("own_second", second);
+                return new HashDataType("PubBatchOwnersA");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "b", {
+            "get_output_type": AbstractDataProviderType sub () {
+                Slot::deferOwned("own_b_second", second);
+                return new HashDataType("PubBatchOwnersB");
+            },
+        }));
+        assertEq(2, DataProviderActionCatalog::getActions(app).size());
+        assertTrue(Slot::deferred.own_first, "the first owner's value was deferred");
+        assertTrue(Slot::deferred.own_none, "a value without an owner was deferred beside it");
+        assertTrue(Slot::deferred.own_first2, "another value of the same owner was deferred");
+        assertFalse(Slot::deferred.own_second, "a value of a second owner was not deferred");
+        assertEq(0, Slot::commits.own_second ?? 0, "the batch commits no value that it did not take");
+        # the batch of another callback can name another owner
+        assertTrue(Slot::deferred.own_b_second, "another callback's batch takes the second owner's value");
+        foreach string name in ("own_first", "own_none", "own_first2", "own_b_second") {
+            assertEq(1, Slot::commits{name} ?? 0, "the commit of " + name + " ran once");
+            assertTrue(SandboxManager::isRegisteredObject(Slot::values{name}), name + " is registered");
+        }
+        # each owner's values are published with its lock: the walk of each owner's group, and the commits of the
+        # group that is not the last (the last group's commits run in its walk's lock)
+        assertTrue(first.runs >= 1, "the first owner's group ran with its lock");
+        assertTrue(second.runs >= 1, "the second owner's group ran with its lock");
+        assertEq(3, first.runs + second.runs, "two walks and the commits of the group before the last");
     }
 
     #! M1, m3: an action resolved while its callback ran commits nothing; a nested resolution has no batch

@@ -1304,6 +1304,9 @@ class DataProviderBatchState {
     locks for a publication), each taken without the catalog lock, which is taken after it; the output types of the
     application are stored only once all its walks have succeeded, by the last one, whose commits run with its lock
     still held.  A resolution in a thread that holds an owner lock (one called in a type build) collects no batch.
+    The batch of one callback holds the values of one owner at most: a value of a second owner is not deferred, and
+    the object that built it publishes it itself, with its own owner's lock held, so that no walk reads the values of
+    an owner whose lock it does not hold.
 
     @par Example
     @code{.py}
@@ -6907,7 +6910,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Publishes the output types and deferred values of the actions of an app resolved together; lck is not held
     /** The values are published in groups, each in one publication walk: first the values of the actions whose
         callbacks deferred no value with an owner, then, for each owner (see DataProvider::deferPublishedObject()), the
-        values of the actions whose first deferred value names it, with
+        values of the actions whose deferred values name it (those of one callback name one owner at most), with
         DataProvider::PublishedSchemaObject::runPublication() of the owner, which holds the lock that the owner's
         writers take (the type build lock of a REST schema), so that no other thread changes the owner's members
         while the walk reads them.  Only one such lock is held at a time: a nested build can take two schemas' locks

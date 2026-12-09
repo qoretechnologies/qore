@@ -1249,6 +1249,12 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         resolved, removed or replaced while the callback ran (its values are then left out of the batch): the caller
         must keep its state so that it builds and publishes the value again when it is next asked for it.
 
+        The batch of a callback holds the values of one owner at most: a value whose owner differs from that of a
+        value already in the batch is not added (the method returns @ref False, and the caller publishes it itself,
+        with its own owner's lock held).  The catalog takes one owner lock at a time to publish a batch, and a walk run
+        with one owner's lock held would read the values of the other owner, which that owner's writers (the type
+        builds of another REST schema) can change meanwhile (qore#6947).
+
         When \a owner is given, the value is published with the other values of the batch that name the same owner,
         in one publication walk of their own run with
         @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()" of the
@@ -1263,12 +1269,22 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @return @ref True if the callback that runs in the current thread has a publication batch, and the value was
         added to it: the caller must neither publish nor store \a value itself; @ref False otherwise (no catalog
         resolution with a batch runs a callback in the thread, a resolution without a batch of its own runs one
-        nested in it, or the caller is sandboxed): the caller publishes \a value itself
+        nested in it, the caller is sandboxed, or the batch holds a value of another owner): the caller publishes
+        \a value itself
 
         @since DataProvider 3.14
     */
     static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
+            # one owner per batch, whose walk runs with that owner's lock alone (an owner is tested with exists, as the
+            # boolean value of an object is read with its member lock, which a writer of the owner can hold)
+            if (exists owner) {
+                foreach hash<auto> d in (_dp_pub_batch) {
+                    if (exists d.owner && d.owner != owner) {
+                        return False;
+                    }
+                }
+            }
             push _dp_pub_batch, {
                 "value": value,
                 "commit": commit,
