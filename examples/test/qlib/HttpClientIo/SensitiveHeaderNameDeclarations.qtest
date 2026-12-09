@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A sensitive header name is checked when it is declared, by every option and method that declares one: the
+    token_api_key_header option of RestClient and RestClientIo (with a shared or an own connection manager), the
+    sensitive_headers option of every connection that has one (HttpConnection and the connections that take its
+    options), the options
+    that the HTTP client data provider creates a connection manager from, and the sensitive_headers option of
+    McpClient; a name that is not a non-empty string or that has a control character is rejected there, so no client
+    is created whose names a client derived from it would reject
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+%requires HttpClientDataProvider
+%requires McpClient
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires SmtpClient
+
+%exec-class SensitiveHeaderNameDeclarationsTest
+
+public class SensitiveHeaderNameDeclarationsTest inherits QUnit::Test {
+    private {
+        #! no server listens: none of the checks connects
+        const Url = "http://127.0.0.1:9";
+        #! a header name with a control character
+        const BadName = "X-Key\tA";
+        #! a valid header name that is not a credential header by its name
+        const GoodName = "X-Svc-Key";
+    }
+
+    constructor() : Test("SensitiveHeaderNameDeclarationsTest", "1.0") {
+        addTestCase("RestClientIo token_api_key_header on a shared manager", \restClientIoSharedTokenHeaderTest());
+        addTestCase("RestClientIo token_api_key_header on its own manager", \restClientIoOwnTokenHeaderTest());
+        addTestCase("RestClient token_api_key_header", \restClientTokenHeaderTest());
+        addTestCase("HttpConnection sensitive_headers", \httpConnectionTest());
+        addTestCase("HttpBasedConnection sensitive_headers", \httpBasedConnectionTest());
+        addTestCase("connections of other bases with HttpConnection options", \otherConnectionsTest());
+        addTestCase("HttpConnection::getAsyncConnectionManager()", \asyncConnectionManagerTest());
+        addTestCase("HttpClientDataProvider connection manager options", \httpClientDataProviderTest());
+        addTestCase("McpClient sensitive_headers", \mcpClientTest());
+        addTestCase("HttpClientConnectionManager::checkSensitiveHeaderNames()", \checkNamesTest());
+        set_return_value(main());
+    }
+
+    #! A RestClientIo on a shared manager rejects the name when it is created; a valid name is kept by every client
+    #! derived from it
+    restClientIoSharedTokenHeaderTest() {
+        HttpClientIo::HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": BadName}, mgr);
+        });
+        assertThrows("SENSITIVE-HEADER-ERROR", "non-empty string", sub () {
+            RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": 1}, mgr);
+        });
+        assertNothing(mgr.getSensitiveHeaders());
+
+        RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": GoodName}, mgr);
+        assertEq((GoodName.lwr(),), c.getSensitiveHeaders());
+        # the clients derived from it are created with the name
+        RestClientIo::RestClientIo derived(c.getConstructorOptions(), mgr);
+        assertEq((GoodName.lwr(),), derived.getSensitiveHeaders());
+        RestClientIo::RestClientIo own_derived(c.getConstructorOptions());
+        on_exit own_derived.close();
+        assertEq((GoodName.lwr(),), own_derived.getSensitiveHeaders());
+        RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(c.copyWithUrl(Url + "/other"));
+        assertEq((GoodName.lwr(),), copy.getSensitiveHeaders());
+    }
+
+    #! A RestClientIo with its own manager rejects the name when it is created
+    restClientIoOwnTokenHeaderTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": BadName});
+        });
+        RestClientIo::RestClientIo c({"url": Url, "token": "fake-token", "token_api_key_header": GoodName});
+        on_exit c.close();
+        assertEq((GoodName.lwr(),), c.getSensitiveHeaders());
+        assertEq((GoodName.lwr(),), c.getConnectionManager().getSensitiveHeaders());
+    }
+
+    #! A RestClient rejects the name when it is created; a valid name is declared with its HTTP client too
+    restClientTokenHeaderTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            RestClient::RestClient c({"url": Url, "token": "fake-token", "token_api_key_header": BadName}, True);
+        });
+        RestClient::RestClient c({"url": Url, "token": "fake-token", "token_api_key_header": GoodName}, True);
+        assertEq((GoodName.lwr(),), c.getSensitiveHeaders());
+        # declared with its HTTP client as well
+        assertEq((GoodName.lwr(),), c.getHttpConfig().sensitive_headers);
+        RestClient::RestClient derived(c.getConstructorOptions(), True);
+        assertEq((GoodName.lwr(),), derived.getSensitiveHeaders());
+    }
+
+    #! An HTTP connection rejects an invalid name when it is created
+    httpConnectionTest() {
+        assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*control characters", sub () {
+            HttpConnection c("t", "test", Url, {}, {"sensitive_headers": ("X-Ok", BadName)});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*non-empty string", sub () {
+            HttpConnection c("t", "test", Url, {}, {"sensitive_headers": ("X-Ok", "")});
+        });
+        HttpConnection c("t", "test", Url, {}, {"sensitive_headers": ("X-Ok", "Proxy-Authorization")});
+        assertEq(("X-Ok", "Proxy-Authorization"), c.getRealOptions().sensitive_headers);
+    }
+
+    #! A connection that is based on HttpBasedConnection (here McpConnection) rejects an invalid name when it is created
+    httpBasedConnectionTest() {
+        assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*control characters", sub () {
+            McpClient::McpConnection c("t", "test", "mcp://127.0.0.1:9/mcp", {}, {"sensitive_headers": BadName});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*non-empty string", sub () {
+            McpClient::McpConnection c("t", "test", "mcp://127.0.0.1:9/mcp", {}, {"sensitive_headers": ("X-Ok", "")});
+        });
+        McpClient::McpConnection c("t", "test", "mcp://127.0.0.1:9/mcp", {}, {"sensitive_headers": "X-Ok"});
+        assertEq(("X-Ok",), c.getRealOptions().sensitive_headers);
+    }
+
+    #! The connections that take HttpConnection's options without deriving from it (WebSocket, SSE, FTP and SMTP)
+    #! reject an invalid name when they are created
+    otherConnectionsTest() {
+        hash<string, code> ctors = {
+            "WebSocketConnectionObject": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
+                return new WebSocketClient::WebSocketConnectionObject("t", "test", "ws://127.0.0.1:9", {}, opts);
+            },
+            "ServerSentEventConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
+                return new ServerSentEventClient::ServerSentEventConnection("t", "test", "sse://127.0.0.1:9", {},
+                    opts);
+            },
+            "FtpConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
+                return new FtpConnection("t", "test", "ftp://127.0.0.1:9", {}, opts);
+            },
+            "SmtpConnection": ConnectionProvider::AbstractConnection sub (hash<auto> opts) {
+                return new SmtpClient::SmtpConnection("t", "test", "smtp://127.0.0.1:9", {}, opts);
+            },
+        };
+        foreach hash<auto> i in (ctors.pairIterator()) {
+            code ctor = i.value;
+            assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*control characters",
+                sub () { ctor({"sensitive_headers": ("X-Ok", BadName)}); }, NOTHING, i.key + " control");
+            assertThrows("CONNECTION-OPTION-ERROR", "sensitive_headers.*got an empty string",
+                sub () { ctor({"sensitive_headers": ("X-Ok", "")}); }, NOTHING, i.key + " empty");
+            ConnectionProvider::AbstractConnection c = ctor({"sensitive_headers": "X-Ok"});
+            assertEq(("X-Ok",), c.getRealOptions().sensitive_headers, i.key + " valid");
+        }
+    }
+
+    #! The connection manager of HttpConnection options given without a connection checks the names too
+    asyncConnectionManagerTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "got an empty string", sub () {
+            HttpConnection::getAsyncConnectionManager({"sensitive_headers": ("X-Ok", "")}, NOTHING, Url);
+        });
+        assertThrows("SENSITIVE-HEADER-ERROR", "got type \"integer\"", sub () {
+            HttpConnection::getAsyncConnectionManager({"sensitive_headers": ("X-Ok", 1)}, NOTHING, Url);
+        });
+        HttpClientIo::HttpClientConnectionManager mgr = HttpConnection::getAsyncConnectionManager(
+            {"sensitive_headers": ("X-Ok", "Proxy-Authorization")}, NOTHING, Url);
+        on_exit mgr.closeAll();
+        assertEq(("x-ok",), mgr.getSensitiveHeaders());
+    }
+
+    #! The connection manager options of the HTTP client data provider reject an invalid name
+    httpClientDataProviderTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters",
+            \HttpClientDataProvider::HttpClientDataProviderBase::getHttpConnectionManager(),
+            {"url": Url, "sensitive_headers": ("X-Ok", BadName)});
+        assertThrows("SENSITIVE-HEADER-ERROR", "non-empty string",
+            \HttpClientDataProvider::HttpClientDataProviderBase::getHttpConnectionManager(),
+            {"url": Url, "sensitive_headers": ("X-Ok", "")});
+        HttpClientIo::HttpClientConnectionManager mgr =
+            HttpClientDataProvider::HttpClientDataProviderBase::getHttpConnectionManager(
+                {"url": Url, "sensitive_headers": ("X-Ok", "Proxy-Authorization", "x-ok")});
+        on_exit mgr.closeAll();
+        assertEq(("x-ok",), mgr.getSensitiveHeaders());
+    }
+
+    #! McpClient rejects an invalid name when it is created, not when it connects
+    mcpClientTest() {
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+            McpClient::McpClient c(Url + "/mcp", {"sensitive_headers": ("X-Ok", BadName)});
+        });
+        assertThrows("SENSITIVE-HEADER-ERROR", "non-empty string", sub () {
+            McpClient::McpClient c(Url + "/mcp", {"sensitive_headers": ("X-Ok", "")});
+        });
+        McpClient::McpClient c(Url + "/mcp", {"sensitive_headers": ("X-Ok", "Proxy-Authorization")});
+        # a valid name creates the client (it connects only when it is used)
+        assertEq(Url + "/mcp", c.getUrl());
+    }
+
+    #! The shared check: lower case, no duplicates, no Proxy-Authorization; invalid names rejected
+    checkNamesTest() {
+        assertEq(("x-a", "x-b"), sort(HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+            ("X-A", "x-a", "X-B", "Proxy-Authorization"))));
+        assertEq((), HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(()));
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters",
+            \HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(), "X-Del" + chr(127));
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters",
+            \HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(), (("X-A", "X-B\r\nX-C"),));
+        assertThrows("SENSITIVE-HEADER-ERROR", "non-empty string",
+            \HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(), ((1,),));
+    }
+}
