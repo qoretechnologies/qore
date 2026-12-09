@@ -167,6 +167,7 @@ class CrLfInjectionTest inherits QUnit::Test {
     constructor() : Test("CrLfInjectionTest", "1.0") {
         addTestCase("HTTP messages sent with a Socket", \socketHttp());
         addTestCase("HTTP/1.1 trailers sent with a Socket", \socketTrailers());
+        addTestCase("HTTP/1.1 response header names of the Socket poll operations", \socketPollResponseNames());
         addTestCase("HTTPClient requests", \httpClient());
         addTestCase("FTP commands", \ftp());
         addTestCase("other protocol strings", \other());
@@ -302,6 +303,62 @@ class CrLfInjectionTest inherits QUnit::Test {
         # a list gives one field for each value
         assertEq(("1", "2"), body.trailers."x-l");
         assertNothing(body.trailers."content-length");
+    }
+
+    socketPollResponseNames() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # the 3.0 poll operations that send an HTTP/1.1 response refuse a header name that is not an ASCII token, as
+        # requests and HTTP/2 and HTTP/3 do: "Host " or a name with ':' would be read as another field; no character of
+        # the name is given
+        foreach hash<auto> hdr in ({"X S": "1"}, {"Host ": "x"}, {"X-SECRET: v": "1"}, {"X-\u00e9SECRET": "1"},
+                {":status": "200"}) {
+            string label = sprintf("name of %d bytes", (keys hdr)[0].size());
+            foreach list<auto> c in (
+                    ("startPollSendHttpResponse", "SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR",
+                        sub () { server.startPollSendHttpResponse(200, "OK", "1.1", hdr, "x"); }),
+                    ("startPollSendHttpResponseAndReadHeader", "SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR",
+                        sub () { server.startPollSendHttpResponseAndReadHeader(200, "OK", "1.1", hdr, "x", 5s); }),
+                    ("startPollSendHttpResponseWithStream", "SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR",
+                        sub () { server.startPollSendHttpResponseWithStream(200, "OK", "1.1", hdr,
+                            new BinaryInputStream(binary("x")), 1); }),
+                    ("startPollSendHttpChunkedResponseWithStream",
+                        "SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR",
+                        sub () { server.startPollSendHttpChunkedResponseWithStream(200, "OK", "1.1", hdr,
+                            new BinaryInputStream(binary("x"))); }),
+                ) {
+                string what = c[0] + " " + label;
+                try {
+                    c[2]();
+                    fail(what + ": not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(c[1], ex.err, what);
+                    assertRegex("not an HTTP token|pseudo-header field", ex.desc, what);
+                    assertEq(-1, get_exception_string(ex).find("SECRET"), what + ": no character of the name");
+                }
+            }
+        }
+        assertEq("", readAvailable(client), "nothing was sent");
+        # a response with token names is sent
+        AbstractPollOperation op = server.startPollSendHttpResponse(200, "OK", "1.1", {"X-Ok": "1"}, "x");
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 5s);
+            }
+        }
+        hash<auto> resp = client.readHTTPHeader(30s);
+        assertEq(200, resp.status_code);
+        assertEq("1", resp."x-ok");
     }
 
     httpClient() {
