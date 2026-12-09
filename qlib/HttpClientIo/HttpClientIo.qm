@@ -147,7 +147,11 @@ module HttpClientIo {
     \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
     field.  The value of a field is sent as text: a string, a number, a boolean or date value, or a list of them for a
     field given more than once; another value (a hash, binary value or object), which would be sent as an empty
-    field, is refused with the same error, which gives its type, not the value.
+    field, is refused with the same error, which gives its type, not the value.  Over HTTP/2 and HTTP/3 a string
+    value is sent as UTF-8 text: a string in another encoding is converted to UTF-8, and one that cannot be
+    converted, or that is not valid UTF-8, is refused with \c HTTP-HEADER-ERROR; over HTTP/1.1 a string is written
+    in its own encoding, and one that is not valid in its encoding is refused (see the HTTP header and trailer field
+    rules of @ref Qore::Socket "Socket").
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent

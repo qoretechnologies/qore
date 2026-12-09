@@ -1198,7 +1198,7 @@
     A trailer field sent with @ref Qore::Socket::sendHTTPChunkedBodyTrailer() "Socket::sendHTTPChunkedBodyTrailer()"
     or a trailer callback whose name is not an HTTP token, or that frames or routes the message, is specific to the
     connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
-    \c SOCKET-SEND-ERROR.
+    \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
 
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
