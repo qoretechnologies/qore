@@ -69,52 +69,70 @@ FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const Q
             throw;
         }
     };
-    for (fl_map_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
-        QoreFunction* f = i->second->getFunction();
-        // all user functions with all of their variants are shared for a debugger
-        if (q_inherit_all_user_code && !f->hasBuiltin()) {
-            if (no_user) {
+    // makes an entry that shares the given function with the entry that it is a copy of; the function is referenced
+    // once the entry holds it, so that nothing is left referenced if the entry cannot be made
+    auto new_shared_entry = [ns](const char* name, QoreFunction* f) -> FunctionEntry* {
+        FunctionEntry* fe = new FunctionEntry(name, f, ns);
+        f->ref();
+        return fe;
+    };
+    // the destructor is not called if the constructor throws, so the entries added are released here
+    try {
+        for (fl_map_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+            QoreFunction* f = i->second->getFunction();
+            // all user functions with all of their variants are shared for a debugger
+            if (q_inherit_all_user_code && !f->hasBuiltin()) {
+                if (no_user) {
+                    continue;
+                }
+                FunctionEntry* fe = new_shared_entry(i->first, f);
+                fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
+                // both entries share the function (qore#7588)
+                fe->setSharesFunction();
+                i->second->setSharesFunction();
+                fe->setDeclSeq(i->second->getDeclSeq());
+                add_inherited(fe, f);
                 continue;
             }
-            f->ref();
-            FunctionEntry* fe = new FunctionEntry(i->first, f, ns);
-            fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
-            // both entries share the function (qore#7588)
-            fe->setSharesFunction();
-            i->second->setSharesFunction();
+            if (f->allPrivate()) {
+                continue;
+            }
+            if (!f->hasBuiltin()) {
+                if (no_user || !f->hasUserPublic()) {
+                    continue;
+                }
+            } else if (no_builtin && !f->hasUserPublic()) {
+                continue;
+            }
+
+            // copy by reference if possible
+            FunctionEntry* fe;
+            if (!f->hasPrivate() && (!no_user || !f->hasUser()) && (!no_builtin || !f->hasBuiltin())
+                && (f->getModuleName() || !get_module_context_name())) {
+                fe = new_shared_entry(i->first, f);
+                // a variant that a binary module adds to the function at run time is added to the namespaces that
+                // share it (qore#7540)
+                fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
+                // both entries share the function (qore#7588)
+                fe->setSharesFunction();
+                i->second->setSharesFunction();
+            } else {
+                // otherwise we have to make a new function object with only the desired visible variants
+                // pass po.getLo() until QoreFunction is migrated to QoreParseOptions
+                QoreFunction* nf = new QoreFunction(*f, po.getLo());
+                try {
+                    fe = new FunctionEntry(i->first, nf, ns);
+                } catch (...) {
+                    nf->deref();
+                    throw;
+                }
+            }
             fe->setDeclSeq(i->second->getDeclSeq());
             add_inherited(fe, f);
-            continue;
         }
-        if (f->allPrivate()) {
-            continue;
-        }
-        if (!f->hasBuiltin()) {
-            if (no_user || !f->hasUserPublic())
-                continue;
-        } else if (no_builtin && !f->hasUserPublic())
-            continue;
-
-        // copy by reference if possible
-        FunctionEntry* fe;
-        if (!f->hasPrivate() && (!no_user || !f->hasUser()) && (!no_builtin || !f->hasBuiltin())
-            && (f->getModuleName() || !get_module_context_name())) {
-            QoreFunction* func = i->second->getFunction();
-            func->ref();
-            fe = new FunctionEntry(i->first, func, ns);
-            // a variant that a binary module adds to the function at run time is added to the namespaces that share
-            // it (qore#7540)
-            fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
-            // both entries share the function (qore#7588)
-            fe->setSharesFunction();
-            i->second->setSharesFunction();
-        } else {
-            // otherwise we have to make a new function object with only the desired visible variants
-            // pass po.getLo() until QoreFunction is migrated to QoreParseOptions
-            fe = new FunctionEntry(i->first, new QoreFunction(*f, po.getLo()), ns);
-        }
-        fe->setDeclSeq(i->second->getDeclSeq());
-        add_inherited(fe, f);
+    } catch (...) {
+        del();
+        throw;
     }
 }
 
