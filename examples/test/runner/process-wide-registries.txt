@@ -443,6 +443,7 @@ getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc Fi
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandler
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlerInfo
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlers
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getRestrictedDomainText  # names the domains for an option string error
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::registerHandler
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::setConnectionFilter
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::tryRegisterHandler
