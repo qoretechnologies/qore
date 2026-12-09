@@ -1821,9 +1821,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
 
     @par Token Requests of the REST Clients Do Not Follow Redirects
-    The OAuth2, custom token and login requests of @ref restclientintro "RestClient" and the clients based on it fail
-    when their endpoint answers with an HTTP redirect, so a token endpoint is configured with its final URL (see
-    @ref restclient_token_redirects).
+    Token requests of @ref restclientintro "RestClient" and its subclasses fail on a redirect (configure a token
+    endpoint's final URL); \c startOAuth2PollSendRecv(), \c startOAuth2PollRefreshToken() and
+    \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
+    thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
