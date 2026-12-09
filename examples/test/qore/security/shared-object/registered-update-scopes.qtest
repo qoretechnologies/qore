@@ -427,6 +427,22 @@ string sub change_ref_type(object doc) {
             assertTrue(frozen.getValue(t), mode);
             # and again
             assertEq("ok", p.callFunction("freeze_type", t), mode);
+
+            # a host type that only SandboxManager::shareObject() marked, not frozen yet, which holds another type
+            # that is not frozen through a field that is not shared: the freeze() in the update scope goes on to the
+            # types that the type holds
+            HashDataType inner("InnerType");
+            inner.addField(new QoreDataField("b", "a field", AbstractDataProviderType::get("string")));
+            HashDataType outer("OuterType");
+            outer.addField(new QoreDataField("i", "a field", inner));
+            SandboxManager::shareObject(outer);
+            assertTrue(SandboxManager::isSharedObject(outer), mode);
+            assertFalse(SandboxManager::isRegisteredObject(outer), mode);
+            assertFalse(frozen.getValue(outer) ?? False, mode);
+            assertFalse(frozen.getValue(inner) ?? False, mode);
+            assertEq("ok", p.callFunction("freeze_type", outer), mode);
+            assertTrue(frozen.getValue(outer), mode);
+            assertTrue(frozen.getValue(inner), mode);
         }
     }
 
