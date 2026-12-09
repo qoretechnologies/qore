@@ -171,6 +171,15 @@ class RaceManager inherits HttpClientConnectionManager {
         AutoWriteLock al(pool_lock);
         cacheProtocol(getPoolKey(parseRequestUrl(url)), protocol);
     }
+
+    #! Waits until the HTTP/3 candidate of the async race for the origin of a URL is ready
+    /** Called in the async race step hook at \c "claim", where the thread holds the lock of the races; returns
+        @ref False if there is no race or the candidate is not ready in time
+    */
+    bool waitForAsyncRaceH3Ready(string url, timeout to) {
+        auto race = async_races{getPoolKey(parseRequestUrl(url))};
+        return race ? race.h3conn.waitForReady(to) : False;
+    }
 }
 
 #! A poll operation that calls code once in its continuePoll(), on a worker of the async I/O controller
@@ -702,8 +711,10 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     #! The winner of an async race that finds the pool full is closed, and the caller gets the pooled connection
     /** A synchronous request that claimed the creation of the connection before the race started makes and pools its
         connection while the race runs; with \c max_connections_per_host 1, the winner of the race then finds the pool
-        full.  finishAsyncRace() returned an unassigned value then, and the poll operation that started the race got
-        \c RUNTIME-TYPE-ERROR instead of the pooled connection (qore#8913)
+        full.  finishAsyncRace() returned an unassigned value then, and the step of the race failed with
+        \c RUNTIME-TYPE-ERROR, which the caller that took the step got instead of the outcome of the race (qore#8913).
+        The HTTP/3 candidate is made ready before the first step of the race, which the caller takes in its
+        acquisition, so that the caller takes the step that commits the winner
     */
     raceWinnerPoolFullTest() {
         if (!checkPrerequisites()) {
@@ -730,21 +741,25 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             release.waitForZero(120s);
         });
         on_exit setCreationClaimedHook();
-        # the async race of the poll operation is held before its winner is committed and pooled
+        # the async caller's race waits for its HTTP/3 candidate before its first step, and is held before its winner
+        # is committed and pooled
         Counter committed(1);
         Counter commit(1);
-        bool commit_held;
+        int acq_tid;
+        int commit_tid;
+        *bool h3_ready;
         setAsyncRaceStepHook(sub (string key, string point) {
-            if (point != "commit") {
+            if (gettid() != acq_tid) {
                 return;
             }
-            {
-                AutoLock al(hm);
-                if (commit_held) {
-                    return;
-                }
-                commit_held = True;
+            if (point == "claim" && !exists h3_ready) {
+                h3_ready = mgr.waitForAsyncRaceH3Ready(url, 30s);
+                return;
             }
+            if (point != "commit" || commit_tid) {
+                return;
+            }
+            commit_tid = gettid();
             committed.dec();
             commit.waitForZero(120s);
         });
@@ -761,9 +776,11 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
                 creator_ex = ex;
             }
         }();
-        # the threads are released and joined once, also when an assertion fails; the race first, as the creator does
-        # not wait for it
-        Counter op_done(1);
+        Counter acquired(1);
+        *HttpClientConnection conn;
+        *EventNotifier acq_notifier;
+        *hash<ExceptionInfo> acq_ex;
+        # the threads are released and joined once, also when an assertion fails
         bool released;
         code release_all = sub () {
             if (!released) {
@@ -775,7 +792,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
                     commit.dec();
                 }
                 creator.waitForZero();
-                op_done.waitForZero();
+                acquired.waitForZero();
             }
         };
         on_exit release_all();
@@ -784,21 +801,24 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             return;
         }
 
-        # the poll operation does not wait for the creation: it starts an async race
-        *hash<auto> op_resp;
-        *hash<ExceptionInfo> op_ex;
+        # the async acquisition does not wait for the creation: it starts a race
+        Counter started(1);
         background sub () {
-            on_exit op_done.dec();
+            on_exit acquired.dec();
+            acq_tid = gettid();
+            started.dec();
             try {
-                op_resp = runOnWorkers(mgr, url, 60s);
+                acq_notifier = mgr.acquireConnectionAsync(url, \conn);
             } catch (hash<ExceptionInfo> ex) {
-                op_ex = ex;
+                acq_ex = ex;
             }
         }();
         if (committed.waitForZero(60s)) {
-            fail("the async race did not reach the commit of its winner");
+            fail(sprintf("the async race did not reach the commit of its winner in the acquisition (HTTP/3 candidate "
+                "ready: %y)", h3_ready));
             return;
         }
+        assertTrue(h3_ready, "the HTTP/3 candidate was ready before the first step");
 
         # the synchronous request makes and pools its connection, which fills the pool
         release.dec();
@@ -811,16 +831,20 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(url);
         assertEq(1, info.size(), "the synchronous request's connection fills the pool");
 
-        # the winner of the race finds the pool full: it is closed, and the poll operation gets the pooled connection
+        # the winner of the race finds the pool full and is closed; the caller is told to acquire again
         commit.dec();
-        if (op_done.waitForZero(90s)) {
-            fail("the poll operation did not end");
+        if (acquired.waitForZero(60s)) {
+            fail("the async acquisition did not return");
             return;
         }
-        assertEq(NOTHING, op_ex, "the poll operation: " + (op_ex ? get_exception_string(op_ex) : ""));
-        assertEq(200, op_resp.status_code, "the poll operation");
+        assertEq(NOTHING, acq_ex, "the async acquisition: " + (acq_ex ? get_exception_string(acq_ex) : ""));
+        assertTrue(exists acq_notifier, "the caller is told to acquire again");
+        # the caller's next acquisition gets the pooled connection
+        assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
+        assertEq(info[0].connection_id, conn ? conn.getConnectionId() : -1, "the caller got the pooled connection");
         assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
             "the pool holds the synchronous request's connection only");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one async race");
     }
 
     #! The async fast path evicts the dead connections that it finds, also when it returns a pooled connection
