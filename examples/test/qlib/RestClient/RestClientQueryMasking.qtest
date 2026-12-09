@@ -62,6 +62,27 @@ class QueryHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose URL names no host, as its Kerberos service name cannot be derived from it; the client URL itself
+#! cannot be set to such a URL (a URL that the HTTP client cannot parse leaves it without a URL)
+class HostlessUrlRestClient inherits RestClient {
+    private:internal {
+        string hostless_url;
+    }
+
+    constructor(hash<auto> opts, string hostless_url) : RestClient(opts, True) {
+        self.hostless_url = hostless_url;
+    }
+
+    *string getURL() {
+        return hostless_url;
+    }
+
+    #! returns the target of a Negotiate authentication
+    hash<auto> getNegotiateTarget() {
+        return getNegotiateTargetInfo();
+    }
+}
+
 #! The logs and exceptions of RestClient give request targets with the values of sensitive query parameters masked,
 #! also without a URL path mask
 class RestClientQueryMaskingTest inherits QUnit::Test {
@@ -84,6 +105,7 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         addTestCase("a failed send masks query values", \sendErrorMasked());
         addTestCase("the redirect errors of the HTTP client mask query values", \redirectErrorsMasked());
         addTestCase("the request line mask does not throw", \requestUriMaskNoThrow());
+        addTestCase("the Kerberos service name error masks query values", \negotiateTargetMasked());
         set_return_value(main());
     }
 
@@ -210,6 +232,18 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         rc.setUrlPathMask(string sub (string path) { throw "X", path; });
         rv = rc.maskDiagnosticRequestUri("GET /a?token=" + Token + " HTTP/1.1");
         checkNoSecret((rv,));
+    }
+
+    #! the error for a URL that no Kerberos service name can be derived from gives the URL with its password and its
+    #! sensitive query values masked (qore#9001)
+    negotiateTargetMasked() {
+        HostlessUrlRestClient rc({"url": url + "/api?token=" + Token}, "http://user:" + Sig + "@/api?token="
+            + Token + "&page=2");
+        hash<ExceptionInfo> ex = getException(sub () { rc.getNegotiateTarget(); });
+        assertEq("NEGOTIATE-AUTH-ERROR", ex.err, ex.desc);
+        assertEq("cannot derive Kerberos HTTP service name from URL \"http://user:<masked>@/api?token=<masked>&"
+            "page=2\"", ex.desc);
+        checkNoSecret((sprintf("%s %y", ex.desc, ex.arg),));
     }
 
     #! Returns the exception that a call throws
