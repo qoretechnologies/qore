@@ -8018,7 +8018,9 @@ printf("%d connection(s) migrated\n", migrated);
 
         @param names the header names; matched without regard to case
 
-        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character (as
+        with @ref Qore::HTTPClient::addSensitiveHeaders() "HTTPClient::addSensitiveHeaders()"); no name is declared
+        then
 
         @since HttpClientIo 1.0
     */
@@ -8028,6 +8030,10 @@ printf("%d connection(s) migrated\n", migrated);
             if (h.typeCode() != NT_STRING || !h.val()) {
                 throw "SENSITIVE-HEADER-ERROR", sprintf("a sensitive header name must be a non-empty string; got "
                     "type %y", h.type());
+            }
+            # a header name never contains a control character such as CR or LF (RFC 9110 section 5.1)
+            if (h =~ /[[:cntrl:]]/) {
+                throw "SENSITIVE-HEADER-ERROR", "a sensitive header name must not contain control characters";
             }
             string lh = h.lwr();
             if (lh != "proxy-authorization") {

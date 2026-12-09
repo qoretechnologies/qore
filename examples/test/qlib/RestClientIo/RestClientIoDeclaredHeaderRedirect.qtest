@@ -355,7 +355,15 @@ public class RestClientIoDeclaredHeaderRedirectTest inherits QUnit::Test {
         # an invalid name declares nothing
         assertThrows("SENSITIVE-HEADER-ERROR", \mgr.addSensitiveHeaders(), (("X-Third", ""),));
         assertThrows("SENSITIVE-HEADER-ERROR", \mgr.addSensitiveHeaders(), (("X-Third", 1),));
+        # a name with a control character, as HTTPClient rejects it
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \mgr.addSensitiveHeaders(),
+            (("X-Third", "X-Bad\r\nX-Injected"),));
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \mgr.addSensitiveHeaders(), "X-Tab\tName");
+        assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \mgr.addSensitiveHeaders(), "X-Del" + chr(127));
         assertEq(("x-first", "x-second"), sort(mgr.getSensitiveHeaders()));
+        # the same names are rejected by HTTPClient
+        HTTPClient hc();
+        assertThrows("SENSITIVE-HEADER-ERROR", \hc.addSensitiveHeaders(), ("X-Tab\tName",));
 
         # a manager without the option
         HttpClientIo::HttpClientConnectionManager mgr2();
