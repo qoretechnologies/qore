@@ -5456,11 +5456,9 @@ public:
         return busy_found;
     }
 
-    //! returns true if the value passes; may throw std::bad_alloc
-    bool check(const QoreValue v, size_t depth) {
-        if (depth > MaxDepth) {
-            return failBound(QWB_DEPTH, MaxDepth);
-        }
+    //! Counts a step of the walk, a value visited or a hop of a chain of references, and applies the checkpoint every
+    //! 4096 steps; returns false if the walk is refused (bound or stop)
+    bool countStep() {
         size_t& s = shared_steps ? *shared_steps : steps;
         // the checkpoint of every walk, every 4096 values that it visits
         if (!(++s % 4096)) {
@@ -5493,6 +5491,17 @@ public:
                         "the sandbox of the calling code, stopped");
                 }
             }
+        }
+        return true;
+    }
+
+    //! returns true if the value passes; may throw std::bad_alloc
+    bool check(const QoreValue v, size_t depth) {
+        if (depth > MaxDepth) {
+            return failBound(QWB_DEPTH, MaxDepth);
+        }
+        if (!countStep()) {
+            return false;
         }
         switch (v.getType()) {
             case NT_LIST: {
@@ -5959,6 +5968,10 @@ private:
             }
             if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
                 return fail("a chain of references that is too long to be followed");
+            }
+            // each hop is a step of the walk, so that the value bound and the checkpoint count the chains too
+            if (!countStep()) {
+                return false;
             }
             chain.push_back(cvv);
             QoreValue val;
@@ -6997,6 +7010,10 @@ private:
             }
             if (chain.size() == QoreRegisteredGraphMarkerMaxReferenceChain) {
                 setReferenceFailure("a variable through a chain of references that is too long to be followed");
+                return -1;
+            }
+            // each hop is a step of the walk, so that the value bound and the checkpoint count the chains too
+            if (cancelled()) {
                 return -1;
             }
             chain.push_back(cvv);

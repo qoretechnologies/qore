@@ -512,6 +512,7 @@ int sub decision_of(code c) {
             \checkedReadBoundTest());
         addModeCases("every walk has an absolute bound of the values that it visits", \stepBoundTest());
         addTestCase("the walks of host code have the absolute bound of the values too", \hostStepBoundTest());
+        addTestCase("each hop of a chain of references is a step of the walk", \referenceChainStepBoundTest());
         addTestCase("each bound refuses a value with a description of its own", \boundMessagesTest());
         addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
         addModeCases("a cancellation of the thread refuses a governed registration at the checkpoint of its check",
@@ -1843,6 +1844,57 @@ int sub decision_of(code c) {
         h.v = big;
         assertEq(120000, h.v.size());
         assertEq(120000, lv.get().size());
+    }
+
+    #! the walks of host code follow a reference to the storage that it designates, through a chain of references
+    #! (qore#9043); each hop of a chain is a step of the walk, so the absolute bound of the values counts it: a value of
+    #! 1000 references to the variable at the end of a chain of 200 references holds about 1000 values but takes
+    #! 200,000 hops; the bound is lowered here
+    referenceChainStepBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        string rk = key("reference-chain-step-bound");
+        # (the key is the same in each run of the case)
+        set_app_registry(rk, NOTHING);
+        auto pw = 1;
+        list<auto> pl = SandboxRegisteredBeforeStoreTest::referenceChain(\pw, 200, 1000);
+        auto rw = 1;
+        list<auto> rl = SandboxRegisteredBeforeStoreTest::referenceChain(\rw, 200, 1000);
+        {
+            call_function("dbg_registration_step_limit", 100000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            # a publication of the host: the check before the marks refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds more than 100000 values "
+                ".*the value bound of the registration and publication checks; nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(pl, ()); });
+            # the registration of the host: the walk that marks the value refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds more than 100000 values "
+                ".*the value bound of the walk that marks the value as registered; nothing was registered$",
+                sub () { set_app_registry(rk, rl); });
+            assertEq(NOTHING, get_app_registry(rk));
+            # a shorter chain passes: 1000 references through 50 hops each
+            auto sw = 1;
+            list<auto> sl = SandboxRegisteredBeforeStoreTest::referenceChain(\sw, 50, 1000);
+            SandboxManager::freezePublishedObjects(sl, ());
+        }
+        # with the default bound, both pass
+        SandboxManager::freezePublishedObjects(pl, ());
+        set_app_registry(rk, rl);
+        assertEq(1000, get_app_registry(rk).size());
+        set_app_registry(rk, NOTHING);
+    }
+
+    #! returns \a refs references to the reference parameter at the end of a chain of \a n references to \a r
+    static list<auto> referenceChain(reference<auto> r, int n, int refs) {
+        if (n > 0) {
+            return SandboxRegisteredBeforeStoreTest::referenceChain(\r, n - 1, refs);
+        }
+        list<auto> l = ();
+        for (int i = 0; i < refs; ++i) {
+            push l, \r;
+        }
+        return l;
     }
 
     #! each bound of the checks refuses a value with a description of its own, which names the bound, its value and the
