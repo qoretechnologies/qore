@@ -104,6 +104,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
         addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
         addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
+        addTestCase("the connection limit applies to a poll operation", \connectionLimitTest());
+        addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
         set_return_value(main());
     }
 
@@ -245,6 +247,67 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertTrue(leased.isLeased(), "the leased connection is still leased");
     }
 
+    #! The connection limit applies to the connections that a poll operation's acquisition creates
+    /** With the only connection allowed leased for a session, a synchronous request is refused with
+        \c HTTPCLIENT-CAPACITY-ERROR; a poll operation is refused the same way instead of opening one more connection
+    */
+    connectionLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(leased);
+        assertTrue(leased.waitForReady(60s), "the leased connection is ready");
+
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \mgr.request(), (url, "GET", "/"), "a synchronous request");
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \runOnWorkers(), (mgr, url, 30s), "a poll operation");
+        assertEq((), log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race"),
+            "the poll operation opened no connection");
+        assertEq(1, mgr.getConnectionInfo(url).size(), "the manager has one connection");
+    }
+
+    #! A connection whose streams are all reserved is not given to a poll operation, whose acquireStream() would not use it
+    /** The operation would otherwise be given it again on every step until its deadline, as its acquireStream() refuses
+        to wait for a new connection in its continuePoll()
+    */
+    fullConnectionTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the first connection");
+        *HttpClientConnection conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
+        assertTrue(conn.isReady());
+        # every stream of the connection is reserved
+        int reserved = 0;
+        on_exit {
+            while (reserved) {
+                conn.releaseStreamReservation();
+                --reserved;
+            }
+        }
+        while (conn.tryReserveStream()) {
+            if (++reserved > 100000) {
+                fail("the connection's streams are not limited");
+                return;
+            }
+        }
+        assertGt(0, reserved);
+
+        hash<auto> resp = runOnWorkers(mgr, url, 30s);
+        assertEq(200, resp.status_code);
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation made a connection of its own");
+    }
+
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
     private code closeWinnerOnce(HttpClientConnectionManager mgr, string target, Counter closed) {
         return sub (string u, *int deadline) {
@@ -284,12 +347,13 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         return op.getOutput();
     }
 
-    private HttpClientConnectionManager getManager(Logger log) {
+    private HttpClientConnectionManager getManager(Logger log, int max_connections = 0) {
         return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
             "ssl_ca_file": pki.ca_file,
             "logger": log,
             "connect_timeout": 10s,
             "request_timeout": 120s,
+            "max_connections_per_host": max_connections,
         });
     }
 
