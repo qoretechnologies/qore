@@ -214,7 +214,10 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
         # the poll operation, which the client and the C++ connections submit requests to, refuses a Host field given
         # more than once itself (RFC 9112 section 3.2)
         HttpClientStreamHandle sh = mgr.acquireStream(url);
-        object op = sh.getConnection().getPollOperation();
+        HttpClientConnection conn = sh.getConnection();
+        # the poll operation takes a request only once its connection is ready
+        assertTrue(conn.waitForReady(30s), "the connection is ready");
+        object op = conn.getPollOperation();
         foreach hash<auto> hdr in ({"Host": "zqva.example", "host": "zqvb.example"},
                 {"HOST": "zqva.example", "Host": "zqvb.example", "hOST": NOTHING},
                 {"Host": ("zqva.example", "zqvb.example")}, {"host": ()}) {
