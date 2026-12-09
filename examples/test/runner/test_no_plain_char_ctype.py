@@ -41,15 +41,26 @@ ALLOWED_WRAPPER_FILES = {
 }
 
 # Known pre-existing ctype sites in fingerprinted qcc-format sources (verified UB-free;
-# convert in an AOT batch). Pinning exact lines ensures any newly introduced raw ctype
-# call in qcc-main.cpp is still caught.
-EXEMPT_SITES: dict[str, dict[int, str]] = {
+# convert in an AOT batch). Keyed by exact stripped code text and expected occurrence
+# count so line-number shifts do not break the guard, any new call is caught, and stale
+# pins fail loudly once the AOT batch converts them.
+EXEMPT_SITES: dict[str, dict[str, int]] = {
     "qcc-main.cpp": {
-        847: "fingerprinted qcc-format source; verified UB-free (convert in AOT batch)",
-        2156: "fingerprinted qcc-format source; verified UB-free (convert in AOT batch)",
-        7876: "fingerprinted qcc-format source; verified UB-free (convert in AOT batch)",
+        "return c == '' ? '' : static_cast<char>(std::tolower(c));": 1,
+        "c = static_cast<char>(std::tolower(c));": 1,
+        "if (std::isspace(static_cast<unsigned char>(c))) {": 1,
     },
 }
+
+
+def _temp_base_dir() -> str | None:
+    """Return an explicit temp parent directory (TMPDIR if set, else /var/tmp when present; never default /tmp)."""
+    tmpdir = os.environ.get("TMPDIR")
+    if tmpdir:
+        return tmpdir
+    if os.path.isdir("/var/tmp"):
+        return "/var/tmp"
+    return None
 
 SCANNED_EXTENSIONS = (".h", ".hpp", ".cpp", ".cc", ".c", ".mm", ".qpp", ".lpp", ".ypp")
 
@@ -114,18 +125,28 @@ def strip_comments_and_docs(text: str, is_qpp: bool) -> list[tuple[int, str]]:
     return out
 
 
-def find_ctype_violations(text: str, rel: str) -> list[str]:
+def find_ctype_violations(
+    text: str,
+    rel: str,
+    matched_exempt: dict[str, dict[str, int]] | None = None,
+) -> list[str]:
     is_qpp = rel.endswith(".qpp")
-    exempt_lines = EXEMPT_SITES.get(rel, {})
+    exempt_map = EXEMPT_SITES.get(rel, {})
+    seen_exempt: dict[str, int] = {}
     violations: list[str] = []
     for ln, code in strip_comments_and_docs(text, is_qpp):
         if not CTYPE_RE.search(code):
             continue
         if rel in ALLOWED_WRAPPER_FILES and ALLOWED_WRAPPER_RE.match(code):
             continue
-        if ln in exempt_lines:
+        stripped = code.strip()
+        allowed = exempt_map.get(stripped, 0)
+        if allowed > 0 and seen_exempt.get(stripped, 0) < allowed:
+            seen_exempt[stripped] = seen_exempt.get(stripped, 0) + 1
             continue
-        violations.append(f"{rel}:{ln}: {code.strip()}")
+        violations.append(f"{rel}:{ln}: {stripped}")
+    if matched_exempt is not None and seen_exempt:
+        matched_exempt[rel] = seen_exempt
     return violations
 
 
@@ -133,6 +154,7 @@ def scan_directory_tree(
     root: pathlib.Path,
     rel_base: pathlib.Path,
     excluded_dirs: frozenset[str] = frozenset(),
+    matched_exempt: dict[str, dict[str, int]] | None = None,
 ) -> list[str]:
     """Walk `root` and return all raw ctype violations in files matching SCANNED_EXTENSIONS."""
     violations: list[str] = []
@@ -145,26 +167,35 @@ def scan_directory_tree(
             path = pathlib.Path(dp) / fn
             rel = path.relative_to(rel_base).as_posix()
             text = path.read_text(encoding="utf-8", errors="replace")
-            violations.extend(find_ctype_violations(text, rel))
+            violations.extend(find_ctype_violations(text, rel, matched_exempt))
     return violations
 
 
 class TestNoPlainCharCtype(unittest.TestCase):
     def test_no_raw_ctype_calls_in_lib_and_include(self) -> None:
         violations: list[str] = []
+        matched_exempt: dict[str, dict[str, int]] = {}
         # Top-level CLI sources (command-line.cpp, qore-main.cpp, qcc-main.cpp with pinned sites, etc.)
         for path in sorted(REPO_ROOT.glob("*.cpp")) + sorted(REPO_ROOT.glob("*.h")):
             rel = path.relative_to(REPO_ROOT).as_posix()
-            violations.extend(find_ctype_violations(path.read_text(encoding="utf-8", errors="replace"), rel))
+            violations.extend(
+                find_ctype_violations(path.read_text(encoding="utf-8", errors="replace"), rel, matched_exempt)
+            )
         # Core headers, libqore, and in-tree binary modules (excluding vendored third-party / generated grammars)
         for sub in ("include", "lib", "modules"):
             excluded = frozenset(EXCLUDED_MODULE_DIRS) if sub == "modules" else frozenset()
-            violations.extend(scan_directory_tree(REPO_ROOT / sub, REPO_ROOT, excluded))
+            violations.extend(scan_directory_tree(REPO_ROOT / sub, REPO_ROOT, excluded, matched_exempt))
         self.assertEqual(
             violations,
             [],
             f"Found {len(violations)} raw ctype call(s) in top-level/include/lib/modules; "
             f"use qore_is*/qore_to* helpers from <qore/QoreLib.h>:\n" + "\n".join(violations[:40]),
+        )
+        # Verify every pinned exemption in EXEMPT_SITES still matched its exact expected count
+        self.assertEqual(
+            matched_exempt,
+            EXEMPT_SITES,
+            "Stale or mismatched EXEMPT_SITES pin(s); update EXEMPT_SITES after converting pinned sites",
         )
 
     def test_scanner_catches_call_and_by_name_forms(self) -> None:
@@ -198,11 +229,13 @@ class TestNoPlainCharCtype(unittest.TestCase):
         multiline = "auto p = flag ?\n    isdigit\n    : isalpha;"
         self.assertEqual(len(find_ctype_violations(multiline, "lib/sample.cpp")), 2)
 
-        # Unpinned line in qcc-main.cpp is still caught (only the pinned pre-existing sites are exempt)
+        # Unpinned call or duplicate of a pinned call in qcc-main.cpp is caught
         self.assertEqual(len(find_ctype_violations("int x = isdigit(c);", "qcc-main.cpp")), 1)
+        dup_pin = "c = static_cast<char>(std::tolower(c));\nc = static_cast<char>(std::tolower(c));\n"
+        self.assertEqual(len(find_ctype_violations(dup_pin, "qcc-main.cpp")), 1)
 
         # Objective-C++ (.mm) files are discovered and scanned by the directory walk
-        with tempfile.TemporaryDirectory(prefix="ctype-walk-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="ctype-walk-test-", dir=_temp_base_dir()) as td:
             td_path = pathlib.Path(td)
             mm_dir = td_path / "modules" / "ml" / "src"
             mm_dir.mkdir(parents=True)
@@ -227,7 +260,7 @@ class TestNoPlainCharCtype(unittest.TestCase):
     def test_strict_ctype_preload_catches_negative_char(self) -> None:
         src = REPO_ROOT / "examples/test/runner/strict_ctype.c"
         self.assertTrue(src.is_file(), f"missing {src}")
-        with tempfile.TemporaryDirectory(prefix="strict-ctype-test-") as td:
+        with tempfile.TemporaryDirectory(prefix="strict-ctype-test-", dir=_temp_base_dir()) as td:
             so_path = pathlib.Path(td) / "strict_ctype.so"
             probe_c = pathlib.Path(td) / "probe.c"
             probe_bin = pathlib.Path(td) / "probe"
