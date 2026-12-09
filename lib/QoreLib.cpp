@@ -2890,18 +2890,38 @@ static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* e
     return true;
 }
 
-// true for a character of an HTTP token (RFC 9110 section 5.6.2), which a field name is
-static bool q_http_tchar(char ch) {
-    unsigned char c = static_cast<unsigned char>(ch);
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c && strchr("!#$%&'*+-.^_`|~", c));
+// the characters of an HTTP token (RFC 9110 section 5.6.2), which a field name is: one entry for each byte value, so
+// that a name is checked with one load for each byte (field names are checked for every field that is sent)
+namespace {
+struct QoreHttpTcharTable {
+    bool tchar[256] = {};
+
+    constexpr QoreHttpTcharTable() {
+        for (unsigned c = '0'; c <= '9'; ++c) {
+            tchar[c] = true;
+        }
+        for (unsigned c = 'a'; c <= 'z'; ++c) {
+            tchar[c] = true;
+            tchar[c - 'a' + 'A'] = true;
+        }
+        for (const char* p = "!#$%&'*+-.^_`|~"; *p; ++p) {
+            tchar[static_cast<unsigned char>(*p)] = true;
+        }
+    }
+};
 }
+static constexpr QoreHttpTcharTable q_http_tchar_table;
 
 // returns the offset of the first byte of a field name that is not a character of an HTTP token, or its length if it
 // is a token
 static size_t q_http_token_end(const char* name, size_t len) {
     assert(name || !len);
-    return std::find_if_not(name, name + len, q_http_tchar) - name;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(name);
+    size_t i = 0;
+    while (i < len && q_http_tchar_table.tchar[p[i]]) {
+        ++i;
+    }
+    return i;
 }
 
 // makes the label of a header field value for an error: the field is named only if its name is an ASCII HTTP token
@@ -3013,7 +3033,8 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     return q_check_http_utf8(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
 }
 
-int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
+int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule) {
     if (!headers) {
         return 0;
     }
@@ -3083,6 +3104,13 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
                 }
             }
         } else if (check(hi.getKey(), v)) {
+            return -1;
+        }
+        // a name that is not a token is checked in the same pass, after its values, so that the error of a header is
+        // that of its value as with the text rule; with QHNR_TOKEN_SKIP_PSEUDO, a pseudo-header field name is left
+        // to the writer (the HTTP/1.1 writer does not send one, an HTTP/2 or HTTP/3 session checks it)
+        if (name_rule != QHNR_TEXT && (name_rule == QHNR_TOKEN || key[0] != ':')
+                && q_check_http_field_name(key, key_len, false, err, xsink)) {
             return -1;
         }
     }
@@ -3207,7 +3235,7 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
 // request line, so that a lenient proxy could take a URL in it as the target (qore#9089)
 static int q_check_http_method_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
     const char* end = str + len;
-    const char* p = std::find_if_not(str, end, q_http_tchar);
+    const char* p = str + q_http_token_end(str, len);
     if (len && p == end) {
         return 0;
     }

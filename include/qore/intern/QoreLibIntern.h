@@ -2852,6 +2852,17 @@ DLLLOCAL int q_check_secret_no_nul(const char* str, size_t len, const char* what
 DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,
         ExceptionSink* xsink);
 
+//! how q_check_http_header_values() checks a header field name, besides its control and NEL characters
+enum q_http_name_rule_e : unsigned char {
+    //! no other check (the 2.x HTTP/1.1 send methods of Socket)
+    QHNR_TEXT = 0,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused (see q_check_http_field_name())
+    QHNR_TOKEN = 1,
+    //! a name is an ASCII HTTP token, but for one that starts with \c ":", which is left to the writer (the HTTP/1.1
+    //! writer does not send a pseudo-header field, and an HTTP/2 or HTTP/3 session checks it)
+    QHNR_TOKEN_SKIP_PSEUDO = 2,
+};
+
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
     horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
@@ -2859,11 +2870,13 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
     the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
     carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
     allowed; the error of a name that has a control or NEL character gives only its length and the offset of that
-    character, as over HTTP/2 and HTTP/3
+    character, as over HTTP/2 and HTTP/3; with a \a name_rule other than QHNR_TEXT, a name is also checked as an
+    ASCII HTTP token by q_check_http_field_name() in the same pass, after its values
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
-DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
+DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
 /** The name is checked by q_check_http_field_name(), with pseudo-header fields allowed for a \a request; the value
