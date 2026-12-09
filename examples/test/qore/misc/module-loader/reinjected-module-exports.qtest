@@ -32,6 +32,22 @@ public namespace ReinjectedNoOriginEnumNs {
     }
 }
 
+public namespace ReinjectedNoOriginHashDeclNs {
+    public hashdecl Info {
+        int value = 7;
+    }
+}
+
+public namespace ReinjectedNoOriginTypedefNs {
+    public typedef Names = list<string>;
+}
+
+public namespace ReinjectedNoOriginFunctionNs {
+    public int sub three() {
+        return 3;
+    }
+}
+
 #! A module loaded into a Program that inherited its declarations from its parent exports them (qore#8948)
 /** A Program created by code that has loaded a module inherits the module's public classes, constants and enums from
     its parent.  When the module is reinjected into it with Program::loadApplyToUserModule(), the module's source
@@ -40,13 +56,20 @@ public namespace ReinjectedNoOriginEnumNs {
     classes and constants.
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
-    adds no export.  A Program does not export the classes, constants and enums that it inherited, also when a module
-    loaded into it declares their namespace public (qore#8994).  A declaration of another module, or a module's
+    adds no export.  A Program does not export the classes, constants, enums, hashdecls, typedefs and functions that
+    it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A declaration of another module, or a module's
     declaration that code outside a module makes again, is a duplicate, and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
 class ReinjectedModuleExportsTest inherits QUnit::Test {
+    public {
+        #! reads the value of the hashdecl of a namespace (given by the format argument)
+        const HashDeclExpr = "(new hash<%s::Info>()).value";
+        #! reads a value of the typedef of a namespace (given by the format argument)
+        const TypedefExpr = "(cast<%s::Names>((\"a\", \"b\"))).size()";
+    }
+
     private {
         TmpDir tmp("reinjected-module-exports-");
     }
@@ -84,6 +107,15 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         addTestCase("an inherited enum is not exported by a module that declares its namespace", sub () {
             inheritedNotExported("Enum", "Level::High", 2, "ReinjectedNoOriginEnumNs::Level::High");
         });
+        addTestCase("an inherited hashdecl is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("HashDecl", HashDeclExpr, 7, "ReinjectedNoOriginHashDeclNs::Info");
+        });
+        addTestCase("an inherited typedef is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("Typedef", TypedefExpr, 2, "ReinjectedNoOriginTypedefNs::Names");
+        });
+        addTestCase("an inherited function is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("Function", "three()", 3, "ReinjectedNoOriginFunctionNs::three");
+        });
         addTestCase("a class inherited by a grandchild Program is not exported by a module loaded into it", sub () {
             grandchildNotExported("Class", "public class Api {\n    public {\n        const Value = 1;\n    }\n}\n",
                 "Api::Value", 1, "'GrandchildClassNs::Api::Value'");
@@ -96,6 +128,29 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         addTestCase("an enum inherited by a grandchild Program is not exported by a module loaded into it", sub () {
             grandchildNotExported("Enum", "public enum Level : int {\n    Low = 1,\n    High = 2,\n}\n",
                 "Level::High", 2, "GrandchildEnumNs::Level::High");
+        });
+        addTestCase("a hashdecl inherited by a grandchild Program is not exported by a module loaded into it",
+                sub () {
+            grandchildNotExported("HashDecl", "public hashdecl Info {\n    int value = 7;\n}\n", HashDeclExpr, 7,
+                "GrandchildHashDeclNs::Info");
+        });
+        addTestCase("a typedef inherited by a grandchild Program is not exported by a module loaded into it",
+                sub () {
+            grandchildNotExported("Typedef", "public typedef Names = list<string>;\n", TypedefExpr, 2,
+                "GrandchildTypedefNs::Names");
+        });
+        addTestCase("a function inherited by a grandchild Program is not exported by a module loaded into it",
+                sub () {
+            grandchildNotExported("Function", "public int sub three() {\n    return 3;\n}\n", "three()", 3,
+                "GrandchildFunctionNs::three");
+        });
+        addTestCase("a parse that fails does not export the inherited hashdecl it declared again", sub () {
+            failedRedeclarationNotExported("HashDecl", "public hashdecl Info {\n    int value = 7;\n}\n",
+                HashDeclExpr, "hashdecl 'Info' has already been defined", "ReinjectedNoOriginHashDeclNs::Info");
+        });
+        addTestCase("a parse that fails does not export the inherited function it declared again", sub () {
+            failedRedeclarationNotExported("Function", "public int sub three() {\n    return 3;\n}\n", "three()",
+                "three", "ReinjectedNoOriginFunctionNs::three");
         });
         addTestCase("the run-time merge of a namespace keeps the marking of inherited constants",
             \runtimeMergeInherited());
@@ -386,13 +441,13 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         not the declaration, which the Program does not export (qore#8994)
 
         @param kind the kind of the declaration, which names the namespace and the modules of the case
-        @param expr the expression in the namespace that reads the declaration's value
+        @param expr the expression in the namespace that reads the declaration's value (see reference())
         @param inherited the value of \a expr in a Program created here
         @param missing the reference in the parse error of a module that requires the module
     */
     private inheritedNotExported(string kind, string expr, auto inherited, string missing) {
         string ns = "ReinjectedNoOrigin" + kind + "Ns";
-        string ref = ns + "::" + expr;
+        string ref = reference(ns, expr);
         Program pgm = inheritingProgram();
         {
             Program probe = inheritingProgram();
@@ -411,13 +466,13 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
 
         @param kind the kind of the declaration, which names the namespace and the modules of the case
         @param decl the declaration
-        @param expr the expression in the namespace that reads the declaration's value
+        @param expr the expression in the namespace that reads the declaration's value (see reference())
         @param inherited the value of \a expr in the grandchild Program
         @param missing the reference in the parse error of a module that requires the module
     */
     private grandchildNotExported(string kind, string decl, string expr, auto inherited, string missing) {
         string ns = "Grandchild" + kind + "Ns";
-        string ref = ns + "::" + expr;
+        string ref = reference(ns, expr);
         Program child = inheritingProgram();
         child.parse(sprintf("public namespace %s {\n%s}\n", ns, decl)
             + "Program sub make() {\n"
@@ -430,6 +485,33 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n", ref), "child");
         assertEq(inherited, child.callFunction("value"), "inherited by the grandchild");
         checkNotExported(child.callFunction("make"), "Grandchild" + kind, ns, ref, missing);
+    }
+
+    #! Returns the expression that reads a declaration of the given namespace
+    /** @param ns the namespace
+        @param expr the expression in the namespace, or a format string that takes the namespace if it has \c "%s"
+    */
+    private static string reference(string ns, string expr) {
+        return expr.find("%s") >= 0 ? sprintf(expr, ns) : ns + "::" + expr;
+    }
+
+    #! A parse that declares an inherited hashdecl or function again fails, and the Program does not export it then
+    /** A Program created here inherits the declaration that this Program's own code made; a parse in it declares the
+        declaration again, which is a duplicate.  A module loaded into the Program afterwards declares the namespace
+        public, but not the declaration, which the Program does not export (qore#9051).
+
+        @param kind the kind of the declaration, which names the namespace and the modules of the case
+        @param decl the declaration
+        @param expr the expression in the namespace that reads the declaration's value (see reference())
+        @param error the expected parse error of the redeclaration
+        @param missing the reference in the parse error of a module that requires the module
+    */
+    private failedRedeclarationNotExported(string kind, string decl, string expr, string error, string missing) {
+        string ns = "ReinjectedNoOrigin" + kind + "Ns";
+        Program pgm = inheritingProgram();
+        assertThrows("PARSE-EXCEPTION", error, \pgm.parse(), (sprintf("public namespace %s {\n%s}\n", ns, decl),
+            "redeclaration"));
+        checkNotExported(pgm, "Failed" + kind, ns, reference(ns, expr), missing);
     }
 
     #! Loads a module that declares the namespace of an inherited declaration into the Program and checks that a
