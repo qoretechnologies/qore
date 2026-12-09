@@ -220,6 +220,9 @@ class BadHandler inherits AbstractHttpRequestHandler {
                         "name": {"x-a\r\nx-zqv": "1"},
                         # a NEL character, which some parsers read as a line end (qore#9022)
                         "nel": {"x-a": "zqv" + binary_to_string(<c285>, "UTF-8")},
+                        # a name that is not a token, and a pseudo-header field, which a response cannot have
+                        "token": {"x-a zqv": "1"},
+                        "pseudo": {":zqv": "1"},
                     }{hdr."x-kind"};
                     switch (hdr."x-api") {
                         case "ret":
@@ -603,13 +606,14 @@ class HttpServerMalformedResponseTest inherits QUnit::Test {
                 apis += "push";
             }
             foreach string api in (apis) {
-                foreach string kind in ("value", "lf", "list", "nul", "ctrl", "name", "nel") {
+                foreach string kind in ("value", "lf", "list", "nul", "ctrl", "name", "nel", "token", "pseudo") {
                     string what = sprintf("%s %s %s", protocol, api, kind);
                     hash<auto> r = mgr.request(url, "GET", "/bad/fields", {"x-api": api, "x-kind": kind});
                     assertEq(200, r.status_code, what);
                     # a CR or LF would end the field where an intermediary writes the response to HTTP/1.1
-                    assertRegex("^refused: HTTP-HEADER-ERROR: HTTP header (name|'x-a' value) contains a "
-                        "(control|NUL|NEL) character", bodyStr(r), what);
+                    assertRegex("^refused: HTTP-HEADER-ERROR: (HTTP header 'x-a' value contains a (control|NUL|NEL) "
+                        "character|an HTTP header field name (is not an HTTP token|\\([0-9]+ bytes\\) is a "
+                        "pseudo-header field))", bodyStr(r), what);
                     assertEq(-1, bodyStr(r).find("zqv"), what + ": neither the name nor the value is given");
                     assertFalse(exists r.headers."x-injected", what);
                 }

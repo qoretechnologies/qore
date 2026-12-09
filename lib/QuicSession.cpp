@@ -3741,7 +3741,7 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
                                    const qore_http_header_pairs_t& headers,
                                    const void* body, size_t body_len, ExceptionSink* xsink) {
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
     // the pseudo-headers of the request are built here, and others are not sent: an extended CONNECT request
@@ -3915,7 +3915,7 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
                                             const qore_http_header_pairs_t& headers,
                                             ExceptionSink* xsink) {
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitRequest)
@@ -4163,7 +4163,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
@@ -4311,7 +4311,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitResponse)
@@ -4823,7 +4823,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     // Build header name-value pairs OUTSIDE the lock

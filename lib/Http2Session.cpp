@@ -783,7 +783,7 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         bool streaming) {
     // Build headers outside the lock - no session state access needed here
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
     std::vector<nghttp2_nv> nva;
@@ -998,7 +998,7 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     // is_server is set once at construction and never changes — safe to read without lock
@@ -1090,7 +1090,7 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     // is_server is set once at construction and never changes — safe to read without lock
@@ -1171,7 +1171,7 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
@@ -4369,7 +4369,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         return -1;
     }
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
-    if (q_check_http_fields(headers, xsink)) {
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);

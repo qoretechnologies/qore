@@ -2932,14 +2932,47 @@ static int q_check_http_utf8(const char* str, size_t len, const char* what, cons
     return q_check_http_string(text, what, what_plural, err, secret, xsink);
 }
 
-int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len, const char* err,
+int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
         ExceptionSink* xsink) {
     assert(name || !name_len);
     assert(err);
     assert(xsink);
-    // a NUL character would cut the name, and a CR, LF or NEL character in it would start another field; no character
-    // of the name is given, as a value or a secret can be in it (a field given as "name: value")
-    if (q_check_http_utf8(name, name_len, "HTTP header name", "HTTP header names", err, true, xsink)) {
+    if (name_len && name[0] == ':') {
+        // the pseudo-header fields of an HTTP/2 or HTTP/3 request (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1,
+        // RFC 8441 section 4); a response or push promise is given no pseudo-header field, which the session makes
+        static constexpr const char* request_pseudo[] = {":authority", ":method", ":path", ":protocol", ":scheme"};
+        if (pseudo_ok) {
+            for (const char* pseudo : request_pseudo) {
+                if (strlen(pseudo) == name_len && !memcmp(pseudo, name, name_len)) {
+                    return 0;
+                }
+            }
+        }
+        // no character of the name is given, as a value or a secret can be in it (a field given as "name: value")
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
+            "pseudo-header field that cannot be given here; %s", name_len, pseudo_ok
+                ? "only :authority, :method, :path, :protocol and :scheme can be given for a request"
+                : "no pseudo-header field can be given for a response or push promise"));
+        return -1;
+    }
+    // a name that is not a token (RFC 9110 section 5.6.2) could end the field and start another one, or be read as
+    // another field by a server that trims or maps characters
+    size_t end = q_http_token_end(name, name_len);
+    if (!name_len || end != name_len) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
+            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
+        return -1;
+    }
+    return 0;
+}
+
+int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len, bool request,
+        const char* err, ExceptionSink* xsink) {
+    assert(name || !name_len);
+    assert(err);
+    assert(xsink);
+    // a name is a token, which has no control or NEL character, or a pseudo-header field that is valid here
+    if (q_check_http_field_name(name, name_len, request, err, xsink)) {
         return -1;
     }
     // the label of the value is made only for a value that the single pass does not accept

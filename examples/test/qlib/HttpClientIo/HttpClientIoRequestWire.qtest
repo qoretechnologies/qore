@@ -220,22 +220,29 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
         object op = conn.getPollOperation();
         foreach hash<auto> hdr in ({"Host": "zqva.example", "host": "zqvb.example"},
                 {"HOST": "zqva.example", "Host": "zqvb.example", "hOST": NOTHING},
-                {"Host": ("zqva.example", "zqvb.example")}, {"host": ()}) {
+                {"Host": ("zqva.example", "zqvb.example")}, {"host": ()},
+                # no Host value would be written, which would suppress the client's own
+                {"Host": (NOTHING,)}, {"Host": (NOTHING, NOTHING)}, {"Host": {"a": "zqv"}}, {"Host": NULL},
+                # a name that is not a token would be written as given, and read as Host beside the client's own
+                {"Host ": "zqva.example"}, {"Ho:st": "zqva.example"}, {"Host:zqv": "1"}, {"X S": "zqv"}) {
             string label = sprintf("poll operation %y", hdr);
             try {
                 op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1);
                 fail(label + ": not refused");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("HTTP-HEADER-ERROR", ex.err, label);
-                assertRegex("Host", ex.desc, label);
-                assertEq(-1, ex.desc.find("zqv"), label + ": no value is given");
+                assertRegex("Host|not an HTTP token", ex.desc, label);
+                assertEq(-1, ex.desc.find("zqv"), label + ": no value or name is given");
             }
             assertEq(0, server.captures.size(), label + ": nothing reaches the server");
         }
-        # the connection takes a request after the refusals; a Host field without a value is not sent
-        assertEq("ok", sh.request("GET", "/", {"Host": NOTHING}).body);
+        # the connection takes a request after the refusals; a Host field without a value is not sent, and neither
+        # is an element of a list without a value
+        assertEq("ok", sh.request("GET", "/", {"Host": NOTHING, "X-A": ("1", NOTHING)}).body);
         string req = nextCapture();
         assertEq(1, countField(req, "host"), req);
+        assertEq(1, countField(req, "x-a"), req);
+        assertRegex("\r\nx-a: 1\r\n", req.lwr());
         assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr());
 
         # HTTPClient sends one Host field for a field without a value and for one given in two cases
