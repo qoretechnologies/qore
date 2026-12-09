@@ -520,7 +520,8 @@ public class AbstractDataField inherits Qore::Serializable {
         member, which a copy and a deserialization run again where the object is not available (qore#8966)
     */
     private:internal initTenantOwnership() {
-        if (DataProviderSandboxState::takeForCallerTenant(self)) {
+        # no call where no tenant build scope is open on the current thread (the cost of the common path)
+        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
             tenant_owned = True;
             shared_object = False;
         }

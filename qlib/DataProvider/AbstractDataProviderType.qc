@@ -1552,7 +1552,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         a member, which a copy and a deserialization run again where the object is not available (qore#8966)
     */
     private:internal initTenantOwnership() {
-        if (DataProviderSandboxState::takeForCallerTenant(self)) {
+        # no call where no tenant build scope is open on the current thread (the cost of the common path)
+        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
             tenant_owned = True;
             shared_object = False;
         }
@@ -2788,10 +2789,15 @@ sub refuse_tenant_owned_share(string what, string name) {
 #! Returns a type from a static factory of AbstractDataProviderType for the code of this module itself
 /** No factory scope is opened for the call (see DataProviderSandboxState::openFactoryScope()): the type is created for
     this module's code, also where the immediate caller is the tenant's code, as in a method of an object that the
-    tenant's code created; a scope that is open already stays in force (qore#8966)
+    tenant's code created; a scope that is open already stays in force (qore#8966).  Where no sandbox governs the
+    calling code, the factory opens no scope anyway, and the thread-local flag is not set (the cost of the common
+    path)
 */
 AbstractDataProviderType sub get_data_type(Type type, *hash<auto> options, *hash<auto> tags, auto default_value,
         *hash<NameDescInfo> attr) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(type, options, tags, default_value, attr);
+    }
     *bool old = _internal_factory_call;
     _internal_factory_call = True;
     on_exit {
@@ -2804,6 +2810,9 @@ AbstractDataProviderType sub get_data_type(Type type, *hash<auto> options, *hash
 /** See get_data_type(Type, *hash<auto>, *hash<auto>, auto, *hash<NameDescInfo>)
 */
 AbstractDataProviderType sub get_data_type(string typename, *hash<auto> options) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(typename, options);
+    }
     *bool old = _internal_factory_call;
     _internal_factory_call = True;
     on_exit {
@@ -2816,6 +2825,9 @@ AbstractDataProviderType sub get_data_type(string typename, *hash<auto> options)
 /** See get_data_type(Type, *hash<auto>, *hash<auto>, auto, *hash<NameDescInfo>)
 */
 AbstractDataProviderType sub get_data_type(hash<DataTypeInfo> info) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(info);
+    }
     *bool old = _internal_factory_call;
     _internal_factory_call = True;
     on_exit {
