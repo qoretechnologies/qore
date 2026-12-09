@@ -140,6 +140,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_8 Version 2.8
+    - the extensions that @ref WebSocketHandler::WebSocketHandler::handleRequest() "handleRequest()" negotiates for a
+      connection are released when the server abandons its handoff (see
+      @ref WebSocketHandler::WebSocketHandler::upgradeAbandoned() "upgradeAbandoned()"); they were kept for a
+      connection that never started
+      (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
     - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
       ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3 (including the
       client's close answer when the server initiates the close via @ref WebSocketHandler::WebSocketConnection::stop()
@@ -3571,17 +3576,38 @@ handler.setCloseTimeout(2s);
 
         @return @ref True "True" if the connection is managed externally (see @ref startImpl())
 
+        @throw WEBSOCKET-HANDLER-ERROR the connection is already being set up; the handler was not started, and
+        @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" has been called with
+        \c cx before the error is raised
+
         @since WebSocketHandler 2.8
     */
     final bool startAsyncWebSocketForRequest(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock,
             HttpServer::HttpWebSocketPollOperationHandle ws_poll_op) {
         softstring cid = cx.id;
+        *string dup_err;
         {
             AutoLock al(request_poll_ops_lock);
             if (request_poll_ops{cid}) {
-                throw "WEBSOCKET-HANDLER-ERROR", sprintf("the WebSocket connection %y is already being set up", cid);
+                dup_err = sprintf("the WebSocket connection %y is already being set up", cid);
+            } else {
+                request_poll_ops{cid} = ws_poll_op;
             }
-            request_poll_ops{cid} = ws_poll_op;
+        }
+        if (dup_err) {
+            # the server reports no handoff once it has called this method: the handler is not started, which it
+            # reports itself, once, outside the lock (qore#9111)
+            try {
+                upgradeAbandoned(cx, dup_err);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s: %s", get_ex_pos(ex),
+                        ex.err, ex.desc);
+                } catch () {
+                    # a logError() of a subclass that raises an error does not replace the error below
+                }
+            }
+            throw "WEBSOCKET-HANDLER-ERROR", dup_err;
         }
         # a startImpl() of a subclass that does not call this class's does not take it; only this call's entry is
         # removed
@@ -3592,6 +3618,37 @@ handler.setCloseTimeout(2s);
             }
         }
         return start(lid, cx, hdr, sock);
+    }
+
+    #! Releases what handleRequest() reserved for a WebSocket connection whose handoff the server abandoned
+    /** handleRequest() keeps the extensions that it negotiated for the connection until the connection starts; when
+        the handoff is abandoned (see @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"), they are removed here, so that they are not kept for a
+        connection that never starts.  On an HTTP/1.1 connection that @ref startAsyncWebSocketForRequest() is already
+        setting up (a second handoff of the same connection, which that call refuses), nothing is removed: the
+        extensions stored under its ID belong to the setup in progress.
+
+        A subclass that implements this method calls this one as well.
+
+        @param cx the context of the request
+        @param reason a description of why the handoff was abandoned, for logging only
+
+        @since WebSocketHandler 2.8
+    */
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        # an HTTP/2 or HTTP/3 extended CONNECT reserves them by the ID of its stream (see handleRequest())
+        if (exists cx."header-info".stream_id) {
+            remove pending_extensions{sprintf("%y:%d", cx.id, cx."header-info".stream_id)};
+            return;
+        }
+        string cid = cx.id.toString();
+        {
+            AutoLock al(request_poll_ops_lock);
+            if (request_poll_ops{cid}) {
+                return;
+            }
+        }
+        remove pending_extensions{cid};
     }
 
     #! Takes the poll operation that the server keeps for the connection, if any (see startAsyncWebSocketForRequest())

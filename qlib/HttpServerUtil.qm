@@ -371,6 +371,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+      "AbstractHttpRequestHandler::upgradeAbandoned()",
+      called once for a protocol upgrade or dedicated connection that the handler answered for but that was never
+      started
+      (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
     - @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "AbstractHttpRequestHandler::decodeRequestBody()"
       now translates \c UNSUPPORTED-CONTENT-ENCODING to the request-only \c HTTP-UNSUPPORTED-CONTENT-ENCODING error (so
       servers map only request-decoding errors to HTTP 415 with \c Accept-Encoding, leaving handler-raised
@@ -8903,6 +8908,89 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     /** @note the default implementation does nothing
     */
     restoreThreadLocalData(*hash<auto> data) {
+    }
+
+    #! Called once for a protocol upgrade or dedicated connection that this handler answered for but that never started
+    /** The server calls this method when @ref handleRequest() answered a request with a handoff of the connection to
+        a socket handler, but the handoff ended before the handler's
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "start()" (or
+        @ref WebSocketHandler::WebSocketHandler::startAsyncWebSocketForRequest() "startAsyncWebSocketForRequest()")
+        was called.  A handoff is:
+        - a \c 101 (Switching Protocols) response, on any connection; and
+        - a streaming response (\c streaming set in the response) to an HTTP/2 or HTTP/3 extended \c CONNECT request
+          (RFC 8441, RFC 9220)
+
+        It is abandoned, for example, when:
+        - the server is stopping or the listener is draining, and the request is answered with \c 503
+        - a \c 101 response is returned for an HTTP/2 or HTTP/3 request, or for a request that does not ask for a
+          protocol upgrade, and the request is answered with \c 500
+        - the handler cannot take the connection (it is not a socket handler, the response's \c close flag is set,
+          or it gets the socket of its request and cannot set up the connection without the connection's socket)
+        - the listener is stopping, so the dedicated connection cannot be registered
+        - an error occurs before the handler is started, such as a failure to send the \c 101 response or the
+          response to the extended \c CONNECT request
+        - @ref WebSocketHandler::WebSocketHandler::startAsyncWebSocketForRequest() "startAsyncWebSocketForRequest()"
+          finds a connection with the same ID already being set up (the same handler serves two servers, whose
+          connection IDs can be equal, or the handler's own code calls the method); it then calls this method itself,
+          with the context that it was given, before it raises its error
+
+        It is called exactly once for each handoff that was not started, and never for one that was: once
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "start()" has been called, the handler is
+        responsible for the connection, also if \c start() raises an exception.  This lets a handler that counts or
+        reserves resources for an upgrade in @ref handleRequest() release them when the upgrade does not happen,
+        without a timeout.
+
+        The method is called in the thread that served the request (or, if an exit of the server did not settle the
+        handoff, in the thread that releases the request's last reference), with the handler's thread-local data as
+        for @ref handleRequest() (see @ref saveThreadLocalData()), and with no lock of the server held.  An exception
+        that it raises is logged and ignored: it changes neither the response nor the server's cleanup of the
+        request.
+
+        @param cx the context of the request, as given to @ref handleRequest() (without its credentials for a handler
+        of restricted code); for a stream of an HTTP/2 or HTTP/3 connection, \c cx."header-info".stream_id is the
+        stream's ID, and the ID of the dedicated connection that \c start() would have got is
+        \c "<cx.id>:<stream_id>"
+        @param reason a description of why the handoff was abandoned, for logging only: its text is not a stable API
+        value and can change in any release
+
+        @par Example:
+        @code{.py}
+class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
+    private {
+        Counter pending();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> rv = WebSocketHandler::handleRequest(cx, hdr, b);
+        # a handoff: a 101 response (HTTP/1.1), or a streaming response to an extended CONNECT (HTTP/2, HTTP/3)
+        if (rv.code == 101 || rv.streaming) {
+            pending.inc();
+        }
+        return rv;
+    }
+
+    # the handler was started: its connection is made (a start() that fails before this is the handler's own error,
+    # which it handles in startImpl())
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        pending.dec();
+        return new WebSocketConnection(self);
+    }
+
+    # the handler was not started
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        # WebSocketHandler releases what it reserved for the connection
+        WebSocketHandler::upgradeAbandoned(cx, reason);
+        pending.dec();
+        logError("upgrade of connection %y abandoned: %s", cx.id, reason);
+    }
+}
+        @endcode
+
+        @note the default implementation does nothing
+
+        @since HttpServerUtil 1.6
+    */
+    upgradeAbandoned(hash<auto> cx, string reason) {
     }
 
     #! creates a hash for an HTTP response with the response code and the response message body as a formatted string
