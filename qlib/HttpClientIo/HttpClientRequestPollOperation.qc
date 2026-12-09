@@ -130,12 +130,24 @@ public hashdecl HttpClientRequestPollOptions {
     *string path;
 }
 
+#! The settlement of the Future of an HttpClientRequestPollOperation, made once the operation's lock is released
+hashdecl HttpClientRequestSettlement {
+    #! The Promise of the operation
+    Promise promise;
+    #! The output, if the operation completed
+    auto output;
+    #! The error, if the operation failed or was canceled
+    *hash<ExceptionInfo> error;
+}
+
 #! A non-blocking HTTP request with an @ref HttpClientConnectionManager that follows redirects
 /** Supports HTTP/1.1, HTTP/2, and HTTP/3 as negotiated by the connection manager.  No blocking I/O is performed on
     the calling thread: connection readiness is waited for with the connection manager's event notifiers, and the
     response is read from the stream as it arrives, so the operation can be driven by
     @ref Qore::Socket::poll() "Socket::poll()" in a loop (see @ref Qore::AbstractPollOperation), or started in the
-    background with @ref startAsync(), which returns a Future for the response.
+    background with @ref startAsync(), which returns a Future for the response.  The Future is settled after the
+    operation released its lock, and the method that settles it uses the operation no more after that, so the caller
+    can delete the operation as soon as the Future returns without a lock error (qore#9101).
 
     The request follows redirects like @ref HttpClientConnectionManager::request(), with the rules of
     @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower": the cookie jar of the connection manager supplies the
@@ -260,8 +272,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         *Promise promise;
         #! True once @ref promise was resolved or rejected
         bool promise_done = False;
+        #! The settlement of @ref promise that the method that made it passes on once it released the lock
+        *hash<HttpClientRequestSettlement> settlement;
 
         #! Serializes the caller, async I/O controller workers, and cancellation
+        /** A method that the async I/O controller calls, or that settles the Future, locks it through a local
+            reference (\c m_pin), so that an operation deleted in another thread while the method holds the lock does
+            not destroy the lock with it (\c LOCK-ERROR)
+        */
         Mutex m();
     }
 
@@ -439,7 +457,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         instead of being raised.
     */
     *hash<SocketPollInfo> continuePoll() {
-        AutoLock al(m);
+        # the Future is settled last, once the lock is released, and nothing of the operation is used then: the
+        # caller that it wakes can delete the operation at once (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         while (True) {
             try {
                 return continuePollIntern();
@@ -484,7 +509,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     HttpCancellableFuture startAsync() {
         Future f;
         {
-            AutoLock al(m);
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             if (promise) {
                 throw "HTTPCLIENT-STATE-ERROR", sprintf("operation %y was already started", opts.goal);
             }
@@ -511,7 +537,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         @return @ref True if the operation was canceled, @ref False if it was already complete
     */
     bool cancel() {
-        AutoLock al(m);
+        # the Future is settled once the lock is released (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         if (done || state == ST_ABORTED) {
             return False;
         }
@@ -526,7 +558,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Aborts the operation
     abort() {
-        AutoLock al(m);
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         cancelStream();
         if (!done) {
             state = ST_ABORTED;
@@ -535,7 +568,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Called by an async I/O controller when the operation completes, fails, times out, or is canceled
     nothing onComplete(hash<SocketPollResultInfo> result) {
-        AutoLock al(m);
+        # the Future is settled once the lock is released (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         if (done) {
             return;
         }
@@ -884,6 +923,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     }
 
     #! Makes the output available
+    /** Called with the operation's lock held; the Future of an operation started with @ref startAsync() is resolved
+        with the output once the lock is released (see @ref settle())
+    */
     private complete(auto output) {
         endStream();
         self.output = output;
@@ -891,16 +933,38 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         state = ST_COMPLETE;
         if (promise && !promise_done) {
             promise_done = True;
-            promise.set(output);
+            settlement = <HttpClientRequestSettlement>{
+                "promise": promise,
+                "output": output,
+            };
         }
     }
 
     #! Rejects the Future of an operation started with @ref startAsync()
+    /** Called with the operation's lock held; the Future is rejected once the lock is released (see @ref settle())
+    */
     private rejectIntern(hash<ExceptionInfo> ex) {
         endStream();
         if (promise && !promise_done) {
             promise_done = True;
-            promise.setError(ex.err, ex.desc, ex.arg);
+            settlement = <HttpClientRequestSettlement>{
+                "promise": promise,
+                "error": ex,
+            };
+        }
+    }
+
+    #! Settles the Future of the operation, if a settlement was made; called once the operation's lock is released
+    /** Uses nothing of the operation: the caller that the Future wakes can delete the operation at once (qore#9101)
+    */
+    private static settle(*hash<HttpClientRequestSettlement> s) {
+        if (!s) {
+            return;
+        }
+        if (s.error) {
+            s.promise.setError(s.error.err, s.error.desc, s.error.arg);
+        } else {
+            s.promise.set(s.output);
         }
     }
 
