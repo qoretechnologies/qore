@@ -49,10 +49,85 @@
 
 %exec-class HttpClientRaceInPollOperationTest
 
-#! Answers every request with 200
+#! The bodies of the responses with a body that a size limit is tested with
+class Bodies {
+    public {
+        #! random octets: a content coding does not make them smaller
+        static binary big;
+        #! random octets sent with Content-Encoding: gzip, larger as received than decoded
+        static binary gz_raw;
+        #! gz_raw compressed with gzip
+        static binary gz;
+        #! compressible text, much smaller as received than decoded
+        static string gz_big_raw;
+        #! gz_big_raw compressed with gzip
+        static binary gz_big;
+        #! the chunks of a chunked body of random octets
+        static list<binary> chunks;
+    }
+
+    static init() {
+        big = get_random_bytes(2000);
+        gz_raw = get_random_bytes(1000);
+        gz = gzip(gz_raw);
+        gz_big_raw = strmul("a", 5000);
+        gz_big = gzip(gz_big_raw);
+        chunks = ();
+        for (int i = 0; i < 4; ++i) {
+            push chunks, get_random_bytes(500);
+        }
+    }
+}
+
+#! Answers a request with 200 and the body of its path
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        switch (hdr.path) {
+            case "big":
+                return makeResponse(200, Bodies::big, {"Content-Type": "application/octet-stream"});
+            case "gz":
+                return makeResponse(200, Bodies::gz, {"Content-Type": "application/octet-stream",
+                    "Content-Encoding": "gzip"});
+            case "gzbig":
+                return makeResponse(200, Bodies::gz_big, {"Content-Type": "text/plain", "Content-Encoding": "gzip"});
+            # a redirect with a body larger than every limit of the tests
+            case "redir":
+                return makeResponse(302, Bodies::big, {"Content-Type": "application/octet-stream", "Location": "/"});
+        }
         return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Sends the chunks of Bodies::chunks as an HTTP/1.1 chunked body
+class ChunkedRequest inherits AbstractStreamRequest {
+    private {
+        list<binary> chunks = Bodies::chunks;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": "application/octet-stream", "Transfer-Encoding": "chunked"},
+        };
+    }
+
+    private auto sendImpl() {
+        return chunks ? shift chunks : NOTHING;
+    }
+}
+
+#! A handler whose responses have a chunked body
+class ChunkedHandler inherits AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new ChunkedRequest(listener, self, s, cx, hdr, body);
     }
 }
 
@@ -151,6 +226,11 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         const SyncRace = "HttpClientConnectionManager: happy eyeballs: starting H3 \\+ H2 race";
         #! The log message of a wait for the connection that another request is creating
         const CreationWait = "waiting for the connection that another request is creating";
+        #! The timeout of a request with a body limit in a poll operation: such a request that waits for another poll
+        #! operation of the controller ends with it
+        const BodyLimitRequestTimeout = 10s;
+        #! The bound of each wait for a poll operation of the body limit tests; longer than BodyLimitRequestTimeout
+        const BodyLimitWait = 30s;
     }
 
     private {
@@ -190,7 +270,9 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         tmp = new TmpDir("race-in-poll-op-");
         pki = new ServiceTlsPki(tmp.path);
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        Bodies::init();
         server.setDefaultHandler("ok", new OkHandler());
+        server.setHandler("chunked", "^chunked", NOTHING, new ChunkedHandler());
         plain_url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -609,46 +691,95 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     #! A request() with its own max_response_body_size made in a poll operation does not wait for another one
     /** Such a request is made with a poll operation, which limits the body as it arrives; made in the continuePoll() of
         another poll operation, its wait for that operation only ended with the request's timeout, as the controller
-        runs one continuePoll() at a time.  There it is made as a request without the option, with the body checked
-        once it is received
+        runs one continuePoll() at a time.  There its response is received as a stream, with the same limits: the
+        request's own limit replaces the manager's, and the octets received are limited as they arrive, also when they
+        are more than the decoded body, and the decoded body is limited too
     */
     bodyLimitRequestTest() {
-        if (!checkPrerequisites()) {
+        if (!server) {
+            testSkip("the test server was not started: " + (ServiceTlsPki::unavailable() ?? "unknown error"));
             return;
         }
-        RaceLog log();
-        RaceManager mgr = getManager(log);
-        on_exit mgr.closeAll();
-        # a ready pooled connection, so that the request in the poll operation needs no connection wait
-        assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+        assertGt(Bodies::gz_raw.size() + 1, Bodies::gz.size(), "the gzip body is larger than the octets it encodes");
+        assertGt(1000, Bodies::gz_big.size(), "the compressed text is smaller than the limit it is tested with");
+        # a limit between the size of the gzip body as decoded and as received
+        int gz_limit = Bodies::gz_raw.size() + (Bodies::gz.size() - Bodies::gz_raw.size()) / 2;
+        binary chunked;
+        map chunked += $1, Bodies::chunks;
 
-        foreach hash<auto> tc in ((
-                {"limit": 1000, "expect": "ok"},
-                {"limit": 1, "expect": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
-            )) {
-            CallInPollOperation op(hash<auto> sub () {
-                return mgr.request(plain_url, "GET", "/", NOTHING, NOTHING, 60s, True, <HttpClientRequestOptions>{
-                    "max_response_body_size": tc.limit,
-                });
+        # mgr: the manager's max_response_body_size option; own: the request's; body: the expected body, or the error
+        list<hash<auto>> cases = (
+            # the request's limit replaces a smaller one of the manager, also 0
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big},
+            {"path": "/big", "mgr": 100, "own": 0, "body": Bodies::big},
+            {"path": "/chunked", "mgr": 100, "own": 5000, "body": chunked},
+            {"path": "/", "mgr": 0, "own": 1000, "body": "ok"},
+            # and a larger one
+            {"path": "/big", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/chunked", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/", "mgr": 0, "own": 1, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            # the octets received are limited, also when the decoded body is smaller
+            {"path": "/gz", "mgr": 0, "own": gz_limit, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/gz", "mgr": 0, "own": Bodies::gz.size(), "body": Bodies::gz_raw},
+            # and the decoded body, also when the octets received are fewer
+            {"path": "/gzbig", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/gzbig", "mgr": 0, "own": 5000, "body": Bodies::gz_big_raw},
+            # the body of a redirect that is followed is discarded, not limited
+            {"path": "/redir", "mgr": 0, "own": 10, "body": "ok"},
+        );
+        foreach hash<auto> tc in (cases) {
+            string what = sprintf("%s with the limit %d and the manager's %d", tc.path, tc.own, tc.mgr);
+            RaceManager mgr(<HttpClientConnectionManagerOptions>{
+                "logger": new RaceLog(),
+                "connect_timeout": 10s,
+                "request_timeout": BodyLimitRequestTimeout,
+                "max_response_body_size": tc.mgr,
             });
-            Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
-            mgr.submitPollOperation(<SocketPollOperationInfo>{
-                "sock": op.first,
-                "spop": op,
-                "to": 120s,
-                "owner": sprintf("body-limit-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
-                "resultQueue": q,
-            });
-            q.get();
-            auto rv = op.result.get();
-            string what = sprintf("limit %d", tc.limit);
-            if (tc.expect == "ok") {
+            on_exit mgr.closeAll();
+            # a ready pooled connection, so that the request in the poll operation needs no connection wait
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code, what);
+            auto rv = callInPollOperation(mgr, hash<auto> sub () {
+                return mgr.request(plain_url, "GET", tc.path, NOTHING, NOTHING, NOTHING, True,
+                    <HttpClientRequestOptions>{"max_response_body_size": tc.own});
+            }, what);
+            if (rv.typeCode() == NT_HASH && rv.err == "HTTPCLIENT-TIMEOUT") {
+                # the request waited in the poll operation until its timeout; the cases after it would wait as well
+                fail(sprintf("%s: the request in the poll operation timed out: %s", what, rv.desc));
+                break;
+            }
+            if (tc.body) {
                 assertEq(NT_HASH, rv.typeCode(), what);
                 assertEq(200, rv.status_code, what + ": " + (rv.err ? sprintf("%s: %s", rv.err, rv.desc) : ""));
-                assertEq("ok", rv.body, what);
+                assertEq(tc.body, rv.body, what);
             } else {
-                assertEq(tc.expect, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
+                assertEq(tc.err, rv.err, what + ": " + (rv.desc ?? sprintf("%y", rv)));
             }
+        }
+    }
+
+    #! Calls code in the continuePoll() of a poll operation of a manager and returns its result or its error
+    /** Every wait is bounded: a poll operation that does not end in time fails the test
+    */
+    private auto callInPollOperation(HttpClientConnectionManager mgr, code call, string what) {
+        CallInPollOperation op(call);
+        Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{
+            "sock": op.first,
+            "spop": op,
+            "to": BodyLimitWait,
+            "owner": sprintf("body-limit-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
+            "resultQueue": q,
+        });
+        try {
+            q.get(BodyLimitWait);
+            # the result is pushed before the operation ends
+            return op.result.get(1s);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                throw "TEST-TIMEOUT", sprintf("%s: the poll operation did not end in %d ms", what, BodyLimitWait);
+            }
+            rethrow;
         }
     }
 
