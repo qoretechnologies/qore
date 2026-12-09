@@ -110,7 +110,8 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
                 if (retry(ex, \retries)) {
                     continue;
                 }
-                rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc, ex.arg.status_code);
+                rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc,
+                    get_exception_arg_hash(ex.arg).status_code);
             }
         }
     }
