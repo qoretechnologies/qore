@@ -25,8 +25,17 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
         addTestCase("FsUtil::remove_tree preserves raw-byte ISO-8859-1 traversal on UTF-8 filenames",
             \rawByteFsTraversalTest());
         addTestCase("sandbox denial with ISO-8859-1 path produces valid UTF-8 description", \sandboxDenialTest());
-        addTestCase("sanitizer edge cases: cap, UTF-8 forms, folded sites, and restricted NUL",
-            \fu1CoverageTest());
+        addTestCase("a huge invalid path is cut in its escaped form", \capTest());
+        addTestCase("a truncated 2-byte UTF-8 sequence is escaped", \truncated2Test());
+        addTestCase("a truncated 3-byte UTF-8 sequence is escaped", \truncated3Test());
+        addTestCase("a truncated 4-byte UTF-8 sequence is escaped", \truncated4Test());
+        addTestCase("an overlong UTF-8 sequence is escaped", \overlongTest());
+        addTestCase("an encoded UTF-16 surrogate is escaped", \surrogateTest());
+        addTestCase("Program::setTempDir() with an ISO-8859-1 path", \setTempDirTest());
+        addTestCase("SandboxManager::callWithFilesystemRoot() with an ISO-8859-1 root", \callWithFilesystemRootTest());
+        addTestCase("SandboxManager::addFilesystemAllowedPath() with an ISO-8859-1 path", \addAllowedPathTest());
+        addTestCase("SSLTrustStore with a path with an invalid byte", \sslTrustStoreTest());
+        addTestCase("the NUL-check error for restricted code", \restrictedNulTest());
         addTestCase("a valid path with backslashes is unchanged in a description", \validBackslashDescTest());
         addTestCase("a valid path with backslashes is unchanged in a LOAD-MODULE-ERROR arg",
             \validBackslashModuleArgTest());
@@ -295,63 +304,99 @@ string sub try_stat(string path) {
         }
     }
 
-    fu1CoverageTest() {
-        # N2: Huge invalid path (9000 bytes) is capped in length with "..."
+    #! a huge invalid path is cut in its escaped form, with "..."
+    capTest() {
         string huge_bad = binary_to_string(binary(base_dir + "/") + binary(strmul(chr(0xe9), 9000)), "UTF-8");
         try {
             readlink(huge_bad);
             fail("readlink(huge_bad) must throw READLINK-ERROR");
         } catch (hash<ExceptionInfo> ex) {
-            assertEq("READLINK-ERROR", ex.err, "N2: huge invalid path error code");
-            string replaced = replace(ex.desc, "x", "y");
-            assertTrue(replaced.val(), "N2: huge invalid path ex.desc is valid UTF-8");
-            assertTrue(ex.desc.size() < 512,
-                sprintf("N2: huge invalid path ex.desc capped (size=%d)", ex.desc.size()));
-            assertTrue(ex.desc.find("...") >= 0,
-                sprintf("N2: huge invalid path ex.desc has ellipsis (got: %y)", ex.desc));
+            assertEq("READLINK-ERROR", ex.err, "huge invalid path error code");
+            assertTrue(ex.desc.isEncodingValid(), "huge invalid path ex.desc is valid UTF-8");
+            assertTrue(ex.desc.size() < 512, sprintf("huge invalid path ex.desc capped (size=%d)", ex.desc.size()));
+            assertTrue(ex.desc.find("...") >= 0, sprintf("huge invalid path ex.desc has ellipsis (got: %y)", ex.desc));
         }
+    }
 
-        # Item 18: Additional invalid UTF-8 forms (truncated 2-byte, overlong, surrogate)
-        foreach hash<auto> tc in ((
-            {"name": "truncated-2b", "bytes": <c3>, "expect": "\\xc3"},
-            {"name": "overlong", "bytes": <c0af>, "expect": "\\xc0\\xaf"},
-            {"name": "surrogate", "bytes": <eda080>, "expect": "\\xed\\xa0\\x80"},
-        )) {
-            string p = binary_to_string(binary(base_dir + "/bad-") + tc.bytes + binary(".txt"), "UTF-8");
-            assertValidUtf8Error("READLINK-ERROR", tc.expect,
-                sub () { readlink(p); }, "UTF-8 form " + tc.name);
-        }
+    #! asserts that a path with \a bytes in it gives a valid description with \a expect
+    private assertUtf8Form(binary bytes, string expect, string name, string suffix = ".txt") {
+        string p = binary_to_string(binary(base_dir + "/bad-") + bytes + binary(suffix), "UTF-8");
+        assertFalse(p.isEncodingValid(), "premise: " + name + " is not valid UTF-8");
+        assertValidUtf8Error("READLINK-ERROR", "bad-" + expect + suffix + "'", sub () { readlink(p); },
+            "UTF-8 form " + name);
+    }
 
-        # Folded-in raw-path sweep sites
-        string bad_utf8 = binary_to_string(binary(base_dir + "/bad-caf") + <e9> + binary(".txt"), "UTF-8");
-        {
-            Program p(PO_NEW_STYLE);
-            assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-café",
-                sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
-            assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-café",
-                sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); },
-                "Program::setTempDir(missing)");
-        }
+    #! checks the form of the invalid UTF-8 sequence \a bytes both before ASCII text and at the end of the path
+    private assertTruncatedForm(binary bytes, string expect, string name) {
+        assertUtf8Form(bytes, expect, name);
+        # at the end of the path, the sequence is cut short by the end of the string, not by an ASCII byte
+        assertUtf8Form(bytes, expect, name + " at the end of the path", "");
+    }
+
+    #! the lead byte of a 2-byte sequence without its continuation byte
+    truncated2Test() {
+        assertTruncatedForm(<c3>, "\\xc3", "truncated 2-byte sequence");
+    }
+
+    #! a 3-byte sequence without its last continuation byte
+    truncated3Test() {
+        assertTruncatedForm(<e282>, "\\xe2\\x82", "truncated 3-byte sequence");
+    }
+
+    #! a 4-byte sequence without its last continuation byte
+    truncated4Test() {
+        assertTruncatedForm(<f09f98>, "\\xf0\\x9f\\x98", "truncated 4-byte sequence");
+    }
+
+    #! an overlong encoding of '/'
+    overlongTest() {
+        assertUtf8Form(<c0af>, "\\xc0\\xaf", "overlong");
+    }
+
+    #! an encoded UTF-16 surrogate
+    surrogateTest() {
+        assertUtf8Form(<eda080>, "\\xed\\xa0\\x80", "surrogate");
+    }
+
+    #! Program::setTempDir() with a relative and with a missing ISO-8859-1 directory
+    setTempDirTest() {
+        Program p(PO_NEW_STYLE);
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "rel-café",
+            sub () { p.setTempDir(toLatin1("rel-café")); }, "Program::setTempDir(relative)");
+        assertValidUtf8Error("PROGRAM-TEMP-DIR-ERROR", "missing-tmp-café",
+            sub () { p.setTempDir(toLatin1(base_dir + "/missing-tmp-café")); }, "Program::setTempDir(missing)");
+    }
+
+    #! SandboxManager::callWithFilesystemRoot() with a relative ISO-8859-1 root
+    callWithFilesystemRootTest() {
         assertValidUtf8Error("SANDBOX-PATH-ERROR", "rel-root-café",
             sub () { SandboxManager::callWithFilesystemRoot(toLatin1("rel-root-café"), QSEC_READ, sub () {}); },
             "SandboxManager::callWithFilesystemRoot(relative)");
-        {
-            SandboxManager sm();
-            sm.setFilesystemSandboxRoot(base_dir);
-            assertValidUtf8Error("SANDBOX-CONFIG-ERROR", "outside-allow-caf\\xe9",
-                sub () { sm.addFilesystemAllowedPath(toLatin1("/outside-allow-café"), QSEC_READ); },
-                "SandboxManager::addFilesystemAllowedPath(outside)");
-        }
+    }
+
+    #! SandboxManager::addFilesystemAllowedPath() with an ISO-8859-1 path outside the sandbox root
+    addAllowedPathTest() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        assertValidUtf8Error("SANDBOX-CONFIG-ERROR", "outside-allow-caf\\xe9",
+            sub () { sm.addFilesystemAllowedPath(toLatin1("/outside-allow-café"), QSEC_READ); },
+            "SandboxManager::addFilesystemAllowedPath(outside)");
+    }
+
+    #! SSLTrustStore::fromFile() and fromDirectory() with a missing path with an invalid byte
+    sslTrustStoreTest() {
+        string bad_utf8 = binary_to_string(binary(base_dir + "/bad-caf") + <e9> + binary(".txt"), "UTF-8");
         assertValidUtf8Error("SSLTRUSTSTORE-ERROR", "bad-caf\\xe9.txt",
             sub () { SSLTrustStore::fromFile(bad_utf8); }, "SSLTrustStore::fromFile(invalid UTF-8)");
         assertValidUtf8Error("SSLTRUSTSTORE-ERROR", "bad-caf\\xe9.txt",
             sub () { SSLTrustStore::fromDirectory(bad_utf8); }, "SSLTrustStore::fromDirectory(invalid UTF-8)");
+    }
 
-        # Folded-in SECURITY class: core NUL-check error (QoreLib.cpp:4031) must not echo full path to restricted code
+    #! the NUL-check error for code restricted from external information does not give the path
+    restrictedNulTest() {
         string nul_secret = base_dir + "/secret-host-dir\x00/leaf.txt";
-        {
-            Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-            rp.parse("
+        Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        rp.parse("
 %modern
 string sub try_open(string p) {
     try {
@@ -362,14 +407,12 @@ string sub try_open(string p) {
     }
 }
 ", "nul-restricted-9064");
-            string res = rp.callFunction("try_open", nul_secret);
-            assertTrue(res.startsWith("FILE-OPEN2-ERROR:"),
-                sprintf("restricted NUL path raises FILE-OPEN2-ERROR (got: %y)", res));
-            assertEq(-1, res.find("secret-host-dir"),
-                sprintf("restricted NUL path must not echo host directory (got: %y)", res));
-            assertEq(-1, res.find(base_dir),
-                sprintf("restricted NUL path must not echo base_dir (got: %y)", res));
-        }
+        string res = rp.callFunction("try_open", nul_secret);
+        assertTrue(res.startsWith("FILE-OPEN2-ERROR:"),
+            sprintf("restricted NUL path raises FILE-OPEN2-ERROR (got: %y)", res));
+        assertEq(-1, res.find("secret-host-dir"),
+            sprintf("restricted NUL path must not echo host directory (got: %y)", res));
+        assertEq(-1, res.find(base_dir), sprintf("restricted NUL path must not echo base_dir (got: %y)", res));
     }
 
     #! returns the description of the exception that \a fn raises with the error code \a err
