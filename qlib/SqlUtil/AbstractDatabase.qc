@@ -59,7 +59,7 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
         #! the keys of a column of a temporary table that give a native column definition (qore#9135)
         /** see @ref SqlUtil::AbstractDatabase::createTempTable() "createTempTable()"
 
-            @since %SqlUtil 3.12.0
+            @since %SqlUtil 3.11.0
         */
         const list<string> TempTableNativeColumnKeys = ("native_type", "default_value_native", "driver");
 

@@ -244,7 +244,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
         @throw DB-SANDBOX-ERROR the caller may not give SQL text on \a ds
 
-        @since DbDataProvider 2.6
+        @since DbDataProvider 2.5
     */
     static checkRawSqlAllowed(string what, AbstractDatasource ds) {
         # a datasource that the calling code gives the library itself: the caller's own (qore#9135)

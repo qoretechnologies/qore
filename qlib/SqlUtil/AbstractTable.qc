@@ -304,7 +304,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** The \c driver key of a specification is merged into it before they are read (its keys are those of the
             specification), so it is checked with them
 
-            @since SqlUtil 3.12.0
+            @since SqlUtil 3.11.0
         */
         const list<string> PartitionSqlFragmentKeys = ("bound_from_sql", "bound_to_sql", "bound_sql", "values_sql");
 
@@ -1658,7 +1658,7 @@ table.create();
         @since %SqlUtil 3.1
 
         @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setTempScope(string scope, bool precreated = False) {
         # it changes the object without the database (qore#8947)
@@ -1674,7 +1674,7 @@ table.create();
         @since %SqlUtil 3.1
 
         @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setInDb(bool in_db = True) {
         # it changes the object without the database: an object that is not known to be in the database is changed
@@ -1893,7 +1893,7 @@ table.rename("new_name");
         @see getRenameSql()
 
         @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     rename(string new_name, *reference<string> sql, *Tables table_cache) {
         # the object is renamed without the database when it is not known to be in it (see execSql()), so it would
@@ -2392,7 +2392,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getAddColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2544,7 +2544,7 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2645,7 +2645,7 @@ string sql = table.getRenameColumnSql("name", "family_name");
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getRenameColumnSql(string old_name, string new_name, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2786,7 +2786,7 @@ printf("%s;\n", sql);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddPrimaryKeySql(string pkname, softlist cols, *hash pkopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2878,7 +2878,7 @@ list l = table.getDropAllConstraintsAndIndexesOnColumnSql("status");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropAllConstraintsAndIndexesOnColumnSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2972,7 +2972,7 @@ list l = table.getDropPrimaryKeySql();
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropPrimaryKeySql(*hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3105,7 +3105,7 @@ printf("%s;\n", sql);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddUniqueConstraintSql(string cname, softlist cols, *hash ukopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3244,7 +3244,7 @@ printf("%s;\n", sql);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddIndexSql(string iname, bool unique, softlist cols, *hash<auto> ixopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3485,7 +3485,7 @@ string sql = table.getDropIndexSql("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getDropIndexSql(string iname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3533,7 +3533,7 @@ printf("%s;\n", sql);
         gets no table object of another table of a connection that it does not own, also not in its cache (since
         %SqlUtil 3.11.0)
         @throw PERMISSION-DENIED the \c table_cache option holds the target table on another datasource, which the
-        calling code may not change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        calling code may not change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -3585,7 +3585,7 @@ printf("%s;\n", sql);
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
         may not use the table's connection or, with a \c table_cache option, change the cached target table (see
-        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddForeignConstraintSql(string cname, softlist cols, string table, *softlist tcols, *hash fkopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3950,7 +3950,7 @@ printf("%s;\n", sql);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddCheckConstraintSql(string cname, string src, *hash copt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4121,7 +4121,7 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getDropConstraintSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4163,7 +4163,7 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     *string getDropConstraintIfExistsSql(string cname, *hash<auto> opt, *reference<AbstractConstraint> cref) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4352,7 +4352,7 @@ printf("%s;\n", sql);
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getAddTriggerSql(string tname, string src, *hash topt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4494,7 +4494,7 @@ string sql = table.getDropTriggerSql("trig_mytable");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropTriggerSql(string tname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4756,7 +4756,7 @@ string sql = table.getDropColumnSql("notes_2");
         @see inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropColumnSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -13048,7 +13048,7 @@ bool has_id = table.hasColumn("id");
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as describe() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     private final Columns describeForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13099,7 +13099,7 @@ bool has_id = table.hasColumn("id");
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getPrimaryKey() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     private final AbstractPrimaryKey getPrimaryKeyForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13216,7 +13216,7 @@ Indexes ix = table.getIndexes();
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getIndexes() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     private final Indexes getIndexesForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13249,7 +13249,7 @@ Indexes ix = table.getIndexes();
         table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
         code gets no table object of another table of a connection that it does not own, also not in its cache
         @throw PERMISSION-DENIED the cache holds a target table on another datasource, which the calling code may not
-        change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
@@ -13328,7 +13328,7 @@ Triggers trig = table.getTriggers();
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getTriggers() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     private final Triggers getTriggersForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13376,7 +13376,7 @@ string sql = table.getRenameSql("new_name");
         - inDb() for a method that tells if the table is already in the database or not
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
         */
     string getRenameSql(string new_name, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -14713,7 +14713,7 @@ list<auto> l = table.getAlignSql(table2);
         \c WHEN expression
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -14742,7 +14742,7 @@ list<auto> l = table.getAlignSql(table2);
         @throw TRIGGER-ERROR as for getAlignSql(), raised when the returned code is run
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for getAlignSql(), raised when the returned code is run
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     *code<list<auto>()> prepareSchemaTableAlignment(AbstractTable t, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)

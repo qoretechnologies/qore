@@ -757,7 +757,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @return @ref True if the calling code may give SQL text to run on this object's connection
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     final bool callerMayGiveSql() {
         return sqlutil_caller_may_give_sql(ds_owner, ds);
@@ -772,7 +772,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     final nothing checkCallerSql(string what) {
         sqlutil_check_caller_sql(ds_owner, ds, what);
@@ -794,7 +794,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.11.0
     */
     final bool checkCallerSqlMayUseConnection(string what) {
         *bool owns;
