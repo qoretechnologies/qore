@@ -35,6 +35,19 @@
 
 %exec-class RestSchemaRecordTableTest
 
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl RstErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the status code of a REST error
+hashdecl RstErrArgStatus {
+    int status_code;
+}
+
+class RstErrArgObject {
+}
+
 #! A REST client answering from a callback, so that a paged walk can be driven request by request
 class ScriptedRestClient inherits RestClientIo::RestClientIo {
     public {
@@ -512,6 +525,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("field paths in pushed-down predicates", \fieldPathPushdownTest());
         addTestCase("the fields a table declares are field paths", \declaredFieldPathTest());
         addTestCase("a search naming an absent record", \readOneNotFoundTest());
+        addTestCase("the error of a read of one record keeps its argument", \readOneErrorArgShapesTest());
         addTestCase("a write option spelled differently from the column", \writeFieldMapTest());
         addTestCase("published expression metadata", \expressionInfoTest());
         addTestCase("the limit counts matching records", \limitAfterFilterTest());
@@ -1123,6 +1137,51 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         assertThrows("REST-RESPONSE-ERROR", "403", sub () {
             map $1, denied.searchRecords(eq("id", "i_1"));
         });
+    }
+
+    #! The reads of a missing record keep the error whatever the type of its argument
+    /** The status code of the argument is read to find out whether the record is not there; a hashdecl instance
+        without a status code or an object has none, and the error is raised as it is (qore#9047).
+    */
+    readOneErrorArgShapesTest() {
+        list<string> failures = ();
+        foreach auto arg in (<RstErrArgOther>{"other": "x"}, new RstErrArgObject(), "text", 5, NOTHING) {
+            ScriptedRestClient rest;
+            RestSchemaTableDataProvider items = table(ItemTable, \rest, auto sub (string method, string path) {
+                throw "REST-RESPONSE-ERROR", "HTTP 500 response received", arg;
+            });
+            hash<string, code> ops = {
+                "search": sub () { map $1, items.searchRecords(eq("id", "i_1")); },
+                "update": sub () { items.updateRecords({"status": "closed"}, eq("id", "i_1")); },
+                "delete": sub () { items.deleteRecords(eq("id", "i_1")); },
+            };
+            foreach hash<auto> op in (ops.pairIterator()) {
+                try {
+                    op.value();
+                    failures += sprintf("%s: %s: no error", arg.fullType(), op.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the update and the delete are wrapped by the data provider's own error: its description
+                    # carries the REST error, and must not carry the failure of reading the argument
+                    bool ok = op.key == "search"
+                        ? ex.err == "REST-RESPONSE-ERROR"
+                        : (ex.err == "UPDATE-RECORDS-ERROR" || ex.err == "DELETE-RECORDS-ERROR")
+                            && ex.desc =~ /REST-RESPONSE-ERROR/;
+                    if (!ok || ex.err == "INVALID-MEMBER" || ex.desc =~ /INVALID-MEMBER/) {
+                        failures += sprintf("%s: %s: %s: %s", arg.fullType(), op.key, ex.err, ex.desc);
+                    }
+                }
+            }
+        }
+        assertEq((), failures);
+
+        # a hashdecl instance that has the status code is read as a hash is
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider gone = table(ItemTable, \rest, auto sub (string method, string path) {
+            throw "REST-RESPONSE-ERROR", "HTTP 404 response received", <RstErrArgStatus>{"status_code": 404};
+        });
+        assertEq(0, (map $1, gone.searchRecords(eq("id", "i_gone"))).size());
+        assertEq(0, gone.updateRecords({"status": "closed"}, eq("id", "i_gone")));
+        assertEq(0, gone.deleteRecords(eq("id", "i_gone")));
     }
 
     #! A column whose write option is spelled differently from the record field

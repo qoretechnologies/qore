@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../EncodingCapability.qm
 
 %exec-class GetMaskedUrlTest
 
@@ -50,7 +51,15 @@ class GetMaskedUrlTest inherits QUnit::Test {
             # a URL in which the parser finds no password, masked by the fail-safe rule
             "file:///c:" + secret + "#1/f@x",
         );
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7, and cannot encode GB18030 or Big5)
+        hash<string, bool> skipped = {};
         foreach string enc in (encs) {
+            *string reason = encoding_cannot_convert(enc, "file:///c:pw#1/f@x http://usr:pw@hostx/nodir/f https");
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
             binary bsecret = binary(convert_encoding(secret, enc));
             foreach string url in (urls) {
                 string label = sprintf("%s: %s", enc, get_masked_url(url));
@@ -86,6 +95,11 @@ class GetMaskedUrlTest inherits QUnit::Test {
         # is read as text, as its bytes would end the password at the trail byte
         foreach list<string> c in (("SHIFT_JIS", "\u30a1"), ("CP932", "\u30a1"), ("SHIFT_JIS", "\u8868"),
                 ("GB18030", "\u4e02")) {
+            *string reason = encoding_cannot_convert(c[0], "http://usr:pw" + c[1] + "zz@hostx/f#?");
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
             string pw = secret + c[1] + "zz" + get_random_string(6);
             # a '#' in a URL in which the parser finds no password (masked by the fail-safe rule)
             foreach string url in ("http://usr:" + pw + "@hostx/f", "usr:" + pw + "@hostx/nodir/f",
@@ -127,6 +141,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
             string rv = get_masked_url(str);
             assertEq("<masked>", convert_encoding(rv, "UTF-8"), i.key + ": invalid");
             assertEq("<masked>", get_masked_url_scheme(str), i.key + ": invalid scheme");
+        }
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
         }
     }
 

@@ -191,6 +191,12 @@
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
+    @par HttpServer Sends Error Text as Plain Text Unless the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends error text as an HTML page only if the request has no \c Accept field
+    or prefers \c text/html to \c text/plain, and as \c text/plain otherwise (e.g. for <tt>*</tt><tt>/</tt><tt>*</tt>);
+    2.x always sent the HTML page (see @ref httpserver_error_bodies;
+    <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -1194,6 +1200,12 @@
     character other than horizontal tab, and FTP commands, remote paths, user names and passwords cannot contain CR
     or LF; such a string raises the API's error before anything is sent; see @ref string_line_characters.
 
+    @par HTTP/1.1 Trailer Sections Sent With a Socket Are Checked as Over HTTP/2 and HTTP/3
+    A trailer field sent with @ref Qore::Socket::sendHTTPChunkedBodyTrailer() "Socket::sendHTTPChunkedBodyTrailer()"
+    or a trailer callback whose name is not an HTTP token, or that frames or routes the message, is specific to the
+    connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
+    \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1206,10 +1218,10 @@
     a constant must require the module declaring it, unless a module it requires reexports it; see
     @ref user_module_exports.
 
-    @par A Module Does Not Export the Constants That Its Program Inherited
+    @par A Module Does Not Export the Constants and Functions That Its Program Inherited
     A module loaded with @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" into a
-    @ref Qore::Program "Program" no longer exports the public constants that the Program inherited from the Program
-    that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
+    @ref Qore::Program "Program" no longer exports the public constants and functions that the Program inherited from
+    the Program that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
 
     @par HttpServer::stop() Lets the Requests in Progress Finish
     @ref HttpServer::HttpServer::stop() "HttpServer::stop()" and
@@ -1833,9 +1845,9 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
 
     @par HTTPClient Errors Mask Query Values
-    The redirect errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that is not encoded
-    give the URLs and request targets with the value of every query and fragment parameter replaced by
-    \c "<masked>", as a query can carry credentials
+    The redirect and request URL errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that
+    is not encoded give the URLs and request targets with the value of every query and fragment parameter, or a
+    parameter without \c "=" as a whole, replaced by \c "<masked>", as a query can carry credentials
     (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
 
     @par Token Requests of the REST Clients Do Not Follow Redirects
@@ -1844,7 +1856,19 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par HTTPClient Refuses Control Characters in Credentials
+    @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
+    "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
+    DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
+    (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Notification of Abandoned Protocol Upgrades
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
+    called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
+    was never started, so that the handler can release what it reserved for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
@@ -2057,6 +2081,11 @@
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
     functional domain and lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
+
+    @par Waiting in a Poll Operation
+    @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" reports whether the caller
+    runs a poll operation's continuePoll() or an I/O thread of an async I/O controller, where a wait for another
+    operation of the controller cannot complete (<a href="https://github.com/qoretechnologies/qore/issues/8896">issue 8896</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -3191,6 +3220,9 @@
       - see @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
+        handler whose protocol upgrade or extended \c CONNECT stream it did not start
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - a streamed HTTP/2 or HTTP/3 response to a client that takes nothing for the stall time fails with
         \c STREAM-SEND-TIMEOUT; the new listener option
         @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate (see
@@ -3231,6 +3263,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - see @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -3492,6 +3527,13 @@
       - the @ref select_option_lock_wait "lock_wait" select option gives a locking select \c NOWAIT, \c SKIP
         \c LOCKED or \c WAIT \c n on PostgreSQL, Oracle, MySQL and MariaDB, with the classification of the
         lock-not-available error (<a href="https://github.com/qoretechnologies/qore/issues/6803">issue 6803</a>)
+      - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
+        MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
+        (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+      - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+        @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
+        @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
+        on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
@@ -3502,6 +3544,12 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
+        exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
+      - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+        \c INVALID-MEMBER, for an exception, a source exception or a chained exception that is a hashdecl instance
+        without the members of an exception, and a chained exception that is not a hash ends the chain instead of
+        raising \c RUNTIME-TYPE-ERROR (see @ref util_3_0)
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
@@ -3932,6 +3980,11 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
+      @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
+      @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty
+      matches by one code point (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
@@ -5858,6 +5911,10 @@
     - @ref restclientintro "RestClient" module
       - fixed non-blocking polling with connections that use basic auth
         (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+      - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+        \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+        \c INVALID-MEMBER; the original error is now raised as it is
+        (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and

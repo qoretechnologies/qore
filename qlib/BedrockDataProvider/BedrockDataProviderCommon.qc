@@ -548,7 +548,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                     continue;
                 }
                 rethrow ex.err,
-                    sprintf("%s (path: %y)", ex.desc, ex.arg.request_path ?? path),
+                    sprintf("%s (path: %y)", ex.desc, get_exception_arg_hash(ex.arg).request_path ?? path),
                     ex.arg;
             }
         }

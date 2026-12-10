@@ -36,6 +36,7 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/SocketSyncPoll.h"
 
 #include <atomic>
 #include <climits>
@@ -774,6 +775,34 @@ static bool AsyncIoController::inCallback() {
     return ctrl->inCallback();
 }
 
+//! Returns @ref True "True" if the calling thread runs the continuePoll() of a poll operation for an async I/O controller, or is an I/O thread of one
+/** The check is not limited to the global singleton: it is @ref True "True" in the continuePoll() workers and the I/O
+    threads of every async I/O controller of the process.  A controller runs the
+    @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" methods of its poll operations written in %Qore
+    one at a time, so code that runs in one cannot wait for another operation of the same controller: such a wait
+    (for example
+    @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()" on the
+    global singleton) completes only when its own bound passes, and meanwhile no other Qore poll operation of that
+    controller makes progress.
+    Code that can run in a poll operation checks with this method, and when it returns @ref True "True" returns a
+    poll request to the controller instead of waiting, and continues in the next call of the operation.
+
+    @par Example:
+    @code{.py}
+if (AsyncIoController::onIoExecutionPath()) {
+    throw "NOT-READY", "the connection is not ready; the operation acquires it again in its next step";
+}
+    @endcode
+
+    @return @ref True "True" if the calling thread runs a poll operation's continuePoll() for an async I/O controller
+    or is an I/O thread of one, @ref False "False" if not
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onIoExecutionPath() [flags=RET_VALUE_ONLY] {
+    return SocketSyncPoll::onIoExecutionPath();
+}
+
 //! Calls code during which the flushes of the callbacks of the global singleton made by one thread do not wait for the callback that the calling thread runs
 /** For code that runs in a callback and must wait for work of another thread that flushes the callbacks, for example
     the destructor of an object whose stop runs in another thread: the stop's @ref flushCallbacks() would wait for the
@@ -1194,10 +1223,10 @@ static int AsyncIoController::addTimer(date deadline, auto user_data)
 
 //! Adds an owner-tagged timer on the global singleton
 /** Identical to @ref addTimer(date, auto) but tags the timer's callback dispatch with \a owner, so a
-    teardown path can deterministically drain a fired-but-not-yet-run callback via
-    @ref flushCallbacksByOwner() (in addition to cancelling not-yet-fired timers with @ref cancelTimer()).
-    This closes the teardown race where a timer fires, its callback is dispatched to a worker, and the
-    owning object is destroyed before the callback runs.
+    teardown path can deterministically drain a callback that has already been claimed by a worker or is
+    in progress via @ref flushCallbacksByOwner() (in addition to cancelling timers that have not yet
+    started executing with @ref cancelTimer()).  This covers the teardown race where a timer callback
+    already started or crossed the worker claim point just as the owning object is being destroyed.
 
     @par Module Code and Restricted Callers
     Module code that runs for a caller that may not control threads (a Qorus service, for example, has
@@ -1387,7 +1416,10 @@ static int AsyncIoController::addTimerDelay(timeout delay, auto udata, string ow
 
 //! Cancels a timer on the global singleton
 /** @param timer_id the timer ID returned by @ref addTimer()
-    @return @ref True "True" if the timer was found and canceled
+    @return @ref True "True" if the timer was found and canceled — either before it fired or after it fired while its
+    callback was still queued or not yet claimed by a callback worker (in which case its callback will not run);
+    @ref False "False" if the timer was not found, had already been claimed by a callback worker to run, or cannot be
+    canceled by the caller
 
     @par Sandboxed Code
     A timer belongs to the application of the code that adds it: that of the sandboxed %Program that adds it, or of

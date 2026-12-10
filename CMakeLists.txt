@@ -1661,9 +1661,13 @@ HAVE_USELOCALE)
 
 # LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
 # BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
-# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# (qore#8387).  Detect llvm::UncondBrInst and llvm::CondBrInst, the classes that the
+# code uses under QORE_LLVM_HAVE_UNCONDBRINST, by compiling against the resolved LLVM
 # headers rather than guessing a major version; use STATIC_LIBRARY so the probe
 # does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+# examples/test/runner/test_llvm_branch_inst.py checks that BranchInst is used only
+# for the LLVM versions without them, and that this probe tests each LLVM 23 branch
+# class that the code uses.
 include(CMakePushCheckState)
 cmake_push_check_state()
 list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
@@ -1677,9 +1681,15 @@ int main() {
     using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
     using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
     using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    using CondCreateTy = decltype(llvm::CondBrInst::Create(nullptr, bb, bb));
+    using CondCastTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst));
+    using CondSuccTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst)->getSuccessor(0));
     (void)sizeof(CreateTy);
     (void)sizeof(CastTy);
     (void)sizeof(SuccTy);
+    (void)sizeof(CondCreateTy);
+    (void)sizeof(CondCastTy);
+    (void)sizeof(CondSuccTy);
     return 0;
 }"
 QORE_LLVM_HAVE_UNCONDBRINST)

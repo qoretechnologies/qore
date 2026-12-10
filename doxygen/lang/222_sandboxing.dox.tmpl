@@ -3167,7 +3167,9 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     Every other message gives a path that the code passed itself as passed, with its directories
     (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
-    directory (see @ref sandbox_fs_dir_cwd).
+    directory (see @ref sandbox_fs_dir_cwd), except the description of a file, directory or UNIX
+    domain socket path with a NUL character, which gives such code no path at all (see
+    @ref path_nul_characters).
 
     @since %Qore 3.0
 

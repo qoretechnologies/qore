@@ -1,0 +1,884 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestClientIoPingBusyH1.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Deterministic regression tests for qore#8955:
+    RestClientIoPingPollOperation::doStartConnecting() must not count an
+    HTTPCLIENT-NOT-READY error from a busy or stale pooled HTTP/1.1 connection
+    as a failed connection attempt; it retries via a self-signaled notifier
+    without consuming MaxConnectAttempts, while real connect failures and
+    capacity errors remain bounded.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class RestClientIoPingBusyH1Test
+
+#! Minimal deterministic TLS HTTP/1.1 keep-alive test server with controllable
+#! TLS handshake hold and /hold request gates (zero sleeps)
+class GatedTlsH1Server {
+    private {
+        Socket listener();
+        int port;
+        int timeout_ms;
+        Mutex m();
+        bool stopping = False;
+        Counter running(1);
+        Counter handlers();
+        *Counter hold_started;
+        *Counter hold_release;
+        *Counter next_hs_reached;
+        *Counter next_hs_release;
+        int ping_count = 0;
+        int hold_count = 0;
+        int accepted_conns = 0;
+        list<Socket> active_sockets = ();
+    }
+
+    constructor(int timeout_ms) {
+        self.timeout_ms = timeout_ms;
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.bindINET("127.0.0.1", 0, True);
+        port = listener.getSocketInfo().port;
+        listener.listen();
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    setHoldGate(Counter started, Counter release) {
+        AutoLock al(m);
+        hold_started = started;
+        hold_release = release;
+    }
+
+    #! Holds the next incoming connection before its TLS handshake completes until @a release reaches 0
+    holdNextHandshake(Counter reached, Counter release) {
+        AutoLock al(m);
+        next_hs_reached = reached;
+        next_hs_release = release;
+    }
+
+    int getPingCount() {
+        AutoLock al(m);
+        return ping_count;
+    }
+
+    int getAcceptedConns() {
+        AutoLock al(m);
+        return accepted_conns;
+    }
+
+    #! Force-closes all currently accepted client sockets while keeping the listener open
+    closeAllAcceptedSockets() {
+        list<Socket> socks;
+        {
+            AutoLock al(m);
+            socks = active_sockets;
+            active_sockets = ();
+        }
+        foreach Socket s in (socks) {
+            try {
+                s.shutdown();
+            } catch () {
+            }
+            try {
+                s.close();
+            } catch () {
+            }
+        }
+    }
+
+    stop() {
+        *Counter rel;
+        *Counter hs_rel;
+        {
+            AutoLock al(m);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+            rel = hold_release;
+            hs_rel = next_hs_release;
+        }
+        if (rel && rel.getCount() > 0) {
+            rel.dec();
+        }
+        if (hs_rel && hs_rel.getCount() > 0) {
+            hs_rel.dec();
+        }
+        closeAllAcceptedSockets();
+        try {
+            Socket wake();
+            wake.connectINET("127.0.0.1", port, 2000);
+            wake.close();
+        } catch () {
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        running.waitForZero(timeout_ms);
+        handlers.waitForZero(timeout_ms);
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            *Socket client;
+            try {
+                client = listener.accept(500);
+            } catch () {
+                if (isStopping()) {
+                    return;
+                }
+                continue;
+            }
+            if (!client) {
+                if (isStopping()) {
+                    return;
+                }
+                continue;
+            }
+            if (isStopping()) {
+                try {
+                    client.close();
+                } catch () {
+                }
+                return;
+            }
+            *Counter hs_reached;
+            *Counter hs_release;
+            {
+                AutoLock al(m);
+                ++accepted_conns;
+                push active_sockets, client;
+                hs_reached = remove next_hs_reached;
+                hs_release = remove next_hs_release;
+            }
+            handlers.inc();
+            background handleClient(client, hs_reached, hs_release);
+        }
+    }
+
+    private bool isStopping() {
+        AutoLock al(m);
+        return stopping;
+    }
+
+    private handleClient(Socket client, *Counter hs_reached, *Counter hs_release) {
+        on_exit {
+            try {
+                client.close();
+            } catch () {
+            }
+            handlers.dec();
+        }
+        if (hs_reached && hs_reached.getCount() > 0) {
+            hs_reached.dec();
+        }
+        if (hs_release) {
+            hs_release.waitForZero(timeout_ms);
+            if (isStopping()) {
+                return;
+            }
+        }
+        try {
+            client.setAlpnProtocols(("http/1.1",));
+            client.upgradeServerToSSL(timeout_ms);
+        } catch () {
+            return;
+        }
+        while (!isStopping()) {
+            *hash<auto> hdr;
+            try {
+                hdr = client.readHTTPHeader(500);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    continue;
+                }
+                return;
+            }
+            if (!hdr || !hdr.method) {
+                return;
+            }
+            string path = hdr.path ?? "/";
+            if (path == "/hold") {
+                *Counter started;
+                *Counter release;
+                {
+                    AutoLock al(m);
+                    ++hold_count;
+                    started = hold_started;
+                    release = hold_release;
+                }
+                if (started && started.getCount() > 0) {
+                    started.dec();
+                }
+                if (release) {
+                    release.waitForZero(timeout_ms);
+                }
+                if (isStopping()) {
+                    return;
+                }
+                try {
+                    client.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: keep-alive\r\n\r\nheld");
+                } catch () {
+                    return;
+                }
+            } else {
+                {
+                    AutoLock al(m);
+                    ++ping_count;
+                }
+                try {
+                    client.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+                } catch () {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#! RestConnection that hands out RestClientIo instances sharing a test-owned HttpClientConnectionManager
+class SharedMgrRestConnection inherits RestClient::RestConnection {
+    private {
+        HttpClientIo::HttpClientConnectionManager shared_mgr;
+        hash<auto> client_opts;
+    }
+
+    constructor(string name, string url, HttpClientIo::HttpClientConnectionManager mgr, *hash<auto> opts)
+            : RestClient::RestConnection(name, name, url, {}, {"http_version": "1.1", "ssl_verify_cert": False}) {
+        shared_mgr = mgr;
+        client_opts = {"url": url, "data": "text", "ssl_verify_cert": False} + (opts ?? {});
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClientIo::RestClientIo(client_opts, shared_mgr);
+    }
+}
+
+#! Subclass of RestClientIoPingPollOperation that lets tests deterministically inject
+#! a concurrent action between startMainConnectionAsync() returning NOTHING and doSubmitPing(),
+#! or inject a synchronous connect failure from startMainConnectionAsync()
+class HookedPingOp inherits RestClientIoPingPollOperation {
+    private:internal {
+        #! Optional one-shot hook called when startMainConnectionAsync() returns NOTHING
+        *code<nothing()> on_ready_hook;
+        #! Number of times startMainConnectionAsync() ran
+        *int acquisitions;
+        #! Number of times doSubmitPing() was entered
+        *int submit_calls;
+        #! Number of times doSubmitPing() raised HTTPCLIENT-NOT-READY
+        *int not_ready_seen;
+    }
+
+    public {
+        static Mutex hook_lock();
+        static *code<nothing()> pending_hook;
+        static *hash<ExceptionInfo> pending_sync_error;
+    }
+
+    constructor(RestClient::AbstractRestConnection conn, hash<auto> ping_opts)
+            : RestClientIoPingPollOperation(conn, ping_opts) {
+        if (HookedPingOp::pending_hook) {
+            on_ready_hook = remove HookedPingOp::pending_hook;
+        }
+    }
+
+    static HookedPingOp createWithCtorHook(RestClient::AbstractRestConnection conn, hash<auto> ping_opts,
+            *code<nothing()> hook) {
+        AutoLock al(HookedPingOp::hook_lock);
+        HookedPingOp::pending_hook = hook;
+        on_exit HookedPingOp::pending_hook = NOTHING;
+        return new HookedPingOp(conn, ping_opts);
+    }
+
+    static HookedPingOp createWithSyncConnectError(RestClient::AbstractRestConnection conn, hash<auto> ping_opts,
+            hash<ExceptionInfo> err) {
+        AutoLock al(HookedPingOp::hook_lock);
+        HookedPingOp::pending_sync_error = err;
+        on_exit HookedPingOp::pending_sync_error = NOTHING;
+        return new HookedPingOp(conn, ping_opts);
+    }
+
+    int getAcquisitions() {
+        return acquisitions ?? 0;
+    }
+
+    int getSubmitCalls() {
+        return submit_calls ?? 0;
+    }
+
+    int getNotReadySeen() {
+        return not_ready_seen ?? 0;
+    }
+
+    int getConnectionAttempts() {
+        return connection_attempts;
+    }
+
+    private *EventNotifier startMainConnectionAsync() {
+        acquisitions = (acquisitions ?? 0) + 1;
+        if (*hash<ExceptionInfo> sync_err = remove HookedPingOp::pending_sync_error) {
+            # Simulates recordTrackedConnectionFailure() on a synchronously-closed connection
+            connection_error = sync_err;
+            ++connection_attempts;
+            connection_ready_conn = NOTHING;
+            return NOTHING;
+        }
+        *EventNotifier rv = RestClientIoPingPollOperation::startMainConnectionAsync();
+        if (!rv) {
+            *code<nothing()> h = (remove HookedPingOp::pending_hook) ?? (remove on_ready_hook);
+            if (h) {
+                h();
+            }
+        }
+        return rv;
+    }
+
+    private doSubmitPing() {
+        submit_calls = (submit_calls ?? 0) + 1;
+        try {
+            RestClientIoPingPollOperation::doSubmitPing();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-NOT-READY") {
+                not_ready_seen = (not_ready_seen ?? 0) + 1;
+            }
+            rethrow;
+        }
+    }
+}
+
+#! Captures AsyncIoController log lines to count connection submissions
+class PingLogCapture inherits LoggerInterfaceBase {
+    private {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    bool isEnabledFor(int level) {
+        return True;
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        string formatted = args ? vsprintf(message, args) : message;
+        AutoLock al(m);
+        push lines, formatted;
+    }
+
+    int countConnectionSubmits() {
+        AutoLock al(m);
+        int n = 0;
+        foreach string line in (lines) {
+            if (line =~ /submit: operation 'HttpClientConnectionManager:/) {
+                ++n;
+            }
+        }
+        return n;
+    }
+}
+
+public class RestClientIoPingBusyH1Test inherits QUnit::Test {
+    public {
+        const GuardMs = 20000;
+    }
+
+    constructor() : Test("RestClientIoPingBusyH1Test", "1.0") {
+        addTestCase("busy pooled HTTP/1.1 connection in constructor retries without counting failed attempt",
+            \testBusyPooledH1ConnectionRetries());
+        addTestCase("busy pooled HTTP/1.1 connection in continuePoll() retries without counting failed attempt",
+            \testBusyPooledH1RetryFromContinuePoll());
+        addTestCase("stale closed pooled H1 connection on live server reconnects and succeeds",
+            \testStaleClosedPooledH1Reconnects());
+        addTestCase("stale closed pooled H1 connection when server is down fails bounded",
+            \testStaleClosedPooledH1ServerDownBounded());
+        addTestCase("refused port fails bounded without HTTPCLIENT-NOT-READY or extra submit",
+            \testRefusedPortBounded());
+        addTestCase("synchronous connect failure defers error without calling doSubmitPing()",
+            \testSyncConnectFailureDoesNotSubmitPing());
+        addTestCase("max_connections_per_host 1 busy pool propagates HTTPCLIENT-CAPACITY-ERROR",
+            \testFullPoolCapacityErrorPropagates());
+        set_return_value(main());
+    }
+
+    #! Core qore#8955 regression: pooled HTTP/1.1 connection becomes busy between
+    #! startMainConnectionAsync() and doSubmitPing() in the constructor -> HTTPCLIENT-NOT-READY
+    #! must retry via a self-signaled notifier without incrementing connection_attempts
+    testBusyPooledH1ConnectionRetries() {
+        GatedTlsH1Server server(GuardMs);
+        on_exit server.stop();
+
+        Counter hold_started(1);
+        Counter hold_release(1);
+        server.setHoldGate(hold_started, hold_release);
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 4,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        # Premise: warm the pool with 1 ready HTTP/1.1 TLS connection
+        RestClientIo warmer({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit warmer.close();
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "premise: warmup request succeeds and pools 1 ready H1 connection");
+        assertEq(1, server.getAcceptedConns(), "premise: exactly 1 H1 connection established");
+
+        # Hold the 2nd connection's TLS handshake so mgr.acquireStream() deterministically hands
+        # doSubmitPing() a CONNECTING connection -> guaranteed HTTPCLIENT-NOT-READY!
+        Counter hs2_reached(1);
+        Counter hs2_release(1);
+        server.holdNextHandshake(hs2_reached, hs2_release);
+
+        *RestClientIo::RestFuture hold_future;
+        on_exit {
+            if (hs2_release.getCount() > 0) {
+                hs2_release.dec();
+            }
+            if (hold_release.getCount() > 0) {
+                hold_release.dec();
+            }
+            if (hold_future) {
+                try {
+                    hold_future.get(GuardMs);
+                } catch () {
+                }
+            }
+        }
+
+        SharedMgrRestConnection rc("busy-h1", server.getUrl(), mgr, {"protocol": "h1"});
+        HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {"ping_method": "GET", "ping_path": "/ping"}, sub () {
+            # Fires right after startMainConnectionAsync() saw H1 #1 READY & free,
+            # right before doSubmitPing() calls mgr.acquireStream(): occupy H1 #1's sole stream!
+            hold_future = warmer.restGetAsync("/hold");
+            assertEq(0, hold_started.waitForZero(GuardMs),
+                "premise: concurrent /hold request occupies the pooled H1 connection");
+        });
+        on_exit op.abort();
+
+        # Premise check: doSubmitPing() in the constructor deterministically hit HTTPCLIENT-NOT-READY
+        assertEq(1, op.getNotReadySeen(), "premise: busy pooled H1 connection triggered HTTPCLIENT-NOT-READY");
+        assertEq(RestClientIoPingPollOperation::SPS_CONNECTING, op.getState(),
+            "ping entered SPS_CONNECTING with self-signaled notifier after HTTPCLIENT-NOT-READY");
+        assertEq(0, op.getConnectionAttempts(),
+            "HTTPCLIENT-NOT-READY from busy pooled H1 must not count as a failed connection attempt");
+
+        assertEq(0, hs2_reached.waitForZero(GuardMs), "premise: H1 #2 reached TLS handshake gate");
+        hs2_release.dec();
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertEq(NOTHING, ex, sprintf("ping must succeed despite busy H1 connection; got %s: %s", ex.err, ex.desc));
+        assertTrue(op.goalReached(), "ping goalReached() is True");
+        assertEq(0, op.getConnectionAttempts(), "still 0 failed connection attempts");
+        assertEq(2, server.getPingCount(), "warmup + ping both answered with 200 OK");
+        assertGe(server.getAcceptedConns(), 2, "ping succeeded over a second H1 connection while /hold was busy");
+
+        hold_release.dec();
+        assertEq(200, hold_future.get(GuardMs).status_code, "concurrent /hold request also completed with 200 OK");
+    }
+
+    #! Busy pooled H1 encountered inside continuePoll() (SPS_CONNECTING -> doStartConnecting())
+    #! after constructor deterministically entered SPS_CONNECTING: retries without counting an attempt
+    testBusyPooledH1RetryFromContinuePoll() {
+        GatedTlsH1Server server(GuardMs);
+        on_exit server.stop();
+
+        Counter hold_started(1);
+        Counter hold_release(1);
+        server.setHoldGate(hold_started, hold_release);
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 4,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        RestClientIo client({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit client.close();
+        assertEq(200, client.restGetAsync("/ping").get(GuardMs).status_code);
+
+        *RestClientIo::RestFuture hold_future;
+        *RestClientIo::RestFuture hold2_future;
+        Counter hold2_started(1);
+        Counter hold2_release(1);
+        Counter hs2_reached(1);
+        Counter hs2_release(1);
+        Counter hs3_reached(1);
+        Counter hs3_release(1);
+        on_exit {
+            if (hs2_release.getCount() > 0) {
+                hs2_release.dec();
+            }
+            if (hs3_release.getCount() > 0) {
+                hs3_release.dec();
+            }
+            if (hold_release.getCount() > 0) {
+                hold_release.dec();
+            }
+            if (hold2_release.getCount() > 0) {
+                hold2_release.dec();
+            }
+            if (hold_future) {
+                try {
+                    hold_future.get(GuardMs);
+                } catch () {
+                }
+            }
+            if (hold2_future) {
+                try {
+                    hold2_future.get(GuardMs);
+                } catch () {
+                }
+            }
+        }
+
+        # Occupy H1 #1 BEFORE constructing the ping, AND hold H1 #2's TLS handshake so constructor is
+        # 100% guaranteed to see H1 #2 CONNECTING and enter SPS_CONNECTING (no loopback timing race).
+        hold_future = client.restGetAsync("/hold");
+        assertEq(0, hold_started.waitForZero(GuardMs), "premise: H1 #1 is busy with /hold");
+
+        server.setHoldGate(hold2_started, hold2_release);
+        server.holdNextHandshake(hs2_reached, hs2_release);
+
+        SharedMgrRestConnection rc("busy-h1-cont", server.getUrl(), mgr, {"protocol": "h1"});
+        HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {"ping_method": "GET", "ping_path": "/ping"}, sub () {
+            # Fires inside continuePoll() once H1 #2 is READY: occupy H1 #2 and hold H1 #3's handshake!
+            server.holdNextHandshake(hs3_reached, hs3_release);
+            hold2_future = client.restGetAsync("/hold");
+            assertEq(0, hold2_started.waitForZero(GuardMs),
+                "premise: second /hold request occupies H1 #2 inside continuePoll()");
+        });
+        on_exit op.abort();
+
+        assertEq(RestClientIoPingPollOperation::SPS_CONNECTING, op.getState(),
+            "premise: constructor entered SPS_CONNECTING for H1 #2");
+        assertEq(0, op.getNotReadySeen(), "premise: constructor has not hit NOT-READY yet");
+
+        # Now let H1 #2 complete its TLS handshake
+        assertEq(0, hs2_reached.waitForZero(GuardMs), "premise: H1 #2 reached TLS handshake gate");
+        hs2_release.dec();
+
+        # Drive synchronously: once continuePoll() triggers HTTPCLIENT-NOT-READY on H1 #3, wait for
+        # H1 #3 to arrive at the TLS gate and release it (no background helper threads needed)
+        bool hs3_released = False;
+        *hash<ExceptionInfo> ex = drive(op, sub () {
+            if (!hs3_released && op.getNotReadySeen() >= 1) {
+                assertEq(0, hs3_reached.waitForZero(GuardMs), "premise: H1 #3 reached TLS handshake gate");
+                hs3_release.dec();
+                hs3_released = True;
+            }
+        });
+        assertEq(NOTHING, ex, sprintf("ping must succeed when continuePoll() hits busy H1; got %s: %s",
+            ex.err, ex.desc));
+        assertTrue(op.goalReached(), "ping succeeded from continuePoll() retry");
+        assertEq(1, op.getNotReadySeen(), "continuePoll() triggered and recovered from HTTPCLIENT-NOT-READY");
+        assertEq(0, op.getConnectionAttempts(), "0 failed connection attempts");
+
+        hold_release.dec();
+        hold2_release.dec();
+        assertEq(200, hold_future.get(GuardMs).status_code);
+        assertEq(200, hold2_future.get(GuardMs).status_code);
+    }
+
+    #! Stale closed pooled H1 connection on a still-healthy server: close pooled connection
+    #! synchronously right before doSubmitPing() -> deterministically hits HTTPCLIENT-NOT-READY,
+    #! retries without counting a failed attempt, opens a fresh connection, and succeeds
+    testStaleClosedPooledH1Reconnects() {
+        GatedTlsH1Server server(GuardMs);
+        on_exit server.stop();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 4,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        RestClientIo warmer({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit warmer.close();
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "premise: warmup pools a ready H1 connection");
+        assertEq(1, server.getAcceptedConns(), "premise: 1 H1 connection established");
+
+        # Capture the pooled H1 connection so the hook can close it synchronously (deterministic, zero sleeps)
+        *HttpClientIo::HttpClientConnection h1_conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(server.getUrl(), \h1_conn),
+            "premise: pooled H1 connection is ready");
+        assertTrue(exists h1_conn && h1_conn.isReady(), "premise: captured pooled H1 connection is READY");
+
+        Counter hs2_reached(1);
+        Counter hs2_release(1);
+        server.holdNextHandshake(hs2_reached, hs2_release);
+        on_exit if (hs2_release.getCount() > 0) {
+            hs2_release.dec();
+        }
+
+        SharedMgrRestConnection rc("stale-live", server.getUrl(), mgr, {"protocol": "h1"});
+        HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {"ping_method": "GET", "ping_path": "/ping"}, sub () {
+            # Close H1 #1 synchronously between startMainConnectionAsync() and doSubmitPing():
+            # mgr.acquireStream() evicts closed H1 #1 and opens H1 #2 (held in CONNECTING) -> HTTPCLIENT-NOT-READY!
+            h1_conn.close();
+        });
+        on_exit op.abort();
+
+        assertEq(1, op.getNotReadySeen(), "premise: stale closed pooled H1 triggered HTTPCLIENT-NOT-READY");
+        assertEq(0, op.getConnectionAttempts(),
+            "HTTPCLIENT-NOT-READY on stale pooled H1 must not count as a failed connection attempt");
+        assertEq(0, hs2_reached.waitForZero(GuardMs), "premise: replacement H1 #2 reached TLS handshake gate");
+        hs2_release.dec();
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertEq(NOTHING, ex, sprintf("ping must recover from stale closed H1 connection; got %s: %s",
+            ex.err, ex.desc));
+        assertTrue(op.goalReached(), "ping succeeded after reconnecting");
+        assertEq(0, op.getConnectionAttempts(), "0 failed connection attempts");
+        assertEq(2, server.getPingCount(), "warmup + reconnected ping both answered");
+        assertGe(server.getAcceptedConns(), 2, "a fresh H1 connection was opened");
+    }
+
+    #! Negative control: stale closed pooled H1 connection when server stops completely ->
+    #! deterministically hits HTTPCLIENT-NOT-READY once, retries to dead port, and fails bounded
+    #! with a real connect error (connection_attempts == 1, never spins)
+    testStaleClosedPooledH1ServerDownBounded() {
+        GatedTlsH1Server server(GuardMs);
+        bool server_stopped = False;
+        on_exit if (!server_stopped) {
+            server.stop();
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 4,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        RestClientIo warmer({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit warmer.close();
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "premise: warmup pools a ready H1 connection");
+
+        *HttpClientIo::HttpClientConnection h1_conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(server.getUrl(), \h1_conn),
+            "premise: pooled H1 connection is ready");
+        assertTrue(exists h1_conn && h1_conn.isReady(), "premise: captured pooled H1 connection is READY");
+
+        SharedMgrRestConnection rc("stale-down", server.getUrl(), mgr, {"protocol": "h1"});
+        HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {"ping_method": "GET", "ping_path": "/ping"}, sub () {
+            # Tear down the server and close H1 #1 synchronously between acquisition and ping submission
+            server.stop();
+            server_stopped = True;
+            h1_conn.close();
+        });
+        on_exit op.abort();
+
+        assertEq(1, op.getNotReadySeen(), "premise: closed pooled H1 triggered HTTPCLIENT-NOT-READY");
+        assertEq(0, op.getConnectionAttempts(), "HTTPCLIENT-NOT-READY itself did not count as a failed attempt");
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertTrue(exists ex, "ping against stopped server must fail");
+        assertTrue(ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "HTTPCLIENT-CONNECT-ERROR",
+            sprintf("expected exact connect error; got %s: %s", ex.err, ex.desc));
+        assertNeq("HTTPCLIENT-NOT-READY", ex.err,
+            sprintf("must not leak HTTPCLIENT-NOT-READY; got %s: %s", ex.err, ex.desc));
+        assertNeq("TEST-TIMEOUT", ex.err, "must fail promptly without spinning");
+        assertEq(1, op.getConnectionAttempts(), "replacement connect failure counted exactly 1 failed attempt");
+        assertFalse(op.goalReached(), "goalReached() is False");
+    }
+
+    #! Negative control: direct connect to a refused port fails bounded with <= 1 submit
+    testRefusedPortBounded() {
+        int refused_port;
+        {
+            Socket s();
+            s.bindINET("127.0.0.1", 0, True);
+            refused_port = s.getSocketInfo().port;
+        }
+
+        PingLogCapture cap();
+        *LoggerInterfaceBase prev = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(cap);
+        on_exit AsyncIoController::setLogger(prev);
+
+        RestConnection rc("refused-ping", "refused-ping", sprintf("http://127.0.0.1:%d", refused_port), {}, {
+            "ping_method": "GET",
+            "ping_path": "/ping",
+            "http_version": "1.1",
+        });
+        AbstractPollOperation op = rc.startPollConnect();
+        on_exit op.abort();
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertTrue(exists ex, "refused port must fail");
+        assertTrue(ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "HTTPCLIENT-CONNECT-ERROR",
+            sprintf("expected exact connect error; got %s: %s", ex.err, ex.desc));
+        assertNeq("HTTPCLIENT-NOT-READY", ex.err,
+            sprintf("must not throw HTTPCLIENT-NOT-READY; got %s: %s", ex.err, ex.desc));
+        assertNeq("TEST-TIMEOUT", ex.err, "must fail promptly");
+        assertLe(cap.countConnectionSubmits(), 1, "at most 1 connection submitted for MaxConnectAttempts=1");
+        assertFalse(op.goalReached());
+    }
+
+    #! Synchronous connect failure recorded by startMainConnectionAsync(): doStartConnecting()
+    #! must not throw from the constructor and must not call doSubmitPing(); continuePoll()
+    #! surfaces the exact recorded connect error
+    testSyncConnectFailureDoesNotSubmitPing() {
+        int unused_port;
+        {
+            Socket s();
+            s.bindINET("127.0.0.1", 0, True);
+            unused_port = s.getSocketInfo().port;
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        SharedMgrRestConnection rc("sync-fail", sprintf("http://127.0.0.1:%d", unused_port), mgr, {"protocol": "h1"});
+        HookedPingOp op = HookedPingOp::createWithSyncConnectError(rc, {"ping_method": "GET", "ping_path": "/ping"},
+            <ExceptionInfo>{
+                "err": "SOCKET-CONNECT-ERROR",
+                "desc": "simulated synchronous connection refused",
+            });
+        on_exit op.abort();
+
+        assertEq(RestClientIoPingPollOperation::SPS_CONNECTING, op.getState(),
+            "constructor deferred synchronous connect failure to SPS_CONNECTING");
+        assertEq(0, op.getSubmitCalls(), "doSubmitPing() was not called after synchronous connect failure");
+        assertEq(1, op.getConnectionAttempts(), "synchronous connect failure counted 1 attempt");
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertTrue(exists ex, "continuePoll() surfaced the deferred synchronous connect failure");
+        assertEq("SOCKET-CONNECT-ERROR", ex.err, "exact recorded error code preserved");
+        assertRegex("simulated synchronous connection refused", ex.desc);
+        assertEq(0, op.getSubmitCalls(), "doSubmitPing() was never called");
+        assertFalse(op.goalReached());
+    }
+
+    #! Negative control: max_connections_per_host=1 with sole H1 connection busy must propagate
+    #! HTTPCLIENT-CAPACITY-ERROR cleanly instead of spinning
+    testFullPoolCapacityErrorPropagates() {
+        GatedTlsH1Server server(GuardMs);
+        on_exit server.stop();
+
+        Counter hold_started(1);
+        Counter hold_release(1);
+        server.setHoldGate(hold_started, hold_release);
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        RestClientIo warmer({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit warmer.close();
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "premise: warmup pools the sole H1 connection");
+
+        *RestClientIo::RestFuture hold_future;
+        on_exit {
+            if (hold_release.getCount() > 0) {
+                hold_release.dec();
+            }
+            if (hold_future) {
+                try {
+                    hold_future.get(GuardMs);
+                } catch () {
+                }
+            }
+        }
+
+        SharedMgrRestConnection rc("full-pool", server.getUrl(), mgr, {"protocol": "h1"});
+        *hash<ExceptionInfo> caught;
+        try {
+            HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {"ping_method": "GET", "ping_path": "/ping"},
+                sub () {
+                    hold_future = warmer.restGetAsync("/hold");
+                    assertEq(0, hold_started.waitForZero(GuardMs),
+                        "premise: sole H1 connection is busy with /hold");
+                });
+            on_exit op.abort();
+            caught = drive(op);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "full pool with max_connections_per_host=1 must raise an error");
+        assertEq("HTTPCLIENT-CAPACITY-ERROR", caught.err,
+            sprintf("expected exact HTTPCLIENT-CAPACITY-ERROR; got %s: %s", caught.err, caught.desc));
+
+        hold_release.dec();
+        assertEq(200, hold_future.get(GuardMs).status_code);
+    }
+
+    #! Drives a poll operation until completion or exception
+    private *hash<ExceptionInfo> drive(AbstractPollOperation op, *code<nothing()> after_step) {
+        int deadline = clock_get_monotonic_us() + GuardMs * 1000;
+        try {
+            while (True) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (after_step) {
+                    after_step();
+                }
+                if (!info) {
+                    return;
+                }
+                int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+                if (remaining <= 0) {
+                    throw "TEST-TIMEOUT", "ping did not end within GuardMs";
+                }
+                Socket::poll((info,), min(remaining, info.poll_timeout_ms ?? remaining));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

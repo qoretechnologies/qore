@@ -12,6 +12,7 @@
 %requires HttpServerUtil
 %requires FsUtil
 %requires ../../TestCertificates.qm
+%requires ../../EncodingCapability.qm
 
 %exec-class HttpServerUtilTest
 
@@ -132,8 +133,15 @@ public class HttpServerUtilTest inherits QUnit::Test {
             }
         }
 
-        # a location in an encoding that is not compatible with ASCII (qore#9022)
+        # a location in an encoding that is not compatible with ASCII (qore#9022); the reasons why the iconv library
+        # of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
         foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "/nodir/usr:pw@hostx/x.pem");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
             string loc = convert_encoding("/nodir/usr:" + secret + "@hostx/x.pem", enc);
             foreach list<auto> args in ((loc, NOTHING, "certificate"), (cert, loc, "private key")) {
                 string label = enc + ": " + args[2];
@@ -148,6 +156,9 @@ public class HttpServerUtilTest inherits QUnit::Test {
                     }
                 }
             }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
         }
     }
 

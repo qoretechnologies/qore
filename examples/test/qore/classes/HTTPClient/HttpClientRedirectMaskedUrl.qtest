@@ -42,24 +42,82 @@ class MaskedRedirectPeer inherits AbstractHttpRequestHandler {
     private {
         #! target -> Location value
         hash<string, string> routes;
+        #! target -> redirect status code, if not 302
+        hash<string, int> codes;
         Mutex m();
     }
 
-    setRedirect(string target, string location) {
+    setRedirect(string target, string location, int code = 302) {
         AutoLock al(m);
         routes{target} = location;
+        codes{target} = code;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         *string location;
+        int code;
         {
             AutoLock al(m);
             location = routes{cx.raw_path};
+            code = codes{cx.raw_path} ?? 302;
         }
         if (location) {
-            return makeResponse({"Location": location}, 302, binary());
+            return makeResponse({"Location": location}, code, binary());
         }
         return makeResponse({"Content-Type": "text/plain"}, 200, binary("ok"));
+    }
+}
+
+#! A peer that closes each connection as soon as it has accepted it
+class ClosingPeer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket s();
+        Counter running(1);
+        bool stopping;
+    }
+
+    constructor() {
+        s.bind("127.0.0.1:0");
+        s.listen();
+        port = s.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    #! stops the peer: a connection of its own wakes the accept, and the thread has ended when this returns
+    stop() {
+        stopping = True;
+        try {
+            Socket c();
+            c.connect("127.0.0.1:" + port, 30s);
+            c.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended already
+        }
+        running.waitForZero();
+        s.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            try {
+                *Socket c = s.accept(60s);
+                if (!c) {
+                    # no connection for a minute: the test ended without stopping the peer
+                    break;
+                }
+                c.close();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            if (stopping) {
+                break;
+            }
+        }
     }
 }
 
@@ -81,6 +139,7 @@ public class HttpClientRedirectMaskedUrlTest inherits QUnit::Test {
         addTestCase("redirect location origin errors", \originErrorTest());
         addTestCase("maximum redirections exceeded", \maxRedirectTest());
         addTestCase("query values", \queryValueTest());
+        addTestCase("redirect connection failures", \redirectConnectionFailureTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
@@ -176,12 +235,87 @@ public class HttpClientRedirectMaskedUrlTest inherits QUnit::Test {
         assertRegex("while processing request URL 'http://:1/x\\?token=<masked>&page=<masked>'", ex.desc);
         assertEq(-1, ex.desc.find("fake-"), ex.desc);
 
+        # a 307 redirect of a request whose body was streamed, which cannot be sent again: the request URL and the
+        # target of the redirect are given with their query values masked; an empty value is kept as it is
+        peer.setRedirect("/q-streamed" + q, "/q-streamed-target?sig=" + sig + "&empty=", 307);
+        ex = getException(sub () {
+            hc.sendChunked(new BinaryOutputStream(), new BinaryInputStream(binary("streamed")), "POST", 4096,
+                "/q-streamed" + q);
+        });
+        assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
+        assertRegex("cannot follow redirect code 307 from 'http://127\\.0\\.0\\.1:[0-9]+/q-streamed\\?token=<masked>&"
+            "page=<masked>' to 'http://127\\.0\\.0\\.1:[0-9]+/q-streamed-target\\?sig=<masked>&empty=': the POST "
+            "request body was streamed and cannot be sent again", ex.desc);
+        assertEq(-1, ex.desc.find("fake-"), ex.desc);
+
         # a request target that is not encoded, where it must be
         hc = new HTTPClient({"url": url, "pre_encoded_urls": True});
         ex = getException(sub () { hc.send(NOTHING, "GET", "/a[b]" + q); });
         assertEq("URL-ENCODING-ERROR", ex.err, ex.desc);
         assertRegex("URI path '/a\\[b\\]\\?token=<masked>&page=<masked>'", ex.desc);
         assertEq(-1, ex.desc.find("fake-"), ex.desc);
+    }
+
+    #! a redirect to a target whose connection fails gives no query value in its error with any API (qore#9001)
+    redirectConnectionFailureTest() {
+        string q = "?token=fake-token-9001&page=2";
+        string sig = "?sig=fake-sig-9001";
+
+        # a port that refuses connections: bound but not listening
+        Socket refused();
+        refused.bind("127.0.0.1:0");
+        on_exit refused.close();
+        int refused_port = refused.getSocketInfo().port;
+
+        # a peer that closes each connection as soon as it has accepted it
+        ClosingPeer closing();
+        on_exit closing.stop();
+
+        peer.setRedirect("/c-refused" + q, sprintf("http://127.0.0.1:%d/x%s", refused_port, sig));
+        peer.setRedirect("/c-closed" + q, sprintf("http://127.0.0.1:%d/x%s", closing.port, sig));
+        foreach string path in (("/c-refused", "/c-closed")) {
+            foreach string api in (("sync", "poll", "async")) {
+                string msg = sprintf("%s %s", path, api);
+                HTTPClient hc({"url": url, "connect_timeout": 30s, "timeout": 30s});
+                *hash<ExceptionInfo> ex;
+                switch (api) {
+                    case "sync":
+                        try {
+                            hc.get(path + q);
+                        } catch (hash<ExceptionInfo> ex1) {
+                            ex = ex1;
+                        }
+                        break;
+                    case "poll":
+                        try {
+                            drive(hc.startPollSendRecv("GET", path + q));
+                        } catch (hash<ExceptionInfo> ex1) {
+                            ex = ex1;
+                        }
+                        break;
+                    case "async":
+                        # the async I/O controller drives the operation, and a callback worker acquires the
+                        # connection of the redirect
+                        ex = AsyncIoController::exec(<SocketPollOperationInfo>{
+                            "sock": hc,
+                            "spop": hc.startPollSendRecv("GET", path + q),
+                            "owner": sprintf("redirect-masked-url-%d", getpid()),
+                            "to": 30s,
+                        }).ex;
+                        break;
+                }
+                assertTrue(exists ex, msg + ": the request fails");
+                if (!ex) {
+                    continue;
+                }
+                assertNeq("", ex.err, msg);
+                string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+                for (*hash<ExceptionInfo> next = ex.next; next; next = next.next) {
+                    all += sprintf(" / %s: %s %y", next.err, next.desc, next.arg);
+                }
+                assertEq(-1, all.find("fake-"), msg + ": " + all);
+            }
+        }
     }
 
     #! Returns the exception that a call throws

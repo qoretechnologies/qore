@@ -212,6 +212,27 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   same way as a failure detected later, never as an exception from the call that started the operation.
 - **Release the attempt once a request is submitted**: a used connection that closes later (e.g. after a
   `Connection: close` response before a Negotiate retry) is not a failed connection attempt.
+- **No wait in a `continuePoll()`.**  An async I/O controller (the global singleton or any other instance) runs
+  the `continuePoll()` methods of its Qore poll operations one at a time (`qore_continue_poll_lock`), so a wait
+  there for another operation of that controller (the synchronous happy-eyeballs race's `waitForNotifier()`)
+  completes only at its safety bound, and a `create_cond` wait for a connection that another request creates
+  holds every poll operation of the controller.  When the
+  connection that `acquireConnectionAsync()` gave closes before the stream is acquired (an HTTP/3 connection
+  that the server closes after the handshake when it refuses the client certificate), `acquireStream()` raises
+  `HTTPCLIENT-NOT-READY` instead of making either wait (`AsyncIoController::onIoExecutionPath()`), and the
+  operation acquires again with `acquireConnectionAsync()`, counting the closed connection as a failed attempt
+  (qore#8896).  A poll operation therefore does not wait for a connection that a synchronous request is creating:
+  it starts its own, which can mean one more handshake.  `getConnection()` and `acquireConnectionAsync()` choose
+  a pooled connection with one picker (`pickPooledConnectionLocked()`, which reserves a stream for the former and
+  only tests for a free one for the latter), so an async caller is never given a connection that `acquireStream()`
+  refuses, which a poll operation would otherwise be given again on every step until its deadline; and
+  `acquireConnectionAsync()` checks `max_connections_per_host` before it creates a connection, also before a race
+  (`findAsyncReusableLocked() ?? takeAtLimitForAsyncLocked()`), as `getConnection()` does.  A `request()` with its
+  own `max_response_body_size`, which is made with a poll operation, is made in a `continuePoll()` with
+  `HttpClientStreamHandle::requestWithBodyLimit()`, which receives the response as a stream, as the poll operation
+  does: the request's limit replaces the manager's (the connection's limit applies only to a body received
+  whole), the octets received are counted as they arrive, the decoded body is limited too, and the body of a
+  redirect that is followed is discarded unlimited.
 
 `RestClientIoAsyncConnector` in `RestClientIo.qm` implements this for the request and SSE startup
 operations.

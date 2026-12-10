@@ -1320,6 +1320,8 @@ struct AsyncIoDebugHeldTimers {
         std::string owner;
         AsyncIoSandboxContext sandbox_ctx;
         AsyncIoRuntimeOptions runtime_po;
+        qore_program_id_t cb_app_id = 0;
+        int64_t timer_id = 0;
     };
     std::vector<Held> held;
 
@@ -1370,7 +1372,7 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(ExceptionSink* xsink)
     for (auto& h : held) {
         h.ctrl->ensureCallDispatcher();
         h.ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(h.code, nullptr, h.owner,
-            std::move(h.sandbox_ctx), std::move(h.runtime_po));
+            std::move(h.sandbox_ctx), std::move(h.runtime_po), h.cb_app_id, AsyncIoSandboxContext(), h.timer_id);
     }
     // the callbacks have run when this returns
     for (auto& h : held) {
@@ -1381,7 +1383,8 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(ExceptionSink* xsink)
 }
 
 bool AsyncIoControllerPriv::dbgHoldTimerCallback(ResolvedCallReferenceNode* code, const std::string& owner,
-        AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po) {
+        AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po,
+        qore_program_id_t cb_app_id, int64_t timer_id) {
     AsyncIoDebugHeldTimers& state = AsyncIoDebugHeldTimers::get();
     if (!state.hold.load(std::memory_order_acquire)) {
         return false;
@@ -1402,7 +1405,8 @@ bool AsyncIoControllerPriv::dbgHoldTimerCallback(ResolvedCallReferenceNode* code
         if (state.held.size() == state.held.capacity()) {
             state.held.reserve(state.held.empty() ? 8 : state.held.size() * 2);
         }
-        AsyncIoDebugHeldTimers::Held h{this, code, owner, std::move(sandbox_ctx), std::move(runtime_po)};
+        AsyncIoDebugHeldTimers::Held h{this, code, owner, std::move(sandbox_ctx), std::move(runtime_po),
+            cb_app_id, timer_id};
         ref();
         state.held.push_back(std::move(h));
     } catch (std::bad_alloc&) {
@@ -1551,6 +1555,7 @@ bool QoreCallDispatcher::dbgHoldModuleCleanupWorkItem(AsyncWorkItem& item) {
             return false;
         }
         state.held.emplace_back(this, std::move(item));
+        item.timer_id = 0;
         state.held_cond.broadcast();
     }
     // the module cleanup releases it when it waits for its work
@@ -2856,14 +2861,22 @@ void QoreCallDispatcher::dispatchOnCompleteAsync(QoreObject* spop_obj, QoreHashN
 
 void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner, AsyncIoSandboxContext sandbox_ctx, AsyncIoRuntimeOptions runtime_po,
-        qore_program_id_t app_pgm_id, AsyncIoSandboxContext release_ctx) {
+        qore_program_id_t app_pgm_id, AsyncIoSandboxContext release_ctx, int64_t timer_id) {
     AsyncWorkItem item{nullptr, nullptr, callback, args, DT_CALLBACK, nullptr, std::string()};
     item.app_pgm_id = app_pgm_id;
-    item.owner = owner;
-    item.sandbox_ctx = std::move(sandbox_ctx);
-    item.runtime_po = std::move(runtime_po);
-    item.release_ctx = std::move(release_ctx);
-    enqueue(std::move(item));
+    item.timer_id = timer_id;
+    try {
+        item.owner = owner;
+        item.sandbox_ctx = std::move(sandbox_ctx);
+        item.runtime_po = std::move(runtime_po);
+        item.release_ctx = std::move(release_ctx);
+        enqueue(std::move(item));
+    } catch (...) {
+        if (item.timer_id > 0 && ctrl) {
+            ctrl->claimDispatchedTimer(item.timer_id);
+        }
+        throw;
+    }
 }
 
 void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
@@ -2929,7 +2942,12 @@ void QoreCallDispatcher::sendDiscardedStepResult(AsyncIoControllerPriv* ctrl, co
     ctrl->enqueueContinuePollResult(key, op_id, thread_idx, nullptr, nullptr, true);
 }
 
-void QoreCallDispatcher::releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink) {
+void QoreCallDispatcher::releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
+        AsyncIoControllerPriv* ctrl) {
+    if (item.timer_id > 0 && ctrl) {
+        ctrl->claimDispatchedTimer(item.timer_id);
+        item.timer_id = 0;
+    }
     // the release of work that the module cleanup counts is part of that work wherever it runs, as in the worker
     // (QoreCallDispatcher::workerLoop()): its destructors can hand work over to another thread
     // (AsyncIoController::holdModuleCleanupWork(), qore#7239, qore#7339); the item outlives the scope
@@ -3303,6 +3321,7 @@ void QoreCallDispatcher::enqueue(AsyncWorkItem&& item) {
         QoreProgram* teardown_pgm = shutting_down_programs.empty() ? nullptr : aio_item_teardown_program(item);
         if (!stopping && item.type == DT_RELEASE && teardown_pgm && shutting_down_programs.count(teardown_pgm)) {
             parked_program_releases[teardown_pgm].push_back(std::move(item));
+            item.timer_id = 0;
             return;
         }
 
@@ -3385,6 +3404,7 @@ void QoreCallDispatcher::enqueue(AsyncWorkItem&& item) {
                 // Cannot execute synchronously here: caller may be the I/O thread,
                 // and Qore code could call submit() causing deadlock.
                 async_queue.push_back(std::move(item));
+                item.timer_id = 0;
                 work_avail.signal();
             }
         }
@@ -3414,6 +3434,10 @@ void QoreCallDispatcher::enqueue(AsyncWorkItem&& item) {
     if (discard) {
         ExceptionSink xsink;
         if (release_off_io_thread) {
+            if (item.timer_id > 0 && ctrl) {
+                ctrl->claimDispatchedTimer(item.timer_id);
+                item.timer_id = 0;
+            }
             // a task that is not run is discarded here: its discard() may be called on the I/O thread, and the
             // result that the task of a DT_ABORT item delivers then (see AsyncIoControllerPriv::AbortThenDeliverTask)
             // must not wait for a worker, as this discard must not
@@ -3442,7 +3466,7 @@ void QoreCallDispatcher::enqueue(AsyncWorkItem&& item) {
             // work that the module cleanup handed over enters the Programs of the modules as the worker would; the
             // releases of the other discards run where they ran before
             QoreModuleCleanupDelegateHelper cleanup_delegate(release_cleanup_delegate);
-            releaseWorkItem(item, &xsink);
+            releaseWorkItem(item, &xsink, ctrl);
         }
 #ifdef DEBUG
         if (dbg_held) {
@@ -3494,6 +3518,10 @@ void QoreCallDispatcher::stop(ExceptionSink* xsink) {
 
     // Clean up any remaining async work items
     for (auto& item : remaining) {
+        if (item.timer_id > 0 && ctrl) {
+            ctrl->claimDispatchedTimer(item.timer_id);
+            item.timer_id = 0;
+        }
         // the release of work that the module cleanup counts is part of that work, as in releaseWorkItem()
         // (qore#7339)
         QoreModuleCleanupCountedWorkScope counted_scope(item.module_cleanup_work
@@ -3913,7 +3941,7 @@ void QoreCallDispatcher::markProgramShuttingDown(QoreProgram* pgm, ExceptionSink
     }
 
     for (auto& item : drained) {
-        releaseWorkItem(item, &item_xsink);
+        releaseWorkItem(item, &item_xsink, ctrl);
         held_exceptions.add(item_xsink);
     }
 }
@@ -4036,7 +4064,7 @@ void QoreCallDispatcher::releaseParkedItems(QoreProgram* pgm, std::vector<AsyncW
         pgm_guard.set(&pgm_guard_xsink, pgm, true);
         // a failure to enter leaves the release outside the Program, as on a worker
         pgm_guard_xsink.clear();
-        releaseWorkItem(item, &item_xsink);
+        releaseWorkItem(item, &item_xsink, ctrl);
         held_exceptions.add(item_xsink);
     }
     items.clear();
@@ -4124,7 +4152,7 @@ void QoreCallDispatcher::markOwnerShuttingDown(const std::string& owner,
 
     ExceptionSink xsink;
     for (auto& item : drained) {
-        releaseWorkItem(item, &xsink);
+        releaseWorkItem(item, &xsink, ctrl);
     }
 }
 
@@ -4467,6 +4495,13 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             app_scope.reset(new AioCallbackAppScope(async_item.app_pgm_id));
         }
 
+#ifdef DEBUG
+        if (async_item.type == DT_CALLBACK && async_item.timer_id > 0 && ctrl
+                && qore_dbg_timer_before_call_hold_armed.load(std::memory_order_relaxed)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::TimerBeforeCall);
+        }
+#endif
+
         // Check if the item's program or owner is shutting down — if so, skip
         // the callback.  For program shutdown: avoids PROGRAM-ERROR once ptid
         // is set.  For owner shutdown: caller (e.g. a connection manager's
@@ -4512,6 +4547,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             || (async_item.sandbox_ctx && async_item.sandbox_ctx->module_cleanup_work), &async_item.owner);
 
         if (pgm_shutting_down || owner_shutting_down) {
+            if (async_item.timer_id > 0 && ctrl) {
+                ctrl->claimDispatchedTimer(async_item.timer_id);
+                async_item.timer_id = 0;
+            }
             if (async_item.type == DT_CONTINUE_POLL && async_item.controller) {
                 // Tell the I/O thread this op is done (cache entry likely
                 // already removed by CancelByProgram, but this is safe)
@@ -4525,12 +4564,27 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             switch (async_item.type) {
                 case DT_ABORT: {
                     method_name = "abort";
-                    {
-                        ValueHolder rv(async_item.spop_obj->evalMethod("abort", nullptr, &work_xsink),
-                            &work_xsink);
-                    }
-                    if (forked_here()) {
-                        return;
+                    if (async_item.spop_obj->isCurrent()) {
+#ifdef DEBUG
+                        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::AbortBeforeCall, async_item.spop_obj);
+                        }
+#endif
+                        {
+                            ValueHolder rv(async_item.spop_obj->evalMethod("abort", nullptr, &work_xsink),
+                                &work_xsink);
+                        }
+                        if (forked_here()) {
+                            return;
+                        }
+                        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself before running
+                        // the follow-up delivery task, so it does not mix with any exception from onComplete()
+                        // (qore#9112)
+                        if (work_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            work_xsink.clear();
+                        }
                     }
                     // the result of the operation is delivered once abort() has returned; see
                     // AsyncIoControllerPriv::AbortThenDeliverTask
@@ -4573,18 +4627,35 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 }
                 case DT_ON_COMPLETE: {
                     method_name = "onComplete";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    if (async_item.result) {
-                        args->push(async_item.result, xsink);
-                        async_item.result = nullptr;  // ownership transferred to args
+                    if (async_item.spop_obj->isCurrent()) {
+#ifdef DEBUG
+                        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::OnCompleteBeforeCall, async_item.spop_obj);
+                        }
+#endif
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        if (async_item.result) {
+                            args->push(async_item.result, xsink);
+                            async_item.result = nullptr;  // ownership transferred to args
+                        }
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
+                            &work_xsink);
                     }
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
-                        &work_xsink);
                     break;
                 }
                 case DT_CALLBACK: {
                     method_name = "callback";
-                    if (async_item.callback) {
+                    bool run_cb = true;
+                    if (async_item.timer_id > 0 && ctrl) {
+                        // Claim the dispatched timer entry under the controller lock before invoking the callback
+                        // (qore#8925). A narrow residual window remains between this claim returning true and
+                        // callback->invoke() pinning any target object, during which a concurrent cancelTimer()
+                        // returns false and the callback still runs; timer owners such as Http2SseStream and
+                        // Http3SseStream keep their weak-reference / generation / deleted-object tolerance for it.
+                        run_cb = ctrl->claimDispatchedTimer(async_item.timer_id);
+                        async_item.timer_id = 0;
+                    }
+                    if (run_cb && async_item.callback) {
                         ValueHolder rv(async_item.callback->invoke(async_item.args, &work_xsink),
                             &work_xsink);
                     }
@@ -4797,25 +4868,31 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 }
                 case DT_STREAM_DATA_NOTIFY: {
                     method_name = "onStreamData";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    args->push(new QoreStringNode(async_item.stream_key), xsink);
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onStreamData", *args,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        args->push(new QoreStringNode(async_item.stream_key), xsink);
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onStreamData", *args,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_STREAM_SEND_RESULT_NOTIFY: {
                     method_name = "onStreamSendResult";
-                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    args->push(new QoreStringNode(async_item.stream_key), xsink);
-                    args->push(async_item.sent, xsink);
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onStreamSendResult", *args,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        args->push(new QoreStringNode(async_item.stream_key), xsink);
+                        args->push(async_item.sent, xsink);
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onStreamSendResult", *args,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_POLL_COMPLETE_NOTIFY: {
                     method_name = "onPollComplete";
-                    ValueHolder rv(async_item.spop_obj->evalMethod("onPollComplete", nullptr,
-                        &work_xsink), &work_xsink);
+                    if (async_item.spop_obj->isCurrent()) {
+                        ValueHolder rv(async_item.spop_obj->evalMethod("onPollComplete", nullptr,
+                            &work_xsink), &work_xsink);
+                    }
                     break;
                 }
                 case DT_RELEASE:
@@ -4852,6 +4929,20 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         // refusal as the operation's error, as before (qore#6685)
         if (work_xsink && qore_module_entry_refusals() != module_entry_refusals
                 && qore_module_entry_refusals_only(&work_xsink)) {
+            work_xsink.clear();
+        }
+        // A fire-and-forget callback to a poll operation whose object was deleted concurrently (between the
+        // isCurrent() check and evalMethod(), or during the callback itself) is dropped quietly when every exception
+        // in work_xsink is OBJECT-ALREADY-DELETED raised by the runtime for async_item.spop_obj itself.  Every
+        // other exception — including OBJECT-ALREADY-DELETED for a different object or a manual throw — is still
+        // reported (qore#9112).
+        if (work_xsink && async_item.spop_obj
+                && (async_item.type == DT_ABORT || async_item.type == DT_ON_COMPLETE
+                    || async_item.type == DT_STREAM_DATA_NOTIFY
+                    || async_item.type == DT_STREAM_SEND_RESULT_NOTIFY
+                    || async_item.type == DT_POLL_COMPLETE_NOTIFY)
+                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                && !async_item.spop_obj->isCurrent()) {
             work_xsink.clear();
         }
         // the same for the release of the item's references below, which can run the destructor of an object of a
@@ -5487,6 +5578,7 @@ void AsyncIoControllerPriv::deref(ExceptionSink* xsink) {
             tinfo.cancel_cb.discard(xsink);
         }
         timer_info_map.clear();
+        dispatched_timers.clear();
         delete this;
     }
 }
@@ -7106,17 +7198,37 @@ AioTimerRestriction AsyncIoControllerPriv::timerCancelRestriction() {
     return rv;
 }
 
-bool AsyncIoControllerPriv::timerCancelAllowed(const AioTimerRestriction& restrict_app, const TimerInfo& tinfo) {
+bool AsyncIoControllerPriv::timerCancelAllowed(const AioTimerRestriction& restrict_app, qore_program_id_t cb_app_id,
+        uint64_t adder_gen) {
     if (!restrict_app.restricted) {
         return true;
     }
     // fails closed: sandboxed code that runs for no known application cancels only the timers for no application
     // that its own work added (a module's service thread cancels its own, qore#6208)
     if (restrict_app.none) {
-        return (!tinfo.cb_app_id || tinfo.cb_app_id == QORE_NO_PROGRAM_ID) && tinfo.adder_gen
-            && tinfo.adder_gen == restrict_app.gen;
+        return (!cb_app_id || cb_app_id == QORE_NO_PROGRAM_ID) && adder_gen
+            && adder_gen == restrict_app.gen;
     }
-    return tinfo.cb_app_id == restrict_app.app_id;
+    return cb_app_id == restrict_app.app_id;
+}
+
+bool AsyncIoControllerPriv::timerCancelAllowed(const AioTimerRestriction& restrict_app, const TimerInfo& tinfo) {
+    return timerCancelAllowed(restrict_app, tinfo.cb_app_id, tinfo.adder_gen);
+}
+
+bool AsyncIoControllerPriv::timerCancelPermitted(bool for_app, qore_program_id_t app_pgm_id,
+        const AioTimerRestriction& restrict_app, bool timer_for_app, qore_program_id_t timer_app_pgm_id,
+        qore_program_id_t cb_app_id, uint64_t adder_gen) {
+    if (for_app && (!timer_for_app || timer_app_pgm_id != app_pgm_id)) {
+        return false;
+    }
+    // module code that runs for no application (a thread that module code started, which can serve every caller
+    // of the module, qore#6208) cancels only the timers for no application that its own work added: not those
+    // of the threads that the module started during the calls of other applications (qore#7010)
+    if (for_app && !app_pgm_id && adder_gen != restrict_app.gen) {
+        return false;
+    }
+    return timerCancelAllowed(restrict_app, cb_app_id, adder_gen);
 }
 
 bool AsyncIoControllerPriv::cancelByKey(const QoreStringNode* key, ExceptionSink* xsink) {
@@ -9314,6 +9426,11 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
     return id;
 }
 
+bool AsyncIoControllerPriv::claimDispatchedTimer(int64_t id) {
+    AutoLocker al(m);
+    return dispatched_timers.erase(id) > 0;
+}
+
 bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
     if (checkForked("cancelTimer", xsink)) {
         return false;
@@ -9335,18 +9452,22 @@ bool AsyncIoControllerPriv::cancelTimer(int64_t id, ExceptionSink* xsink) {
 
         auto it = timer_info_map.find(id);
         if (it == timer_info_map.end()) {
-            return false;
+            // The timer may have already fired on the I/O thread and been dispatched to a callback worker without
+            // starting yet: cancel it there under the same caller/sandbox restrictions so the worker skips invoking
+            // the callback (qore#8925)
+            auto dit = dispatched_timers.find(id);
+            if (dit == dispatched_timers.end()) {
+                return false;
+            }
+            if (!timerCancelPermitted(for_app, app_pgm_id, restrict_app, dit->second.for_app,
+                    dit->second.app_pgm_id, dit->second.cb_app_id, dit->second.adder_gen)) {
+                return false;
+            }
+            dispatched_timers.erase(dit);
+            return true;
         }
-        if (for_app && (!it->second.for_app || it->second.app_pgm_id != app_pgm_id)) {
-            return false;
-        }
-        // module code that runs for no application (a thread that module code started, which can serve every caller
-        // of the module, qore#6208) cancels only the timers for no application that its own work added: not those
-        // of the threads that the module started during the calls of other applications (qore#7010)
-        if (for_app && !app_pgm_id && it->second.adder_gen != restrict_app.gen) {
-            return false;
-        }
-        if (!timerCancelAllowed(restrict_app, it->second)) {
+        if (!timerCancelPermitted(for_app, app_pgm_id, restrict_app, it->second.for_app,
+                it->second.app_pgm_id, it->second.cb_app_id, it->second.adder_gen)) {
             return false;
         }
         found = true;
@@ -11183,10 +11304,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         // Pass 1: socket events (I/O-thread-only state, no lock needed)
         // Pass 2: timer events (need lock for timer_info_map + timer_callback)
         if (count > 0) {
-            bool has_timer_events = false;
+            size_t timer_event_count = 0;
             for (int i = 0; i < count; ++i) {
                 if (poll_events[i].events & QORE_EV_TIMER) {
-                    has_timer_events = true;
+                    ++timer_event_count;
 #if defined(__linux__) && defined(HAVE_IO_URING)
                 } else if (poll_events[i].events & QORE_EV_IOURING) {
                     // io_uring completions — I/O thread only
@@ -11226,13 +11347,21 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 }
             }
             // Pass 2: timer events under lock (only when timers actually fired)
-            if (has_timer_events) {
+            if (timer_event_count > 0) {
                 AutoLocker al(m);
+                // Pre-reserve so push_back cannot throw after dispatched_timers.emplace()
+                timer_events.reserve(timer_events.size() + timer_event_count);
+                fired_cancel_refs.reserve(fired_cancel_refs.size() + timer_event_count);
                 for (int i = 0; i < count; ++i) {
                     if (poll_events[i].events & QORE_EV_TIMER) {
                         int64_t tid_val = poll_events[i].timer_id;
                         auto it = timer_info_map.find(tid_val);
                         if (it != timer_info_map.end()) {
+                            // Record dispatched timer under the same lock before erasing from timer_info_map so
+                            // cancelTimer() has no gap between armed and dispatched states (qore#8925)
+                            dispatched_timers.emplace(tid_val, DispatchedTimerInfo{
+                                it->second.cb_app_id, it->second.for_app,
+                                it->second.adder_gen, it->second.app_pgm_id});
                             if (it->second.cancel_cb.hasNode()) {
                                 // the timer fires: its cancel callback is not run (see TimerInfo::cancel_cb), and it
                                 // is released off the I/O thread below
@@ -11244,7 +11373,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                                 it->second.cancel_cb = QoreValue();
                                 fired_cancel_refs.push_back(cancel_refs);
                             }
-                            timer_events.push_back({tid_val, it->second.udata, it->second.owner,
+                            timer_events.push_back({tid_val, it->second.udata, std::move(it->second.owner),
                                 std::move(it->second.sandbox_ctx), std::move(it->second.runtime_po),
                                 it->second.cb_app_id});
                             timer_info_map.erase(it);
@@ -11314,12 +11443,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 releaseOffIoThread(refs, xsink);
             }
             if (!code_ref) {
+                claimDispatchedTimer(te.id);
                 continue;
             }
 #ifdef DEBUG
             if (is_code) {
                 // a test can hold the callback of a fired timer and run it later (see dbgHoldTimerCallbacks())
-                if (dbgHoldTimerCallback(*code_ref, te.owner, te.sandbox_ctx, te.runtime_po)) {
+                if (dbgHoldTimerCallback(*code_ref, te.owner, te.sandbox_ctx, te.runtime_po, te.cb_app_id, te.id)) {
                     code_ref.release();
                     continue;
                 }
@@ -11354,7 +11484,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(code_ref.release(), args.release(),
                 is_code ? te.owner : std::string(), std::move(item_ctx),
                 is_code ? std::move(te.runtime_po) : cb_snapshot_po, is_code ? te.cb_app_id : 0,
-                std::move(release_ctx));
+                std::move(release_ctx), te.id);
 #ifdef DEBUG
             if (dbg_pause) {
                 dbgWaitAfterDelivery(DBG_PAUSE_DELIVERY);
@@ -13461,15 +13591,25 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         if (pinfo.queue) {
             pinfo.queue->push(xsink, pinfo.queue_obj, result->hashRefSelf());
         }
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-        args->push(result, xsink);
-        // the exception of the callback is reported, as a worker reports it; it does not end the cancellation
-        ExceptionSink on_complete_xsink;
-        {
-            ValueHolder rv(pinfo.spop_obj->evalMethod("onComplete", *args, &on_complete_xsink), &on_complete_xsink);
-        }
-        if (on_complete_xsink) {
-            reportInlineOnCompleteException(pinfo, on_complete_xsink);
+        if (pinfo.spop_obj->isCurrent()) {
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+            args->push(result, xsink);
+            // the exception of the callback is reported, as a worker reports it; it does not end the cancellation
+            ExceptionSink on_complete_xsink;
+            {
+                ValueHolder rv(pinfo.spop_obj->evalMethod("onComplete", *args, &on_complete_xsink),
+                    &on_complete_xsink);
+            }
+            if (on_complete_xsink) {
+                if (qore_es_private::isDeletedObjectExceptionOnly(&on_complete_xsink, pinfo.spop_obj)
+                        && !pinfo.spop_obj->isCurrent()) {
+                    on_complete_xsink.clear();
+                } else {
+                    reportInlineOnCompleteException(pinfo, on_complete_xsink);
+                }
+            }
+        } else {
+            result->deref(xsink);
         }
     } else if (deliver_result) {
         // Deliver result — dispatches onComplete to worker thread if overridden
@@ -13551,31 +13691,46 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
     delivered = true;
     // as in deliverResult(): a result that could not be built is neither passed to onComplete() nor pushed to the
     // result queue of an operation with onComplete()
-    if (dd.has_on_complete && dd.spop_obj && !dd.result) {
+    if (dd.has_on_complete && dd.spop_obj && !dd.result && dd.spop_obj->isCurrent()) {
         ctrl->log(QORE_LOG_LEVEL_ERROR, "AbortThenDeliverTask: no result could be built for %s; skipping its "
             "delivery and onComplete dispatch", dd.spop_obj->getClassName());
     }
     bool on_complete = dd.has_on_complete && dd.spop_obj && dd.result;
+    bool will_call_on_complete = on_complete && call_on_complete && dd.spop_obj->isCurrent();
     if (dd.queue && (on_complete || !dd.has_on_complete || !dd.spop_obj)) {
         // the operation's reference is kept for onComplete() if it is called; otherwise it is handed to
         // deliverResult(), which releases it (to a synchronous caller first; see AsyncIoSyncRelease)
-        QoreHashNode* queue_result = on_complete ? dd.result->hashRefSelf() : dd.result;
-        QoreObject* spop_obj = on_complete ? nullptr : dd.spop_obj;
-        if (!on_complete) {
+        QoreHashNode* queue_result = will_call_on_complete ? dd.result->hashRefSelf() : dd.result;
+        QoreObject* spop_obj = will_call_on_complete ? nullptr : dd.spop_obj;
+        if (!will_call_on_complete) {
             dd.result = nullptr;
             dd.spop_obj = nullptr;
         }
         ctrl->deliverResult(dd.queue, dd.queue_obj, spop_obj, false, queue_result, xsink, dd.owner, dd.sandbox_ctx,
             dd.sync_release.get(), dd.app_pgm_id);
     }
-    if (on_complete && call_on_complete) {
+    if (will_call_on_complete) {
+#ifdef DEBUG
+        if (qore_dbg_callback_before_call_hold_armed.load(std::memory_order_relaxed)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::OnCompleteBeforeCall, dd.spop_obj);
+        }
+#endif
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         args->push(dd.result, xsink);
         dd.result = nullptr;
-        ValueHolder rv(dd.spop_obj->evalMethod("onComplete", *args, xsink), xsink);
+        {
+            ValueHolder rv(dd.spop_obj->evalMethod("onComplete", *args, xsink), xsink);
+        }
         // a child that onComplete() forked does not release the parent's operation (qore#7579)
         if (ctrl->forked()) {
             return;
+        }
+        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself while we still hold a strong
+        // reference to dd.spop_obj so its address cannot be reused (qore#9112)
+        if (*xsink
+                && qore_es_private::isDeletedObjectExceptionOnly(xsink, dd.spop_obj)
+                && !dd.spop_obj->isCurrent()) {
+            xsink->clear();
         }
     }
     // the remaining references; the last ones to the operation and everything it holds can be these (see
@@ -15099,6 +15254,9 @@ void AsyncIoControllerPriv::enqueueStreamDataDispatch(QoreObject* spop_obj,
 }
 
 void AsyncIoControllerPriv::callAbort(QoreObject* spop_obj, ExceptionSink* xsink) {
+    if (!spop_obj || !spop_obj->isCurrent()) {
+        return;
+    }
 #ifdef DEBUG
     dbg_abort_calls.fetch_add(1, std::memory_order_acq_rel);
 #endif
@@ -15116,6 +15274,8 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         (int)has_on_complete, (void*)spop_obj, (void*)queue,
         spop_obj ? spop_obj->getClassName() : "null");
     bool dispatch_on_complete = has_on_complete && spop_obj;
+    // Drop onComplete() dispatch quietly if the poll operation's object is being destroyed or deleted (qore#9112)
+    bool call_on_complete = dispatch_on_complete && spop_obj->isCurrent();
     // taken before the context is moved to a dispatched onComplete()
     const bool delegate = async_io_module_cleanup_delegate(sandbox_ctx);
     const bool canceled = async_io_module_cleanup_canceled(sandbox_ctx);
@@ -15132,14 +15292,16 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         // buildResultHash failed — don't dispatch onComplete with null result
         // (the Qore method would receive NOTHING, causing PSEUDO-METHOD-DOES-NOT-EXIST
         // when accessing result members)
-        log(QORE_LOG_LEVEL_ERROR, "deliverResult: buildResultHash returned null for %s; "
-            "skipping onComplete dispatch", spop_obj->getClassName());
+        if (call_on_complete) {
+            log(QORE_LOG_LEVEL_ERROR, "deliverResult: buildResultHash returned null for %s; "
+                "skipping onComplete dispatch", spop_obj->getClassName());
+        }
         release_refs(spop_obj, nullptr);
         return;
     }
 
     if (queue) {
-        QoreHashNode* queue_result = dispatch_on_complete && result
+        QoreHashNode* queue_result = call_on_complete && result
             ? result->hashRefSelf()
             : result;
         // the reference to the operation is not used for the push (the result holds its own), so it is handed over
@@ -15147,7 +15309,7 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         // callbacks (flushCallbacks()) then sees the operation released, whatever this thread does after the push;
         // a synchronous caller, which can end its wait as soon as the result is pushed, takes it (see
         // AsyncIoSyncRelease)
-        if (!dispatch_on_complete && spop_obj) {
+        if (!call_on_complete && spop_obj) {
             AsyncIoDeferredRelease refs;
             refs.spop_obj = spop_obj;
             refs.module_cleanup_delegate = delegate;
@@ -15169,18 +15331,21 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
             dbgWaitAfterDelivery(DBG_PAUSE_DELIVERY);
         }
 #endif
-        if (!dispatch_on_complete) {
+        if (!call_on_complete) {
             assert(!spop_obj);
             return;
         }
     }
 
-    if (dispatch_on_complete) {
+    if (call_on_complete) {
         // Dispatch onComplete() to worker pool — no Qore code on the I/O thread.
         // The closure's captured program context ensures proper execution.
         ensureCallDispatcher();
         call_dispatcher.load(std::memory_order_acquire)->dispatchOnCompleteAsync(spop_obj, result,
             owner, std::move(sandbox_ctx), app_pgm_id);
+    } else if (dispatch_on_complete) {
+        // The poll operation's object was already deleted and there is no result queue; drop quietly (qore#9112)
+        release_refs(spop_obj, result);
     } else {
         // No onComplete callback and no queue — result is dropped.
         // This should not happen: submit() creates a safety-net queue when

@@ -299,6 +299,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
 
         @return a new connection manager
 
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option (the names that a synchronous client
+        declared, see @ref httpclientdataprovider_client) is not a non-empty string or contains a control character
         @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (see
         @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when this
@@ -347,15 +349,9 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             mgr_opts.proxy_url = options.proxy;
         }
         if (exists options.sensitive_headers) {
-            list<string> sh = ();
-            foreach auto h in (options.sensitive_headers) {
-                if (h.typeCode() == NT_STRING && h.val()) {
-                    string lh = h.lwr();
-                    if (lh != "proxy-authorization") {
-                        sh += lh;
-                    }
-                }
-            }
+            # an invalid name is rejected here, as with the connection manager's own option
+            list<string> sh = HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                options.sensitive_headers);
             if (sh) {
                 mgr_opts.sensitive_headers = sh;
             }

@@ -578,6 +578,8 @@ public class McpClient {
 
         @throw MCP-CLIENT-ERROR if URL is invalid
         @throw RUNTIME-TYPE-ERROR a value of the \c headers option is a hash, \c NULL or has no value
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is not a non-empty string or contains a
+        control character
     */
     constructor(string url, *hash<auto> opts) {
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
@@ -615,13 +617,10 @@ public class McpClient {
             default_headers += opts.headers;
         }
         if (exists opts.sensitive_headers) {
-            foreach auto h in (opts.sensitive_headers) {
-                if (h.typeCode() == NT_STRING && h.val()) {
-                    string lh = h.lwr();
-                    if (lh != "proxy-authorization") {
-                        sensitive_headers{lh} = True;
-                    }
-                }
+            # an invalid name is rejected here, not only when the connection manager is created on connecting
+            foreach string lh in (HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                    opts.sensitive_headers)) {
+                sensitive_headers{lh} = True;
             }
         }
         if (exists opts.prefer_modern) {

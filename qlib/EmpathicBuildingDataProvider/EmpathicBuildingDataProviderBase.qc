@@ -172,10 +172,11 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (ex.arg.typeCode() != NT_HASH) {
             return {};
         }
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         return {
-            "request-uri": ex.arg.request_path,
-            "response-code": ex.arg.status_code,
-            "response-body": ex.arg.body,
+            "request-uri": arg.request_path,
+            "response-code": arg.status_code,
+            "response-body": arg.body,
         };
     }
 }

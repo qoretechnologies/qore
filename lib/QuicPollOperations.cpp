@@ -1277,10 +1277,9 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
                 static_cast<unsigned>(port_));
             return -1;
         }
-        ngtcp2_ccerr ccerr = a.session->getCloseError();
-        xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-            "QUIC handshake failed: connection closed by peer (type=%d, error_code=0x%llx)",
-            (int)ccerr.type, (long long)ccerr.error_code);
+        // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
+        xsink->raiseException("QUIC-HANDSHAKE-ERROR", "QUIC handshake failed: connection closed by peer: %s",
+            a.session->describeCloseError().c_str());
         return -1;
     }
     if (a.session->isHandshakeComplete()) {
@@ -1405,8 +1404,9 @@ void SocketQuicClientPollOperation::failRace(ExceptionSink* xsink) {
     qcs_state = QCS::CLOSED;
     address_family_.store(race_err_family_, std::memory_order_release);
     if (race_err_.empty()) {
-        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u", host.c_str(),
-            static_cast<unsigned>(port_));
+        // not reached: every pass that ends the race records the error of an attempt first
+        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u",
+            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
         return;
     }
     QoreValue arg = race_arg_;
@@ -1809,11 +1809,11 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                 // enters DRAINING state — without this check the handshake
                 // loop would poll forever.
                 if (quic_session->isClosed()) {
-                    ngtcp2_ccerr ccerr = quic_session->getCloseError();
+                    // the peer's error tells a refused client certificate (a TLS alert) from other closes
+                    // (qore#8896)
                     xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-                        "QUIC handshake failed: connection closed by peer "
-                        "(type=%d, error_code=0x%llx)",
-                        (int)ccerr.type, (long long)ccerr.error_code);
+                        "QUIC handshake failed: connection closed by peer: %s",
+                        quic_session->describeCloseError().c_str());
                     return nullptr;
                 }
 
@@ -2981,8 +2981,12 @@ bool SocketQuicServerPollOperation::drainSessions() {
             session.submitDrainNotice(&notice_xsink);
             notice_xsink.clear();
         }
+        // a request is left while the application has a stream, and also once the handler is done with the stream
+        // (cleanupStream() removed its record) until the response on it has been sent and acknowledged: a
+        // CONNECTION_CLOSE sent before then would discard the response, and the client would see the connection close
+        // without it (qore#9042)
         if (session.hasActiveApplicationStreams() || session.hasCompletedStreams()
-                || session.hasDispatchedStreams()) {
+                || session.hasDispatchedStreams() || session.hasOpenRequestStreams()) {
             open = true;
             continue;
         }
@@ -3361,8 +3365,11 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map_);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map_, xsink)) {
+        return;
+    }
 
     // Copy body data so session mutation can be deferred to continuePoll().
     if (body) {
@@ -3727,8 +3734,11 @@ SocketQuicSendStreamingResponsePollOperation::SocketQuicSendStreamingResponsePol
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map, xsink)) {
+        return;
+    }
 
     // Set non-blocking guard flag on QoreSocketObject
     if (sock->priv->setNonBlock(xsink)) {

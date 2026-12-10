@@ -236,6 +236,25 @@ public class Lib {
         return AsyncIoController::addTimerDelay(1D, True);
     }
 
+    #! adds an immediate owner-tagged timer in the call (qore#8925); returns its ID
+    static int addImmediateTimerCall(Queue q, string owner, string tag) {
+        return AsyncIoController::addTimer(now_us(), sub () { q.push(tag); }, owner);
+    }
+
+    #! adds an immediate owner-tagged timer in a module-started background thread, waits for go_cancel, and cancels it
+    #! from the same thread (same work generation; qore#8925)
+    static auto addAndCancelImmediateTimerBg(Queue q, string owner, string tag, Queue added_q, Counter go_cancel) {
+        return inThread(hash<auto> sub () {
+            int id = AsyncIoController::addTimer(now_us(), sub () { q.push(tag); }, owner);
+            added_q.push(id);
+            go_cancel.waitForZero(60s);
+            return {
+                "id": id,
+                "canceled": AsyncIoController::cancelTimer(id),
+            };
+        });
+    }
+
     #! cancels a timer in the call
     static bool cancelTimerCall(int id) {
         return AsyncIoController::cancelTimer(id);

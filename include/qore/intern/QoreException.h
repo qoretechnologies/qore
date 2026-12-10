@@ -143,6 +143,10 @@ struct QoreExceptionBase {
     //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
+    //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (compared only for
+    //! identity while the caller holds a strong reference to it, never dereferenced); copies (rethrows) keep it
+    //! (qore#9112)
+    const void* deleted_obj = nullptr;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
@@ -519,6 +523,14 @@ struct qore_es_private {
     DLLLOCAL static void appendList(ExceptionSink& xsink, QoreString& str) {
         xsink.priv->appendListIntern(str);
     }
+
+    //! Tags the most recently raised OBJECT-ALREADY-DELETED exception in \a xsink with the deleted object's address
+    //! (qore#9112)
+    DLLLOCAL static void markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj);
+
+    //! Returns true if \a xsink has at least one exception, no thread_exit, and every exception in it is
+    //! OBJECT-ALREADY-DELETED raised by the runtime for \a obj itself (qore#9112)
+    DLLLOCAL static bool isDeletedObjectExceptionOnly(const ExceptionSink* xsink, const QoreObject* obj);
 };
 
 // the members that code compiled before pending was added reads (qcc-compiled code tests head and thread_exit) keep
@@ -598,6 +610,20 @@ public:
 //! Replaces the paths of the location hash \a h (\c file and \c source), which the caller owns alone, with the file
 //! names of the sources, for code restricted from external information (qore#7507)
 DLLLOCAL void qore_restrict_location_paths(QoreHashNode& h);
+
+//! Raises OBJECT-ALREADY-DELETED for member access on a deleted object and tags the exception with \a obj (qore#9112)
+static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
+        const char* mem, const char* cname) {
+    makeAccessDeletedObjectException(xsink, mem, cname);
+    qore_es_private::markDeletedObjectException(xsink, obj);
+}
+
+//! Raises OBJECT-ALREADY-DELETED for access to a deleted object and tags the exception with \a obj (qore#9112)
+static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
+        const char* cname) {
+    makeAccessDeletedObjectException(xsink, cname);
+    qore_es_private::markDeletedObjectException(xsink, obj);
+}
 
 //! Returns a copy of the call stack \a stack with the file names of the sources only, for code restricted from
 //! external information (qore#7507)

@@ -289,6 +289,9 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
+      emitting <tt>FOR SHARE</tt> (and combining with @ref select_option_lock_wait "lock_wait")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - fixed the classification of a failed server-side deparse of a trigger <tt>WHEN</tt> condition: only an error of
       the <tt>CREATE TRIGGER</tt> statement of the deparse can be an error of the template's own expression, so every
       such error (including the SQLSTATEs 42P01, 42P02, 42P17, 42P21, 42704 and 3F000) now gives a drop and create of
@@ -7696,6 +7699,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private doForNonKeyUpdate(reference<string> sql) {
         sql += " for no key update";
+    }
+
+    private bool supportsSharedRowLocksImpl() {
+        return True;
+    }
+
+    private doForShare(reference<string> sql) {
+        sql += " for share";
     }
 
     private bool supportsBoundedTransactionsImpl() {

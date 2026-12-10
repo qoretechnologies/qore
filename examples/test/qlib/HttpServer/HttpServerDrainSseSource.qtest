@@ -164,6 +164,24 @@ class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
                     "hdr": {"content-type": "text/event-stream; charset=utf-8"},
                     "sse_source": src,
                 };
+            case "/sse-source-upper":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "TEXT/EVENT-STREAM"},
+                    "sse_source": src,
+                };
+            case "/sse-source-mixed":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "Text/Event-Stream;Charset=UTF-8"},
+                    "sse_source": src,
+                };
+            case "/sse-source-leading-ws":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": " text/event-stream"},
+                    "sse_source": src,
+                };
             case "/sse-source-204":
                 return <HttpResponseInfo>{
                     "code": 204,
@@ -182,6 +200,13 @@ class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
                     "code": 200,
                     "body": "plain",
                     "hdr": {"Content-Type": "text/plain"},
+                    "sse_source": src,
+                };
+            case "/sse-source-bad-ct":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "bad-ct",
+                    "hdr": {"Content-Type": "text/event-streamx"},
                     "sse_source": src,
                 };
         }
@@ -274,6 +299,11 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
                 return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeSse}};
             case "/sock-sse-params":
                 return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream; charset=utf-8"}};
+            case "/sock-sse-dup-keys":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse, "content-type": "text/plain"},
+                };
         }
         return <HttpResponseInfo>{"code": 404, "body": "unknown", "hdr": {"Content-Type": "text/plain"}};
     }
@@ -286,6 +316,38 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
         }
         setup_started.push(cid);
         return ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
+        {
+            AutoLock al(rec_m);
+            ++setup_calls;
+        }
+        setup_started.push(cid);
+        HttpServerAsyncIo::Http2SseStream conn = ServerSentEventHandler::setupAsyncSseConnectionHttp2(
+            sock, cx, hdr, cid, stream_id, wake_cb);
+        if (!hold) {
+            conn.queueRawString("data: ok\n\n");
+            conn.close();
+        }
+        return conn;
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int session_id, int stream_id, *code<nothing()> wake_cb) {
+        {
+            AutoLock al(rec_m);
+            ++setup_calls;
+        }
+        setup_started.push(cid);
+        HttpServerAsyncIo::Http3SseStream conn = ServerSentEventHandler::setupAsyncSseConnectionHttp3(
+            sock, cx, hdr, cid, session_id, stream_id, wake_cb);
+        if (!hold) {
+            conn.queueRawString("data: ok\n\n");
+            conn.close();
+        }
+        return conn;
     }
 
     deregisterConnection(softstring cid) {
@@ -373,6 +435,53 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         assertEq(0, src.stopped.waitForZero(Timeout), "control: sse_source stopped on stream end");
         assertEq(1, src.getStarts(), "control: sse_source started once");
         assertEq(1, src.getStops(), "control: sse_source stopped once");
+
+        # Upper-case, mixed-case, and leading-whitespace Content-Type values on sse_source must also stream
+        foreach string path in (("/sse-source-upper", "/sse-source-mixed", "/sse-source-leading-ws")) {
+            Socket cv();
+            cv.connect("127.0.0.1:" + port);
+            on_exit cv.close();
+            cv.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", path));
+            hash<auto> hv = cv.readHTTPHeader(Timeout);
+            assertEq(200, hv.status_code, sprintf("control: GET %s returns 200", path));
+            binary dv = binary();
+            while (cv.isOpen()) {
+                try {
+                    binary ch = cv.recvBinary(0, Timeout);
+                    if (!ch.size()) {
+                        break;
+                    }
+                    dv += ch;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                        break;
+                    }
+                    rethrow;
+                }
+            }
+            assertEq("data: started\n\n", dv.toString("utf8"), sprintf("control: GET %s streamed event", path));
+            TrackedSseSource sv = handler.getLastSource();
+            assertEq(0, sv.stopped.waitForZero(Timeout), sprintf("control: GET %s sse_source stopped", path));
+            assertEq(1, sv.getStarts(), sprintf("control: GET %s sse_source started once", path));
+            assertEq(1, sv.getStops(), sprintf("control: GET %s sse_source stopped once", path));
+        }
+
+        # Negative routing control: text/event-streamx prefix match must NOT start an SSE stream
+        {
+            Socket c2();
+            c2.connect("127.0.0.1:" + port);
+            on_exit c2.close();
+            c2.send("GET /sse-source-bad-ct HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            hash<auto> h2 = c2.readHTTPHeader(Timeout);
+            assertEq(200, h2.status_code, "control: GET /sse-source-bad-ct returns 200");
+            int len2 = (h2."content-length" ?? 0).toInt();
+            assertEq("bad-ct", c2.recvBinary(len2, Timeout).toString("utf8"),
+                "control: GET /sse-source-bad-ct returns finite body instead of streaming");
+            TrackedSseSource src2 = handler.getLastSource();
+            assertEq(0, src2.stopped.waitForZero(Timeout), "control: unused sse_source stopped");
+            assertEq(0, src2.getStarts(), "control: text/event-streamx sse_source never started");
+            assertEq(1, src2.getStops(), "control: text/event-streamx sse_source stopped once");
+        }
     }
 
     testNonDrainingSocketControl() {
@@ -432,6 +541,41 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             assertEq("data: finite\n\n", c.recvBinary(len, Timeout).toString("utf8"),
                 "socket control: finite body received");
             assertEq(2, handler.getSetupCalls(), "socket control: finite body does not start a stream");
+        }
+
+        # Non-draining HTTP/2 and HTTP/3 socket controls: GET /sock-sse starts a real SSE stream on H2 and H3
+        foreach string proto in (("h2", "h3")) {
+            HttpServer hs_p(<HttpServerOptionInfo>{
+                "logger": new Logger("drain-sock-control-" + proto, LoggerLevel::getLevelError()),
+            });
+            DrainSocketSseHandler h_p(False);
+            hs_p.setDefaultHandler("drain-sock", h_p);
+            hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            };
+            int p = (proto == "h3") ? hs_p.addQuicListener(lopt).port : hs_p.addListener(lopt).port;
+            hs_p.waitForAsyncIo();
+            on_exit hs_p.stop();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "protocol": proto,
+                "logger": new Logger("drain-sock-control-" + proto + "-client", LoggerLevel::getLevelError()),
+                "request_timeout": Timeout,
+                "connect_timeout": 10s,
+            });
+            on_exit mgr.closeAll();
+
+            hash<auto> resp = mgr.request("https://127.0.0.1:" + p, "GET", "/sock-sse", {"Accept": MimeTypeSse});
+            assertEq(200, resp.status_code, proto + " socket control: GET /sock-sse returns 200");
+            assertEq("data: ok\n\n",
+                resp.body.typeCode() == NT_BINARY ? resp.body.toString("utf8") : resp.body,
+                proto + " socket control: GET /sock-sse streamed event");
+            assertTrue(h_p.setup_started.get(Timeout).val(), proto + " socket control: setup callback ran");
+            assertEq(1, h_p.getSetupCalls(), proto + " socket control: setup called once");
         }
     }
 
@@ -493,12 +637,17 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         list<hash<auto>> cases = (
             {"method": "GET",  "path": "/sse-source",             "code": 503, "has_src": True},
             {"method": "GET",  "path": "/sse-source-lwr",         "code": 503, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-upper",       "code": 503, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-mixed",       "code": 503, "has_src": True},
+            {"method": "HEAD", "path": "/sse-source-mixed",       "code": 200, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-leading-ws",  "code": 503, "has_src": True},
             {"method": "GET",  "path": "/sse-source-stop-throws", "code": 503, "has_src": True,
                 "expect_log": "STOP-TEST-ERROR"},
             {"method": "HEAD", "path": "/sse-source",             "code": 200, "has_src": True},
             {"method": "GET",  "path": "/sse-source-204",         "code": 204, "has_src": True},
             {"method": "GET",  "path": "/sse-source-404",         "code": 404, "has_src": True},
             {"method": "GET",  "path": "/sse-source-non-sse",     "code": 200, "has_src": True},
+            {"method": "GET",  "path": "/sse-source-bad-ct",      "code": 200, "has_src": True},
             {"method": "GET",  "path": "/sse-source-bad",         "code": 500, "has_src": False,
                 "expect_log": "expecting HttpServerAsyncIo::AbstractSseEventSource",
                 "forbid_log": "METHOD-DOES-NOT-EXIST"},
@@ -598,6 +747,7 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             {"method": "GET",  "path": "/sock-sse-204",         "code": 204, "dereg": 0},
             {"method": "GET",  "path": "/sock-sse-404",         "code": 404, "dereg": 0},
             {"method": "GET",  "path": "/sock-sse-params",      "code": 200, "dereg": 0},
+            {"method": "GET",  "path": "/sock-sse-dup-keys",    "code": 204, "dereg": 0},
         );
         foreach hash<auto> tc in (cases) {
             string label = sprintf("%s %s", tc.method, tc.path);
@@ -810,6 +960,9 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
         handler.releaseAll();
 
         hash<auto> resp = responses.get(Timeout);
+        assertFalse(resp instanceof hash<ExceptionInfo>,
+            sprintf("%s %s %s: client request raised %s", proto, method, path,
+                resp instanceof hash<ExceptionInfo> ? get_exception_string(resp) : ""));
         assertTrue(exists resp.status_code, sprintf("%s %s %s: expected HTTP response, got %y", proto, method, path,
             resp));
         mgr.closeAll();

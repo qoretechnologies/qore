@@ -34,6 +34,7 @@
 
 %allow-weak-references
 
+%requires Util >= 3.0
 %requires Mime >= 1.7
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil
@@ -462,6 +463,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       for inbound responses
     - fixed non-blocking polling with connections that use basic auth
       (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+    - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+      \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+      \c INVALID-MEMBER; the original error is now raised as it is
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
     - added the @ref RestClient::RestClientPool "RestClientPool" class, a thread-safe connection pool for
       @ref RestClient::RestClient "RestClient" objects based on
       @ref Qore::Thread::AbstractConnectionPool "AbstractConnectionPool"
@@ -736,7 +741,8 @@ public class RestDiagnostics {
 
         @return a deduplicated list of lower-case header names
 
-        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string, or it contains a control character (see
+        @ref normalizeHeaderNames())
 
         @since RestClient 2.7
     */
@@ -2181,7 +2187,9 @@ public final class SealedOAuth2Credentials {
         @return the deserialized response body
 
         @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
-        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret
+        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret; the token URL
+        is given with its password and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
     hash<auto> requestToken(hash<auto> form, *string proxy) {
         hash<auto> info;
@@ -2191,7 +2199,7 @@ public final class SealedOAuth2Credentials {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
             if (body.typeCode() != NT_HASH || !body.access_token.val()) {
                 throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
-                    get_masked_url(token_url));
+                    getDiagnosticTokenUrl());
             }
             return SealedOAuth2Credentials::getTokenFields(body);
         } catch (hash<ExceptionInfo> ex) {
@@ -2259,9 +2267,15 @@ public final class SealedOAuth2Credentials {
         return new RestClient(opts, True);
     }
 
+    #! Returns the token URL for an error message, with its password and the values of its sensitive query parameters
+    #! masked: a token endpoint can take a key in its query
+    private:internal string getDiagnosticTokenUrl() {
+        return mask_sensitive_url_query_values(get_masked_url(token_url));
+    }
+
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
     private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
-        string rv = sprintf("the OAuth2 token request to %y failed", get_masked_url(token_url));
+        string rv = sprintf("the OAuth2 token request to %y failed", getDiagnosticTokenUrl());
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
         }
@@ -3032,10 +3046,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             sensitive_headers = RestDiagnostics::normalizeHeaderNames(opts.sensitive_headers);
         }
         if (opts.token_api_key_header) {
+            # the header that carries the token is a credential; its name is checked as every declared name is
+            hash<string, bool> token_header = RestDiagnostics::normalizeHeaderNames(opts.token_api_key_header);
+            HTTPClient::addSensitiveHeaders(keys token_header);
+            sensitive_headers += token_header;
             token_api_key_header = opts.token_api_key_header;
-            # the header that carries the token is a credential
-            sensitive_headers{token_api_key_header.lwr()} = True;
-            HTTPClient::addSensitiveHeaders(token_api_key_header);
         }
         if (opts.rest_body_auth_error_check) {
             rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -4514,13 +4529,15 @@ hash<auto> ans = rest.del("/orders/1");
         non-blocking request does not wait for it (see @ref restclient_token_redirects)
     */
     AbstractPollOperation startPollCustomGetToken() {
+        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
+        # operation starts; the non-blocking request does not wait for another thread's token request; the lock is
+        # taken before the request is prepared, so that it is not serialized with the temporary settings (such as the
+        # serialization) of another thread's token request
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
-        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
-        # operation starts; the non-blocking request does not wait for another thread's token request
-        int max_redirects = enterNonBlockingTokenRequest();
-        on_exit exitTokenRequest(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 
@@ -5336,8 +5353,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         hash<UrlInfo> u = parse_url(getURL());
         if (!u.host.val()) {
+            # the URL is given with its password, secret path segments and sensitive query values masked
+            # (qore#9001)
             throw "NEGOTIATE-AUTH-ERROR",
-                sprintf("cannot derive Kerberos HTTP service name from URL %y", getSafeURL());
+                sprintf("cannot derive Kerberos HTTP service name from URL %y", maskDiagnosticUrl(getURL() ?? ""));
         }
         return {
             "service": "HTTP@" + u.host,
@@ -6148,10 +6167,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     hdr.Authorization = headers.Authorization;
                     continue;
                 }
-                if (ex.arg) {
-                    if (decode_errors && ex.arg.body) {
-                        decodeError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
+                # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                    hash<auto> arg = get_exception_arg_hash(ex.arg);
+                    if (arg.body) {
+                        decodeError(arg, \info);
+                        arg.deserialized_body = info."response-body";
+                        rethrow ex.err, ex.desc, arg;
                     }
                 }
                 rethrow ex.err, ex.desc, ex.arg;
@@ -9316,9 +9339,14 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 try {
                     output = rc.processAsyncResponse(h, method, path, \info, decode_errors);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (decode_errors && ex.arg.body) {
-                        RestClient::decodeAsyncError(ex.arg, \info);
-                        ex.arg.deserialized_body = info."response-body";
+                    # the argument can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
+                    if (decode_errors && ex.arg.typeCode() == NT_HASH) {
+                        hash<auto> arg = get_exception_arg_hash(ex.arg);
+                        if (arg.body) {
+                            RestClient::decodeAsyncError(arg, \info);
+                            arg.deserialized_body = info."response-body";
+                            rethrow ex.err, ex.desc, arg;
+                        }
                     }
                     rethrow ex.err, ex.desc, ex.arg;
                 }

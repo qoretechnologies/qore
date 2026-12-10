@@ -592,10 +592,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
     #! Adds an owner-tagged timer that fires at the given deadline
     /** Identical to @ref addTimer "addTimer(date, code)" but tags the timer's callback dispatch with \a owner so a
-        teardown path can deterministically drain a fired-but-not-yet-run callback via
-        @ref flushCallbacksByOwner() (in addition to cancelling not-yet-fired timers with
-        @ref cancelTimer()).  Use this for watchdog/heartbeat timers whose callback closes over an object
-        that may be destroyed while the timer is in flight.
+        teardown path can deterministically drain a callback that has already been claimed by a worker or is in
+        progress via @ref flushCallbacksByOwner() (in addition to cancelling timers that have not yet started
+        executing with @ref cancelTimer()).  Use this for watchdog/heartbeat timers whose callback closes over an
+        object that may be destroyed while the timer is in flight.
 
         @param deadline the absolute time when the timer should fire
         @param callback the closure to call when the timer fires
@@ -670,11 +670,12 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
         return Qore::AsyncIoController::addTimerDelay(delay, callback, owner, cancel_callback);
     }
 
-    #! Cancels a pending timer
+    #! Cancels a pending or dispatched-but-not-yet-started timer
     /** @param timer_id the timer ID returned by addTimer()
-        @return @ref True "True" if the timer was found and canceled; @ref False "False" if
-        the timer had already fired or was not found, or if module code running for an application with restrictions
-        did not add it for the same application (see
+        @return @ref True "True" if the timer was found and canceled — either before it fired or after it fired while
+        its callback was still queued or not yet claimed by a callback worker (in which case its callback will not
+        run); @ref False "False" if the timer was not found, had already been claimed by a callback worker to run, or
+        cannot be canceled by the caller (see
         @ref Qore::AsyncIoController::cancelTimer() "AsyncIoController::cancelTimer()")
     */
     bool cancelTimer(int timer_id) {

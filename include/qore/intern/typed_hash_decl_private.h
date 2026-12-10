@@ -345,8 +345,18 @@ public:
         return pub;
     }
 
+    //! Returns true if the hashdecl is exported when the Program it belongs to is imported as a module
+    /** A public hashdecl that the Program inherited from its parent is not, as an inherited class is not (qore#9051)
+    */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !sys;
+        return pub && !sys && !inherited;
+    }
+
+    //! Marks the hashdecl as copied into its Program from the Program's parent, which then does not export it
+    /** Set on the list's own copy before the Program can be used (qore#9051)
+    */
+    DLLLOCAL void setInherited() {
+        inherited = true;
     }
 
     DLLLOCAL void setPublic() {
@@ -1319,6 +1329,9 @@ protected:
 
     bool pub = false;
     bool sys = false;
+    //! true for a public user hashdecl that a Program inherited from its parent, which it does not export
+    //! (qore#9051); not copied: a copy is marked by the list that makes it (HashDeclList's copy constructor)
+    bool inherited = false;
     //! true for a hashdecl created at runtime from field metadata: unnamed (in no namespace), immutable once sealed
     //! (qore#2152)
     bool runtime_decl = false;

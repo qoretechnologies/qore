@@ -205,6 +205,10 @@ hash<auto> desc = {
 
 
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
+    - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
+      emitting <tt>FOR SHARE</tt> on MySQL 8.0 and later and <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
+      before 8.0 (and combining with @ref select_option_lock_wait "lock_wait")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - fixed unquoting non-ASCII string column defaults and column comments so the closing quote is not retained
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a table of the connection's database is named in messages without the database, whose name messages do not
@@ -2052,6 +2056,27 @@ end";
         */
         private bool lockNotAvailableReleasesLocksImpl() {
             return False;
+        }
+
+        #! MySQL and MariaDB support shared row locks (\c FOR \c SHARE on MySQL 8.0+, \c LOCK \c IN \c SHARE \c MODE on MariaDB and older MySQL)
+        /** @since MysqlSqlUtil 1.6
+        */
+        private bool supportsSharedRowLocksImpl() {
+            return True;
+        }
+
+        #! Appends \c " for share" on MySQL 8.0+ and \c " lock in share mode" on MariaDB and MySQL before 8.0
+        /** @since MysqlSqlUtil 1.6
+        */
+        private doForShare(reference<string> sql) {
+            int version = ds.getServerVersion();
+            # MariaDB versions are 10.0+ (>= 100000) and do not accept FOR SHARE;
+            # MySQL 8.0+ (80000..99999) accepts FOR SHARE (and requires it for NOWAIT / SKIP LOCKED)
+            if (version >= 80000 && version < 100000) {
+                sql += " for share";
+            } else {
+                sql += " lock in share mode";
+            }
         }
 
         #! the default recursion limit of a recursive query on MySQL (\c cte_max_recursion_depth) and MariaDB (\c max_recursive_iterations)

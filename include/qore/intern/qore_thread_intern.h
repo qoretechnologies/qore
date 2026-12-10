@@ -5622,6 +5622,8 @@ DLLLOCAL LocalVarValue* thread_try_find_lvar(const LocalVar* local);
 DLLLOCAL QoreObject* runtime_get_stack_object();
 // to get the current runtime class
 DLLLOCAL const qore_class_private* runtime_get_class();
+//! returns the current runtime class of the thread, or nullptr, also on a thread without thread data (a native thread)
+DLLLOCAL const qore_class_private* runtime_get_class_if_any();
 //! returns the class context of the code that made the call running now, or nullptr if it ran in no class
 /** Set for every call that a code context helper (CodeContextHelperBase) runs: in a builtin method, it is the class
     context of the code that called the method

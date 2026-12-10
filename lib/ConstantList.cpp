@@ -1380,7 +1380,7 @@ void ConstantList::assimilate(ConstantList& n) {
         std::vector<const ConstantEntry*>::const_iterator ni = n.findInherited(ce);
         bool is_inherited = ni != n.inherited.end();
         if (is_inherited) {
-            inherited.reserve(inherited.size() + 1);
+            q_reserve_one(inherited);
         }
         // "move" data to new list
         cnemap.append(cnemap_t::value_type(i->first, i->second));
@@ -1457,7 +1457,7 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
                 // recorded
                 std::string export_name(i->first);
                 if (pending_exports) {
-                    pending_exports->reserve(pending_exports->size() + 1);
+                    q_reserve_one(*pending_exports);
                 }
                 if (setInheritedExported(i->first, true) && pending_exports) {
                     pending_exports->push_back(std::move(export_name));

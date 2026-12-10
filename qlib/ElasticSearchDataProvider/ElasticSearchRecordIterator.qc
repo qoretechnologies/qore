@@ -86,8 +86,7 @@ public class ElasticSearchRecordIterator inherits DataProvider::AbstractDataProv
                 "query": query_body,
             };
             if (ex.arg.typeCode() == NT_HASH) {
-                # a hashdecl instance of another type has no such members: read a hash copy (qore#9047)
-                hash<auto> arg = {} + ex.arg;
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
                 ex_arg."response-code" = arg.status_code;
                 ex_arg."response-body" = arg.body;
             }

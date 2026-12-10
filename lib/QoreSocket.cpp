@@ -116,17 +116,42 @@ constexpr unsigned max_nonblock_ops = 32;
 
 static std::atomic<uint64_t> qore_socket_sync_exec_seq{0};
 
-// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()); returns false if
-// the value has a type that is not sent
-static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
+// gives a string value of an HTTP/2 or HTTP/3 field as UTF-8 text, as the fields are checked when they are submitted
+// (q_check_http_fields(); qore#9022): in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC,
+// UTF-7), a CR, LF or NEL character is another byte.  The conversion is made without an exception sink, so that it
+// raises nothing (no cancellation either, which a later call raises).  A string that cannot be converted is refused,
+// as by the HTTP/1.1 check: the error of the first one is given in text_error, which the caller raises before
+// anything is sent.  A string in UTF-8 is given as its bytes, also bytes that are not valid UTF-8 (obs-text), as over
+// HTTP/1.1
+static void qore_get_http_utf8_value(const char* key, const QoreValue& v, std::string& out,
+        std::string& text_error) {
+    assert(v.getType() == NT_STRING);
+    // a string can be held in inline short string storage, which has no QoreStringNode and is always in UTF-8; the
+    // helper reads it in place, without a copy
+    QoreStringDataHelper str(v);
+    if (str.getEncoding() != QCS_UTF8) {
+        QoreString utf8(QCS_UTF8);
+        if (!qore_string_private::convert_encoding_intern(str.c_str(), str.size(), str.getEncoding(), utf8,
+                QCS_UTF8, nullptr, false)) {
+            out.assign(utf8.c_str(), utf8.size());
+            return;
+        }
+        if (text_error.empty()) {
+            q_http_header_text_error(text_error, key, strlen(key), str.getEncoding());
+        }
+    }
+    out.assign(str.c_str(), str.size());
+}
+
+// formats a single header value as for HTTP/1.x messages (see qore_socket_private::do_header()), a string as UTF-8
+// text, and a date value as the HTTP/1.1 client writes it; returns false if the value has a type that is not sent
+static bool qore_get_http_header_value(const char* key, const QoreValue& v, std::string& out,
+        std::string& text_error) {
     QoreString str;
     switch (v.getType()) {
-        case NT_STRING: {
-            // a string can be held in inline short string storage, which has no QoreStringNode
-            QoreStringDataHelper data(v);
-            out.assign(data.c_str(), data.size());
+        case NT_STRING:
+            qore_get_http_utf8_value(key, v, out, text_error);
             return true;
-        }
         case NT_INT:
             str.sprintf(QLLD, v.getAsBigInt());
             break;
@@ -141,6 +166,12 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
         case NT_BOOLEAN:
             str.sprintf("%d", (int)v.getAsBool());
             break;
+        case NT_DATE: {
+            // as the HTTP/1.1 client writes a date value (Http1ClientPollOperationPriv::submitRequest())
+            QoreStringValueHelper date(v);
+            out.assign(date->c_str(), date->size());
+            return true;
+        }
         default:
             return false;
     }
@@ -149,17 +180,20 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
 }
 
 static void qore_append_http_header(const char* key, QoreValue value, qore_http_header_pairs_t& out,
-        bool strings_only = false) {
+        std::string& text_error, bool strings_only = false) {
     auto append = [&](QoreValue v) {
         if (strings_only) {
             if (v.getType() == NT_STRING) {
-                // Protocol controls are passed to nghttp2 as C strings.
-                out.emplace_back(key, QoreStringDataHelper(v).c_str());
+                // a protocol control is kept whole, so that a NUL character in it is refused when the request is
+                // submitted (see q_check_http_fields()) and does not cut it
+                std::string field;
+                qore_get_http_utf8_value(key, v, field, text_error);
+                out.emplace_back(key, std::move(field));
             }
             return;
         }
         std::string field;
-        if (qore_get_http_header_value(v, field)) {
+        if (qore_get_http_header_value(key, v, field, text_error)) {
             out.emplace_back(key, std::move(field));
         }
     };
@@ -173,13 +207,28 @@ static void qore_append_http_header(const char* key, QoreValue value, qore_http_
     }
 }
 
-void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out) {
+void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out,
+        std::string& text_error) {
     if (headers) {
         ConstHashIterator hi(headers);
         while (hi.next()) {
-            qore_append_http_header(hi.getKey(), hi.get(), out);
+            qore_append_http_header(hi.getKey(), hi.get(), out, text_error);
         }
     }
+}
+
+int qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out, ExceptionSink* xsink) {
+    std::string text_error;
+    qore_get_http_header_pairs(headers, out, text_error);
+    return qore_raise_http_header_text_error(text_error, xsink);
+}
+
+int qore_raise_http_header_text_error(const std::string& text_error, ExceptionSink* xsink) {
+    if (text_error.empty()) {
+        return 0;
+    }
+    xsink->raiseExceptionArg("HTTP-HEADER-ERROR", EINVAL, new QoreStringNode(text_error));
+    return -1;
 }
 
 int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& method, std::string& path,
@@ -190,12 +239,13 @@ int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& met
     }
 
     out.reserve(headers->size() + 4);
+    std::string text_error;
     ConstHashIterator hi(headers);
     while (hi.next()) {
         const char* key = hi.getKey();
         // Pseudo-headers are protocol controls and retain their string-only semantics.
         size_t first = out.size();
-        qore_append_http_header(key, hi.get(), out, key[0] == ':');
+        qore_append_http_header(key, hi.get(), out, text_error, key[0] == ':');
         if (key[0] == ':') {
             std::string* control = !strcmp(key, ":method") ? &method : (!strcmp(key, ":path") ? &path : nullptr);
             if (control) {
@@ -206,6 +256,9 @@ int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& met
                 }
             }
         }
+    }
+    if (qore_raise_http_header_text_error(text_error, xsink)) {
+        return -1;
     }
     if (method.empty() || path.empty()) {
         xsink->raiseException("HTTP2-ERROR", "HTTP/2 request '%s' header is missing or empty",
@@ -3459,6 +3512,13 @@ public:
             return nullptr;
         }
 
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
+            return nullptr;
+        }
+
         qore_socket_private* priv = qore_socket_private::get(*sock);
         Http2SessionPtr h2_ref = priv->h2_session.get();
         Http2Session* h2 = h2_ref.get();
@@ -3534,12 +3594,14 @@ public:
     }
 
 private:
-    DLLLOCAL static void setHeaders(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-        qore_get_http_header_pairs(headers, out);
+    DLLLOCAL void setHeaders(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
+        qore_get_http_header_pairs(headers, out, text_error);
     }
 
     QoreSocket* sock;
     Action action;
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
     int32_t stream_id = 0;
     int status_code = 0;
     std::string method;
@@ -4837,8 +4899,10 @@ static void qore_socket_exec_set_http_chunk_prefix(QoreString& prefix, size_t si
 
 static int qore_socket_exec_send_http_chunked_body_trailer(QoreSocket* s, const QoreHashNode* trailer,
         int source, int timeout_ms, ExceptionSink* xsink) {
-    // the values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(trailer, "SOCKET-SEND-ERROR", xsink)) {
+    // a trailer section is checked as over HTTP/2 and HTTP/3 (q_check_http_trailers()): a name that is not a token
+    // or a value with a CR or LF would end it and start another message, and a field that frames or routes the
+    // message, is specific to the connection, or is processed before the content cannot be in it
+    if (q_check_http_trailers(trailer, "SOCKET-SEND-ERROR", xsink)) {
         return -1;
     }
     qore_socket_private* priv = qore_socket_private::get(*s);
@@ -13412,8 +13476,9 @@ int EventStreamAction::nextFrameLocked(size_t& off, bool& pushed, ExceptionSink*
         }
         std::string name(reinterpret_cast<const char*>(p + hpos), name_len);
         if (headers->existsKey(name.c_str())) {
+            // the name that the peer sent is given valid in the default encoding (qore#9064)
             failAtLocked(off, "AWS-EVENT-STREAM-FORMAT-ERROR", new QoreStringNodeMaker("duplicate event header: %s",
-                name.c_str()), xsink);
+                qore_msg_text(name.c_str()).c_str()), xsink);
             return -1;
         }
         hpos += name_len;
@@ -24478,8 +24543,11 @@ SocketHttp2SendResponsePollOperation::SocketHttp2SendResponsePollOperation(Excep
         : SocketPollSocketOperationBase(sock), h2_session(h2_session_param), stream_id(stream_id),
           status_code(status_code), is_connect(is_connect) {
 
-    // Build headers as vector of pairs to support duplicate header names (e.g., set-cookie)
-    qore_get_http_header_pairs(headers, hdr_pairs);
+    // Build headers as vector of pairs to support duplicate header names (e.g., set-cookie); a value that cannot be
+    // converted to UTF-8 is refused before anything is sent
+    if (qore_get_http_header_pairs(headers, hdr_pairs, xsink)) {
+        return;
+    }
 
     init(xsink, defer_init);
     if (*xsink) {
@@ -24728,7 +24796,9 @@ SocketHttp2SendStreamingResponsePollOperation::SocketHttp2SendStreamingResponseP
     // Build headers map; extract Content-Length for short-stream detection
     // so EOF before the declared length can be reported to the peer via
     // RST_STREAM (matching the H1 "server closes the connection" behavior).
-    qore_get_http_header_pairs(headers, header_pairs);
+    if (qore_get_http_header_pairs(headers, header_pairs, xsink)) {
+        return;
+    }
     if (const std::string* cl_val = qore_find_http_header(header_pairs, "content-length")) {
         const char* str_val = cl_val->c_str();
         char* endptr = nullptr;

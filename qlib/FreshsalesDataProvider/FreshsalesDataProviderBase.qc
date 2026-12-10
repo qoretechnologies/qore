@@ -213,8 +213,9 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
         accompanying numeric \c code is surfaced only when it differs from the HTTP status.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         if (body.typeCode() != NT_HASH) {
             return desc;
         }
@@ -234,7 +235,7 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
         if (!msg.val()) {
             return desc;
         }
-        if (code_val.typeCode() == NT_INT && code_val != ex.arg.status_code) {
+        if (code_val.typeCode() == NT_INT && code_val != arg.status_code) {
             desc += sprintf(": %s (code: %d)", msg, code_val);
         } else if (code_val.typeCode() == NT_STRING && code_val.val()) {
             desc += sprintf(": %s (code: %s)", msg, code_val);

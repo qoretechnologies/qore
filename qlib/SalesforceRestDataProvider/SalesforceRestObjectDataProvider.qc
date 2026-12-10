@@ -254,10 +254,11 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             resp = doRestCommand("POST", url, rec);
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            hash<auto> ex_arg = ex.arg{"request_path", "status_code", "body"};
+            hash<auto> arg = get_exception_arg_hash(ex.arg);
+            hash<auto> ex_arg = arg{"request_path", "status_code", "body"};
             # check for duplicate record error
-            if (ex.arg.body[0].errorCode == "DUPLICATE_VALUE"
-                && (*string id = (ex.arg.body[0].message =~ x/record with id: ([0-9a-zA-Z]+)/)[0])) {
+            if (arg.body[0].errorCode == "DUPLICATE_VALUE"
+                && (*string id = (arg.body[0].message =~ x/record with id: ([0-9a-zA-Z]+)/)[0])) {
                 ex.desc = sprintf("%s: %s", ex.err, ex.desc);
                 ex.err = "DUPLICATE-RECORD";
                 ex_arg.id = id;
@@ -294,7 +295,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             resp = doRestCommand("PATCH", url, rec);
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            throw ex.err, ex.desc, ex.arg{"request_path", "status_code", "body"};
+            throw ex.err, ex.desc, get_exception_arg_hash(ex.arg){"request_path", "status_code", "body"};
         }
         if (!resp.body.success) {
             throw "UPSERT-ERROR", sprintf("error upserting record with external ID %y = %y: %y", extid, rec{extid},
@@ -359,7 +360,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             doRestCommand("PATCH", url, set);
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            throw ex.err, ex.desc, ex.arg{"request_path", "status_code", "body"};
+            throw ex.err, ex.desc, get_exception_arg_hash(ex.arg){"request_path", "status_code", "body"};
         }
     }
 
@@ -370,7 +371,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             doRestCommand("DELETE", url);
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            throw ex.err, ex.desc, ex.arg{"request_path", "status_code", "body"};
+            throw ex.err, ex.desc, get_exception_arg_hash(ex.arg){"request_path", "status_code", "body"};
         }
     }
 

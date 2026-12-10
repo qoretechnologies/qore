@@ -63,8 +63,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         @param url the target URL for requests made with a connection manager; any user information is sent with
         HTTP basic authentication, and any path is ignored, as locations are URI paths
         @param opts request options for a connection manager: \c headers (default request headers),
-        \c error_passthru, \c redirect_passthru, \c max_redirects, \c timeout (in milliseconds), and
-        \c encoding_passthru
+        \c error_passthru, \c redirect_passthru, \c max_redirects (at most the manager's own \c max_redirects
+        option, which bounds every request of the manager), \c timeout (in milliseconds), and \c encoding_passthru
 
         @throw LOCATION-ERROR \a client is neither an \c HTTPClient nor a connection manager, or no URL was given
         for a connection manager
