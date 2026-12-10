@@ -318,6 +318,7 @@ struct ModuleLoadFailCacheHolder;
 static constinit thread_local ModuleLoadFailCacheHolder* module_load_fail_cache_ptr = nullptr;
 static constinit thread_local int module_load_fail_cache_depth = 0;
 static constinit thread_local bool module_load_last_init_failed = false;
+static constinit thread_local bool module_load_last_other_thread_failed = false;
 
 struct ModuleLoadFailCacheHolder {
     uint64_t seen_gen = 0;
@@ -346,46 +347,37 @@ static ModuleLoadFailCacheHolder* get_module_load_fail_cache() {
     return module_load_fail_cache_ptr;
 }
 
-static bool is_uncacheable_error_code(const char* err) {
+static bool is_cacheable_error_code(const char* err) {
     if (!err || !*err) {
-        return true;
+        return false;
     }
-    // Transient / resource / stack errors and caller-policy denials must never be cached (qore#8988 fu1 B1)
-    return !strcmp(err, "STACK-LIMIT-EXCEEDED")
-        || !strcmp(err, "PARSE-STACK-LIMIT-EXCEEDED")
-        || !strcmp(err, "THREAD-CANCELLED")
-        || !strcmp(err, "PROGRAM-INTERRUPTED")
-        || !strcmp(err, "MEMORY-ALLOCATION-ERROR")
-        || !strcmp(err, "PARSE-LOCK-DEADLOCK")
-        || !strcmp(err, "AOT-MODULE-STALE")
-        || !strcmp(err, "FILESYSTEM-ACCESS-DENIED")
-        || !strcmp(err, "NETWORK-ACCESS-DENIED")
-        || !strcmp(err, "PROCESS-ACCESS-DENIED")
-        || !strcmp(err, "SANDBOX-ACCESS-DENIED")
-        || !strcmp(err, "SANDBOX-ERROR")
-        || !strcmp(err, "MODULE-POLICY-ERROR")
-        || !strcmp(err, "SECURITY-ERROR")
-        || !strcmp(err, "PARSE-OPTION-ERROR")
-        || !strcmp(err, "INVALID-FUNCTION-ACCESS")
-        || !strcmp(err, "SANDBOX-REGISTRATION-ERROR");
+    // Allowlist of deterministic module-load and parse failure codes safe to memoize within a parse session
+    // (qore#8988 fu2 S1).  All transient, resource, stack, sandbox, policy, and user-thrown errors are excluded
+    // by default.
+    return !strcmp(err, "LOAD-MODULE-ERROR")
+        || !strcmp(err, "MODULE-LOAD-ERROR")
+        || !strcmp(err, "PARSE-EXCEPTION")
+        || !strcmp(err, "PARSE-TYPE-ERROR")
+        || !strcmp(err, "PARSE-ERROR")
+        || !strcmp(err, "MODULE-PARSE-OPTION-MASK-ERROR");
 }
 
-static bool is_uncacheable_module_load_error(const ExceptionSink& xsink) {
+static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
     if (qore_has_thread_stack_error(xsink)) {
-        return true;
+        return false;
     }
     const QoreException* head = qore_es_private::get(xsink)->head;
     if (!head) {
-        return true;
+        return false;
     }
-    // Walk the entire exception chain so an uncacheable error later in the chain is never cached
+    // Walk the entire exception chain so an uncacheable error anywhere in the chain prevents caching
     for (const QoreException* e = head; e; e = e->next) {
         QoreStringValueHelper err_str(e->err);
-        if (is_uncacheable_error_code(err_str->c_str())) {
-            return true;
+        if (!is_cacheable_error_code(err_str->c_str())) {
+            return false;
         }
     }
-    return false;
+    return true;
 }
 
 #ifdef DEBUG
@@ -4354,6 +4346,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
 
     bool prev_init_failed = module_load_last_init_failed;
     module_load_last_init_failed = false;
+    bool prev_other_thread_failed = module_load_last_other_thread_failed;
+    module_load_last_other_thread_failed = false;
 
     bool local_not_found = false;
     bool* nf_ptr = not_found ? not_found : &local_not_found;
@@ -4362,12 +4356,15 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
 
     bool this_init_failed = module_load_last_init_failed;
     module_load_last_init_failed = prev_init_failed;
+    bool this_other_thread_failed = module_load_last_other_thread_failed;
+    // Propagate other-thread MLS_FAILED to an enclosing load that failed as a consequence (qore#8988 fu2 B1')
+    module_load_last_other_thread_failed = prev_other_thread_failed || (!rv && xsink && this_other_thread_failed);
 
-    if (cache && !rv && xsink && !this_init_failed) {
+    if (cache && !rv && xsink && !this_init_failed && !this_other_thread_failed) {
         // Only cache if no global invalidation occurred during loadModuleInternBody()
         cache->syncGen();
         if (cache->seen_gen == start_gen) {
-            if (!is_uncacheable_module_load_error(xsink)) {
+            if (is_cacheable_module_load_error(xsink)) {
                 const QoreException* head = qore_es_private::get(xsink)->head;
                 if (head) {
                     ModuleLoadFailEntry entry;
@@ -4516,7 +4513,9 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
         }
         if (e.state == MLS_FAILED) {
             // the owning thread's load failed; propagate rather than silently re-running a broken
-            // binary init in every waiter (thundering herd)
+            // binary init in every waiter (thundering herd).  Mark thread-local flag so the waiting
+            // thread never caches another thread's failure under its own key (qore#8988 fu2 B1').
+            module_load_last_other_thread_failed = true;
             std::string err = e.err.empty() ? std::string("LOAD-MODULE-ERROR") : e.err;
             std::string desc = e.desc;
             const bool err_sandboxed = e.err_sandboxed;

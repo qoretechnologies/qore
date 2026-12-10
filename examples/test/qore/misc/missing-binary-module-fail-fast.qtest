@@ -33,10 +33,16 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \multiParseErrorChainTest());
         addTestCase("S2: cross-thread module registration invalidates active cache (P45x)",
             \crossThreadInvalidationTest());
-        addTestCase("S3: PO_NO_FILESYSTEM and SandboxManager key fields isolate failures",
+        addTestCase("S3: PO_NO_EXTERNAL_PROCESS and SandboxManager target key fields isolate failures",
             \poAndSandboxKeyIsolationTest());
         addTestCase("B1: restricted non-sandboxed caller failure does not poison trusted load",
             \restrictedNonSandboxedCallerIsolationTest());
+        addTestCase("B1': cross-thread MLS_FAILED from restricted/sandboxed thread is not cached (px3/px4)",
+            \crossThreadFailedLoadNotCachedTest());
+        addTestCase("S1: allowlist refuses caching FILESYSTEM-ACCESS-DENIED under same key (m6/m15)",
+            \allowlistPreventsCachingPolicyDenialTest());
+        addTestCase("S2: caller sandbox identity and script_dir key fields isolate failures (m1/m5)",
+            \callerSandboxAndScriptDirKeyIsolationTest());
         set_return_value(main());
     }
 
@@ -508,50 +514,64 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
     }
 
     poAndSandboxKeyIsolationTest() {
-        # S3: kill m1 (po_restrictions) and m2 (own_sm_id) by failing on a restricted / sandboxed Program and
-        # then loading the exact same module spec on an unrestricted / allowed Program within the same session.
+        # S2: verify target Program PO and SandboxManager isolation with cacheable error codes
+        # (PARSE-EXCEPTION and LOAD-MODULE-ERROR) within a single parse session.
+        # Note: in Program::loadModule(), ProgramRuntimeParseContextHelper switches getProgram() to the target
+        # Program, so caller_* key fields also separate these cases; target po_restrictions and own/creator_sm_id
+        # provide defence in depth for entry points where ctx_pgm != getProgram() (loadProviderModule, loadModuleForReexport).
         string dir = tmp.path + "/keyiso";
+        string moddir = dir + "/mods";
         mkdir(dir);
-        writeFile(dir + "/KeyIsoPo8988.qm",
-            "%modern\nmodule KeyIsoPo8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
-            "public int sub key_po_val() { return 1; }\n");
-        writeFile(dir + "/KeyIsoSm8988.qm",
+        mkdir(moddir);
+        writeFile(moddir + "/KeyIsoPo8988.qm",
+            "%modern\nmodule KeyIsoPo8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EXTERNAL_PROCESS\";\n"
+            "}\n"
+            "public int sub key_po_val() { system(\"true\"); return 1; }\n");
+        writeFile(moddir + "/KeyIsoSm8988.qm",
             "%modern\nmodule KeyIsoSm8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
             "public int sub key_sm_val() { return 2; }\n");
         writeFile(dir + "/HoldKeyIso8988.qm", sprintf(
             "%%modern\nmodule HoldKeyIso8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
-            "    domains = \"EMBEDDED_LOGIC,MODULES\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,EXTERNAL_PROCESS\";\n"
             "    init = sub () {\n"
-            "        # 1. PO_NO_FILESYSTEM vs unrestricted (same path spec, same session)\n"
-            "        Program pr(PO_NEW_STYLE | PO_NO_FILESYSTEM);\n"
-            "        bool pr_failed = False;\n"
-            "        try { pr.loadModule('%s/KeyIsoPo8988.qm'); } catch (hash<ExceptionInfo> ex) { pr_failed = True; }\n"
-            "        if (!pr_failed) { throw 'SETUP-ERR', 'PO_NO_FILESYSTEM load should fail'; }\n"
+            "        # 1. PO_NO_EXTERNAL_PROCESS target fails with cacheable PARSE-EXCEPTION, unrestricted succeeds\n"
+            "        Program pr(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);\n"
+            "        string pr_err = '';\n"
+            "        try { pr.loadModule('%s/KeyIsoPo8988.qm'); } catch (hash<ExceptionInfo> ex) { pr_err = ex.err; }\n"
+            "        if (pr_err != 'PARSE-EXCEPTION') { throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION, got %%y', pr_err); }\n"
             "        Program pu(PO_NEW_STYLE);\n"
             "        pu.loadModule('%s/KeyIsoPo8988.qm');\n"
-            "        # 2. Restrictive SandboxManager vs permissive SandboxManager (same path spec, same session)\n"
+            "        # 2. Tenant-chosen module owned by sm_owner: target ps1 (sm_other) fails with cacheable\n"
+            "        #    LOAD-MODULE-ERROR, then target ps2 (sm_owner) succeeds.\n"
+            "        SandboxManager sm_owner();\n"
+            "        sm_owner.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program p_owner(PO_NEW_STYLE);\n"
+            "        p_owner.setSandboxManager(sm_owner);\n"
+            "        p_owner.loadModule('%s/KeyIsoSm8988.qm');\n"
+            "        SandboxManager sm_other();\n"
+            "        sm_other.addFilesystemAllowedPath('%s', QSEC_READ);\n"
             "        Program ps1(PO_NEW_STYLE);\n"
-            "        SandboxManager sm1();\n"
-            "        ps1.setSandboxManager(sm1);\n"
-            "        bool ps1_failed = False;\n"
-            "        try { ps1.loadModule('%s/KeyIsoSm8988.qm'); } catch (hash<ExceptionInfo> ex) { ps1_failed = True; }\n"
-            "        if (!ps1_failed) { throw 'SETUP-ERR', 'restrictive sandbox load should fail'; }\n"
+            "        ps1.setSandboxManager(sm_other);\n"
+            "        string ps1_err = '';\n"
+            "        try { ps1.loadModule('KeyIsoSm8988'); } catch (hash<ExceptionInfo> ex) { ps1_err = ex.err; }\n"
+            "        if (ps1_err != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR, got %%y', ps1_err); }\n"
             "        Program ps2(PO_NEW_STYLE);\n"
-            "        SandboxManager sm2();\n"
-            "        sm2.addFilesystemAllowedPath('%s', QSEC_READ);\n"
-            "        ps2.setSandboxManager(sm2);\n"
-            "        ps2.loadModule('%s/KeyIsoSm8988.qm');\n"
+            "        ps2.setSandboxManager(sm_owner);\n"
+            "        ps2.loadModule('KeyIsoSm8988');\n"
+            "        ps2.parse('int sub f() { return key_sm_val(); }', 'ps2');\n"
+            "        if (ps2.callFunction('f') != 2) { throw 'CHECK-ERR', 'unexpected key_sm_val'; }\n"
             "    };\n"
-            "}\n", dir, dir, dir, dir, dir));
+            "}\n", moddir, moddir, moddir, moddir, moddir));
         Program main_p(PO_NEW_STYLE);
         main_p.parse(sprintf("%%requires %s/HoldKeyIso8988.qm\nint sub ok() { return 2; }\n", dir), "keyiso-main");
-        assertEq(2, main_p.callFunction("ok"), "PO and SandboxManager key fields isolated failures");
+        assertEq(2, main_p.callFunction("ok"), "PO and SandboxManager target key fields isolated failures");
     }
 
     restrictedNonSandboxedCallerIsolationTest() {
-        # B1: a restricted (non-sandboxed) caller with PO_NO_PROCESS_CONTROL calling tp.loadModule() on a
-        # trusted Program fails with PARSE-EXCEPTION (not a policy-denial error code); trusted code then
-        # calling tp.loadModule() for the same module in the same session MUST succeed.
+        # B1: a restricted (non-sandboxed) caller with PO_NO_EXTERNAL_PROCESS calling tp.loadModule() on a
+        # trusted Program fails with PARSE-EXCEPTION (cacheable); trusted code then calling tp.loadModule()
+        # for the same module in the same session MUST succeed (kills m2).
         string dir = tmp.path + "/restr_caller";
         string other = dir + "/other";
         mkdir(dir);
@@ -579,5 +599,165 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         main_p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires HoldRestr8988\nint sub ok() { return 77; }\n", dir),
             "restr-caller-main");
         assertEq(77, main_p.callFunction("ok"), "trusted load after restricted non-sandboxed caller failure succeeded");
+    }
+
+    crossThreadFailedLoadNotCachedTest() {
+        # B1' (px3/px4): When thread A (restricted or sandboxed) fails to load M9 and waiting trusted thread B
+        # observes MLS_FAILED inside %try-module, thread B MUST NOT cache thread A's failure under B's own key;
+        # the immediately following %requires M9 in the same parse of B must succeed.
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires Debug build (dbg_module_load_hold/waiters/release)");
+        }
+        foreach bool with_sandbox in (False, True) {
+            string tag = with_sandbox ? "px4" : "px3";
+            string dir = tmp.path + "/" + tag;
+            mkdir(dir);
+            string h_name = "H9_" + tag + "_8988";
+            string m_name = "M9_" + tag + "_8988";
+            writeFile(dir + "/" + h_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "public int sub h9_%s() { system(\"true\"); return 9; }\n", h_name, tag));
+            writeFile(dir + "/" + m_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub m9_%s() { return h9_%s(); }\n", m_name, dir, h_name, tag, tag));
+
+            assertTrue(call_function("dbg_module_load_hold", h_name), tag + ": hold registered");
+            on_exit call_function("dbg_module_load_release", h_name);
+            Counter done(2);
+            string ra = "unset";
+            string rb = "unset";
+            background sub () {
+                on_exit done.dec();
+                Program xa(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+                if (with_sandbox) {
+                    SandboxManager sm();
+                    sm.addFilesystemAllowedPath(dir, QSEC_READ);
+                    xa.setSandboxManager(sm);
+                }
+                try {
+                    xa.loadModule(dir + "/" + m_name + ".qm");
+                    ra = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    ra = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", h_name, 1, 20000);
+            background sub () {
+                on_exit done.dec();
+                Program pb(PO_NEW_STYLE);
+                try {
+                    pb.parse(sprintf(
+                        "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                        "%%requires %s/%s.qm\n"
+                        "int sub g() { return m9_%s(); }\n"
+                        "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                        dir, m_name, dir, m_name, tag), "pb-" + tag);
+                    rb = sprintf("ok g=%d miss=%y", pb.callFunction("g"), pb.callFunction("miss"));
+                } catch (hash<ExceptionInfo> ex) {
+                    rb = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", m_name, 1, 20000);
+            call_function("dbg_module_load_release", h_name);
+            done.waitForZero();
+            assertRegex("PARSE-EXCEPTION", ra, tag + ": restricted/sandboxed thread A failed as expected");
+            assertEq("ok g=9 miss=True", rb, tag + ": trusted thread B did not cache A's MLS_FAILED");
+        }
+    }
+
+    allowlistPreventsCachingPolicyDenialTest() {
+        # S1: Under the EXACT SAME Program and SandboxManager (identical ModuleLoadFailKey), a
+        # FILESYSTEM-ACCESS-DENIED failure must NOT be cached; once the SandboxManager allows the path
+        # within the same active parse session, the second load succeeds (kills m6 and m15).
+        string dir = tmp.path + "/allowlist";
+        string dir_b = dir + "/b";
+        mkdir(dir);
+        mkdir(dir_b);
+        writeFile(dir_b + "/AllowTarget8988.qm",
+            "%modern\nmodule AllowTarget8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub allow_val_8988() { return 42; }\n");
+        writeFile(dir + "/HoldAllow8988.qm", sprintf(
+            "%%modern\nmodule HoldAllow8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program p(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        p.setSandboxManager(sm);\n"
+            "        string err1 = '';\n"
+            "        try { p.loadModule('%s/AllowTarget8988.qm'); } catch (hash<ExceptionInfo> ex) { err1 = ex.err; }\n"
+            "        if (err1 != 'FILESYSTEM-ACCESS-DENIED') { throw 'SETUP-ERR', sprintf('expected FILESYSTEM-ACCESS-DENIED, got %%y', err1); }\n"
+            "        # Grant access on the SAME SandboxManager (same sandbox_id -> identical ModuleLoadFailKey)\n"
+            "        sm.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        p.loadModule('%s/AllowTarget8988.qm');\n"
+            "        p.parse('int sub v() { return allow_val_8988(); }', 'p-allow');\n"
+            "        if (p.callFunction('v') != 42) { throw 'CHECK-ERR', 'unexpected allow_val_8988'; }\n"
+            "    };\n"
+            "}\n", dir_b, dir_b, dir_b));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldAllow8988.qm\nint sub ok() { return 42; }\n", dir), "allow-main");
+        assertEq(42, main_p.callFunction("ok"), "FILESYSTEM-ACCESS-DENIED was not cached under same key");
+    }
+
+    callerSandboxAndScriptDirKeyIsolationTest() {
+        # S2: kill m1 (caller sandbox identity) and m5 (script_dir).
+        string dir = tmp.path + "/m1m5";
+        string moddir = dir + "/mods";
+        string sdir1 = dir + "/sdir1";
+        string sdir2 = dir + "/sdir2";
+        mkdir(dir);
+        mkdir(moddir);
+        mkdir(sdir1);
+        mkdir(sdir2);
+        writeFile(moddir + "/CallerSbMod8988.qm",
+            "%modern\nmodule CallerSbMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub caller_sb_val() { return 31; }\n");
+        writeFile(sdir2 + "/RelMod8988.qm",
+            "%modern\nmodule RelMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub rel_mod_val() { return 32; }\n");
+        writeFile(dir + "/HoldM1M5_8988.qm", sprintf(
+            "%%modern\nmodule HoldM1M5_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        # 1. Tenant-chosen module owned by sm_owner: two sandboxed callers (both PO_NEW_STYLE,\n"
+            "        #    caller_untrusted=true, caller_may_load_native=false) call tp.loadModule('CallerSbMod8988')\n"
+            "        #    on the SAME unrestricted target tp.  csb1 (sm_other) fails with cacheable LOAD-MODULE-ERROR;\n"
+            "        #    csb2 (sm_owner) succeeds -> only m1's caller-sandbox identity fields separate them (kills m1).\n"
+            "        SandboxManager sm_owner();\n"
+            "        sm_owner.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program p_owner(PO_NEW_STYLE);\n"
+            "        p_owner.setSandboxManager(sm_owner);\n"
+            "        p_owner.loadModule('%s/CallerSbMod8988.qm');\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        tp.setSandboxManager(sm_owner);\n"
+            "        SandboxManager sm_other();\n"
+            "        sm_other.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program csb1(PO_NEW_STYLE);\n"
+            "        csb1.setSandboxManager(sm_other);\n"
+            "        csb1.parse('string sub f(Program p) { try { p.loadModule(\"CallerSbMod8988\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }', 'csb1');\n"
+            "        string r1 = csb1.callFunction('f', tp);\n"
+            "        if (r1 != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR, got %%y', r1); }\n"
+            "        Program csb2(PO_NEW_STYLE);\n"
+            "        csb2.setSandboxManager(sm_owner);\n"
+            "        csb2.parse('string sub f(Program p) { p.loadModule(\"CallerSbMod8988\"); return \"ok\"; }', 'csb2');\n"
+            "        string r2 = csb2.callFunction('f', tp);\n"
+            "        if (r2 != 'ok') { throw 'CHECK-ERR', sprintf('csb2 load failed: %%y', r2); }\n"
+            "        tp.parse('int sub v1() { return caller_sb_val(); }', 'tp-v1');\n"
+            "        if (tp.callFunction('v1') != 31) { throw 'CHECK-ERR', 'unexpected caller_sb_val'; }\n"
+            "        # 2. Same relative spec './RelMod8988.qm' in two Programs with different script_dir (kills m5).\n"
+            "        Program p1(PO_NEW_STYLE);\n"
+            "        p1.setScriptPath('%s/a.q');\n"
+            "        string e1 = '';\n"
+            "        try { p1.parse(\"%%requires ./RelMod8988.qm\\n\", '%s/a.q'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR for sdir1, got %%y', e1); }\n"
+            "        Program p2(PO_NEW_STYLE);\n"
+            "        p2.setScriptPath('%s/b.q');\n"
+            "        p2.parse(\"%%requires ./RelMod8988.qm\\nint sub v2() { return rel_mod_val(); }\\n\", '%s/b.q');\n"
+            "        if (p2.callFunction('v2') != 32) { throw 'CHECK-ERR', 'unexpected rel_mod_val'; }\n"
+            "    };\n"
+            "}\n", moddir, moddir, moddir, sdir1, sdir1, sdir2, sdir2));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldM1M5_8988.qm\nint sub ok() { return 63; }\n", dir), "m1m5-main");
+        assertEq(63, main_p.callFunction("ok"), "caller sandbox identity and script_dir isolated failures");
     }
 }
