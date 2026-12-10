@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Schema
+
+%exec-class MigrationScriptTest
+
+#! Minimal AbstractDatasource recording SQL statements, commits, and rollbacks without external DB drivers
+class ScriptTestDatasource inherits AbstractDatasource {
+    public {
+        list<string> executed = ();
+        int commits = 0;
+        int rollbacks = 0;
+    }
+
+    string getDriverName() { return "mock"; }
+    *string getUserName() { return NOTHING; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "mock"; }
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "utf8"; }
+    *string getHostName() { return NOTHING; }
+    *int getPort() { return NOTHING; }
+    auto getServerVersion() { return "1.0"; }
+    auto getClientVersion() { return "1.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "mock"}; }
+    string getConfigString() { return "mock:"; }
+    auto getOption(string opt) { return NOTHING; }
+    auto select(string sql, ...) { return {}; }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRow(string sql, ...) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    auto exec(string sql, ...) { executed += sql; return 1; }
+    auto vexec(string sql, *softlist<auto> vargs) { executed += sql; return 1; }
+    auto execRaw(string sql) { executed += sql; return 1; }
+    nothing beginTransaction() {}
+    nothing commit() { ++commits; }
+    nothing rollback() { ++rollbacks; }
+}
+
+#! Tests Schema::MigrationExecutor script migrations end to end (qore#9216)
+class MigrationScriptTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MigrationScript", "1.0", \ARGV) {
+        addTestCase("script migration runs end to end via MigrationExecutor", \scriptEndToEndTest());
+        addTestCase("script migration via execute_migration_action()", \executeMigrationActionTest());
+        addTestCase("script migration runtime error rolls back transaction", \scriptRuntimeErrorRollbackTest());
+        addTestCase("script migration syntax error throws PARSE-EXCEPTION and rolls back", \scriptSyntaxErrorTest());
+        addTestCase("script migration missing migrate() throws NO-FUNCTION and rolls back", \scriptMissingEntryPointTest());
+        addTestCase("script migration denied at AL_UNTRUSTED access level", \scriptAccessDeniedTest());
+        set_return_value(main());
+    }
+
+    private writeScript(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    scriptEndToEndTest() {
+        TmpDir td("qore-9216-");
+        string script_path = td.path + "/migrate_v2.q";
+        writeScript(script_path, "
+%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> schema_info, int verbose) {
+    ds.execRaw(sprintf(\"UPDATE meta SET ver = %y, v = %d\", schema_info.name ?? \"none\", verbose));
+}
+");
+        ScriptTestDatasource ds();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 2);
+        list<auto> migrations = ({
+            "version": "2.0",
+            "post_align": ({
+                "id": "run_script",
+                "action": "script",
+                "file": script_path,
+            },),
+        },);
+        exec.executeMigrations(migrations, "1.0", "2.0", "post_align", NOTHING, {"name": "test_schema", "version": "2.0"});
+        assertEq(1, ds.executed.size(), "migration script executed exactly one SQL statement");
+        assertEq("UPDATE meta SET ver = \"test_schema\", v = 2", ds.executed[0],
+            "migration script received ds, schema_info, and verbose");
+        assertEq(1, ds.commits, "successful script migration commits");
+        assertEq(0, ds.rollbacks, "successful script migration does not roll back");
+    }
+
+    executeMigrationActionTest() {
+        TmpDir td("qore-9216-act-");
+        string script_path = td.path + "/action_migrate.q";
+        writeScript(script_path, "
+%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> schema_info, int verbose) {
+    ds.execRaw(\"INSERT INTO log VALUES ('ok')\");
+}
+");
+        ScriptTestDatasource ds();
+        bool ddl_notified = False;
+        Schema::execute_migration_action(ds, {
+            "id": "act_script",
+            "action": "script",
+            "file": script_path,
+        }, Schema::AL_TRUSTED, 0, nothing sub (AbstractDatasource changed_ds, list<string> tables) {
+            ddl_notified = True;
+        });
+        assertEq(("INSERT INTO log VALUES ('ok')",), ds.executed);
+        assertEq(1, ds.commits);
+        assertEq(0, ds.rollbacks);
+        assertTrue(ddl_notified, "script action triggers DDL change callback");
+    }
+
+    scriptRuntimeErrorRollbackTest() {
+        TmpDir td("qore-9216-err-");
+        string script_path = td.path + "/fail_migrate.q";
+        writeScript(script_path, "
+%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> schema_info, int verbose) {
+    ds.execRaw(\"DELETE FROM t\");
+    throw \"SCRIPT-BOOM\", \"intentional migration failure\";
+}
+");
+        ScriptTestDatasource ds();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 0);
+        assertThrows("SCRIPT-BOOM", "intentional migration failure", \exec.executeMigrations(), (({
+            "version": "2.0",
+            "post_align": ({"id": "fail_step", "action": "script", "file": script_path},),
+        },), "1.0", "2.0", "post_align"));
+        assertEq(1, ds.executed.size());
+        assertEq(0, ds.commits, "failed script migration must not commit");
+        assertEq(1, ds.rollbacks, "failed script migration must roll back");
+    }
+
+    scriptSyntaxErrorTest() {
+        TmpDir td("qore-9216-syn-");
+        string script_path = td.path + "/bad_syntax.q";
+        writeScript(script_path, "%modern\nsub migrate( { broken syntax\n");
+        ScriptTestDatasource ds();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 0);
+        assertThrows("PARSE-EXCEPTION", \exec.executeMigrations(), (({
+            "version": "2.0",
+            "post_align": ({"id": "syn_step", "action": "script", "file": script_path},),
+        },), "1.0", "2.0", "post_align"));
+        assertEq(0, ds.commits);
+        assertEq(1, ds.rollbacks);
+    }
+
+    scriptMissingEntryPointTest() {
+        TmpDir td("qore-9216-nofn-");
+        string script_path = td.path + "/no_migrate.q";
+        writeScript(script_path, "%modern\nsub other_fn() {}\n");
+        ScriptTestDatasource ds();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 0);
+        assertThrows("NO-FUNCTION", \exec.executeMigrations(), (({
+            "version": "2.0",
+            "post_align": ({"id": "nofn_step", "action": "script", "file": script_path},),
+        },), "1.0", "2.0", "post_align"));
+        assertEq(0, ds.commits);
+        assertEq(1, ds.rollbacks);
+    }
+
+    scriptAccessDeniedTest() {
+        TmpDir td("qore-9216-deny-");
+        string script_path = td.path + "/denied.q";
+        writeScript(script_path, "%modern\nsub migrate(AbstractDatasource ds, *SqlUtil::Tables t, *hash<auto> s, int v) { ds.execRaw(\"SHOULD NOT RUN\"); }\n");
+        ScriptTestDatasource ds();
+        Schema::MigrationExecutor exec(ds, Schema::AL_UNTRUSTED, 0);
+        assertThrows("MIGRATION-ACCESS-ERROR", \exec.executeMigrations(), (({
+            "version": "2.0",
+            "post_align": ({"id": "deny_step", "action": "script", "file": script_path},),
+        },), "1.0", "2.0", "post_align"));
+        assertEq(0, ds.executed.size());
+    }
+}
