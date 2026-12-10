@@ -19,6 +19,7 @@ class ServerSentEventHandlerOptionKeyInvalidEncodingTest inherits QUnit::Test {
     constructor() : QUnit::Test("ServerSentEventHandlerOptionKeyInvalidEncodingTest", "1.0") {
         addTestCase("names that are not valid in their encodings", \invalidNames());
         addTestCase("values that are not valid in their encodings", \invalidValues());
+        addTestCase("the serialization of an SseObservableBridge", \bridgeSerialization());
         set_return_value(main());
     }
 
@@ -43,6 +44,26 @@ class ServerSentEventHandlerOptionKeyInvalidEncodingTest inherits QUnit::Test {
         checkException("SERVERSENTEVENTHANDLER-OPTION-ERROR", "value: valid", getError(sub () {
             new ServerSentEventHandler::ServerSentEventHandler(NOTHING, {"heartbeat": "zz"});
         }), "^option \"heartbeat\" value \"zz\" cannot be converted to");
+    }
+
+    #! the serialization of an SseObservableBridge was written with "%y"
+    bridgeSerialization() {
+        foreach string str in (invalidStrings()) {
+            checkException("SSE-BRIDGE-OPTION-ERROR", "bridge serialization " + str.encoding(), getError(sub () {
+                new SseObservableBridge(new DataProvider::Observable(), {"serialization": str});
+            }), "^unsupported serialization a string that is not valid in its encoding; valid values: ");
+            # a serialization that a subclass set without the check of the constructor
+            SseObservableBridgeInvalidSerialization bridge(str);
+            checkException("SSE-BRIDGE-STATE-ERROR", "bridge state serialization " + str.encoding(), getError(sub () {
+                bridge.serialize(1);
+            }), "^unknown serialization a string that is not valid in its encoding$");
+        }
+        checkException("SSE-BRIDGE-OPTION-ERROR", "bridge serialization valid", getError(sub () {
+            new SseObservableBridge(new DataProvider::Observable(), {"serialization": "zz"});
+        }), "^unsupported serialization \"zz\"; valid values: ");
+        # a valid value is accepted as before
+        SseObservableBridgeInvalidSerialization bridge("json");
+        assertEq("1", bridge.serialize(1));
     }
 
     #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
@@ -73,5 +94,16 @@ class ServerSentEventHandlerOptionKeyInvalidEncodingTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             return ex;
         }
+    }
+}
+
+#! a bridge whose serialization is set after the check of the constructor
+class SseObservableBridgeInvalidSerialization inherits SseObservableBridge {
+    constructor(string ser) : SseObservableBridge(new DataProvider::Observable()) {
+        serialization = ser;
+    }
+
+    string serialize(auto v) {
+        return serializeValue(v);
     }
 }
