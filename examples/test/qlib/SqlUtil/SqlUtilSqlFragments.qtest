@@ -46,7 +46,8 @@ hash<auto> sub run(AbstractDatasource ds, string entry, auto value, string drv, 
     try {
         sql = call(ds, entry, value, drv, suffix);
     } catch (hash<ExceptionInfo> ex) {
-        return {\"r\": (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) ? \"DB-SANDBOX-ERROR\" : ex.err};
+        return {\"r\": (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) ? \"DB-SANDBOX-ERROR\" : ex.err,
+            \"err\": ex.err, \"desc\": ex.desc};
     }
     return {\"r\": \"ok\", \"sql\": sql};
 }
@@ -265,6 +266,27 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             # rows with a list of values, with the operator in every row
             return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq(value), \"v\": (1, 2)}));
         }
+        # the sequence names of insert operators in a record of a table data provider
+        case \"DbTableDataProvider createRecord\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecord({\"id\": iop_seq(value), \"v\": 1});
+            return;
+        case \"DbTableDataProvider createRecord currval\": {
+            AbstractDataProvider dp = (new DbDataProvider(ds)).getChildProvider(\"t_seq\");
+            dp.createRecord({\"id\": iop_seq(\"s_fr\"), \"v\": 1});
+            dp.createRecord({\"id\": iop_seq_currval(value), \"v\": 2});
+            return;
+        }
+        case \"DbTableDataProvider createRecordsBulk\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(({\"id\": iop_seq(value), \"v\": 1},
+                {\"id\": iop_seq(value), \"v\": 2}));
+            return;
+        case \"DbTableDataProvider bulk inserter\": {
+            AbstractDataProviderBulkOperation op = (new DbDataProvider(ds)).getChildProvider(\"t_seq\")
+                .getBulkInserter();
+            op.queueData({\"id\": iop_seq(value), \"v\": (1, 2)});
+            op.flush();
+            return;
+        }
         # the template of a recursive query, whose native types are the type names of casts
         case \"recursive cast\": {
             list<auto> l = map $1.lvl, (new Table(ds, \"t_data\")).getTable().selectRows({
@@ -459,6 +481,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             addTestCase(db_name + ": data provider indexes", \dataProviderTest(), name);
             addTestCase(db_name + ": the library's own description", \libraryDescriptionTest(), name);
             addTestCase(db_name + ": sequence names", \sequenceNameTest(), name);
+            addTestCase(db_name + ": sequence names through a data provider", \dataProviderSequenceTest(), name);
             addTestCase(db_name + ": native bulk load names", \bulkLoadNameTest(), name);
             addTestCase(db_name + ": library code that sets up a table from the database", \libraryCallerTest(), name);
         }
@@ -657,8 +680,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
 
     #! the sequence names of insert operators: a name is taken, any other is refused, also where the immediate caller
     #! of SqlUtil is library code (on PostgreSQL, the driver module, which overrides the insert, and which writes the
-    #! SQL of a bulk insert itself); SQLite has no sequences: its tables do not have the operators, and the unknown
-    #! operator is refused first, as for the host
+    #! SQL of a bulk insert itself); SQLite has no sequences: its tables do not have the operators, which are refused
+    #! as for the host, but a name that is not only a name is refused first
     sequenceNameTest(string name) {
         checkDb(name);
         list<hash<auto>> cases = ();
@@ -671,10 +694,50 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
                 cases += {"entry": entry, "value": "\"s fr\"", "ok": False, "host_ok": entry !~ /currval/};
                 cases += map ("entry": entry, "value": $1, "ok": False), invalid[1..];
             } else {
-                cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": False), valid + invalid;
+                # the name is checked before the operator, which SQLite does not have (the currval case inserts
+                # with iop_seq("s_fr") first, which fails there)
+                cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": False), valid;
+                cases += map ("entry": entry, "value": $1, "ok": entry =~ /currval/, "host_ok": False), invalid;
             }
         }
         check(name, cases);
+    }
+
+    #! the sequence names of insert operators in the records of a table data provider: a name that is not only a name
+    #! is refused with DB-SANDBOX-ERROR itself (not wrapped in CREATE-RECORD-ERROR), and the message names it; a name
+    #! with a schema is taken (on SQLite, whose tables have no sequence operators, as for the host)
+    dataProviderSequenceTest(string name) {
+        checkDb(name);
+        string schema = name == "pgsql" ? PgsqlRunSchema::getName() : "main";
+        list<string> valid = ("s_fr", schema + ".s_fr");
+        list<string> invalid = ("\"s fr\"", "x'); drop table t_data; --", "a.b.s_fr", "s_fr; drop table t_data");
+        list<hash<auto>> cases = ();
+        foreach string entry in (("DbTableDataProvider createRecord", "DbTableDataProvider createRecord currval",
+                "DbTableDataProvider createRecordsBulk", "DbTableDataProvider bulk inserter")) {
+            cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": name == "pgsql"), valid;
+            # the host takes a quoted name of a sequence that it has
+            # on SQLite the currval case inserts with iop_seq("s_fr") first, which fails there
+            cases += map ("entry": entry, "value": $1, "ok": name == "sqlite" && entry =~ /currval/,
+                "host_ok": name == "pgsql" && $1 == "\"s fr\"" && entry !~ /currval/), invalid;
+        }
+        check(name, cases);
+        # the error of a refused name is DB-SANDBOX-ERROR itself, and names the argument
+        foreach bool strict in ((False, True)) {
+            Program p = tenant(name, sprintf("frdps-%s-%d-%d", name, strict, ++seq), strict, False);
+            Datasource ds(connstr(name));
+            on_exit ds.rollback();
+            SandboxManager::transferObjectToProgram(ds, p);
+            foreach hash<auto> c in (cases) {
+                if (c.ok) {
+                    continue;
+                }
+                hash<auto> res = p.callFunction("run", ds, c.entry, c.value, Drivers{name}, sprintf("m%d", ++seq));
+                string what = sprintf("%s: %s: %s: %y", name, strict ? "strict tenant" : "tenant", c.entry, c.value);
+                assertEq("DB-SANDBOX-ERROR", res.err, what);
+                assertTrue(res.desc.find(sprintf("the sequence name %y of insert operator", c.value)) >= 0,
+                    what + ": " + res.desc);
+            }
+        }
     }
 
     #! the table and column names of a native bulk load (a method of the core, which the driver writes into the SQL):
