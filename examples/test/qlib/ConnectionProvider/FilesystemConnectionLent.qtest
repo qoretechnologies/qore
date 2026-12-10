@@ -33,6 +33,68 @@ string sub get_dir(object conn, bool connect = True) {
         return ex.err + \": \" + ex.desc;
     }
 }
+#! gets the connection's async client; returns what happened
+string sub get_async(object conn, bool connect = True) {
+    try {
+        conn.getAsync(connect);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! pings the connection; returns what happened: the error that is thrown, or the ping result's text
+string sub ping_conn(object conn, bool throw_exception) {
+    try {
+        hash<auto> h = conn.ping(throw_exception);
+        return h.ok ? \"ok\" : sprintf(\"ping: %s (%y)\", h.info, h.ex);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! starts the polling ping of the connection; returns what happened
+string sub start_poll(object conn) {
+    try {
+        conn.startPollConnect();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! starts a poll request on the connection; returns what happened
+string sub start_poll_request(object conn) {
+    try {
+        conn.startPollRequest(\"GET\", \"/x\", NOTHING);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! gets the connection's unconnected client for a poll operation; returns what happened
+string sub get_poll_impl(object conn) {
+    try {
+        conn.getPollImpl();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! gets the connection's data provider; returns what happened
+string sub get_provider(object conn, *string subtype, *hash<auto> opts) {
+    try {
+        if (subtype) {
+            conn.getDataProvider(subtype, opts);
+        } else {
+            conn.getDataProvider(opts);
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! returns the status in the connection's information
+string sub get_status(object conn) {
+    return conn.getInfo().status;
+}
 #! asks for the connection's information; returns what happened
 string sub get_info(object conn) {
     try {
@@ -61,7 +123,17 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
     constructor() : QUnit::Test("lent file connection: the borrower learns no host path", "1.0", \ARGV) {
         addTestCase("get() does not name the host's directory", \getTest());
         addTestCase("get() without a connection check does not name the host's directory", \getNoConnectTest());
-        addTestCase("get() of the connections that read files does not name them", \fileOptionsTest());
+        addTestCase("get() and getAsync() of the connections that read files do not name them", \fileOptionsTest());
+        addTestCase("the ping and the poll operations of the connections that read files do not name them and do not "
+            "change their state", \pingAndPollTest());
+        addTestCase("a refusal of the borrower's own policy changes no state of the host's connection",
+            \policyRefusalTest());
+        addTestCase("the host's own ping names its file", \hostPingTest());
+        addTestCase("a borrower restricted from external information is not told the directory",
+            \noExternalInfoTest());
+        addTestCase("the data provider of a file connection does not name the directory", \dataProviderTest());
+        addTestCase("the information of a file connection does not show its directory in its status",
+            \shownStatusTest());
         addTestCase("a refusal of the borrower's policy does not change the connection's state", \stateTest());
         addTestCase("getInfo() works for a sandboxed borrower that asks first", \getInfoTest());
         addTestCase("the subtypes work for a sandboxed borrower that asks first", \subtypesTest());
@@ -81,11 +153,18 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
     }
 
     #! a borrower that a sandbox policy refuses the file system and the loading of modules
-    private Program getBorrower(bool no_external_info = False) {
-        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_MODULES | (no_external_info ? PO_NO_EXTERNAL_INFO : 0));
-        SandboxManager sm();
-        sm.setFilesystemDefaultPolicy(False);
-        p.setSandboxManager(sm);
+    /** @param no_external_info the borrower is restricted from external information (PO_NO_EXTERNAL_INFO)
+        @param refuse_files the borrower's sandbox policy refuses it the file system; if @ref False, the borrower is
+        restricted only from external information, and may use the file system
+    */
+    private Program getBorrower(bool no_external_info = False, bool refuse_files = True) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | (refuse_files ? PO_NO_MODULES : 0)
+            | (no_external_info ? PO_NO_EXTERNAL_INFO : 0));
+        if (refuse_files) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
+        }
         p.parse(BorrowerCode, "borrower");
         return p;
     }
@@ -109,21 +188,102 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
     }
 
-    fileOptionsTest() {
-        # the connections that read a certificate and a key: the files are the host's
+    #! the connections that read a certificate and a key: the files are the host's
+    private list<AbstractConnection> getFileOptionConnections() {
         hash<auto> o = {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"};
         hash<auto> a = {"monitor": False};
-        foreach AbstractConnection conn in ((
-                new ConnectionProvider::HttpConnection("http-conn", "", "https://127.0.0.1:1", a, o),
-                new RestClient::RestConnection("rest-conn", "", "https://127.0.0.1:1", a, o),
-                new DataStreamClient::DataStreamConnection("ds-conn", "", "https://127.0.0.1:1", a, o),
-            )) {
+        return (
+            new ConnectionProvider::HttpConnection("http-conn", "", "https://127.0.0.1:1", a, o),
+            new RestClient::RestConnection("rest-conn", "", "https://127.0.0.1:1", a, o),
+            new DataStreamClient::DataStreamConnection("ds-conn", "", "https://127.0.0.1:1", a, o),
+        );
+    }
+
+    #! checks that what a borrower was told names no host path and is the error of a refusal
+    private checkNoHostPath(string what, string res) {
+        assertEq("CONNECTION-ERROR", res.substr(0, 16), what + ": " + res);
+        assertFalse(res.find(dir) != -1, what + ": names the host's path: " + res);
+        assertFalse(res.find("cert.pem") != -1, what + ": names the host's certificate: " + res);
+        assertFalse(res.find("key.pem") != -1, what + ": names the host's key: " + res);
+    }
+
+    #! checks that the state of the connection that its users see is as it was and names no host path
+    private checkState(string what, AbstractConnection conn, hash<auto> before) {
+        assertEq(before.status, conn.status, what + ": the status of the connection");
+        assertEq(before.up, conn.up, what + ": the connection is up");
+        assertEq(before.last_check, conn.last_check, what + ": the time of the last check");
+        string status = conn.getInfo().status;
+        assertFalse(status.find(dir) != -1, what + ": the status names the host's path: " + status);
+        assertFalse(status.find("cert.pem") != -1, what + ": the status names the host's file: " + status);
+    }
+
+    fileOptionsTest() {
+        foreach AbstractConnection conn in (getFileOptionConnections()) {
             foreach bool connect in (False, True) {
                 string res = getBorrower().callFunction("get_dir", conn, connect);
-                assertEq("CONNECTION-ERROR", res.substr(0, 16), conn.name + ": " + res);
-                assertFalse(res.find(dir) != -1, conn.name + ": the error names the host's path: " + res);
-                assertFalse(res.find("cert.pem") != -1, conn.name + ": the error names the host's file: " + res);
+                checkNoHostPath(conn.name + " get(" + connect + ")", res);
+                res = getBorrower().callFunction("get_async", conn, connect);
+                checkNoHostPath(conn.name + " getAsync(" + connect + ")", res);
             }
+        }
+    }
+
+    pingAndPollTest() {
+        # the creation of the client outside get() and getAsync(): the ping, the polling ping and the client of a
+        # poll operation; the borrower's refusal is no fault of the connection: its status, whether it is up and
+        # when it was last checked are as they were for every user of the connection (qore#9177)
+        foreach bool no_external_info in (False, True) {
+            foreach AbstractConnection conn in (getFileOptionConnections()) {
+                hash<auto> before = {"status": conn.status, "up": conn.up, "last_check": conn.last_check};
+                string what = sprintf("%s (no external info: %y)", conn.name, no_external_info);
+                Program p = getBorrower(no_external_info);
+                checkNoHostPath(what + " ping(True)", p.callFunction("ping_conn", conn, True));
+                checkState(what + " ping(True)", conn, before);
+                # a ping without the flag returns the result: not ok, and without the host's path
+                string res = p.callFunction("ping_conn", conn, False);
+                assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), what + ": " + res);
+                assertFalse(res.find(dir) != -1, what + " ping(False) names the host's path: " + res);
+                assertFalse(res.find("cert.pem") != -1, what + " ping(False) names the host's file: " + res);
+                checkState(what + " ping(False)", conn, before);
+                checkNoHostPath(what + " startPollConnect()", p.callFunction("start_poll", conn));
+                checkState(what + " startPollConnect()", conn, before);
+                checkNoHostPath(what + " getPollImpl()", p.callFunction("get_poll_impl", conn));
+                checkState(what + " getPollImpl()", conn, before);
+                checkNoHostPath(what + " startPollRequest()", p.callFunction("start_poll_request", conn));
+                checkState(what + " startPollRequest()", conn, before);
+            }
+        }
+    }
+
+    policyRefusalTest() {
+        # the refusal of any policy of the borrower's sandbox is the borrower's own: it does not mark the host's
+        # connection down or write its status (qore#9177); here the sandbox refuses the network
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        ConnectionProvider::HttpConnection conn("http-net", "", "http://127.0.0.1:1", {"monitor": False});
+        hash<auto> before = {"status": conn.status, "up": conn.up, "last_check": conn.last_check};
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("get_dir", conn).substr(0, 21));
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("ping_conn", conn, True).substr(0, 21));
+        string res = p.callFunction("ping_conn", conn, False);
+        assertEq("ping: NETWORK-ACCESS-DENIED", res.substr(0, 27), res);
+        assertEq(before.status, conn.status, "the status of the connection");
+        assertEq(before.up, conn.up, "the connection is up");
+        assertEq(before.last_check, conn.last_check, "the time of the last check");
+        # the host's own failed ping marks the connection down
+        hash<auto> h = conn.ping();
+        assertFalse(h.ok);
+        assertFalse(conn.up);
+    }
+
+    hostPingTest() {
+        # the host's own ping of the same connections names the file that they cannot read
+        foreach AbstractConnection conn in (getFileOptionConnections()) {
+            hash<auto> res = conn.ping();
+            assertFalse(res.ok, conn.name + ": " + res.info);
+            assertTrue(res.info.find("cert.pem") != -1 || res.info.find(dir) != -1, conn.name + ": " + res.info);
         }
     }
 
@@ -138,6 +298,80 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
             assertEq(status, conn.status, "the status of the connection");
             assertFalse(conn.status.find(dir) != -1, "the status names the host's directory");
         }
+    }
+
+    noExternalInfoTest() {
+        # a borrower that may use the file system but may not read external information: the connection decides by
+        # the caller before it tells it anything of the file system; the directory is missing
+        foreach string location in (dir + "/missing",) {
+            FilesystemConnection conn = new ConnectionProvider::FilesystemConnection("fs-conn", "", "file://" + location,
+                {"monitor": False}, {});
+            foreach bool connect in (False, True) {
+                string res = getBorrower(True, False).callFunction("get_dir", conn, connect);
+                if (!connect && location == dir + "/missing") {
+                    # a connection that is not checked does not look for the directory
+                    assertEq("ok", res, location);
+                    continue;
+                }
+                assertEq("CONNECTION-ERROR", res.substr(0, 16), location + ": " + res);
+                assertFalse(res.find(dir) != -1, location + ": the error names the host's directory: " + res);
+                assertFalse(res.find("missing") != -1, location + ": the error names the host's directory: " + res);
+            }
+            # a borrower that may read external information, and the host, are told it
+            string res = getBorrower(False, False).callFunction("get_dir", conn);
+            assertTrue(res.find(location) != -1, location + ": " + res);
+            try {
+                conn.get();
+                assertTrue(False, "no error: " + location);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(ex.desc.find(location) != -1, location + ": " + ex.desc);
+            }
+        }
+    }
+
+    dataProviderTest() {
+        FilesystemConnection conn = getConnection();
+        # the file system policy of the borrower's sandbox refuses the directory that the data provider is locked to
+        checkNoHostPath("getDataProvider()", getBorrower().callFunction("get_provider", conn));
+        # also if it may not read external information
+        checkNoHostPath("getDataProvider() (no external info)",
+            getBorrower(True).callFunction("get_provider", conn));
+        # the refusal changes no state of the connection
+        hash<auto> before = {"status": conn.status, "up": conn.up, "last_check": conn.last_check};
+        getBorrower().callFunction("get_provider", conn);
+        getBorrower(True).callFunction("get_provider", conn);
+        checkState("getDataProvider()", conn, before);
+        # a poller of another directory: the error does not name this one for a borrower restricted from external
+        # information
+        string res = getBorrower(True, False).callFunction("get_provider", conn, "filepoller", {"path": "/"});
+        assertEq("DATA-PROVIDER-ERROR", res.substr(0, 19), res);
+        assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
+        # the host and a borrower that may read external information are told the directory that it must use
+        res = getBorrower(False, False).callFunction("get_provider", conn, "filepoller", {"path": "/"});
+        assertTrue(res.find(dir) != -1, res);
+    }
+
+    shownStatusTest() {
+        FilesystemConnection conn = new ConnectionProvider::FilesystemConnection("fs-conn", "", "file://" + dir + "/missing",
+            {"monitor": False}, {});
+        try {
+            conn.get();
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        # the host's own failed check left the directory in the status
+        assertTrue(conn.status.find(dir) != -1, conn.status);
+        assertTrue(conn.getInfo().status.find(dir) != -1, "the host is told the directory: " + conn.getInfo().status);
+        # code restricted from external information is not told
+        string status = getBorrower(True, False).callFunction("get_status", conn);
+        assertFalse(status.find(dir) != -1, "the information names the host's directory: " + status);
+        assertFalse(status.find("missing") != -1, "the information names the host's directory: " + status);
+        assertEq("CONNECTION-ERROR", status.substr(0, 16), status);
+        # code that may read it, and a connection that is fine, are shown the status
+        assertEq(conn.getInfo().status, getBorrower(False, False).callFunction("get_status", conn));
+        FilesystemConnection ok = getConnection();
+        ok.get();
+        assertEq("OK", getBorrower(True, False).callFunction("get_status", ok));
     }
 
     getInfoTest() {

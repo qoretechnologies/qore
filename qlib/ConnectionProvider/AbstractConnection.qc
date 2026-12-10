@@ -966,6 +966,7 @@ class MyDataProvider inherits AbstractDataProvider {
         }
 
         date start = now_us();
+        *date old_last_check = last_check;
         last_check = start;
 
         try {
@@ -973,6 +974,22 @@ class MyDataProvider inherits AbstractDataProvider {
         } catch (hash<ExceptionInfo> ex) {
             # the start of the ping, not last_check, which a connection made by the ping sets as well
             date delta = now_us() - start;
+            # a refusal of the calling code's file system policy is no fault of the connection: it does not mark the
+            # connection down or change its status, which every user of the connection sees, and the error does not
+            # name the host's file (qore#9177)
+            if (*hash<ExceptionInfo> refusal = getCallerFileRefusal(ex)
+                    ?? (isCallerPolicyRefusal(ex) ? ex : NOTHING)) {
+                last_check = old_last_check;
+                if (ping_flags & PF_THROW_EXCEPTION) {
+                    throw refusal.err, refusal.desc, refusal.arg;
+                }
+                return rv += {
+                    "ok": False,
+                    "time": delta,
+                    "info": sprintf("%s: %s", refusal.err, refusal.desc),
+                    "ex": check_exception_serializable(refusal),
+                };
+            }
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
             handlePingFailed(delta, ex);
@@ -1052,6 +1069,7 @@ class MyDataProvider inherits AbstractDataProvider {
             AutoLock al(state_lock);
             state = self{"status", "up"};
         }
+        state.status = getShownStatus(state.status);
         hash<ConnectionInfo> h = cast<hash<ConnectionInfo>>(state + self{
             "name", "display_name", "short_desc", "desc", "url", "monitor", "last_check", "updated",
             "loopback", "enabled", "locked", "supports_customization", "customization_status",
@@ -1081,6 +1099,21 @@ class MyDataProvider inherits AbstractDataProvider {
             h.opts = h.opts{sort(keys h.opts)};
         }
         return h;
+    }
+
+    #! Returns the status that the information of the connection shows to the calling code
+    /** Used for the \c status of getInfo() and so of getInfoAsData() and getExtendedInfo(); the base implementation
+        returns \a status; a connection whose errors name a host resource that code restricted from external
+        information must not learn reimplements it (see @ref FilesystemConnection)
+
+        @param status the status of the connection (the \c status member)
+
+        @return the status to show
+
+        @since ConnectionProvider 3.2
+    */
+    private string getShownStatus(string status) {
+        return status;
     }
 
     #! Returns the safe URL that the connection shows, made when it is shown
@@ -2161,8 +2194,14 @@ class MyDataProvider inherits AbstractDataProvider {
             return o;
         }
 
-        on_exit
-            last_check = now_us();
+        # a refusal of the calling code's own policy checked nothing of the connection: the time of its last check
+        # does not change (qore#9177)
+        bool refused;
+        on_exit {
+            if (!refused) {
+                last_check = now_us();
+            }
+        }
 
         # issue #4852: a connection that cannot be made does not mark the connection down; only a failed ping does
 
@@ -2173,8 +2212,11 @@ class MyDataProvider inherits AbstractDataProvider {
             handleConnected();
             return o;
         } catch (hash<ExceptionInfo> ex) {
-            # a refusal of the calling code's file system policy is no fault of the connection
-            checkCallerFileRefusal(ex);
+            # a refusal of the calling code's own policy is no fault of the connection: it writes no status
+            if (refused = isCallerPolicyRefusal(ex)) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             setErrorStatus(ex);
             rethrow;
         }
@@ -2192,10 +2234,55 @@ class MyDataProvider inherits AbstractDataProvider {
         @throw CONNECTION-ERROR \a ex is a \c FILESYSTEM-ACCESS-DENIED error and the calling code is sandboxed; the
         error does not name the path
     */
-    private:internal checkCallerFileRefusal(hash<ExceptionInfo> ex) {
+    private checkCallerFileRefusal(hash<ExceptionInfo> ex) {
+        if (*hash<ExceptionInfo> refusal = getCallerFileRefusal(ex)) {
+            throw refusal.err, refusal.desc, refusal.arg;
+        }
+    }
+
+    #! Returns @ref True if the error is a refusal by the policy of the sandbox that governs the calling code
+    /** Such a refusal is the calling code's own: the connection is not at fault for it, so it must not mark the
+        connection down, change its status, or change the time of its last check, which every other user of the
+        connection sees (qore#9177).  It is a refusal if the calling code is restricted and the error is one that a
+        sandbox raises, or an error that a client factory made of a refusal of the file system policy (see
+        getCallerFileRefusal())
+
+        @param ex the exception that creating or using the client raised
+
+        @since ConnectionProvider 3.2
+    */
+    private bool isCallerPolicyRefusal(hash<ExceptionInfo> ex) {
+        if (ex.err == "CONNECTION-ERROR") {
+            return ex.arg === CallerFileRefusalArg;
+        }
+        return CallerPolicyRefusals{ex.err} && SandboxManager::isRestricted();
+    }
+
+    #! Returns the error without a host path that a refusal of the calling code's file system policy becomes
+    /** The code that creates a client of the connection (the \c getImpl() methods of the connection classes) calls
+        checkCallerFileRefusal() where it creates the client, so that every way to a client (get(), getAsync(),
+        getPollImpl(), the ping and the polling ping of the connection) gives the same error, and none of them keeps
+        the refusal, which names the path, in the connection's status
+
+        @param ex the exception that creating or using the client raised
+
+        @return the \c CONNECTION-ERROR that \a ex is, or becomes for the calling code, if it is a refusal of the file
+        system policy of sandboxed calling code, which the connection is not at fault for; @ref nothing otherwise
+
+        @since ConnectionProvider 3.2
+    */
+    private *hash<ExceptionInfo> getCallerFileRefusal(hash<ExceptionInfo> ex) {
+        # already the error that the refusal becomes (a client factory converted it)
+        if (ex.err == "CONNECTION-ERROR" && ex.arg === CallerFileRefusalArg) {
+            return ex;
+        }
         if (ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted()) {
-            throw "CONNECTION-ERROR", sprintf("connection %y: the file system policy of the calling code refuses a "
-                "file or directory that the connection uses", name);
+            try {
+                throw "CONNECTION-ERROR", sprintf("connection %y: the file system policy of the calling code refuses "
+                    "a file or directory that the connection uses", name), CallerFileRefusalArg;
+            } catch (hash<ExceptionInfo> e) {
+                return e;
+            }
         }
     }
 
@@ -2273,8 +2360,12 @@ class MyDataProvider inherits AbstractDataProvider {
             watchFirstConnection(o);
             return o;
         } catch (hash<ExceptionInfo> ex) {
+            # a refusal of the calling code's own policy checked nothing of the connection (qore#9177)
+            if (isCallerPolicyRefusal(ex)) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             last_check = now_us();
-            checkCallerFileRefusal(ex);
             setErrorStatus(ex);
             rethrow;
         }
@@ -3053,6 +3144,22 @@ class MyDataProvider inherits AbstractDataProvider {
     */
     const LentRuntimeOptions = ("log", "dbglog", "logger", "yield", "start_thread", "reconnect", "connect_timeout",
         "timeout", "async_io");
+
+    #! The \c arg of the \c CONNECTION-ERROR that a refusal of the calling code's file system policy becomes
+    /** It marks an error that the connection is not at fault for: it changes no state of the connection (see
+        getCallerFileRefusal())
+    */
+    const CallerFileRefusalArg = "caller-file-refusal";
+
+    #! The errors that a sandbox raises when its policy refuses the calling code something
+    const CallerPolicyRefusals = {
+        "FILESYSTEM-ACCESS-DENIED": True,
+        "NETWORK-ACCESS-DENIED": True,
+        "PERMISSION-DENIED": True,
+        "PROCESS-ACCESS-DENIED": True,
+        "SANDBOX-ACCESS-DENIED": True,
+        "INVALID-FUNCTION-ACCESS": True,
+    };
 
     #! The connection options that name files that the module code of a connection reads
     /** Code restricted from the \c FILESYSTEM domain that is lent a connection whose scheme declares any of them uses

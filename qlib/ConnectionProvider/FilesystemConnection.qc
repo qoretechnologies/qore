@@ -240,7 +240,14 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         if (src.opts.readonly) {
             dp_opts.readonly = True;
         }
-        return create_object("FileDataProvider", dp_opts);
+        try {
+            return create_object("FileDataProvider", dp_opts);
+        } catch (hash<ExceptionInfo> ex) {
+            # the directory is refused by the file system policy of the sandbox that governs the calling code: the
+            # error does not name it (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns a \c "file" scheme redirect for the given path
@@ -407,6 +414,12 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             if (exists path && path !== ""
                 && (path.typeCode() != NT_STRING || !absolute_path(cast<string>(path))
                     || normalize_dir(cast<string>(path)) != dir)) {
+                # code restricted from external information is not told the directory (qore#9177)
+                if (!SandboxManager::callerMayReadExternalInfo()) {
+                    throw "DATA-PROVIDER-ERROR", sprintf("file connection %y: the %y data provider uses the "
+                        "connection's directory; the \"path\" option names another directory; use a connection to "
+                        "that directory instead", name, subtype);
+                }
                 throw "DATA-PROVIDER-ERROR", sprintf("file connection %y: the %y data provider uses the connection's "
                     "directory %y; the \"path\" option %y names another directory; use a connection to that "
                     "directory instead", name, subtype, dir, path);
@@ -419,7 +432,13 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             constructor_options.readonly = True;
         }
         hash<auto> dp_opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", dp_opts);
+        try {
+            return create_object(conf."class", dp_opts);
+        } catch (hash<ExceptionInfo> ex) {
+            # as getDataProvider(): the error does not name the directory (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -476,6 +495,19 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
                 safe_url, urlh.path);
         }
         return dir;
+    }
+
+    #! Returns the status that the information of the connection shows to the calling code
+    /** The error that the connection's own failed check left in its status names its directory: code restricted from
+        external information is shown a status without it (qore#9177)
+
+        @since ConnectionProvider 3.2
+    */
+    private string getShownStatus(string status) {
+        if (status == "OK" || status == "not checked" || SandboxManager::callerMayReadExternalInfo()) {
+            return status;
+        }
+        return "CONNECTION-ERROR: the last check of the connection failed";
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

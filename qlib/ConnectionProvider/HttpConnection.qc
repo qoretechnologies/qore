@@ -679,8 +679,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<auto> req_headers;
         req_headers += opts.headers;
         req_headers += headers;
-        return new HttpRequestPollOperation(url, method, path, body,
-            opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger);
+        try {
+            return new HttpRequestPollOperation(url, method, path, body,
+                opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger);
+        } catch (hash<ExceptionInfo> ex) {
+            # as getImpl(): a file that the operation reads is refused by the calling code's policy (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns options for creating a new connection
