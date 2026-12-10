@@ -3996,12 +3996,22 @@ string sql = table.getDropTriggerSql("trig_mytable");
         # the description of the native type: none when the type is not in the map, which is checked below
         *hash<auto> th;
 
+        # a native type that is not valid in its encoding is in no type map, and it cannot be written into the SQL;
+        # looking it up would raise ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(opt.native_type)) {
+            throw "COLUMN-ERROR", sprintf("%s column %y: native type %s is not registered in the native type map "
+                "(valid values: %y)", getDesc(), cname,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), otm.keys());
+        }
+
         # first try to handle non-registered type (like eg. Oracle's objects)
         if (opt.native_type && !otm.hasKey(opt.native_type) && !opt.qore_type) {
             opt.qore_type = "any";
         } else {
             # issue #4400: handle "or nothing" types
-            if (opt.qore_type && opt.qore_type[0] == "*") {
+            # a qore type that is not valid in its encoding cannot be changed; it is refused below
+            if (opt.qore_type && !DataProvider::AbstractDataProvider::isEncodingInvalid(opt.qore_type)
+                    && opt.qore_type[0] == "*") {
                 if (!exists opt.notnull) {
                     opt.notnull = False;
                 }
@@ -4010,7 +4020,11 @@ string sql = table.getDropTriggerSql("trig_mytable");
             # get native_type from registered maps
             if (!opt.native_type) {
                 hash<auto> qtm = getQoreTypeMapImpl();
-                opt.native_type = qtm{opt.qore_type};
+                # a qore type that is not valid in its encoding is in no type map; looking it up would raise
+                # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (qore#9006)
+                if (!DataProvider::AbstractDataProvider::isEncodingInvalid(opt.qore_type)) {
+                    opt.native_type = qtm{opt.qore_type};
+                }
                 if (!opt.native_type)
                     throw "COLUMN-ERROR", sprintf("%s column %y: qore type %s cannot be mapped to a column type "
                         "(valid values: %y)", getDesc(), cname,

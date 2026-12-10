@@ -292,9 +292,10 @@ module SqlUtil {
       transaction for \c forupdate and \c forshare selects and roll it back on error when the calling thread was not
       already in a transaction, matching \c selectRow(), \c selectRows(), and \c select()
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-    - the errors of a select with unknown set-operation or \c recursive keys, and of an unknown omission option, describe
-      a name that is not valid in its encoding instead of giving its invalid bytes (an omission option in UTF-16
-      raised \c ENCODING-CONVERSION-ERROR); the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a select with unknown set-operation or \c recursive keys, of an unknown omission option, and of
+      a column's native or qore type describe a name that is not valid in its encoding instead of giving its invalid
+      bytes (an omission option or a column type in UTF-16 raised \c ENCODING-CONVERSION-ERROR); a column's native
+      type that is not valid in its encoding raises \c COLUMN-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
