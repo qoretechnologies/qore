@@ -32,7 +32,7 @@
 %requires Mime >= 1.7
 %requires HttpUtil
 # masks the request target in debug output
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 
 %modern
 
@@ -189,7 +189,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       @ref DataStreamClient::DataStreamClient::resetProtocolCache() "resetProtocolCache()"
     - updated copyright year to 2026
     - added \c %strict-args compile-time requirement
-    - added debug logging support
+    - added debug logging support; the debug output never contains credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9180">issue 9180</a>)
     - updated copyright year to 2025
     - added a connection class
 

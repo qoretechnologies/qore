@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) MailgunRestClient
 # masks the request and response data in debug output
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 %requires json
 
 module MailgunDataProvider {

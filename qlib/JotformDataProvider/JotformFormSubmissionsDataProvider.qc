@@ -204,7 +204,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         @assert(rec.submission.typeCode() == NT_HASH, "submission data must be a hash");
 
         @debug(log(LoggerLevel::DEBUG, "createRecordImpl: creating submission for form %s with raw data: %y",
-            form_id, rec.submission));
+            form_id, http_mask_value(rec.submission)));
 
         # Transform to JotForm's expected format: submission[qid_subfield] = value
         hash<auto> transformed_data = transformSubmissionData(rec.submission, form_id);

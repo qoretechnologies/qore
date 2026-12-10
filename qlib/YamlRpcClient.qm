@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 1.4
 %requires YamlRpcClientIo
 # masks the request target in debug output
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 
 %modern
 
@@ -159,7 +159,8 @@ Content-Length: 118
     - added \c getAsyncImpl() to \c YamlRpcConnection returning a
       @ref yamlrpcclientiointro "YamlRpcClientIo" object for async I/O;
       call \c getAsync() on the connection to get the async variant
-    - added debug logging support
+    - added debug logging support; the debug output never contains credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9180">issue 9180</a>)
     - updated copyright year to 2025
 
     @subsection yrc_v_1_5 YamlRpcClient v1.5

@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) WaveRestClient
 # masks the request and response data in debug output
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.6
 
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
