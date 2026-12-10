@@ -17,8 +17,8 @@ headers: the budgets are calibrated for the compiler and its major version, the 
 compiler flags (CMAKE_CXX_FLAGS), the hardening macros that the compiler predefines with them, link-time optimization
 and the target (the compiler's -dumpmachine triple, which names the C library) named in the budget file, and are only
 checked for a build that matches them all (unless --force is given: any other build is skipped if it is not a Release
-build, such as one made with a multi-config generator, or one of a compiler and major version without budgets, and
-fails as MISCALIBRATED otherwise).
+build, such as one made with a multi-config generator, or one of a target or of a compiler and major version without
+budgets, and fails as MISCALIBRATED otherwise).
 
 Budgets exist for Release builds only (a budget file for another build type is an error): CI checks them in the
 build-perf job (x86_64 Release), and the frames of debug builds, whose code is not what users run, are not budgeted.
@@ -53,7 +53,8 @@ A target can have a budget file for each compiler and major version (tools/stack
 and major version>.txt, ex: stack-usage-budgets-arm64-apple-darwin-clang21.txt); the file of the build's compiler and
 major version is chosen, or else the first file of its target, which is then reported as not calibrated for it.  The
 target is the compiler's -dumpmachine triple without the version of Darwin (arm64-apple-darwin27.2.0 is
-arm64-apple-darwin).  When the build is a Release build of a compiler and major version without budgets
+arm64-apple-darwin).  When the build is a Release build of a target without a budget file (UNCALIBRATED-TARGET; the
+default file, of another target, is not checked) or of a compiler and major version without budgets
 (UNCALIBRATED-COMPILER), the check is SKIPPED, and the frames of the budgeted functions in this build are printed
 as "stack-usage-frame: " lines (also with --frames): "check-stack-usage.py --make-budgets <log>" turns them, from a
 CI job's log, into a budget file of that build's compiler, flags and target, with the margin rule of margin(): max(32,
@@ -809,10 +810,9 @@ def calibration_mismatch(settings, config):
     return None
 
 
-def select_budgets(target, directory=None, compiler=None, version=None):
-    """Returns the budget file of a target: of the stack-usage-budgets*.txt files in directory (tools/) whose @target
-    is target (without the version of Darwin), the one of the compiler and its major version if there is one, else the
-    first (which the build is then reported to be not calibrated for); or the default file if the target has none."""
+def target_budgets(target, directory=None):
+    """Returns (path, settings) of the stack-usage-budgets*.txt files in directory (tools/) whose @target is target
+    (without the version of Darwin), in the order of their names"""
     directory = Path(directory) if directory else DEFAULT_BUDGETS.parent
     found = []
     for path in sorted(directory.glob("stack-usage-budgets*.txt")):
@@ -822,6 +822,15 @@ def select_budgets(target, directory=None, compiler=None, version=None):
             continue
         if normalize_target(settings.get("target")) == normalize_target(target):
             found.append((path, settings))
+    return found
+
+
+def select_budgets(target, directory=None, compiler=None, version=None):
+    """Returns the budget file of a target: of the stack-usage-budgets*.txt files in directory (tools/) whose @target
+    is target (without the version of Darwin), the one of the compiler and its major version if there is one, else the
+    first (which the build is then reported to be not calibrated for); or the default file if the target has none
+    (which a build for it is not calibrated for: UNCALIBRATED-TARGET)."""
+    found = target_budgets(target, directory)
     for path, settings in found:
         if compiler is not None and settings["compiler"].lower() == compiler.lower() \
                 and compiler_major(settings.get("compiler-version", version)) == compiler_major(version):
@@ -971,6 +980,9 @@ def main(argv=None):
             raise InputError("%s not found: configure the build with -DQORE_STACK_USAGE_REPORT=ON" % config_path)
         budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""),
             compiler=config.get("compiler"), version=config.get("compiler-version"))
+        # a target without a budget file of its own is checked against none (the default file, of another target, is
+        # only reported); a budget file given with --budgets is the build's
+        uncalibrated_target = not args.budgets and not target_budgets(config.get("target", ""))
         try:
             settings, budgets = parse_budgets(budget_path.read_text(), str(budget_path))
         except OSError as e:
@@ -991,12 +1003,16 @@ def main(argv=None):
                     "Release builds only; per-level growth in debug builds is covered by recursion-frame-budget.qtest"
                     % build_type)
                 return args.skip_exit_code
-            # only a build of a compiler and major version that has no budget file yet is skipped (its frames make
-            # one); one that has, but differs in its flags, hardening, link-time optimization, target or compilation
-            # units, is MISCALIBRATED and fails: a change of the build must not turn the check off
-            miscalibrated = compiler_mismatch(settings, config) is None
+            # only a build of a target, or of a compiler and major version, that has no budget file yet is skipped (its
+            # frames make one); one that has, but differs in its flags, hardening, link-time optimization, target or
+            # compilation units, is MISCALIBRATED and fails: a change of the build must not turn the check off
+            miscalibrated = not uncalibrated_target and compiler_mismatch(settings, config) is None
             if args.force:
                 print("stack usage: note: the budgets are not calibrated for this build: %s" % mismatch)
+            elif uncalibrated_target:
+                print("stack usage: SKIPPED: UNCALIBRATED-TARGET: no budget file for the build's target %s (the "
+                    "default budgets, %s, are for %s; use --force to check them anyway)" % (target, budget_path,
+                    settings["target"]))
             elif miscalibrated:
                 print("stack usage: FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are "
                     "not calibrated for this build: %s (%s): restore the build's settings, or if the change is "

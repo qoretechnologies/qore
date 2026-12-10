@@ -12,6 +12,8 @@
   with another compiler or major version, or of another build type, is skipped and one with other flags or another
   target (C library) fails as MISCALIBRATED, unless --force is given, and a build directory without the
   configuration that QORE_STACK_USAGE_REPORT writes, or without .su files, is an input error;
+- a Release build of a target without a budget file is skipped (UNCALIBRATED-TARGET), not checked against the file
+  of another target;
 - a function with records but no function in the symbol tables that were read fails as NO-SYMBOL, and one whose code
   is not disassembled as NO-CODE.
 
@@ -1638,6 +1640,60 @@ class CalibrationTest(unittest.TestCase):
                 rc, out, err = run(["--skip-exit-code", "77", str(d)])
                 self.assertEqual(rc_expected, rc, "%s: %s" % (change, out + err))
                 self.assertIn(text, out)
+
+    def test_target_without_budget_file_is_skipped(self):
+        # a Release build of a target that has no budget file (riscv64, macOS on x86_64) is UNCALIBRATED-TARGET:
+        # skipped with its frames, whatever its compiler and flags, and not checked against the default file of
+        # another target; a target with a budget file is checked strictly (MISCALIBRATED below)
+        self.assertEqual([], csu.target_budgets("riscv64-linux-gnu"))
+        self.assertEqual([], csu.target_budgets("x86_64-apple-darwin24.6.0"))
+        for build in ({"target": "riscv64-linux-gnu"},
+                {"target": "riscv64-linux-gnu", "cxx_flags": "-fno-strict-aliasing -std=c++20 -fno-omit-frame-pointer",
+                    "hardening": "__SSP_STRONG__=3"},
+                {"target": "x86_64-apple-darwin24.6.0", "compiler": "AppleClang", "version": "21.0.0.21000401",
+                    "hardening": "__SSP__=1"}):
+            with build_dir(GCC_SU, **build) as d:
+                rc, out, err = run(["--skip-exit-code", "77", str(d)])
+                self.assertEqual(77, rc, "%s: %s" % (build, out + err))
+                self.assertIn("stack usage: SKIPPED: UNCALIBRATED-TARGET: no budget file for the build's target %s "
+                    "(the default budgets, %s, are for x86_64-linux-gnu" % (build["target"], csu.DEFAULT_BUDGETS), out)
+                self.assertNotIn("MISCALIBRATED", out)
+                self.assertNotIn("UNCALIBRATED-COMPILER", out)
+                self.assertIn("stack-usage-frame: @target %s\n" % csu.normalize_target(build["target"]), out)
+                rc, out, err = run([str(d)])
+                self.assertEqual(0, rc, out + err)
+                self.assertIn("UNCALIBRATED-TARGET", out)
+                # --force checks the default budgets
+                rc, out, err = run(["--force", str(d)])
+                self.assertEqual(1, rc, out + err)
+                self.assertIn("note: the budgets are not calibrated for this build: ", out)
+                self.assertIn("MISSING", out)
+        # a budget file given with --budgets is the build's: another target fails
+        with build_dir(GCC_SU, target="riscv64-linux-gnu") as d:
+            rc, out, err = run(["--budgets", str(csu.DEFAULT_BUDGETS), "--skip-exit-code", "77", str(d)])
+            self.assertEqual(1, rc, out + err)
+            self.assertIn("FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are not "
+                "calibrated for this build: target riscv64-linux-gnu, budgets for x86_64-linux-gnu", out)
+
+    def test_target_with_budget_file_is_strict(self):
+        # GNU 15 Release builds of the targets with budget files (chosen by the build's target): other flags fail as
+        # MISCALIBRATED, another major version of GCC is skipped (UNCALIBRATED-COMPILER)
+        hardening = dict(ARM64_HARDENING, **{"x86_64-linux-gnu": "_FORTIFY_SOURCE=3 __CET__=3 __SSP_STRONG__=3"})
+        for target in ("x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-alpine-linux-musl"):
+            for change, rc_expected, text in (
+                    ({"cxx_flags": "-fno-strict-aliasing -std=c++20 -fno-omit-frame-pointer"}, 1,
+                        "FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are not "
+                        "calibrated for this build: cxx-flags"),
+                    ({"build_type_flags": "-O2 -DNDEBUG"}, 1, "FAILED: MISCALIBRATED"),
+                    ({"hardening": "__SSP_STRONG__=3"}, 1, "FAILED: MISCALIBRATED"),
+                    ({"single_unit": "0"}, 1, "FAILED: MISCALIBRATED"),
+                    ({"version": "16.1.0"}, 77, "SKIPPED: UNCALIBRATED-COMPILER")):
+                with build_dir(GCC_SU, **dict({"target": target, "hardening": hardening[target]}, **change)) as d:
+                    rc, out, err = run(["--skip-exit-code", "77", str(d)])
+                    self.assertEqual(rc_expected, rc, "%s %s: %s" % (target, change, out + err))
+                    self.assertIn(text, out)
+                    self.assertIn("budgets calibrated for GNU, Release build for %s" % target, out)
+                    self.assertNotIn("UNCALIBRATED-TARGET", out)
 
     def test_made_budgets_of_a_new_compiler_pass(self):
         # the bootstrap of a new compiler major version (Apple clang 17): its build is skipped with its frames, the
