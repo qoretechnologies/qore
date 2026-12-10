@@ -175,7 +175,7 @@ public class HttpClientRequestUrlTest inherits QUnit::Test {
 
     reproducerTest() {
         # the supplied reproducer: the client is configured for origin A with a base path, and the request names
-        # an absolute URL on origin B with an empty query; send() sends that URL as a request target to origin A,
+        # an absolute URL on origin B with an empty query; send() sends that URL as a path to origin A,
         # while sendUrl() sends the request to origin B
         HTTPClient hc = client();
         string target = url_b + "/target?";
@@ -192,12 +192,14 @@ public class HttpClientRequestUrlTest inherits QUnit::Test {
         # origin A received nothing
         assertEq((), peer_a.getTargets());
 
-        # send() is unchanged: it takes a request target, not a URL, so the absolute form goes to origin A
+        # send() still takes a request target, not a URL, so the request goes to origin A; the target is sent in
+        # origin-form, so it starts with "/" (issue #9089)
         peer_a.clear();
         peer_b.clear();
         resp = hc.send("payload", "POST", target, NOTHING, False, \info);
         assertEq(200, resp.status_code);
-        assertEq(sprintf("origin-A %s", target), resp.body.toString());
+        assertEq(sprintf("origin-A /%s", target), resp.body.toString());
+        assertEq(sprintf("POST /%s HTTP/1.1", target), info."request-uri");
         assertEq((), peer_b.getTargets());
 
         # neither call changed the client

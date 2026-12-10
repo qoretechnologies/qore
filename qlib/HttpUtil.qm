@@ -1192,8 +1192,15 @@ public class HttpRedirectFollower {
         @ref HttpRedirectFollower, the \c HttpClientIo module (\c HttpClientConnectionManager::request() and
         \c requestAsync(), the \c path option of \c HttpClientRequestPollOperation) and the handlers of the
         \c FileLocationHandler module that are bound to a client.  The lower-level request APIs of the
-        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) send a target exactly as it
-        is given; a caller encodes it first, ex: with \c HttpClientIo::encode_http_request_target().
+        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) do not encode a target; a
+        caller encodes it first: the target of a URL with \c Util::get_http_request_target(), which also removes any
+        fragment, or a path and query with \c HttpClientIo::encode_http_request_target(), which encodes a \c "#".
+
+        The HTTP clients send every request with a target in origin-form, starting with \c "/" (except \c "*" for
+        an \c OPTIONS request and the target of a \c CONNECT request that is not an extended \c CONNECT): a \c "/" is
+        prefixed to a target without one by the client, not by this method, directly and through a proxy, for HTTP/1
+        and for the \c ":path" of HTTP/2 and HTTP/3, so a target can never change the host that a request is sent to
+        (qore#9089).
 
         @param target the request target: a path with any query and fragment
 

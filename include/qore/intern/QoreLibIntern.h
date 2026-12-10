@@ -2938,20 +2938,33 @@ DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err
 
 //! checks the method, request target and headers of an HTTP request to be sent
 /** The method and header names and values cannot contain NUL or other control characters than horizontal tab (see
-    q_check_http_text()).
+    q_check_http_text()), and the method must be an HTTP token (RFC 9110 section 5.6.2), so that it cannot be read as
+    more than one field of the request line (qore#9089).
 
     @param method the HTTP method, if any
     @param path the request target, if any; not shown in the exception, as a query can carry credentials
     @param headers the request headers, if any; see q_check_http_header_values()
     @param path_sent_as_is true if the request target is written to the message as given, so that it cannot contain
-    control characters either; false if it is percent-encoded before it is sent, so that only a NUL character, which
-    would cut it, is refused
+    control characters, a horizontal tab or a space either (RFC 9112 sections 3 and 3.2); false if it is
+    percent-encoded before it is sent, so that only a NUL character, which would cut it, is refused
 
     @return 0 if the request can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
         bool path_sent_as_is = true);
+
+//! checks the method and request target of a request as the bytes that are sent
+/** For a transport that takes the method and target from more than one source (such as HTTP/2, where the caller's
+    \c ":method" and \c ":path" pseudo-headers are sent), so that the values sent are checked: the method must be an
+    HTTP token (RFC 9110 section 5.6.2), and the target cannot contain whitespace or another control character
+    (qore#9089); the target is not shown in the exception, as a query can carry credentials
+
+    @return 0 if the request can be sent, -1 if not and an exception was raised with \a err and \c EINVAL as its
+    argument
+*/
+DLLLOCAL int q_check_http_request_line_parts(const char* method, size_t method_len, const char* target,
+        size_t target_len, const char* err, ExceptionSink* xsink);
 
 //! checks a string written to a line or field of an HTTP message: a request or status line or a header
 /** The string cannot contain a NUL character, which would cut it, or another control character than horizontal tab,
