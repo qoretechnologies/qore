@@ -31,6 +31,7 @@
 %requires DbDataProvider
 %requires TableMapper
 %requires BulkSqlUtil
+%requires Schema
 %requires ./PgsqlTestIsolation.qm
 
 %exec-class SqlUtilRawSqlPolicyTest
@@ -42,6 +43,7 @@ class SqlUtilRawSqlPolicyTest inherits QUnit::Test {
 %requires DbDataProvider
 %requires TableMapper
 %requires BulkSqlUtil
+%requires Schema
 const Sql = \"select id from t_data where id = 1\";
 
 # \"ok\" if the call gives the ids (1), otherwise the code of its error (DB-SANDBOX-ERROR also when it is wrapped)
@@ -202,9 +204,62 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
         \"AbstractDatabase::makeProcedure()\": e(auto sub () {
             AbstractDatabase::getDatabase(ds).makeProcedure(\"p_one\", \"select 1\");
         }),
+        # SQL source in descriptions, schemas, migrations and mappers that the code gives the library
+        \"AbstractTable::setupTable() triggers\": e(auto sub () {
+            (new Table(ds, \"t_st_\" + suffix)).getTable().setupTable(desc_with_sql(\"triggers\"));
+        }),
+        \"Table::constructor() check constraints\": e(auto sub () {
+            new Table(ds, desc_with_sql(\"check_constraints\"), \"t_tc_\" + suffix);
+        }),
+        \"AbstractDatabase::makeTable() triggers\": e(auto sub () {
+            AbstractDatabase::getDatabase(ds).makeTable(\"t_mt_\" + suffix, desc_with_sql(\"triggers\"));
+        }),
+        \"Database wrapper makeTable() triggers\": e(auto sub () {
+            (new Database(ds)).makeTable(\"t_mw_\" + suffix, desc_with_sql(\"triggers\"));
+        }),
+        \"AbstractDatabase::getAlignSql() functions\": e(auto sub () {
+            AbstractDatabase::getDatabase(ds).getAlignSql({\"functions\": {\"f_\" + suffix: \"select 1\"}});
+        }),
+        \"DataSchema::align() functions\": e(auto sub () {
+            (new DataSchema(ds, DataSchemaLoader::loadHash(schema_def(suffix) + {
+                \"functions\": {\"f_s_\" + suffix: \"select 1\"},
+            }))).align(False, -1, False);
+        }),
+        \"execute_migration_action() sql\": e(auto sub () {
+            execute_migration_action(ds, {\"action\": \"sql\", \"statements\": (Sql,)});
+        }),
+        \"MigrationExecutor::executeStep() sql\": e(auto sub () {
+            (new MigrationExecutor(ds)).executeStep({\"action\": \"sql\", \"statements\": (Sql,)});
+        }),
+        \"RawSqlStatementOutboundMapper\": r(auto sub () {
+            RawSqlStatementOutboundMapper m(ds, Sql, NOTHING, {\"id\": \"id\"});
+            return map $1.id, m.getDataRows();
+        }),
+        \"RawSqlStatementOutboundMapper::getStaticInputRecord()\": e(auto sub () {
+            RawSqlStatementOutboundMapper::getStaticInputRecord(ds, Sql);
+        }),
         # the connection that the library gives, with SQL text of the code
         \"getDatasource() then select()\": r(auto sub () {
             return (new Table(ds, \"t_data\")).getTable().getDatasource().select(Sql).id; }),
+    };
+}
+
+# a table description with SQL source under \\a key
+hash<auto> sub desc_with_sql(string key) {
+    hash<auto> rv = {\"columns\": {\"id\": {\"qore_type\": Type::Int}}};
+    rv{key} = key == \"triggers\" ? {\"tr_x\": \"for each row begin select 1; end\"} : {\"ck_x\": \"id > 0\"};
+    return rv;
+}
+
+# a DataSchema definition with a table of its own
+hash<auto> sub schema_def(string suffix) {
+    return {
+        \"schema\": {\"name\": \"rs_\" + suffix, \"version\": \"1.0\", \"version_table\": \"rs_v_\" + suffix,
+            \"version_column\": \"version\", \"version_where\": {\"name\": \"rs_\" + suffix}},
+        \"tables\": {
+            \"rs_v_\" + suffix: {\"columns\": {\"name\": {\"type\": \"text\"}, \"version\": {\"type\": \"text\"}}},
+            \"rs_t_\" + suffix: {\"columns\": {\"id\": {\"type\": \"int\"}, \"name\": {\"type\": \"text\"}}},
+        },
     };
 }
 
@@ -265,6 +320,13 @@ hash<string, string> sub structured(AbstractDatasource ds, string tname) {
             nt.insert({\"id\": 1});
             nt.drop();
         }),
+        \"DataSchema::align() tables\": e(auto sub () {
+            (new DataSchema(ds, DataSchemaLoader::loadHash(schema_def(tname)))).align(False, -1, False);
+        }),
+        \"execute_migration_action() add_column\": e(auto sub () {
+            execute_migration_action(ds, {\"action\": \"add_column\", \"table\": \"rs_t_\" + tname,
+                \"column\": \"extra\", \"type\": {\"type\": \"int\"}});
+        }),
         \"provider createChildProvider\": e(auto sub () {
             AbstractDataProvider c = prov.createChildProvider(tname, {
                 \"id\": new QoreDataField(\"id\", NOTHING, IntType),
@@ -298,7 +360,11 @@ hash<string, string> sub lent(hash<auto> o) {
             "Table wrapper getAddTriggerSql()", "AbstractDatabase::makeFunction()",
             "AbstractDatabase::makeProcedure()", "Datasource::selectColumnar()", "Datasource::selectTyped()",
             "Datasource::selectRowsTyped()", "Datasource::vexec()", "Datasource::exec()", "DatasourcePool::exec()",
-            "AbstractDatabase::tryExec()", "AbstractTable::tryExec()",
+            "AbstractDatabase::tryExec()", "AbstractTable::tryExec()", "AbstractTable::setupTable() triggers",
+            "Table::constructor() check constraints", "AbstractDatabase::makeTable() triggers",
+            "Database wrapper makeTable() triggers", "AbstractDatabase::getAlignSql() functions",
+            "DataSchema::align() functions", "execute_migration_action() sql", "MigrationExecutor::executeStep() sql",
+            "RawSqlStatementOutboundMapper::getStaticInputRecord()",
         );
 
         #! the driver modules of SqlUtil, by the name of the database
@@ -333,7 +399,7 @@ hash<string, string> sub lent(hash<auto> o) {
     globalSetUp() {
         # the library's own SQL is exempt only for library code (qore#7860): run the test with run_tests.sh, or with
         # the module's directory in QORE_MODULE_DIR
-        foreach string m in ("SqlUtil", "DbDataProvider", "TableMapper", "BulkSqlUtil") {
+        foreach string m in ("SqlUtil", "DbDataProvider", "TableMapper", "BulkSqlUtil", "Schema") {
             if (!get_module_hash(){m}.library) {
                 throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
                     "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
@@ -411,7 +477,7 @@ hash<string, string> sub lent(hash<auto> o) {
     private Program tenant(string name, string domain, bool strict, bool raw_sql) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
-            "TableMapper", "BulkSqlUtil");
+            "TableMapper", "BulkSqlUtil", "Schema");
         p.parse(Source, "code");
         p.setSandboxManager(tenantSandbox(name, domain, strict, raw_sql));
         return p;
@@ -436,7 +502,7 @@ hash<string, string> sub lent(hash<auto> o) {
     #! checks the results of sql_text(): every path refuses SQL text when the sandbox refuses it, and none does when
     #! it allows it (a driver may not support the SQL of some)
     private checkSqlText(hash<string, string> h, bool raw_sql, string label) {
-        assertEq(40, h.size(), label + ": the paths");
+        assertEq(50, h.size(), label + ": the paths");
         foreach hash<auto> i in (h.pairIterator()) {
             if (!raw_sql) {
                 assertEq("DB-SANDBOX-ERROR", i.value, label + ": " + i.key);
@@ -485,7 +551,7 @@ hash<string, string> sub lent(hash<auto> o) {
             on_exit tds.rollback();
             SandboxManager::transferObjectToProgram(tds, p);
             hash<string, string> h = p.callFunction("structured", tds, sprintf("t_new_%d", ++seq));
-            assertEq(18, h.size(), k.label + ": the operations");
+            assertEq(20, h.size(), k.label + ": the operations");
             assertEq(map {$1: "ok"}, keys h, h, k.label);
         }
     }
@@ -533,7 +599,7 @@ hash<string, string> sub lent(hash<auto> o) {
         # the host's code with a Program of its own that no sandbox governs
         Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         map h.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
-            "TableMapper", "BulkSqlUtil");
+            "TableMapper", "BulkSqlUtil", "Schema");
         h.parse(Source, "host");
         checkSqlText(h.callFunction("sql_text", ds, cs, sprintf("h%d", ++seq)), True, "a Program of the host");
     }

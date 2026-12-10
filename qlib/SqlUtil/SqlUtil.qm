@@ -534,6 +534,18 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
       @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers, \c DbExecSqlDataProvider requests,
       the \c "sql" search option of @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators,
       and index expressions
+    - the library refuses it the SQL source in a description that it gives (sqlutil_description_sql_text()): a table
+      description with keys other than the structured ones (\c triggers, \c check_constraints, \c functions, a
+      \c driver block) given to \c setupTable(), the @ref SqlUtil::Table "Table" constructor or \c makeTable(), and a
+      schema description with the source of views, functions, procedures, packages, types or materialized views given
+      to \c getAlignSql(); a schema of the Schema module that it aligns or a migration that it runs, which are checked
+      as at the untrusted access level of that module; the SQL statement of a
+      @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper"; and the \c where_sql filter
+      of the PostgreSQL vector store of the QoreRagUtils module
+
+    The values of the structured keys of a table description (the native type and the default value of a column, an
+    index expression given to SqlUtil directly, the SQL bounds of a partition) are written into the SQL as fragments
+    and are not refused here; a schema of the Schema module refuses them as at its untrusted access level.
 
     The structured operations of the library are not affected: the selects, inserts, updates, deletes and upserts of a
     table, the creation, alignment and dropping of a table from its description, and the record operations of the data
