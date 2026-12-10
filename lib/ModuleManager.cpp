@@ -231,16 +231,12 @@ struct ModuleLoadFailKey {
     std::string script_dir;
     mod_op_e op = MOD_OP_NONE;
     std::vector<int> version;
-    QoreParseOptions po_restrictions;
     QoreParseOptions dep_restrictions;
     int64 aot_relief_dom = 0;
     unsigned load_opt = 0;
     int warning_mask = 0;
     bool has_target_pgm = false;
     bool msg_restricted = false;
-    bool target_sandboxed = false;
-    uint64_t own_sm_id = 0;
-    uint64_t creator_sm_id = 0;
     bool caller_sandboxed = false;
     qore_program_id_t caller_sb_pgm_id = 0;
     uint64_t caller_sm_id = 0;
@@ -255,14 +251,14 @@ struct ModuleLoadFailKey {
     std::vector<std::string> appended_paths;
 
     bool operator<(const ModuleLoadFailKey& o) const {
-        return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
-            load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
+        return std::tie(spec, script_dir, op, version, dep_restrictions, aot_relief_dom,
+            load_opt, warning_mask, has_target_pgm, msg_restricted,
             caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
             caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted,
             caller_may_load_native, prepended_paths, appended_paths)
-            < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
+            < std::tie(o.spec, o.script_dir, o.op, o.version, o.dep_restrictions,
                 o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
-                o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
+                o.caller_sandboxed, o.caller_sb_pgm_id,
                 o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
                 o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.caller_may_load_native,
                 o.prepended_paths, o.appended_paths);
@@ -303,10 +299,11 @@ struct ModuleLoadFailEntry {
         clear();
     }
 
-    void clear() {
+    void clear() noexcept {
         if (ex_chain) {
-            ExceptionSink dummy;
-            ex_chain->del(&dummy);
+            // Non-allocating release (qore#8988 fu3 S3): cached chains contain only non-CT_USER allowlisted
+            // system/parse exceptions whose err/desc/arg/callStack hold no user-object destructors.
+            ex_chain->del(nullptr);
             ex_chain = nullptr;
         }
     }
@@ -321,6 +318,7 @@ static constinit thread_local ModuleLoadFailCacheHolder* module_load_fail_cache_
 static constinit thread_local int module_load_fail_cache_depth = 0;
 static constinit thread_local bool module_load_last_init_failed = false;
 static constinit thread_local bool module_load_last_other_thread_failed = false;
+static constinit thread_local bool module_load_last_policy_refused = false;
 
 struct ModuleLoadFailCacheHolder {
     uint64_t seen_gen = 0;
@@ -353,27 +351,42 @@ static bool is_cacheable_error_code(const char* err) {
     if (!err || !*err) {
         return false;
     }
-    // Allowlist of deterministic module-load and parse failure codes safe to memoize within a parse session
-    // (qore#8988 fu2 S1).  All transient, resource, stack, sandbox, policy, and user-thrown errors are excluded
-    // by default.
+    // Allowlist of deterministic system module-load and parse failure codes safe to memoize within a parse/load
+    // session (qore#8988 fu2 S1, fu3 B2).  MODULE-LOAD-ERROR (import-into-Program errors such as duplicate class)
+    // is excluded because its outcome depends on the target Program's contents.
     return !strcmp(err, "LOAD-MODULE-ERROR")
-        || !strcmp(err, "MODULE-LOAD-ERROR")
         || !strcmp(err, "PARSE-EXCEPTION")
         || !strcmp(err, "PARSE-TYPE-ERROR")
         || !strcmp(err, "PARSE-ERROR")
         || !strcmp(err, "MODULE-PARSE-OPTION-MASK-ERROR");
 }
 
+static bool is_cacheable_exception_arg(const QoreValue& arg) {
+    qore_type_t t = arg.getType();
+    return t == NT_NOTHING || t == NT_STRING || t == NT_INT || t == NT_FLOAT || t == NT_BOOLEAN;
+}
+
 static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
-    if (qore_has_thread_stack_error(xsink)) {
-        return false;
-    }
     const QoreException* head = qore_es_private::get(xsink)->head;
     if (!head) {
         return false;
     }
-    // Walk the entire exception chain so an uncacheable error anywhere in the chain prevents caching
+    // Walk the entire exception chain so any user-thrown (CT_USER), non-primitive value (which could carry a
+    // user destructor), or non-allowlisted error anywhere in the chain prevents caching (qore#8988 fu3 B1).
     for (const QoreException* e = head; e; e = e->next) {
+        if (e->type == CT_USER) {
+            return false;
+        }
+        if (e->err.getType() != NT_STRING) {
+            return false;
+        }
+        qore_type_t dt = e->desc.getType();
+        if (dt != NT_STRING && dt != NT_NOTHING) {
+            return false;
+        }
+        if (!is_cacheable_exception_arg(e->arg)) {
+            return false;
+        }
         QoreStringValueHelper err_str(e->err);
         if (!is_cacheable_error_code(err_str->c_str())) {
             return false;
@@ -3870,6 +3883,7 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
     // as for a file load (see loadModuleIntern()): a module that code that is not trusted chose is used only by code
     // with the same sandbox, and not by other code (issue #5986)
     if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, tpgm)) {
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot use module '%s' (%s): it "
             "was loaded from outside the module path by code that a sandbox governs or whose functional domains are "
             "restricted, and cannot be used by other code, nor by code with another sandbox", feature,
@@ -4267,22 +4281,6 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.aot_relief_dom = relief_dom;
         fail_key.has_target_pgm = (pgm != nullptr);
         if (ctx_pgm) {
-            QoreParseOptions cpo = ctx_pgm->getParseOptions();
-            fail_key.po_restrictions = (get_inherited_module_parse_options(cpo,
-                PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG) & ~QoreParseOptions::POSITIVE_OPTIONS)
-                | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
-            fail_key.target_sandboxed = qore_program_private::isSandboxed(ctx_pgm);
-            QoreSandboxManager* own_sm = nullptr;
-            QoreSandboxManager* creator_sm = nullptr;
-            qore_program_private::get(*ctx_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
-            fail_key.own_sm_id = qore_sandbox_manager_ops::getIdImpl(own_sm);
-            fail_key.creator_sm_id = qore_sandbox_manager_ops::getIdImpl(creator_sm);
-            if (own_sm) {
-                own_sm->deref();
-            }
-            if (creator_sm) {
-                creator_sm->deref();
-            }
             qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
                 fail_key.appended_paths);
         }
@@ -4336,13 +4334,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 }
                 if (it->second.ex_chain) {
                     if (!it->second.replayed) {
-                        // First cache hit in this parse: replay the full original exception chain (preserving arg,
-                        // call stack, chained exceptions, and sandboxed-origin mark; qore#7004, qore#7232, qore#9179).
+                        // First cache hit in this parse: replay the full original exception chain (QoreException's
+                        // copy constructor already preserves arg, call stack, chained exceptions, and per-node
+                        // sandboxed-origin marks; qore#7004, qore#7232, qore#9179, qore#8988 fu3 S4).
                         QoreException* copy = new QoreException(*it->second.ex_chain);
                         qore_es_private::get(xsink)->insert(copy);
-                        if (it->second.err_sandboxed) {
-                            qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
-                        }
                         it->second.replayed = true;
                     } else {
                         // Subsequent cache hits in this parse: emit a single short exception so reported exception
@@ -4368,6 +4364,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     module_load_last_init_failed = false;
     bool prev_other_thread_failed = module_load_last_other_thread_failed;
     module_load_last_other_thread_failed = false;
+    bool prev_policy_refused = module_load_last_policy_refused;
+    module_load_last_policy_refused = false;
 
     bool local_not_found = false;
     bool* nf_ptr = not_found ? not_found : &local_not_found;
@@ -4379,8 +4377,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     bool this_other_thread_failed = module_load_last_other_thread_failed;
     // Propagate other-thread MLS_FAILED to an enclosing load that failed as a consequence (qore#8988 fu2 B1')
     module_load_last_other_thread_failed = prev_other_thread_failed || (!rv && xsink && this_other_thread_failed);
+    bool this_policy_refused = module_load_last_policy_refused;
+    // Propagate policy/sandbox refusals so neither the refusing load nor its enclosing load is cached (qore#8988 fu3 S2)
+    module_load_last_policy_refused = prev_policy_refused || (!rv && xsink && this_policy_refused);
 
-    if (cache && !rv && xsink && !this_init_failed && !this_other_thread_failed) {
+    if (cache && !rv && xsink && !this_init_failed && !this_other_thread_failed && !this_policy_refused) {
         // Only cache if no global invalidation occurred during loadModuleInternBody()
         cache->syncGen();
         if (cache->seen_gen == start_gen) {
@@ -4567,6 +4568,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     // a module that code that is not trusted loaded from outside the module path does not satisfy, and cannot be
     // reloaded by, other code, nor code with another sandbox: its file and its state are the choice of that code
     if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, pgm)) {
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot use module '%s' (%s): it was "
             "loaded from outside the module path by code that a sandbox governs or whose functional domains are "
             "restricted, and cannot be used by other code, nor by code with another sandbox", name,
@@ -5609,6 +5611,7 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     // a private module is registered under a name of its own, which no other code requests
     std::string library = kind == QSL_PRIVATE_CONTAINER ? std::string() : findTrustedModule(feature);
     if (!library.empty() && kind == QSL_CONTAINER) {
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' into a "
             "Program container: code that a sandbox governs or whose functional domains are restricted cannot load "
             "a module into a Program container of its own under the name of module '%s' in the module path, which it "
@@ -5626,6 +5629,7 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
             : ((!found_in && qore_module_path_is_target_directive_choice())
                 ? "by a path that a parse directive of its own gives"
                 : "outside the module path");
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
             "path '%s': code that a sandbox governs or whose functional domains are restricted cannot load a module "
             "%s under the name of module '%s' in the module path, which it would replace for every later user",
@@ -6007,7 +6011,8 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     } else if (p) {
         // the options that replace the Program's own options of \a target are computed from its own options, not
         // from the scoped options of a parse of it in this thread (issue #6207)
-        QoreParseOptions parent_po = p == target
+        const bool is_container = (p == target);
+        QoreParseOptions parent_po = is_container
             ? qore_program_private::getSharedParseOptions(*p)
             : p->getParseOptions();
         // a dependency of an AOT module loaded as library code before the module's initialization inherits the
@@ -6017,8 +6022,13 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
         if (p == aot_dependency_relief_pgm && aot_dependency_relief_applies(module_load_frame)) {
             parent_po &= ~QoreParseOptions(aot_dependency_relief_dom);
         }
-        // PO_ENABLE_DEBUG is not propagated automatically: only from a parent that may control the process
-        inherited = get_inherited_module_parse_options(parent_po, exclude | PO_ENABLE_DEBUG);
+        // A non-sandboxed parent with PO_NO_CHILD_PO_RESTRICTIONS does not pass its restrictions to child Programs
+        // (matching qore_caller_program_creation_restrictions() and QoreProgram.cpp), so a module loaded on its
+        // behalf must not inherit restrictions that the caller check treated as absent (qore#8988 fu3).
+        if (is_container || !(parent_po & PO_NO_CHILD_PO_RESTRICTIONS) || qore_program_private::isSandboxed(p)) {
+            // PO_ENABLE_DEBUG is not propagated automatically: only from a parent that may control the process
+            inherited = get_inherited_module_parse_options(parent_po, exclude | PO_ENABLE_DEBUG);
+        }
         if ((parent_po & PO_ENABLE_DEBUG) && !(parent_po & PO_NO_PROCESS_CONTROL)) {
             inherited |= PO_ENABLE_DEBUG;
         }
@@ -6183,6 +6193,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
+        module_load_last_policy_refused = true;
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
             "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
@@ -6231,6 +6242,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
     // (qore#6874)
     if (library_dependency && !qore_caller_may_load_native_code()) {
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
             "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
             "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
@@ -7625,6 +7637,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
+        module_load_last_policy_refused = true;
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
             "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
@@ -7678,6 +7691,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
     // (qore#6874)
     if (library_dependency && !qore_caller_may_load_native_code()) {
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
             "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
             "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
@@ -7864,6 +7878,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (qore_runtime_in_library_trusted_build()) {
+        module_load_last_policy_refused = true;
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
             "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
@@ -8580,6 +8595,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     // a trusted build of library code loads only library code: the walk of the restrictions of the calling code stops
     // at its barrier, so it would add none to a module that is not library code (qore#7860)
     if (!trusted && qore_runtime_in_library_trusted_build()) {
+        module_load_last_policy_refused = true;
         xsink.raiseException("MODULE-LOAD-ERROR", "module '%s' is not library code, so it cannot be loaded in a "
             "trusted build of library code", feature ? qore_msg_text(feature).c_str() : qore_msg_path(path).c_str());
         return nullptr;
@@ -8606,6 +8622,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
         // native code is trusted code: no sandbox governs it, so code that is not trusted cannot have the process map
         // native code that it chose (qore#6776); a compiled module with its source next to it is loaded as a source
         // module instead, by the caller's fallback to the source (see loadModuleIntern())
+        module_load_last_policy_refused = true;
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", qore_msg_path_node(path), "cannot load binary module '%s': "
             "code that a sandbox governs or whose functional domains are restricted can load native code only from "
             "the module path (see the trust model of native code in the sandboxing documentation)",
