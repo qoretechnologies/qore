@@ -1331,6 +1331,9 @@ struct AsyncIoDebugHeldTimers {
         return *state;
     }
 };
+
+//! One-shot fault injection for QoreCallDispatcher::dispatchAsync() (see dbgFailNextTimerDispatch(), qore#8925)
+static std::atomic<bool> dbg_fail_next_timer_dispatch{false};
 }
 
 void AsyncIoControllerPriv::dbgHoldTimerCallbacks(bool hold) {
@@ -1343,6 +1346,10 @@ void AsyncIoControllerPriv::dbgFailNextTimerHold() {
     AsyncIoDebugHeldTimers& state = AsyncIoDebugHeldTimers::get();
     AutoLocker al(state.lock);
     state.fail_next = true;
+}
+
+void AsyncIoControllerPriv::dbgFailNextTimerDispatch(bool fail) {
+    dbg_fail_next_timer_dispatch.store(fail, std::memory_order_release);
 }
 
 bool AsyncIoControllerPriv::dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms) {
@@ -1369,10 +1376,41 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(ExceptionSink* xsink)
         AutoLocker al(state.lock);
         held.swap(state.held);
     }
-    for (auto& h : held) {
-        h.ctrl->ensureCallDispatcher();
-        h.ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(h.code, nullptr, h.owner,
-            std::move(h.sandbox_ctx), std::move(h.runtime_po), h.cb_app_id, AsyncIoSandboxContext(), h.timer_id);
+    size_t dispatched = 0;
+    bool in_dispatch = false;
+    try {
+        for (; dispatched < held.size(); ++dispatched) {
+            auto& h = held[dispatched];
+            h.ctrl->ensureCallDispatcher();
+            in_dispatch = true;
+            h.ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(h.code, nullptr, h.owner,
+                std::move(h.sandbox_ctx), std::move(h.runtime_po), h.cb_app_id, AsyncIoSandboxContext(), h.timer_id);
+            in_dispatch = false;
+        }
+    } catch (...) {
+        // If dispatchAsync() threw (in_dispatch == true), entry `dispatched` threw before enqueue() took ownership
+        // of h.code and dispatchAsync()'s catch block is responsible for claiming entry `dispatched`'s timer_id;
+        // if ensureCallDispatcher() threw (in_dispatch == false), claim entry `dispatched`'s timer_id here too.
+        // Release h.code for `dispatched` and any un-dispatched entries, claim un-dispatched entries' timer_ids,
+        // and flush/deref every h.ctrl using a per-item local sink so caller `xsink` stays clean for rethrow.
+        for (size_t i = 0; i < held.size(); ++i) {
+            auto& h = held[i];
+            ExceptionSink cleanup_xsink;
+            if (i >= dispatched) {
+                if ((i > dispatched || !in_dispatch) && h.timer_id > 0) {
+                    h.ctrl->claimDispatchedTimer(h.timer_id);
+                }
+                if (h.code) {
+                    h.code->deref(&cleanup_xsink);
+                    cleanup_xsink.clear();
+                }
+            } else {
+                h.ctrl->flushCallbacks();
+            }
+            h.ctrl->deref(&cleanup_xsink);
+            cleanup_xsink.clear();
+        }
+        throw;
     }
     // the callbacks have run when this returns
     for (auto& h : held) {
@@ -2870,6 +2908,11 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
         item.sandbox_ctx = std::move(sandbox_ctx);
         item.runtime_po = std::move(runtime_po);
         item.release_ctx = std::move(release_ctx);
+#ifdef DEBUG
+        if (item.timer_id > 0 && dbg_fail_next_timer_dispatch.exchange(false, std::memory_order_acq_rel)) {
+            throw std::bad_alloc();
+        }
+#endif
         enqueue(std::move(item));
     } catch (...) {
         if (item.timer_id > 0 && ctrl) {
@@ -4577,14 +4620,6 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         if (forked_here()) {
                             return;
                         }
-                        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself before running
-                        // the follow-up delivery task, so it does not mix with any exception from onComplete()
-                        // (qore#9112)
-                        if (work_xsink
-                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
-                                && !async_item.spop_obj->isCurrent()) {
-                            work_xsink.clear();
-                        }
                     }
                     // the result of the operation is delivered once abort() has returned; see
                     // AsyncIoControllerPriv::AbortThenDeliverTask
@@ -4617,8 +4652,26 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             task->run(&task_xsink);
                         }
                         delete task;
+                        // Filter self OBJECT-ALREADY-DELETED independently on work_xsink (abort()) and task_xsink
+                        // (the follow-up delivery task / onComplete()) before assimilating into work_xsink:
+                        // - if abort() raised a real error and onComplete() then deleted the operation and raised
+                        //   self OBJECT-ALREADY-DELETED, filtering task_xsink keeps only abort()'s real error;
+                        // - conversely, if abort() deleted the operation and raised self OBJECT-ALREADY-DELETED and
+                        //   task->run()/discard() (e.g. queue->push() on an errored Queue) raised a real error,
+                        //   filtering work_xsink prevents self OBJECT-ALREADY-DELETED from mixing with or masking
+                        //   the delivery error (qore#9112).
+                        if (work_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            work_xsink.clear();
+                        }
+                        if (task_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&task_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            task_xsink.clear();
+                        }
                         if (task_xsink && !work_xsink) {
-                            // the exception is from the operation's onComplete()
+                            // the exception is from the operation's onComplete() / delivery task
                             method_name = "onComplete";
                         }
                         work_xsink.assimilate(task_xsink);
@@ -13696,13 +13749,15 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
             "delivery and onComplete dispatch", dd.spop_obj->getClassName());
     }
     bool on_complete = dd.has_on_complete && dd.spop_obj && dd.result;
-    bool will_call_on_complete = on_complete && call_on_complete && dd.spop_obj->isCurrent();
+    bool op_current = on_complete && dd.spop_obj->isCurrent();
+    bool will_call_on_complete = op_current && call_on_complete;
     if (dd.queue && (on_complete || !dd.has_on_complete || !dd.spop_obj)) {
-        // the operation's reference is kept for onComplete() if it is called; otherwise it is handed to
-        // deliverResult(), which releases it (to a synchronous caller first; see AsyncIoSyncRelease)
-        QoreHashNode* queue_result = will_call_on_complete ? dd.result->hashRefSelf() : dd.result;
-        QoreObject* spop_obj = will_call_on_complete ? nullptr : dd.spop_obj;
-        if (!will_call_on_complete) {
+        // Keep the pre-existing release order on discard (call_on_complete == false); hand the operation's
+        // reference to deliverResult() only when onComplete() is absent or dropped because the op is deleted.
+        bool keep_for_later = on_complete && (!call_on_complete || op_current);
+        QoreHashNode* queue_result = keep_for_later ? dd.result->hashRefSelf() : dd.result;
+        QoreObject* spop_obj = keep_for_later ? nullptr : dd.spop_obj;
+        if (!keep_for_later) {
             dd.result = nullptr;
             dd.spop_obj = nullptr;
         }
@@ -13724,13 +13779,6 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
         // a child that onComplete() forked does not release the parent's operation (qore#7579)
         if (ctrl->forked()) {
             return;
-        }
-        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself while we still hold a strong
-        // reference to dd.spop_obj so its address cannot be reused (qore#9112)
-        if (*xsink
-                && qore_es_private::isDeletedObjectExceptionOnly(xsink, dd.spop_obj)
-                && !dd.spop_obj->isCurrent()) {
-            xsink->clear();
         }
     }
     // the remaining references; the last ones to the operation and everything it holds can be these (see

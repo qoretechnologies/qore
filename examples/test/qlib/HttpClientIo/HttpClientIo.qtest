@@ -1146,12 +1146,12 @@ class HttpClientIoTest inherits QUnit::Test {
         }
 
         # Missing headers entirely
-        assertThrows("HTTP2-ERROR", ":method.*missing",
+        assertThrows("HTTP2-REQUEST-ERROR", ":method.*missing",
             sub () { sock.submitHttp2Request({}); },
             NOTHING, "submitHttp2Request with empty headers should throw");
 
         # Without :method
-        assertThrows("HTTP2-ERROR", ":method.*missing",
+        assertThrows("HTTP2-REQUEST-ERROR", ":method.*missing",
             sub () {
                 sock.submitHttp2Request({
                     ":path": "/test",
@@ -1162,7 +1162,7 @@ class HttpClientIoTest inherits QUnit::Test {
             NOTHING, "submitHttp2Request without :method should throw");
 
         # Without :path
-        assertThrows("HTTP2-ERROR", ":path.*missing",
+        assertThrows("HTTP2-REQUEST-ERROR", ":path.*missing",
             sub () {
                 sock.submitHttp2Request({
                     ":method": "GET",
@@ -1173,7 +1173,7 @@ class HttpClientIoTest inherits QUnit::Test {
             NOTHING, "submitHttp2Request without :path should throw");
 
         # Empty :method
-        assertThrows("HTTP2-ERROR", ":method.*missing",
+        assertThrows("HTTP2-REQUEST-ERROR", ":method.*missing",
             sub () {
                 sock.submitHttp2Request({
                     ":method": "",
@@ -1190,9 +1190,13 @@ class HttpClientIoTest inherits QUnit::Test {
             sub () {
                 sock.submitHttp2Request({":method": binary_to_string(<00474554>, "UTF-8"), ":path": "/test"});
             });
+        assertThrows("HTTP-HEADER-ERROR", "':path' value contains a NUL character",
+            sub () {
+                sock.submitHttp2Request({":method": "GET", ":path": binary_to_string(<2f00>, "UTF-8")});
+            });
 
         # Empty :path
-        assertThrows("HTTP2-ERROR", ":path.*missing",
+        assertThrows("HTTP2-REQUEST-ERROR", ":path.*missing",
             sub () {
                 sock.submitHttp2Request({
                     ":method": "GET",

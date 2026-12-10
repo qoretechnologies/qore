@@ -63,14 +63,52 @@ if (resp.status_code != 200) {
     deliberately have different meanings for a leading slash, an empty string, and a trailing slash.
 
     |!API|!Meaning of its path or URL argument
-    |\c HTTPClient::send()|an HTTP request target on the configured origin; an empty argument selects the connection/default path. It does not perform URI-reference resolution. Even an absolute URL is sent as a target to the configured origin.
+    |\c HTTPClient::send()|an HTTP request target on the configured origin; an empty argument selects the connection/default path. It does not perform URI-reference resolution. Even an absolute URL is sent as a target to the configured origin, and a target is sent in origin-form: one without a leading slash gets one, so <tt>http://host/path</tt> is sent as <tt>/http://host/path</tt>.
     |\c HTTPClient::sendUrl()|an RFC 3986 URI reference resolved against the complete configured URL, without modifying the client. An absolute URL or <tt>//host/path</tt> can select another origin.
-    |\c HttpClientConnectionManager::request() and its async/stream APIs|the URL argument selects the origin; the separate path argument is the complete request target. The URL's path is not prepended, and an omitted/empty target selects <tt>/</tt>.
+    |\c HttpClientConnectionManager::request() and its async/stream APIs|the URL argument selects the origin; the separate path argument is the complete request target. The URL's path is not prepended, an omitted/empty target selects <tt>/</tt>, and a target without a leading slash gets one.
     |\c RestClientIo string endpoint APIs, and explicit \c RestPathMode::ApiRelative targets in either REST client|append the endpoint to the effective API root. A leading slash or a matching root prefix never makes it absolute.
     |explicit \c RestPathMode::OriginAbsolute targets in either REST client|send the supplied complete path/query on the configured origin, bypassing API-root appending. A leading slash is required; this mode never selects another host.
     |released \c RestClient string APIs|retain their legacy path composition and raw-request behavior; use the explicit target APIs when migrating code that already produces complete paths.
     |\c JsonRpcClientIo, \c YamlRpcClientIo, and external \c XmlRpcClientIo|select one fixed endpoint with \c Util::get_http_endpoint_url(); there is no per-call API-root appending or URI-reference resolution.
     |external \c SoapClient and \c SoapClientIo HTTP bindings|resolve the serialized WSDL operation reference against the selected complete endpoint. SOAP-response retrieval resolves its resource reference in the same way. SOAP envelope bindings use their fixed endpoint.
+
+    @subsection http_client_migration_qore2_targets Request Targets: Changes From Qore 2
+
+    Every HTTP client request target is sent in origin-form (RFC 9112 section 3.2.1), directly and through a proxy,
+    with the HTTP/1, HTTP/2 and HTTP/3 protocols:
+    - a target without a leading \c "/" gets one; %Qore 2 sent it as given (ex: <tt>GET x HTTP/1.1</tt>), so through a
+      plain HTTP proxy it became part of the authority of the absolute-form target and could change the host of the
+      request
+    - an absolute URL given to \c HTTPClient::send() is sent as a path of the client's origin; %Qore 2 sent it as an
+      absolute-form target. Use \c HTTPClient::sendUrl() to send a request to a URL
+    - only \c "*" for an \c OPTIONS request (whose \c effective-url is the origin alone) and the target of a \c CONNECT
+      request are sent as given
+    - a Digest authentication response gives the target as it is sent as its \c uri (the absolute-form target to a
+      plain HTTP proxy)
+    - the \c McpClient, \c A2aClient, \c AgUi and \c WebSocketClient modules send the path of their URL as
+      \c Util::get_http_request_target() returns it: percent-encoded, and without a fragment
+
+    A request that could be read in another way is refused before anything is sent:
+    - a \c CONNECT request of the caller on an HTTP/1 connection through a plain HTTP proxy, where its target would
+      name the host of the tunnel
+    - a \c CONNECT request that is not an extended \c CONNECT (without a \c :protocol pseudo-header) on an HTTP/2 or
+      HTTP/3 connection (\c HTTP2-CONNECT-UNSUPPORTED, \c HTTP3-CONNECT-UNSUPPORTED), as it would be sent with the
+      pseudo-headers of another request; support for it is
+      <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>
+    - in the low-level request APIs (\c Socket::sendHTTPMessage(), the \c HttpClientIo requests, and the HTTP/2 and
+      HTTP/3 requests of \c Socket), a method that is not an HTTP token (RFC 9110 section 5.6.2), as its bytes or as
+      its text in UTF-8, and a request target with a space or a horizontal tab, which they send as given; on HTTP/2
+      this applies to the \c ":method" and \c ":path" pseudo-headers of a request too, as they are sent in place of
+      the method and target; \c HTTPClient refuses a method that is not a token too, percent-encodes whitespace in a
+      request target, and refuses it with the \c pre_encoded_urls option
+
+    An HTTP/2 request with an invalid method or target, or with a missing or empty \c ":method" or \c ":path"
+    pseudo-header, raises \c HTTP2-REQUEST-ERROR, which is an error of the request and not of the connection: the
+    connection is not closed, a connection manager does not retry the request, and it does not stop using HTTP/2 for
+    the host. A method or target with a NUL or another control character and a missing or empty pseudo-header raised
+    \c HTTP2-ERROR before; a header value with a NUL or another control character
+    still raises \c HTTP-HEADER-ERROR, and a plain \c CONNECT \c HTTP2-CONNECT-UNSUPPORTED, which are not errors of the
+    connection either.
 
     @subsection http_client_migration_url_roots REST Root Selection
 

@@ -31779,6 +31779,13 @@ static QoreValue f_dbg_async_io_fail_next_timer_hold(const QoreListNode* params,
     return QoreValue();
 }
 
+//! Debug-only: makes the next timer dispatch in QoreCallDispatcher::dispatchAsync() throw std::bad_alloc (qore#8925)
+static QoreValue f_dbg_async_io_fail_next_timer_dispatch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    AsyncIoControllerPriv::dbgFailNextTimerDispatch(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
 //! Debug-only: waits until at least the given number of timer callbacks are held; False if the wait timed out
 static QoreValue f_dbg_async_io_wait_held_timer_callbacks(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -36471,6 +36478,25 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     for (AbstractPrivateData* pd : detached) {
         pd->deref(xsink);
     }
+    return QoreValue();
+}
+
+//! Debug-only: makes the reconnect check of the calling thread show a fault (qore#8669)
+/** qore_dbi_check_reconnect() must refuse a reconnect whose check refuses without raising an exception, and one whose
+    check raises an exception, also when the check reports that the reconnect is allowed
+
+    @param fault 0: none; 1: the check refuses without raising an exception; 2: the check raises
+    \c DBG-RECONNECT-CHECK-FAULT and allows the reconnect
+*/
+static QoreValue f_dbg_ds_reconnect_check_fault(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 fault = get_param_value(params, 0).getAsBigInt();
+    if (fault < QDS_DBG_RECONNECT_CHECK_NONE || fault > QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ds_reconnect_check_fault(): unknown fault %lld",
+            (long long)fault);
+        return QoreValue();
+    }
+    qore_ds_dbg_set_reconnect_check_fault((int)fault);
     return QoreValue();
 }
 
@@ -41211,6 +41237,45 @@ static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
         QoreStringValueHelper h(nbv, QCS_UTF16, &xsink);
         UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
             "QoreStringValueHelper: UTF-16 without a BOM is not converted");
+    }
+
+    // M8: QoreString::convertEncoding() tags generic UTF-16/UTF-32 BOM look-alikes with explicit BE and preserves
+    // literal U+FEFF on conversion to UTF-8 (qore#9024 fu5)
+    const QoreEncoding* utf32be = QEM.findCreate("UTF-32BE");
+    {
+        QoreString src_feff("\xef\xbb\xbfq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u16(src_feff.convertEncoding(QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && is(u16, "\xfe\xff\x00\x71", 4, QCS_UTF16BE),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-16 promotes to UTF-16BE");
+        std::unique_ptr<QoreString> back(u16->convertEncoding(QCS_UTF8, &xsink));
+        UT_ASSERT(c, !xsink && is(back, "\xef\xbb\xbfq", 4, QCS_UTF8),
+            "QoreString::convertEncoding: UTF-16BE U+FEFFq back to UTF-8 preserves U+FEFF");
+        std::unique_ptr<QoreString> u32(src_feff.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32, "\x00\x00\xfe\xff\x00\x00\x00\x71", 8, utf32be),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-32 promotes to UTF-32BE");
+        QoreString src_fffe("\xef\xbf\xbeq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u32_fffe(src_fffe.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32_fffe, "\x00\x00\xff\xfe\x00\x00\x00\x71", 8, utf32),
+            "QoreString::convertEncoding: UTF-8 U+FFFEq to UTF-32 keeps generic UTF-32");
+    }
+
+    // M9: QoreStringNode::createAndConvertEncoding() / QoreStringNode(str, from, to, xsink) look-alike tagging
+    {
+        SimpleRefHolder<QoreStringNode> n16(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16 && n16->getEncoding() == QCS_UTF16BE && n16->size() == 4
+            && !memcmp(n16->c_str(), "\xfe\xff\x00\x71", 4),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-16 promotes to UTF-16BE");
+        SimpleRefHolder<QoreStringNode> n32(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, utf32, &xsink));
+        UT_ASSERT(c, !xsink && n32 && n32->getEncoding() == utf32be && n32->size() == 8
+            && !memcmp(n32->c_str(), "\x00\x00\xfe\xff\x00\x00\x00\x71", 8),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-32 promotes to UTF-32BE");
+        SimpleRefHolder<QoreStringNode> n16_plain(
+            QoreStringNode::createAndConvertEncoding("q", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16_plain && n16_plain->getEncoding() == QCS_UTF16 && n16_plain->size() == 2
+            && !memcmp(n16_plain->c_str(), "\x00\x71", 2),
+            "QoreStringNode::createAndConvertEncoding: plain q to UTF-16 keeps generic UTF-16");
     }
     xsink.clear();
 }
@@ -50317,7 +50382,22 @@ static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, E
     int flags = get_param_value(params, 2).getAsBool() ? QORE_PIN_RESOLVE_LEAF_LINK : 0;
     flags |= (int)get_param_value(params, 3).getAsBigInt();
     errno = 0;
-    QorePinnedPath* pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    QorePinnedPath* pin;
+    if (get_param_value(params, 4).getAsBool()) {
+        // the path is pinned with a sink that holds an exception of the operation already, which must not decide
+        // it (qore#8669): a pinned path discards it; a refusal raises it, followed by the error of the pin
+        ExceptionSink pin_xsink;
+        pin_xsink.raiseException("DBG-PRIOR-ERROR", "an exception of the operation before the path was pinned");
+        pin = qore_pin_path(path.c_str(), mode, flags, &pin_xsink);
+        if (pin) {
+            pin_xsink.clear();
+        } else {
+            xsink->assimilate(pin_xsink);
+            return QoreValue();
+        }
+    } else {
+        pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     if (!pin) {
         if (*xsink) {
@@ -51453,7 +51533,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
     (with an error or a cancellation) and released the stream (the polling thread, within its poll pass; with a
     release Counter of 0, it only reports it; with another, it holds the I/O thread with no lock held, as described
-    below; qore#8527, qore#8819)
+    below; qore#8527, qore#8819);
+    \c "timer-before-call": a callback worker popped a fired timer work item and is about to check owner/program
+    shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
@@ -55721,6 +55803,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_async_io_fail_next_timer_hold", f_dbg_async_io_fail_next_timer_hold,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_fail_next_timer_dispatch", f_dbg_async_io_fail_next_timer_dispatch,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
     qns.addBuiltinVariant("dbg_http_send_bound_steps", f_dbg_http_send_bound_steps,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stall_ms",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "min_rate", bigIntTypeInfo, QORE_PARAM_NO_ARG, "window_ms",
@@ -56063,6 +56147,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_detached_async_io_sockets", f_dbg_release_detached_async_io_sockets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_ds_reconnect_check_fault", f_dbg_ds_reconnect_check_fault,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fault");
     qns.addBuiltinVariant("dbg_ds_arm_connection_abort", f_dbg_ds_arm_connection_abort,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
         QC_ABSTRACTDATASOURCE->getTypeInfo(), QORE_PARAM_NO_ARG, "ds",
@@ -56630,9 +56716,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
-    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 4,
+    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
-        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags");
+        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),
+        "prior_error");
     qns.addBuiltinVariant("dbg_pinned_path_op", f_dbg_pinned_path_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
         3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id", stringTypeInfo, QORE_PARAM_NO_ARG, "op", hashOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "args");

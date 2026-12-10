@@ -385,23 +385,45 @@ struct qore_encoding_private {
         return hasSwappedBom(p, len) ? swapped_enc : target_enc;
     }
 
+    //! returns the canonical encoding tag for a part derived from a generic Unicode source
+    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
+        - if \a part_len is 0, returns \a enc;
+        - if the source (\a src, \a src_len) starts with a swapped (little-endian) BOM and the part does not
+          preserve it at byte 0 (\c !at_start or \c part_len < swapped_bom.size()), returns \c swapped_enc;
+        - otherwise, if the part is not at the start of the source (\c !at_start) and its leading bytes match a
+          BOM look-alike (\c startsWithBom(part, part_len)), returns \c getFragmentEncoding(enc);
+        - ordinary parts (including parts of a BE-BOM source) keep \a enc.
+    */
+    DLLLOCAL const QoreEncoding* getPartEncoding(const QoreEncoding* enc, const char* src, size_t src_len,
+            const char* part, size_t part_len, bool at_start) const {
+        if (!part_len || !isGenericUnicode()) {
+            return enc;
+        }
+        if (hasSwappedBom(src, src_len)) {
+            return (!at_start || part_len < swapped_bom.size()) ? swapped_enc : enc;
+        }
+        return (!at_start && startsWithBom(part, part_len)) ? getFragmentEncoding(enc) : enc;
+    }
+
     //! Result of resolving a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
     struct GenericBomResolution {
-        const QoreEncoding* out_enc;
-        const QoreEncoding* eff_enc;
+        const QoreEncoding* out_enc = nullptr;
+        const QoreEncoding* eff_enc = nullptr;
         size_t bom_len = 0;
     };
 
     //! Resolves a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
     /** For UTF-8 or non-generic encodings, sets \c out_enc and \c eff_enc to \a enc and \c bom_len to 0.
-        For a generic Unicode encoding with a leading BOM, sets \c out_enc and \c eff_enc to the BOM's explicit
-        byte-order encoding and \c bom_len to the BOM byte length; when \a validate_after_bom is true and the
-        remaining byte length is not a multiple of \c out_enc->getMinCharWidth(), raises \c ENCODING-CONVERSION-ERROR
-        and returns false.  For a BOM-less generic Unicode string, keeps \c out_enc = \a enc and sets \c eff_enc to
-        \c getFragmentEncoding(enc).
+        For a generic Unicode encoding with a leading BOM, sets \c eff_enc to the BOM's explicit byte-order
+        encoding, \c out_enc to \c swapped_enc for a little-endian BOM or \a enc for a big-endian BOM (so BE-BOM
+        parts stay generic unless promoted by getPartEncoding() for a leading BOM look-alike), and \c bom_len to
+        the BOM byte length; when \a validate_after_bom is true and the remaining byte length is not a multiple of
+        \c bom_enc->getMinCharWidth(), raises \c ENCODING-CONVERSION-ERROR and returns false.  For a BOM-less generic
+        Unicode string, keeps \c out_enc = \a enc and sets \c eff_enc to \c getFragmentEncoding(enc).
     */
     DLLLOCAL static bool resolveGenericBom(const QoreEncoding* enc, const char* data, size_t len,
             GenericBomResolution& out, bool validate_after_bom = false, ExceptionSink* xsink = nullptr) {
+        assert(!validate_after_bom || xsink);
         out.out_enc = enc;
         out.eff_enc = enc;
         out.bom_len = 0;
@@ -410,13 +432,11 @@ struct qore_encoding_private {
             if (ep->isGenericUnicode()) {
                 if (const QoreEncoding* bom_enc = ep->getBomEncoding(enc, data, len, out.bom_len)) {
                     out.eff_enc = bom_enc;
-                    out.out_enc = bom_enc;
+                    out.out_enc = (bom_enc == ep->swapped_enc) ? bom_enc : enc;
                     if (validate_after_bom && (len - out.bom_len) % bom_enc->getMinCharWidth()) {
-                        if (xsink) {
-                            xsink->raiseException("ENCODING-CONVERSION-ERROR",
-                                "invalid truncated %s byte sequence of length %zu after BOM",
-                                bom_enc->getCode(), len - out.bom_len);
-                        }
+                        xsink->raiseException("ENCODING-CONVERSION-ERROR",
+                            "invalid truncated %s byte sequence of length %zu after BOM",
+                            bom_enc->getCode(), len - out.bom_len);
                         return false;
                     }
                 } else {

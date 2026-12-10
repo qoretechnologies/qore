@@ -90,6 +90,18 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par HTTP Client Request Targets Are Always in Origin-Form
+    @ref Qore::HTTPClient::send() "HTTPClient::send()" and the @ref httpclientiointro "HttpClientIo" requests prefix a
+    \c "/" to a target without one; %Qore 2 sent it as given, and an absolute URL in absolute-form, which is now a path
+    of the client's origin (use \c HTTPClient::sendUrl()); see @ref http_client_migration_qore2_targets
+    (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
+
+    @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
+    Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
+    \c HTTP2-REQUEST-ERROR), and HTTP/2 and HTTP/3 refuse a \c CONNECT that is not an extended \c CONNECT; see
+    @ref http_client_migration_qore2_targets (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue
+    9089</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
@@ -1483,10 +1495,10 @@
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
     @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
-    A connection or data provider option given a string that is not valid in its encoding raises
-    \c CONNECTION-OPTION-ERROR or \c OPTION-VALUE-ERROR, which describes the string without its value (see
-    @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"), instead
-    of \c ENCODING-CONVERSION-ERROR (UTF-16) or an error with its invalid bytes (UTF-8) (issue #9006).
+    An option given a string that is not valid in its encoding, or a list or a hash that holds one, raises the option
+    error, which describes it without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc()
+    "getErrorValueDesc()"); an option key or a connection name that is not is described without its bytes (see
+    @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
@@ -1820,6 +1832,12 @@
     UTF-32 text, and @ref Qore::ReadOnlyFile::startPollRead() "startPollRead()" with \a as_string now also strips a
     leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
     (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
+
+    @par Implicit Conversion to UTF-8 Keeps a Leading U+FEFF Character
+    Implicit conversion to UTF-8 (\c +, \c sprintf(), regex matching) now keeps a leading \c U+FEFF character instead
+    of stripping it — e.g. <tt>"" + convert_encoding(chr(0xfeff) + "q", "UTF-16BE")</tt> keeps \c U+FEFF and
+    <tt>/^A/</tt> on a BOM followed by \c U+FEFF and \c "A" is @ref False — while a generic \c "UTF-16" / \c "UTF-32"
+    byte order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
 
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
@@ -4041,9 +4059,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
-      \c split(), \c join(), \c strmul(), and \c + operands strip it (raising \c ENCODING-CONVERSION-ERROR for a
-      truncated code unit after a BOM or invalid generic \c + operands), BE-BOM strings compare equal to matching text,
-      and BOM-dropped or U+FEFF-led results use explicit tags (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+      \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a
+      truncated code unit after a BOM), LE-BOM parts use explicit LE tags, and BE/BOM-less parts and
+      \c convert_encoding() outputs stay generic unless they start with a BOM look-alike (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
 
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
@@ -6273,6 +6291,10 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
+    - an HTTP client request target without a leading \c "/" could change the host of a request sent through a plain
+      HTTP proxy; every HTTP client request target is now in origin-form, also in a Digest \c uri and in the client
+      modules that send the path of a URL (see @ref http_client_migration_qore2_targets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>)
     - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
       \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
       information; such a location is now refused, and those errors do not give it (see

@@ -1223,10 +1223,11 @@ static int AsyncIoController::addTimer(date deadline, auto user_data)
 
 //! Adds an owner-tagged timer on the global singleton
 /** Identical to @ref addTimer(date, auto) but tags the timer's callback dispatch with \a owner, so a
-    teardown path can deterministically drain a callback that has already been claimed by a worker or is
-    in progress via @ref flushCallbacksByOwner() (in addition to cancelling timers that have not yet
-    started executing with @ref cancelTimer()).  This covers the teardown race where a timer callback
-    already started or crossed the worker claim point just as the owning object is being destroyed.
+    teardown path can deterministically discard still-queued callbacks of the owner and drain any
+    callback that has already been claimed by a worker or is in progress via
+    @ref flushCallbacksByOwner() (in addition to cancelling timers that have not yet started executing
+    with @ref cancelTimer()).  This covers the teardown race where a timer callback already started or
+    crossed the worker claim point just as the owning object is being destroyed.
 
     @par Module Code and Restricted Callers
     Module code that runs for a caller that may not control threads (a Qorus service, for example, has

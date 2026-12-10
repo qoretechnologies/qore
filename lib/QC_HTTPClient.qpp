@@ -709,7 +709,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     - \c pre_encoded_urls: If @ref True "True" then all URI paths in URLs are assumed to be already
       <a href="https://en.wikipedia.org/wiki/Percent-encoding">percent encoded</a>; if this flag is set and any
       unencoded characters are sent in a URL with a new request, an exception is raised.  Characters that must require
-      percent encoding are control characters, <tt>{}|\\^[]</tt> and the backquote (grave accent) character;
+      percent encoding are control characters, the space (since %Qore 3.0), <tt>{}|\\^[]</tt> and the backquote
+      (grave accent) character;
       the URI unreserved character <tt>~</tt> is accepted unencoded (ex: <tt>/~user/catalog.xsd</tt>)
     - \c protocols: A hash describing new protocols, the key is the protocol name and the value is either an integer
       giving the default port number or a hash with \c "port" and \c "ssl" keys giving the default port number and a
@@ -1731,7 +1732,7 @@ nothing HTTPClient::disconnect() {
 
     @since %Qore 1.12
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method is not an HTTP token, or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
@@ -1787,7 +1788,7 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 
     @since %Qore 1.12
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method is not an HTTP token, or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
@@ -1816,7 +1817,7 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 
     @since %Qore 3.0
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method is not an HTTP token, or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
@@ -1834,7 +1835,7 @@ AbstractPollOperation<auto> HTTPClient::startPollSendAndStream(string method, *s
 
     @since %Qore 3.0
 
-    @throw HTTP-CLIENT-METHOD-ERROR the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR the method is not an HTTP token, or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception
 */
@@ -1900,7 +1901,10 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     any) will be assigned to the value of the \c "body" key and the HTTP status will be assigned to the
     \c "status_code" key; see @ref httpclient_response_body for how the type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -1990,7 +1994,10 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     and the HTTP status will be assigned to the \c "status_code" key; see @ref httpclient_response_body for how the
     type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2076,7 +2083,10 @@ printf("sent to %s\n", info."effective-url");
     client is not itself on one, or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the
     exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme that is not supported
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2149,7 +2159,10 @@ hash<auto> msg = httpclient.sendUrl(body, "POST", "http://other.example.com/path
     client is not itself on one, or the URL contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the URL is not shown in the
     exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme that is not supported
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2214,7 +2227,10 @@ if (resp.status_code == 200) {
     key will NOT be present as the body is left on the socket for streaming. The HTTP status will be assigned
     to the \c "status_code" key.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR status error communicating with HTTP server; note that this error is not
@@ -2494,7 +2510,10 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
     and the HTTP status will be assigned to the \c "status_code" key; see @ref httpclient_response_body for how the
     type of the body is decided.
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2597,7 +2616,10 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received
@@ -2694,7 +2716,10 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received
@@ -2768,7 +2793,10 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
       - \c "response-headers-raw": a hash of unprocessed headers with no case conversions or additional keys
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2859,7 +2887,10 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     - \c "obj": this is the owning object (so socket parameters can be changed based on headers received, such as, for example, socket character encoding)
     @param trailers_callback An optional trailer callback for message trailers to write in the outgoing chunked message; the callback takes no arguments and must return either @ref nothing or @ref hash_type "hash" giving a hash of trailers for the final chunk
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received or status error communicating with HTTP server
@@ -2964,7 +2995,10 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
       lower-case names on the wire; a header received more than once has a list of values
     - \c response-uri: the HTTP response URI
 
-    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed, or the method is not an HTTP token or contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/2: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP2-REQUEST-ERROR the request is sent with HTTP/2, and a \c ":method" or \c ":path" header in the request headers, which is sent in place of the method or path, is empty, is not an HTTP token (\c ":method"), or contains a space or a horizontal tab (\c ":path"); the request was not sent, and the error is not an error of the connection (a NUL, a NEL, a DEL or another control character in a header value raises \c HTTP-CLIENT-HEADER-ERROR) (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT and the request is sent with HTTP/3: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3; the request was not sent (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED maximum redirect count exceeded
     @throw HTTP-CLIENT-RECEIVE-ERROR unknown content encoding received

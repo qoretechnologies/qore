@@ -332,11 +332,13 @@ class StalledServer:
     """A TCP listener on a free loopback port that accepts connections but never reads from them or answers
 
     The connections are kept open until stop(); a thread accepts them, and stop() wakes it through a pipe, so that it
-    ends without a time limit or a poll.
+    ends without a time limit or a poll.  An error of the thread is kept in "error" for the test to check.
     """
 
     def __init__(self):
         self.connections = []
+        self.error = None
+        self.wake_read = self.wake_write = None
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self.listener.bind(("127.0.0.1", 0))
@@ -344,33 +346,58 @@ class StalledServer:
             self.listener.setblocking(False)
             self.port = self.listener.getsockname()[1]
             self.wake_read, self.wake_write = os.pipe()
+            self.thread = threading.Thread(target=self.accept_connections, daemon=True)
+            self.thread.start()
         except BaseException:
-            self.listener.close()
+            # nothing is left open when the listener cannot be set up or its thread cannot start
+            self.close()
             raise
-        self.thread = threading.Thread(target=self.accept_connections, daemon=True)
-        self.thread.start()
 
     def accept_connections(self):
-        while True:
-            readable, _, _ = select.select([self.listener, self.wake_read], [], [])
-            if self.wake_read in readable:
-                return
-            try:
-                connection, _ = self.listener.accept()
-            except BlockingIOError:
-                continue
-            self.connections.append(connection)
+        try:
+            while True:
+                readable, _, _ = select.select([self.listener, self.wake_read], [], [])
+                if self.wake_read in readable:
+                    return
+                try:
+                    connection, _ = self.listener.accept()
+                except (BlockingIOError, InterruptedError):
+                    continue
+                self.connections.append(connection)
+        except BaseException as error:
+            # reported to the test, which checks it
+            self.error = error
+
+    def close(self):
+        for connection in self.connections:
+            connection.close()
+        self.listener.close()
+        for fd in (self.wake_read, self.wake_write):
+            if fd is not None:
+                os.close(fd)
 
     def stop(self):
         try:
             os.write(self.wake_write, b"x")
             self.thread.join()
         finally:
-            for connection in self.connections:
-                connection.close()
-            self.listener.close()
-            os.close(self.wake_read)
-            os.close(self.wake_write)
+            self.close()
+
+
+def stall_case_limit():
+    """Returns the time limit of the qtest's stall case in seconds, from the qtest's own constants
+
+    The stall case runs StallLoads loads, each within RequestTimeout and StallMargin.
+    """
+    source = PODMAN_TEST.read_text()
+
+    def constant(name, unit=""):
+        match = re.search(rf"^\s*const {name} = ([0-9]+){unit};", source, re.M)
+        if not match:
+            raise AssertionError(f"no constant {name} in {PODMAN_TEST}")
+        return int(match.group(1))
+
+    return constant("StallLoads") * (constant("RequestTimeout", "s") + constant("StallMargin", "s"))
 
 
 @unittest.skipUnless(HAVE_QORE, f"no qore build in {BUILD_DIR} (QORE_TEST_BUILD_DIR)")
@@ -381,9 +408,6 @@ class PodmanTestStalledServerTest(unittest.TestCase):
     the qtest then starts no container and runs only its stall case, which requires every request to fail for a time
     limit and each load to end within the limits of the clients (qore#9103).
     """
-
-    # the time limits of the qtest: RequestTimeout (15 s) and StallMargin (5 s) for each of its 3 loads
-    QTEST_LIMIT = 3 * (15 + 5)
 
     def setUp(self):
         self.server = StalledServer()
@@ -399,19 +423,23 @@ class PodmanTestStalledServerTest(unittest.TestCase):
             case = tree.tests / "qlib/RestClient"
             case.mkdir(parents=True)
             shutil.copy(PODMAN_TEST, case / PODMAN_TEST.name)
-            # run_tests.sh ends the qtest at its limits plus a margin, and the runner gives it the same and a margin
-            result = tree.run(timeout=self.QTEST_LIMIT + 120, QORE_TEST_DIRS="qlib/RestClient",
-                              TEST_TIMEOUT=str(self.QTEST_LIMIT + 60),
+            # run_tests.sh ends the qtest at its own limits plus a margin, and the runner gives it the same and a margin
+            limit = stall_case_limit()
+            result = tree.run(timeout=limit + 120, QORE_TEST_DIRS="qlib/RestClient", TEST_TIMEOUT=str(limit + 60),
                               QORE_RESTCLIENT_POOL_PERF_STALL_URL=f"https://127.0.0.1:{self.server.port}")
             output = result.output
             calls = log.read_text().splitlines() if log.exists() else []
         self.assertEqual(0, result.returncode, output)
         self.assertIn("Ran 1 test case, 1 succeeded", output)
         # the clients connected: the server stalled them, it did not refuse them
+        self.assertIsNone(self.server.error)
         self.assertTrue(self.server.connections, output)
-        for label in ("RestClientPool", "RestClientIoPool", "RestClientIoPool + shared manager"):
-            self.assertIn(f"stalled {label}: 2 of 2 requests failed in ", output)
-            self.assertRegex(output, f"stalled {re.escape(label)}: thread 0 request 0: [A-Z0-9-]*TIMEOUT")
+        # each kind of client, with the connection stalled (https) and with the response stalled (http)
+        for client in ("RestClientPool", "RestClientIoPool", "RestClientIoPool + shared manager"):
+            for stage in ("connection", "response"):
+                label = f"{client} ({stage})"
+                self.assertIn(f"stalled {label}: 2 of 2 requests failed in ", output)
+                self.assertRegex(output, f"stalled {re.escape(label)}: thread 0 request 0: [A-Z0-9-]*TIMEOUT")
         # no container is started for a stalled server
         self.assertEqual([], calls, output)
 

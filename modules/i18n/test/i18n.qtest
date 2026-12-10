@@ -1105,9 +1105,14 @@ list<string> sub discover_catalogs(string domain, string locale, string path) {
         p.setSandboxManager(sm);
 
         assertEq((base_root,), p.callFunction("discover_catalogs", "billing", "root", base_dir));
-        assertThrows("FILESYSTEM-ACCESS-DENIED", auto sub() {
-            return p.callFunction("discover_catalogs", "billing", "root", "/etc");
-        });
+        # the search ends at the first denial: it raises one exception, and checks no other candidate (qore#8669)
+        try {
+            p.callFunction("discover_catalogs", "billing", "root", "/etc");
+            assertTrue(False, "the search outside the sandbox root is denied");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+            assertEq(NOTHING, ex.next, "the search ended at the first denial");
+        }
     }
 
     catalogLocaleDiscoveryTest() {

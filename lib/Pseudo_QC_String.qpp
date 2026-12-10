@@ -550,7 +550,7 @@ list<string> <string>::split(string separator, bool with_separator = False, bool
         return QoreValue();
 
     return split_intern(temp->c_str(), temp->strlen(), str->c_str() + bom.bom_len, str->strlen() - bom.bom_len,
-        bom.out_enc, with_separator, keep_trailing_empty, xsink);
+        bom.out_enc, with_separator, keep_trailing_empty, xsink, bom.bom_len > 0);
 }
 
 //! Returns a lazy @ref Qore::StringSplitIterator iterator yielding zero-copy views of each piece.

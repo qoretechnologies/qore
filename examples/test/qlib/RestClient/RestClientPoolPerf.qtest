@@ -16,10 +16,11 @@
 #   requests)
 # - QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT: test-only override of ContainerTimeout in seconds, for the check
 #   that an interrupted run leaves no container; a value below the time of the test ends the container during it
-# - QORE_RESTCLIENT_POOL_PERF_STALL_URL: test-only; the URL of a server that accepts connections but never answers.
-#   The test then starts no container and runs only "request limits against a stalled server", which checks that the
-#   time limits of the clients turn each stalled request into a recorded failure (see
-#   examples/test/runner/test_leftover_processes.py)
+# - QORE_RESTCLIENT_POOL_PERF_STALL_URL: test-only; the https:// URL of a server that accepts connections but never
+#   answers.  The test then starts no container and runs only "request limits against a stalled server", which
+#   checks that each time limit of the clients turns a stalled request into a recorded failure: with https, the TLS
+#   handshake stalls (the connection limits); with the http:// form of the same URL, the request is sent and its
+#   response stalls (the response limits); see examples/test/runner/test_leftover_processes.py
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 #
@@ -101,7 +102,8 @@ class RestClientPoolPerfTest inherits QUnit::Test {
             the performance tests (test-perf, .gitlab-ci.yml:783, which does not set TEST_TIMEOUT; the other test jobs
             exclude *Perf* tests, run_tests.sh:252).  So with these limits the container outlives any run of the test
             and is still removed when the test is interrupted or killed.  Other CI jobs set TEST_TIMEOUT=600
-            (ex: .gitlab-ci.yml:484, examples/test/docker_test/test-macos.sh:291, ci-nightly-security.sh:34), and a
+            (ex: .gitlab-ci.yml:484, examples/test/docker_test/test-macos.sh:291,
+            examples/test/docker_test/ci-nightly-security.sh:34), and a
             test can raise its own limit with a "# test-timeout:" comment (run_tests.sh:3992); under a limit above
             this time, a run that takes longer than it sees podman end the container, and its remaining requests fail
             (the test fails; nothing is left running).  QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT overrides it for
@@ -116,6 +118,9 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         #! The time that a load against a stalled server may take beyond RequestTimeout before the limits count as
         #! not applied (the time of the threads and of the error handling)
         const StallMargin = 5s;
+        #! The number of loads of the test-only stall case (each takes at most RequestTimeout and StallMargin); the
+        #! runner test takes its time limits from this constant and the two above
+        const StallLoads = 6;
     }
 
     private {
@@ -130,6 +135,9 @@ class RestClientPoolPerfTest inherits QUnit::Test {
 
         #! Base URL for REST requests over TCP
         string base_url;
+
+        #! The http:// form of the stalled server's URL in the test-only stall mode
+        string stall_http_url;
 
         #! URL for the clients that use HTTP/3 only, which reach nginx over UDP
         string h3_url;
@@ -172,7 +180,12 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         # test-only mode: the clients use the given server, which accepts connections but never answers
         *string stall_url = stallUrl();
         if (stall_url) {
+            if (stall_url !~ /^https:\/\//) {
+                throw "STALL-SETUP-ERROR", sprintf("QORE_RESTCLIENT_POOL_PERF_STALL_URL must be an https:// URL; got %y",
+                    stall_url);
+            }
             base_url = stall_url;
+            stall_http_url = regex_subst(stall_url, "^https://", "http://");
             if (m_options.verbose > 2) {
                 printf("stalled server: %s\n", base_url);
             }
@@ -648,42 +661,94 @@ http {
 
     # ── RestClientPool tests ────────────────────────────────────────────
 
-    #! Checks that the time limits of the clients end each request to a server that never answers
+    #! Checks that each time limit of the clients ends a request to a server that never answers
     /** Runs only in the test-only mode (QORE_RESTCLIENT_POOL_PERF_STALL_URL): each kind of client of the test (a
         RestClientPool, a RestClientIoPool, and a RestClientIoPool with a shared connection manager) makes requests
         to a server that accepts connections but never answers.  Every request must be a recorded failure for a
         time limit, and each load must end within RequestTimeout and StallMargin: without the limits of the
-        clients, a request would wait for the much longer default limits.
+        clients, a request would wait for the much longer default limits.  The two stages make each limit option
+        load-bearing on its own:
+        - https: the TLS handshake stalls, so the connection is never established.  The failure of each client must
+          give ConnectTimeout: RestClient's \c connect_timeout ends its ALPN negotiation, and the
+          \c connect_timeout of RestClientIo and of the shared manager ends the first connection attempt (after which
+          the request's own limit ends the next attempt, so only the failure text, not the time, shows it).
+        - http with HTTP/1.1: the connection is established and the request is sent, and its response stalls; the
+          response limit ends it: RestClient's \c timeout, RestClientIo's \c timeout and the shared manager's
+          \c request_timeout.
     */
     testStalledServer() {
         int threads = 2;
         int per_thread = 1;
+        string connect_ms = sprintf("%d ms", ConnectTimeout.durationMilliseconds());
+        int loads = 0;
+        # the connection stalls
         {
             RestClient::RestClientPool pool(restClientOptions(base_url),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
             on_exit pool.shutdown();
-            checkStall("RestClientPool", threads, per_thread,
-                runLoad(threads, per_thread, restClientRequest(pool)));
+            checkStall("RestClientPool (connection)", threads, per_thread,
+                runLoad(threads, per_thread, restClientRequest(pool)),
+                "HTTPCLIENT-NEGOTIATE-TIMEOUT: .* timed out after " + connect_ms);
+            ++loads;
         }
         {
             RestClientIo::RestClientIoPool pool(restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
             on_exit pool.shutdown();
-            checkStall("RestClientIoPool", threads, per_thread,
-                runLoad(threads, per_thread, restClientIoRequest(pool)));
+            checkStall("RestClientIoPool (connection)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)),
+                "not established within the connect timeout \\(" + connect_ms + "\\)");
+            ++loads;
         }
         {
             HttpClientIo::HttpClientConnectionManager shared_mgr(sharedManagerOptions("h2"));
             RestClientIo::RestClientIoPool pool(restClientIoOptions(base_url, "h2"),
                 <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads}, shared_mgr);
             on_exit pool.shutdown();
-            checkStall("RestClientIoPool + shared manager", threads, per_thread,
-                runLoad(threads, per_thread, restClientIoRequest(pool)));
+            checkStall("RestClientIoPool + shared manager (connection)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)),
+                "not established within the connect timeout \\(" + connect_ms + "\\)");
+            ++loads;
         }
+        # the response stalls
+        {
+            RestClient::RestClientPool pool(restClientOptions(stall_http_url),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
+            on_exit pool.shutdown();
+            checkStall("RestClientPool (response)", threads, per_thread,
+                runLoad(threads, per_thread, restClientRequest(pool)));
+            ++loads;
+        }
+        {
+            RestClientIo::RestClientIoPool pool(restClientIoOptions(stall_http_url, "h1"),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
+            on_exit pool.shutdown();
+            checkStall("RestClientIoPool (response)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
+            ++loads;
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager shared_mgr(sharedManagerOptions("h1"));
+            RestClientIo::RestClientIoPool pool(restClientIoOptions(stall_http_url, "h1"),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads}, shared_mgr);
+            on_exit pool.shutdown();
+            checkStall("RestClientIoPool + shared manager (response)", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
+            ++loads;
+        }
+        # the runner test takes its time limits from StallLoads
+        assertEq(StallLoads, loads, "the stall case ran StallLoads loads");
     }
 
     #! Asserts that every request of a load against the stalled server failed for a time limit within the limits
-    private checkStall(string label, int threads, int per_thread, hash<LoadResult> r) {
+    /** @param label the label of the load in the output and the assertions
+        @param threads the number of threads of the load
+        @param per_thread the number of requests of each thread
+        @param r the result of the load
+        @param limit_rx if set, a regular expression that each failure must match, which shows the limit that ended
+        it
+    */
+    private checkStall(string label, int threads, int per_thread, hash<LoadResult> r, *string limit_rx) {
         # each failure is printed, so that the runner test can check the errors
         foreach string failure in (r.failures) {
             printf("stalled %s: %s\n", label, failure);
@@ -696,6 +761,9 @@ http {
         foreach string failure in (r.failures) {
             assertRegex("^thread [0-9]+ request [0-9]+: [A-Z0-9-]*TIMEOUT[A-Z0-9-]*: ", failure,
                 sprintf("%s: the failure is a time limit", label));
+            if (limit_rx) {
+                assertRegex(limit_rx, failure, sprintf("%s: the failure gives the limit that ended it", label));
+            }
         }
         float limit_ms = (RequestTimeout + StallMargin).durationMilliseconds();
         assertTrue(r.ms <= limit_ms, sprintf("%s: the load ended within %d ms (took %.1f ms)", label, limit_ms, r.ms));

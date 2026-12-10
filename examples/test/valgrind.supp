@@ -98,40 +98,48 @@
    fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_Pb
 }
 #
-# KNOWN VALGRIND FALSE POSITIVE THAT IS NOT SUPPRESSED HERE (qore#8308): invalid reads and writes in the frame of
-# AsyncIoControllerPriv::processCommands() of a restarted async I/O thread
+# KNOWN VALGRIND FALSE POSITIVE THAT IS NOT SUPPRESSED HERE (qore#8308, qore#8062, qore#8929): invalid reads and
+# writes in frame #0 of a thread on Linux >= 6.13 with glibc >= 2.42 (most commonly
+# AsyncIoControllerPriv::processCommands() of a restarted async I/O thread; also seen in
+# qore_object_private::customDeref() via AsyncIoControllerPriv::submit() and in TryStatement::execImpl() of a
+# ThreadPool worker)
 #
-# Signature: the report is "Invalid read of size 8" or "Invalid write of size 8" (in the first frames of the thread: a
-# 20 to 270 contexts, all in one thread of one run), "Address 0x... is on thread N's stack, in
-# frame #0, created by AsyncIoControllerPriv::processCommands()", and the bottom of the stack is ioThread() <-
-# ioThreadEntry() <- run()/q_run_thread() <- start_thread().  The first report is at the entry of processCommands() (its
-# prologue); frame #0 of the later reports varies (the PollInfo copy constructor, memmove, std::vector and
-# std::string members): all of them lie in a window of about 1.2 KB, the frame of processCommands() itself (0x548 bytes
-# in a debug build), and no frame above or below it is reported.  It is seen under valgrind 3.26.0 (glibc, x86_64) in
-# examples/test/qore/classes/AsyncIoController/asyncio_unit_tests.qtest, in about one run in five to fifteen (runs of
-# the debug build); it is not seen without valgrind.
+# Signature: the report is "Invalid read of size N" or "Invalid write of size N" (commonly size 4 or 8; often 20 to
+# 270 contexts, all in one thread of one run), "Address 0x... is on thread N's stack, in frame #0, created by
+# AsyncIoControllerPriv::processCommands()" (usually frame #0 of a function whose prologue crosses a page boundary, or
+# a callee frame such as frame #2 when reached through a caller like customDeref() via submit()).  All reported
+# addresses lie within one frame straddling a page boundary (for processCommands(), a ~1.2 KB window: its 0x548-byte
+# debug frame), and no frame outside that window is reported.  It is seen intermittently under valgrind 3.26.0 on
+# Linux >= 6.13 with glibc >= 2.42 (x86_64) in examples/test/qore/classes/AsyncIoController/asyncio_unit_tests.qtest
+# and occasionally other multithreaded tests; it is not seen without valgrind.
 #
-# Why it is a false positive (the evidence of a reproduced run fits this and nothing in Qore; a standalone program that
-# reproduces it was not found): valgrind keeps a registry of thread stacks.  For each thread it guesses the stack's
-# range from the address-space segment around the thread's initial SP, and from 3.26 it also clamps the range to the
-# segment of each SP it sees (the "stacks" lines of valgrind -d -d: "segment for SP ... changed stack start limit").
-# Qore calls no VALGRIND_STACK_REGISTER/DEREGISTER, so the ranges are all valgrind's own.  When a thread's stack is
-# mapped directly below the stack of a live thread, the live thread's registered range starts inside the new thread's
-# stack (here 0x19AE8000, the page below which the new stack's frame lies); the new thread's initial SP is inside
-# that range, its first frame crosses the range's start, and valgrind takes the SP move for a switch to another
-# stack and does not mark the new frame addressable (the stack of a thread that ended is not addressable): exactly the
-# frame that crosses the boundary is reported, with an SP move of only 0x548 bytes.  Whether the stacks overlap
-# depends on where the kernel and glibc place the new stack, which is why it is intermittent.
+# Why it is a false positive (reproduced intermittently with no Qore code by
+# examples/test/valgrind-repro/glibc-madv-guard-stack-overlap/run.sh; upstream KDE bug
+# https://bugs.kde.org/show_bug.cgi?id=514297): on Linux >= 6.13, glibc >= 2.42 installs pthread stack guard pages with
+# madvise(MADV_GUARD_INSTALL) instead of mprotect(PROT_NONE).  Valgrind (up to at least 3.26.0) does not track
+# MADV_GUARD_INSTALL, so adjacent thread stacks appear as one contiguous rw- mapping and valgrind's stack registry
+# merges them into overlapping ranges (the "stacks" lines of valgrind -d -d show live stacks sharing the same base
+# address, growing up to hundreds of MB).  When a lower thread exits and is evicted from glibc's 40 MB thread stack
+# cache (munmap), the live thread above it keeps its stale registered stack start B0 (the lower thread's bottom page).
+# When a later thread's stack overlaps B0 and its prologue moves %rsp across B0, valgrind misclassifies the SP move
+# as a stack switch and does not mark the new frame addressable.  The standalone C program has no sleeps, but depends
+# on valgrind's thread scheduling and mmap placement, so it reproduces intermittently (most runs on a lightly loaded
+# host and far less often under heavy load, roughly 1 in 4 to 1 in 17 observed).
 #
-# What does not help: --max-stackframe (30 runs with 8192: reproduced in run 14, the same report; the registry
-# decides a stack switch before any frame-size threshold).  A suppression is not added: the frames that the reports
-# share are processCommands() and its callees, so a suppression would hide every real invalid access in the async
-# I/O controller's main loop.
+# What does not help: --max-stackframe (30 runs with 8192: reproduced in run 14; the registry decides a stack switch
+# before any frame-size threshold), and --sim-hints=no-nptl-pthread-stackcache (avoids cached-stack reuse, but does not
+# stop valgrind from merging thread-stack registrations and still fails on Qore's asyncio_unit_tests, e.g. 2/10 runs).
+# A suppression is not added: the frames that the reports share are Qore's own functions (processCommands(),
+# customDeref(), TryStatement::execImpl(), and their callees), so a suppression would hide real invalid accesses.
 #
-# What to do when a gate shows it: check the signature above (a thread of AsyncIoControllerPriv::ioThread(), frame #0
-# created by processCommands(), addresses within one 1.2 KB window, no report outside it) and rerun the test; a report
-# from any other frame or address is a real error.  Evidence (the stack registrations of a reproduced run, the A bits
-# at the stop with vgdb) is in qore#8308.  Upstream valgrind report: see qore#8308 for the link.
+# Workaround (eliminates the cause): run valgrind under test/cpp/valgrind-noguard.c, which makes
+# madvise(MADV_GUARD_INSTALL) fail with EINVAL so glibc falls back to mprotect(PROT_NONE) guard pages that valgrind
+# tracks, keeping every thread stack disjoint (see "Running Tests Under valgrind" in AGENTS.md):
+#   cc -O2 -o build/valgrind-noguard test/cpp/valgrind-noguard.c
+#   build/valgrind-noguard valgrind --fair-sched=yes qore -b ...
+# On an unwrapped run, verify the signature above (frame #0 on the thread's own stack, all addresses within one frame
+# straddling a page boundary, overlapping "stacks register" ranges under -d -d) and re-run under valgrind-noguard; any
+# report under valgrind-noguard is a real error.  Evidence is in qore#8062, qore#8308, and qore#8929.
 #
 # Cyrus SASL 2.1.28 (libsasl2-2 and libsasl2-modules, Ubuntu's 2.1.28+dfsg1 build, amd64), with valgrind 3.26.0: a
 # process that loads the mongodb module reports "212 (192 direct, 20 indirect) bytes in 1 blocks are definitely lost"

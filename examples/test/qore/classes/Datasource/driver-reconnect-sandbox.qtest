@@ -63,6 +63,8 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
             \testAfterErrorSocketAllowed());
         addTestCase("a denied UNIX socket reconnect after an exception of the driver",
             \testAfterErrorSocketDenied());
+        addTestCase("a check that refuses without an exception", \testCheckSilentRefusal());
+        addTestCase("a check that raises an exception and allows", \testCheckAllowWithException());
         set_return_value(main());
     }
 
@@ -333,6 +335,39 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         sm.addFilesystemDeniedPath(h.dir);
         assertEq((DriverError, "FILESYSTEM-ACCESS-DENIED"), DriverReconnectSandboxTest::reconnectAfterError(ds));
         assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+    }
+
+    #! returns the number of open connections after a reconnect whose check shows a fault, with the result of the
+    #! reconnect (debug builds: dbg_ds_reconnect_check_fault())
+    hash<auto> reconnectWithCheckFault(int fault) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fault of the reconnect check is set with a debug hook");
+        }
+        Datasource ds = DriverReconnectSandboxTest::open(DriverReconnectSandboxTest::restricting());
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        auto rv;
+        {
+            call_function("dbg_ds_reconnect_check_fault", fault);
+            on_exit call_function("dbg_ds_reconnect_check_fault", 0);
+            rv = DriverReconnectSandboxTest::reconnect(ds);
+        }
+        return {"result": rv, "closed": open_count - live()};
+    }
+
+    #! a check that refuses without raising an exception refuses with DATASOURCE-ACCESS-DENIED (qore#8669)
+    testCheckSilentRefusal() {
+        hash<auto> h = reconnectWithCheckFault(1);
+        assertEq("DATASOURCE-ACCESS-DENIED", h.result, "the refusal raises an exception");
+        assertEq(1, h.closed, "the refused reconnect aborted the connection");
+    }
+
+    #! a check that raises an exception refuses the reconnect, also when it reports that it is allowed (qore#8669)
+    testCheckAllowWithException() {
+        hash<auto> h = reconnectWithCheckFault(2);
+        assertEq("DBG-RECONNECT-CHECK-FAULT", h.result, "the exception of the check is raised");
+        assertEq(1, h.closed, "the reconnect was refused, and the connection aborted");
     }
 
     testUnrestricted() {

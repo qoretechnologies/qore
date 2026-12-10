@@ -315,7 +315,7 @@ class CiConfigTest(unittest.TestCase):
             self.assertTrue(m, job)
             body = m.group("body")
             self.assertIn("test/docker_test/build.sh", body, job)
-            self.assertRegex(body, r"artifacts:\n\s+paths:\n\s+- build/\n", job)
+            self.assertRegex(body, r"artifacts:\n(?:\s+when:.*\n)?\s+paths:\n\s+- build/\n", job)
         check = re.search(r"^check-build-warnings:\n(?P<body>(?:[ \n].*\n)+)", text, re.M).group("body")
         self.assertIn("- compile-memory.txt\n", check)
         for job, _ in cbw.MEMORY_JOBS.values():

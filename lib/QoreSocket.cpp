@@ -234,7 +234,8 @@ int qore_raise_http_header_text_error(const std::string& text_error, ExceptionSi
 int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& method, std::string& path,
         qore_http_header_pairs_t& out, ExceptionSink* xsink) {
     if (!headers) {
-        xsink->raiseException("HTTP2-ERROR", "HTTP/2 request headers are required");
+        // an error of the request: the connection manager must not take it for an error of the connection
+        xsink->raiseException("HTTP2-REQUEST-ERROR", "HTTP/2 request headers are required");
         return -1;
     }
 
@@ -261,7 +262,7 @@ int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& met
         return -1;
     }
     if (method.empty() || path.empty()) {
-        xsink->raiseException("HTTP2-ERROR", "HTTP/2 request '%s' header is missing or empty",
+        xsink->raiseException("HTTP2-REQUEST-ERROR", "HTTP/2 request '%s' header is missing or empty",
             method.empty() ? ":method" : ":path");
         return -1;
     }
