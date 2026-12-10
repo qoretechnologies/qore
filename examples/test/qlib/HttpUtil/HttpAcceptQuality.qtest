@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+
+%exec-class HttpAcceptQualityTest
+
+#! http_accept_quality(): the quality value that the media ranges of an Accept field give a media type (RFC 9110
+#! sections 12.4.2 and 12.5.1; qore#8746)
+class HttpAcceptQualityTest inherits QUnit::Test {
+    constructor() : Test("HttpAcceptQualityTest", "1.0", \ARGV) {
+        addTestCase("media ranges", \rangeTest());
+        addTestCase("specificity", \specificityTest());
+        addTestCase("quality values", \qualityTest());
+        addTestCase("parameters", \parameterTest());
+        addTestCase("invalid media ranges", \invalidTest());
+        addTestCase("invalid media types", \invalidMediaTypeTest());
+        addTestCase("header fields", \fieldTest());
+        set_return_value(main());
+    }
+
+    #! returns the quality value of the media type for the Accept field value
+    private static *float quality(string accept, string media_type = "text/html") {
+        return http_accept_quality(http_split_list(accept), media_type);
+    }
+
+    rangeTest() {
+        assertEq(1.0, quality("text/html"));
+        assertEq(1.0, quality("text/*"));
+        assertEq(1.0, quality("*/*"));
+        # the type and subtype are compared case-insensitively
+        assertEq(1.0, quality("TEXT/HTML"));
+        assertEq(1.0, quality("Text/*"));
+        assertEq(1.0, quality("text/html", "Text/HTML"));
+        # no media range matches
+        assertEq(0.0, quality("text/plain"));
+        assertEq(0.0, quality("application/json, image/*"));
+        assertEq(0.0, quality("text/htmlx"));
+        assertEq(0.0, quality("text/htm"));
+        # an empty field matches nothing
+        assertEq(0.0, http_accept_quality((), "text/html"));
+        # whitespace around the semicolons is allowed (RFC 9110 section 5.6.6)
+        assertEq(0.5, quality("text/html ; q=0.5"));
+        assertEq(0.5, quality("text/html;\tq=0.5"));
+    }
+
+    specificityTest() {
+        # the most specific media range gives the quality value, in any order (RFC 9110 section 12.5.1)
+        assertEq(0.1, quality("text/html;q=0.1, */*"));
+        assertEq(0.1, quality("*/*, text/html;q=0.1"));
+        assertEq(0.2, quality("*/*;q=0.9, text/*;q=0.2"));
+        assertEq(0.2, quality("text/*;q=0.2, */*;q=0.9"));
+        assertEq(0.0, quality("text/html;q=0, text/*, */*"));
+        assertEq(0.0, quality("*/*, text/*, text/html;q=0"));
+        # a less specific range applies when the more specific ones are for other media types
+        assertEq(0.3, quality("text/plain, application/*, text/*;q=0.3, */*;q=0.1"));
+        assertEq(0.1, quality("text/plain, application/*, */*;q=0.1"));
+        # of several ranges of the same specificity, the first one counts
+        assertEq(0.4, quality("text/html;q=0.4, text/html;q=0.8"));
+        assertEq(0.8, quality("*/*;q=0.8, */*;q=0.4"));
+        # the browser-style field
+        string browser = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
+        assertEq(1.0, quality(browser));
+        assertEq(0.8, quality(browser, "text/plain"));
+        assertEq(0.9, quality(browser, "application/xml"));
+    }
+
+    qualityTest() {
+        assertEq(0.0, quality("text/html;q=0"));
+        assertEq(0.0, quality("text/html;q=0."));
+        assertEq(0.0, quality("text/html;q=0.000"));
+        assertEq(0.5, quality("text/html;q=0.5"));
+        assertEq(0.125, quality("text/html;q=0.125"));
+        assertEq(1.0, quality("text/html;q=1"));
+        assertEq(1.0, quality("text/html;q=1.000"));
+        # the parameter name is case-insensitive
+        assertEq(0.5, quality("text/html;Q=0.5"));
+        # an empty parameter is allowed
+        assertEq(0.5, quality("text/html;;q=0.5;"));
+        # what follows the weight is not part of the media range
+        assertEq(0.5, quality("text/html;q=0.5;level=1"));
+    }
+
+    parameterTest() {
+        # a media range with parameters matches only a media type with them, so never one without parameters
+        assertEq(0.0, quality("text/html;level=1"));
+        assertEq(0.5, quality("text/html;level=1, text/html;q=0.5"));
+        assertEq(0.3, quality("text/html;charset=utf-8, text/*;q=0.3"));
+        assertEq(0.0, quality("text/html;charset=\"utf-8\";q=0.5"));
+        # a quoted string with semicolons, commas, escaped quotes and backslashes
+        assertEq(0.7, quality("text/plain;x=\"a;b, c\", text/html;q=0.7"));
+        assertEq(0.7, quality("text/plain;x=\"a\\\"b\\\\\", text/html;q=0.7"));
+        # a semicolon and multi-byte characters in a quoted string
+        assertEq(0.3, quality("text/plain;x=\"é; q=1\", text/html;q=0.3"));
+        assertEq(0.4, quality("text/html;q=0.4;x=\"ü;ö\""));
+        # a parameter before the weight: the range matches no media type without it
+        assertEq(0.0, quality("text/html;x=\"ü;ö\";q=0.4"));
+        # a long quoted string
+        assertEq(0.6, quality("text/html;q=0.6;x=\"" + strmul("é;", 30000) + "\""));
+    }
+
+    invalidTest() {
+        # a field with an element that is not a valid media range states no preference that can be relied on
+        foreach string accept in (
+                "text", "html", "text/", "/html", "text/html/x", "*/html", "*", "text /html", "text/ html",
+                "text/html;q=1.5", "text/html;q=2", "text/html;q=-1", "text/html;q=0.1234", "text/html;q=.5",
+                "text/html;q=1.001", "text/html;q=", "text/html;q", "text/html;=0.5", "text/html;q=\"0.5\"",
+                "text/html;q=0.5;q=0.8", "text/html;level", "text/html;level=\"1", "text/html;level=\"1\\",
+                "text/html;level=a b", "text/h(tml", "text/html;q=0.5x", "*/*;q=abc",
+                # a valid range before or after the invalid one does not make the field valid
+                "text/html, text", "text, text/html", "*/*, text/html;q=x") {
+            assertEq(NOTHING, quality(accept), accept);
+            assertEq(NOTHING, quality(accept, "text/plain"), accept);
+        }
+    }
+
+    invalidMediaTypeTest() {
+        foreach string media_type in ("text", "text/", "/html", "text/html/x", "text/html;level=1", "",
+                # not token characters, and media ranges with a wildcard
+                "te xt/html", "text/html ", " text/html", "text/ht\"ml", "text/htmé", "*/*", "text/*", "*/html") {
+            assertThrows("HTTP-ACCEPT-ERROR", \http_accept_quality(), (("*/*",), media_type), media_type);
+        }
+    }
+
+    fieldTest() {
+        # the elements of several field lines are the elements of the joined line (RFC 9110 section 5.3)
+        hash<auto> hdr = {"headers": {"accept": ("application/json", "text/html;q=0.5")}};
+        assertEq(0.5, http_accept_quality(http_get_list_field_elements(hdr, "accept"), "text/html"));
+        assertEq(0.0, http_accept_quality(http_get_list_field_elements(hdr, "accept"), "text/plain"));
+        assertEq(1.0, http_accept_quality(http_get_list_field_elements(hdr, "accept"), "application/json"));
+        # a quoted string does not continue in the next line, so its line is not valid
+        hdr = {"headers": {"accept": ("text/plain;x=\"1", "text/html")}};
+        assertEq(NOTHING, http_accept_quality(http_get_list_field_elements(hdr, "accept"), "text/html"));
+    }
+}

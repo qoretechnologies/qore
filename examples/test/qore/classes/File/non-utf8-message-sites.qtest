@@ -147,6 +147,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("HTTPClient: a reason phrase", \httpReasonTest());
         addTestCase("HTTPClient: a reason phrase in a poll operation", \httpPollReasonTest());
         addTestCase("HTTPClient: the reason phrase of a proxy's CONNECT refusal", \httpProxyReasonTest());
+        addTestCase("HTTPClient: a chunk size line", \httpChunkSizeTest());
         addTestCase("HttpClientIo: the reason phrase of a proxy's CONNECT refusal to an HTTP/2 connection",
             \http2ProxyReasonTest());
         addTestCase("HttpClientPingPollOperationBase: a reason phrase", \pingReasonTest());
@@ -727,6 +728,22 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         ex = assertValid("HTTP1-CONNECT-ERROR", "HTTP 403: Café", sub () { drive(phc.startPollSendRecv("GET", "/")); },
             "HTTPClient::startPollSendRecv(proxy CONNECT)");
         assertEq("proxy CONNECT failed with HTTP 403: Café", ex.desc);
+    }
+
+    #! a chunk size line that the server sent and that is not valid is given escaped, for a blocking request and for a
+    #! poll operation
+    httpChunkSizeTest() {
+        binary resp = binary("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nz") + <e9>
+            + binary("\r\n");
+        ResponseServer server((resp, resp));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hash<ExceptionInfo> ex = assertValid("HTTP1-RECV-ERROR", "invalid chunk size line: z\\xe9",
+            sub () { hc.get("/"); }, "HTTPClient::get(chunk size)");
+        assertEq("invalid chunk size line: z\\xe9", ex.desc);
+        ex = assertValid("HTTP1-RECV-ERROR", "invalid chunk size line: z\\xe9",
+            sub () { drive(hc.startPollSendRecv("GET", "/")); }, "HTTPClient::startPollSendRecv(chunk size)");
+        assertEq("invalid chunk size line: z\\xe9", ex.desc);
     }
 
     #! the HttpClientIo h2 connection makes its proxy tunnel itself; the reason phrase is given in its error too

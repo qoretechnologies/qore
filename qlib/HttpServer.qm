@@ -183,6 +183,28 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     is a server error, answered with \c 500.  A stream handler receives the chunks of an HTTP/1.1 chunked body as
     they are received, without a check (see @ref HttpServer::AbstractStreamRequest::recvImpl() "AbstractStreamRequest::recvImpl()").
 
+    @section httpserver_error_bodies The Body of an Error Response
+
+    The error text of an error response that the server sends (an error of a handler, a request that it cannot serve,
+    an error response with a text body and no \c Content-Type that a handler returns, or
+    @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()" with a text message and no \c Content-Type) is
+    sent as an HTML page with the text escaped (\c text/html) or as plain text (\c text/plain), as the \c Accept
+    field of the request prefers (content negotiation, RFC 9110 section 12.5.1; see
+    @ref HttpUtil::http_accept_quality() "http_accept_quality()"):
+    - a request without an \c Accept field gets the HTML page
+    - a request whose \c Accept field gives \c text/html a higher quality value than \c text/plain gets the HTML
+      page: an explicit \c text/html, as browsers send it, is more specific than <tt>text/</tt><tt>*</tt> and
+      <tt>*</tt><tt>/</tt><tt>*</tt>
+    - any other request gets plain text: media ranges that match both types equally (<tt>*</tt><tt>/</tt><tt>*</tt>,
+      the default of curl, or <tt>text/</tt><tt>*</tt>) state no preference, \c text/html with a quality value of 0
+      is not acceptable, and an \c Accept field with an element that is not a valid media range states no preference
+      that can be relied on
+    .
+
+    The \c Content-Type of the response, also of the response to a \c HEAD request, gives the type of the body that is
+    sent.  A streamed error body (a \c chunked_body or a \c send_callback) is not negotiated: it is sent as it is, so
+    a handler that streams text with request data must give its \c Content-Type and escape the text for it.
+
     @section httpserver_handler_socket The Socket of a Request
 
     The handler of a request gets a socket of its own for its request (the \c s argument of its methods, the
@@ -503,6 +525,12 @@ log("started listener on %s", lh.desc);
       HTTP/1.1 connection was closed), a repeated \c Expect got none until the client sent the body, and a repeated
       \c Accept did not select an HTML error body
       (<a href="https://github.com/qoretechnologies/qore/issues/8720">issue 8720</a>)
+    - the text of an error response without a \c Content-Type (an error of a handler, a text body of an error
+      response that a handler returns, or @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()") is sent as
+      an HTML page with the text escaped only to a request without an \c Accept field or whose \c Accept field gives
+      \c text/html a higher quality value than \c text/plain, and as plain text with \c Content-Type \c text/plain
+      otherwise (see @ref httpserver_error_bodies); every request got the HTML page in %HttpServer 1.4
+      (<a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>)
     - the request targets that the server logs, and the arguments that handlers log, have the query values of a broad
       list of sensitive names masked, and
       the new options @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking"
@@ -4996,13 +5024,21 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         body (the usual way to answer one) keeps its \c 200 status; only a \c GET response without a body is changed to
         \c 204.
 
+        An error response (status code 400 or higher) with a text body and no \c Content-Type gets the body and the
+        \c Content-Type of the error response to a \c GET request: the text as an HTML page or as plain text, as the
+        request prefers (see @ref httpserver_error_bodies).
+
         @param rv the response, with the message body that a \c GET request would get; its headers are set
         @param cx the connection context
         @param s the client socket
     */
-    private:internal static prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
+    private:internal prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
         string encoding = cx."response-encoding" ?? s.getEncoding().lwr();
-        if (!rv.hdr."Content-Type") {
+        if (rv."code" >= 400 && rv.body.typeCode() == NT_STRING && !rv.hdr."Content-Type") {
+            hash<auto> err = getNegotiatedErrorBody(rv."code", rv.body, cx, encoding);
+            rv.body = err.body;
+            rv.hdr."Content-Type" = err.content_type;
+        } else if (!rv.hdr."Content-Type") {
             if (*string default_content_type = getDefaultContentType(rv, encoding)) {
                 rv.hdr."Content-Type" = default_content_type;
             }
@@ -5055,7 +5091,8 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @param cx the request context
         @param s the socket of the request
         @param status_code the HTTP status code
-        @param msg the message
+        @param msg the message; a string without a \c Content-Type in \a extra_hdrs is sent as an HTML page or as plain
+        text, as the \c Accept field of the request prefers (see @ref httpserver_error_bodies)
         @param chunked_msg the message, streamed
         @param extra_hdrs additional header fields
         @param encoding the encoding of the response
@@ -5115,12 +5152,15 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             the message.
         */
         bool body_allowed = !head && (status_code >= 200) && (status_code != 204) && (status_code != 304);
+        # a text message without a Content-Type is sent as HTML if the request prefers it, otherwise as plain text,
+        # also in the header of a response without a body
+        bool plain_text = msg.typeCode() == NT_STRING && !err_hdrs."Content-Type" && !acceptsHtml(cx);
         if (msg || !chunked_msg) {
             if (body_allowed) {
                 if (msg.typeCode() == NT_STRING) {
-                    response_msg = !err_hdrs."Content-Type" && acceptsHtml(cx)
-                        ? getHtmlErrorMessage(status_code, msg)
-                        : msg;
+                    response_msg = err_hdrs."Content-Type" || plain_text
+                        ? msg
+                        : getHtmlErrorMessage(status_code, msg);
                 } else {
                     response_msg = msg;
                 }
@@ -5165,7 +5205,9 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         bool binary_msg = response_msg.typeCode() == NT_BINARY
             || (chunked_msg && !(chunked_msg instanceof StringInputStream));
         if (!err_hdrs."Content-Type") {
-            hdr."Content-Type" = binary_msg ? MimeTypeOctetStream : MimeTypeHtml + ";charset=" + http_get_charset_label(encoding);
+            hdr."Content-Type" = binary_msg
+                ? MimeTypeOctetStream
+                : (plain_text ? MimeTypeText : MimeTypeHtml) + ";charset=" + http_get_charset_label(encoding);
         } else if (!binary_msg && err_hdrs."Content-Type" !~ /charset=/i) {
             err_hdrs."Content-Type" += ";charset=" + http_get_charset_label(encoding);
         }
@@ -5282,12 +5324,43 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
                 html_encode(msg), address);
     }
 
+    #! Returns the body and the \c Content-Type of an error response with a text message and no \c Content-Type
+    /** The message is sent as an HTML page with the message escaped (\c text/html) or as plain text (\c text/plain),
+        as the \c Accept field of the request prefers (see @ref httpserver_error_bodies)
+
+        @param status_code the HTTP status code of the response
+        @param msg the text of the error
+        @param cx the call context of the request
+        @param encoding the character encoding of the response
+
+        @return a hash with \c body: the body, and \c content_type: the value of the \c Content-Type header
+    */
+    private:internal hash<auto> getNegotiatedErrorBody(int status_code, string msg, hash<auto> cx, string encoding) {
+        bool html = acceptsHtml(cx);
+        return {
+            "body": html ? getHtmlErrorMessage(status_code, msg) : msg,
+            "content_type": (html ? MimeTypeHtml : MimeTypeText) + ";charset=" + http_get_charset_label(encoding),
+        };
+    }
+
+    #! Returns @ref True if the error body of a response to the request is HTML, @ref False if it is plain text
+    /** See @ref httpserver_error_bodies
+
+        @param cx the call context of the request
+
+        @return @ref True if the error body is HTML
+    */
     static bool acceptsHtml(hash<auto> cx) {
-        *string accept = http_get_list_field(cx.hdr, "accept");
-        if (!accept.val() || accept =~ /\btext\/html\b/i || accept =~ /\b\*\/\*\b/ || accept =~ /\btext\/\*\b/i) {
+        list<string> accept = http_get_list_field_elements(cx.hdr, "accept");
+        if (!accept) {
             return True;
         }
-        return False;
+        *float html = http_accept_quality(accept, "text/html");
+        # a field that is not valid states no preference
+        if (!exists html) {
+            return False;
+        }
+        return html > http_accept_quality(accept, "text/plain");
     }
 
     #! masks log messages by removing sensitive data
@@ -7874,7 +7947,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (async_response_out) {
                     async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
                 }
-                logErrorIntern("%s", str);
+                logHandlerException(listener, cx, ex, str);
                 return;
             }
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
@@ -7886,7 +7959,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
                 cx."response-sent" = True;
                 cx.close = True;
-                logErrorIntern("%s", str);
+                logHandlerException(listener, cx, ex, str);
                 return;
             }
             # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
@@ -7932,11 +8005,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            if (ex.err == "SSE-HANDLER-ERROR") {
-                logErrorToListener(listener, "cid %d: %s", cx.id, str);
-            } else {
-                logErrorIntern("%s", str);
-            }
+            logHandlerException(listener, cx, ex, str);
+        }
+    }
+
+    #! Logs a handler exception from handleRequest(), routing SSE-HANDLER-ERROR to the listener logger with the cid
+    private:internal logHandlerException(HttpListener listener, hash<auto> cx, hash<ExceptionInfo> ex, string str) {
+        if (ex.err == "SSE-HANDLER-ERROR") {
+            logErrorToListener(listener, "cid %d: %s", cx.id, str);
+        } else {
+            logErrorIntern("%s", str);
         }
     }
     #! @endcond
@@ -7949,9 +8027,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!encoding) {
             encoding = s.getEncoding().lwr();
         }
-        string err_body = acceptsHtml(cx) ? getHtmlErrorMessage(status_code, msg) : msg;
+        hash<auto> err = getNegotiatedErrorBody(status_code, msg, cx, encoding);
+        string err_body = err.body;
         hash<auto> err_hdr = getResponseHeaders(cx."listener-id") + {
-            "Content-Type": MimeTypeHtml + ";charset=" + http_get_charset_label(encoding),
+            "Content-Type": err.content_type,
             "Date": getDateHeader(),
         };
         if (extra_hdrs) {
@@ -8400,13 +8479,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # Capture the error response for the async I/O controller to send
                 # through h2op (HTTP/2) or sendHTTPResponse (HTTP/1.x), rather than
                 # sending directly on the socket which would bypass the poll operation
-                # state machine and corrupt the connection lifecycle; the body has the same default
-                # Content-Type as with sendHttpError() and a successful response
+                # state machine and corrupt the connection lifecycle
                 if (!rv.hdr."Content-Type") {
-                    *string default_content_type = getDefaultContentType(rv, cx."response-encoding"
-                        ?? s.getEncoding().lwr());
-                    if (default_content_type) {
-                        rv.hdr."Content-Type" = default_content_type;
+                    string encoding = cx."response-encoding" ?? s.getEncoding().lwr();
+                    if (rv.body.typeCode() == NT_STRING) {
+                        # a text message is sent as sendHttpError() sends it: an HTML page with the message escaped,
+                        # or plain text, as the request prefers (see @ref httpserver_error_bodies)
+                        hash<auto> err = getNegotiatedErrorBody(rv."code", rv.body, cx, encoding);
+                        rv.body = err.body;
+                        rv.hdr."Content-Type" = err.content_type;
+                    } else {
+                        # binary data or a streamed body: the default Content-Type of a successful response
+                        *string default_content_type = getDefaultContentType(rv, encoding);
+                        if (default_content_type) {
+                            rv.hdr."Content-Type" = default_content_type;
+                        }
                     }
                 }
                 doResponse(listener, s, cx, rv, chunked_allowed, after_send, \async_response_out,

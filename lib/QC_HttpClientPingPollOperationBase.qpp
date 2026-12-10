@@ -286,25 +286,30 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
         const char* hdr_str = hdr_val.getType() == NT_STRING ? hdr->c_str() : nullptr;
 
         // the header name and prefix that the caller gave are compared as given and escaped in a description if not
-        // valid in the default encoding; the server's header value is converted to it (qore#9064)
+        // valid in the default encoding; the server's header value is converted to it (qore#9064); each description
+        // is held until it is raised, as building its text can throw std::bad_alloc
         if (!hdr_str) {
-            QoreStringNode* desc = new QoreStringNode;
+            SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
             desc->sprintf("missing required response header '%s'",
                 qore_msg_text(validate_header_name.c_str()).c_str());
-            xsink->raiseException(err_code.c_str(), desc);
-            setError(desc->c_str(), xsink);
+            // the exception takes the description
+            QoreStringNode* d = desc.release();
+            xsink->raiseException(err_code.c_str(), d);
+            setError(d->c_str(), xsink);
             return;
         }
 
         if (!validate_header_prefix.empty()) {
             if (strncasecmp(hdr_str, validate_header_prefix.c_str(),
                     validate_header_prefix.size()) != 0) {
-                QoreStringNode* desc = new QoreStringNode;
+                SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
                 desc->sprintf("expected header '%s' to start with '%s', got '%s'",
                     qore_msg_text(validate_header_name.c_str()).c_str(),
                     qore_msg_text(validate_header_prefix.c_str()).c_str(), qore_msg_text(**hdr).c_str());
-                xsink->raiseException(err_code.c_str(), desc);
-                setError(desc->c_str(), xsink);
+                // the exception takes the description
+                QoreStringNode* d = desc.release();
+                xsink->raiseException(err_code.c_str(), d);
+                setError(d->c_str(), xsink);
                 return;
             }
         }
@@ -326,12 +331,14 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
         }
 
         if (expected_ws_accept != accept_str) {
-            QoreStringNode* desc = new QoreStringNode;
+            SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
             desc->sprintf("WebSocket handshake failed: invalid Sec-WebSocket-Accept "
                 "header: got '%s', expected '%s'", qore_msg_text(**accept).c_str(),
                 expected_ws_accept.c_str());
-            xsink->raiseException(err_code.c_str(), desc);
-            setError(desc->c_str(), xsink);
+            // the exception takes the description
+            QoreStringNode* d = desc.release();
+            xsink->raiseException(err_code.c_str(), d);
+            setError(d->c_str(), xsink);
             return;
         }
     }

@@ -224,6 +224,10 @@ class ResponseCharsetTest inherits QUnit::Test {
                 if (mode.key == "exception") {
                     # the server sends the exception in an HTML error page
                     assertTrue(response.body =~ /TEST-ERROR: caf&eacute;/, desc);
+                } else if (mode.key == "error-default") {
+                    # the error text without a Content-Type is sent in the HTML error page, as the client prefers HTML
+                    # (its default Accept field)
+                    assertTrue(response.body =~ /<pre>caf&eacute;<\/pre>/, desc);
                 } else {
                     assertEq(Text, response.body, desc);
                 }

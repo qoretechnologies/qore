@@ -68,6 +68,13 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/qore_url_authority.h"
 
+//! returns the text of an FTP server's reply for an error message, valid in the default encoding (qore#9064)
+/** The reply is the server's bytes: a byte that is not valid in the default encoding is escaped as \c \\xNN
+*/
+static std::string ftp_reply_text(const QoreString* resp) {
+    return resp ? qore_msg_text(*resp) : std::string("no response");
+}
+
 #define FTPDEBUG 5
 
 static std::atomic<unsigned long long> ftp_get_tmp_seq{0};
@@ -1262,13 +1269,15 @@ struct qore_ftp_private {
     DLLLOCAL int parseEpsvResponse(const char* resp, ExceptionSink* xsink) {
         const char* s = strstr(resp, "|||");
         if (!s) {
-            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot find port in EPSV response: %s", resp);
+            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot find port in EPSV response: %s",
+                qore_msg_text(resp).c_str());
             return -1;
         }
         s += 3;
         const char* end = strchr(s, '|');
         if (!end) {
-            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot find port in EPSV response: %s", resp);
+            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot find port in EPSV response: %s",
+                qore_msg_text(resp).c_str());
             return -1;
         }
         return atoi(s);
@@ -1279,7 +1288,8 @@ struct qore_ftp_private {
             int& data_port_out, ExceptionSink* xsink) {
         const char* s = strstr(resp, "(");
         if (!s) {
-            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot parse PASV response: %s", resp);
+            xsink->raiseException("FTP-RESPONSE-ERROR", "cannot parse PASV response: %s",
+                qore_msg_text(resp).c_str());
             return -1;
         }
         int num[5];
@@ -1287,7 +1297,8 @@ struct qore_ftp_private {
         for (int i = 0; i < 5; i++) {
             const char* comma = strchr(s, ',');
             if (!comma) {
-                xsink->raiseException("FTP-RESPONSE-ERROR", "cannot parse PASV response: %s", resp);
+                xsink->raiseException("FTP-RESPONSE-ERROR", "cannot parse PASV response: %s",
+                    qore_msg_text(resp).c_str());
                 return -1;
             }
             num[i] = atoi(s);
@@ -1323,7 +1334,7 @@ struct qore_ftp_private {
             // EPSV failed — if it was forced, error out
             if (mode == FTP_MODE_EPSV) {
                 xsink->raiseException("FTP-CONNECT-ERROR",
-                    "EPSV failed: %s", resp ? resp->c_str() : "no response");
+                    "EPSV failed: %s", ftp_reply_text(*resp).c_str());
                 return -1;
             }
         }
@@ -1335,7 +1346,7 @@ struct qore_ftp_private {
             }
             if ((code / 100) != 2) {
                 xsink->raiseException("FTP-CONNECT-ERROR",
-                    "PASV failed: %s", resp ? resp->c_str() : "no response");
+                    "PASV failed: %s", ftp_reply_text(*resp).c_str());
                 return -1;
             }
             if (parsePasvResponse(resp->c_str(), data_host_out, data_port_out, xsink)) {
@@ -1471,7 +1482,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(accept_priv->getListenerSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-CONNECT-ERROR",
-                    "PORT command failed: %s", mr ? mr->c_str() : "no response");
+                    "PORT command failed: %s", ftp_reply_text(*mr).c_str());
             }
             return -1;
         }
@@ -1487,7 +1498,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(accept_priv->getListenerSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-DATA-ERROR",
-                    "%s failed: %s", transfer_cmd, mr ? mr->c_str() : "no response");
+                    "%s failed: %s", transfer_cmd, ftp_reply_text(*mr).c_str());
             }
             return -1;
         }
@@ -1600,7 +1611,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-DATA-ERROR",
-                "transfer completion failed: %s", mr ? mr->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*mr).c_str());
             return -1;
         }
         return 0;
@@ -1613,7 +1624,7 @@ struct qore_ftp_private {
         QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "I", xsink));
         if (*xsink || (code / 100) != 2) {
             if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", resp ? resp->c_str() : "no response");
+                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", ftp_reply_text(*resp).c_str());
             }
             return nullptr;
         }
@@ -1651,7 +1662,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-GET-ERROR",
-                    "RETR failed: %s", resp ? resp->c_str() : "no response");
+                    "RETR failed: %s", ftp_reply_text(*resp).c_str());
             }
             return nullptr;
         }
@@ -1675,7 +1686,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-GET-ERROR",
-                "transfer completion failed: %s", resp ? resp->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*resp).c_str());
             return nullptr;
         }
 
@@ -1696,7 +1707,7 @@ struct qore_ftp_private {
         }
         if (code != 350) {
             xsink->raiseException("FTP-RESTART-ERROR", "the server cannot restart the transfer at offset %lld: %s",
-                (long long)offset, resp ? resp->c_str() : "no response");
+                (long long)offset, ftp_reply_text(*resp).c_str());
             return -1;
         }
         return 0;
@@ -1709,7 +1720,7 @@ struct qore_ftp_private {
         QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "I", xsink));
         if (*xsink || (code / 100) != 2) {
             if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", resp ? resp->c_str() : "no response");
+                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1733,8 +1744,8 @@ struct qore_ftp_private {
         errno = 0;
         long long size = ((code / 100) == 2 && qore_isdigit(*p)) ? strtoll(p, &end, 10) : -1;
         if (size < 0 || errno || (end && *end && !qore_isspace(*end))) {
-            xsink->raiseException("FTP-SIZE-ERROR", "cannot get the size of '%s': %s", remotepath,
-                resp ? resp->c_str() : "no response");
+            xsink->raiseException("FTP-SIZE-ERROR", "cannot get the size of '%s': %s",
+                qore_msg_text(remotepath).c_str(), ftp_reply_text(*resp).c_str());
             return -1;
         }
         return size;
@@ -1756,7 +1767,7 @@ struct qore_ftp_private {
         QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "I", xsink));
         if (*xsink || (code / 100) != 2) {
             if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", resp ? resp->c_str() : "no response");
+                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1811,7 +1822,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-GET-ERROR",
-                    "RETR failed: %s", resp ? resp->c_str() : "no response");
+                    "RETR failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1834,7 +1845,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-GET-ERROR",
-                "transfer completion failed: %s", resp ? resp->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*resp).c_str());
             return -1;
         }
 
@@ -1849,7 +1860,7 @@ struct qore_ftp_private {
         QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "I", xsink));
         if (*xsink || (code / 100) != 2) {
             if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", resp ? resp->c_str() : "no response");
+                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1891,7 +1902,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-PUT-ERROR",
-                    "STOR failed: %s", resp ? resp->c_str() : "no response");
+                    "STOR failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1912,7 +1923,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-PUT-ERROR",
-                "transfer completion failed: %s", resp ? resp->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*resp).c_str());
             return -1;
         }
         return 0;
@@ -1930,7 +1941,7 @@ struct qore_ftp_private {
         QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "I", xsink));
         if (*xsink || (code / 100) != 2) {
             if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", resp ? resp->c_str() : "no response");
+                xsink->raiseException("FTP-ERROR", "TYPE I failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1975,7 +1986,7 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             if (!*xsink) {
                 xsink->raiseException("FTP-PUT-ERROR",
-                    "STOR failed: %s", resp ? resp->c_str() : "no response");
+                    "STOR failed: %s", ftp_reply_text(*resp).c_str());
             }
             return -1;
         }
@@ -1996,7 +2007,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-PUT-ERROR",
-                "transfer completion failed: %s", resp ? resp->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*resp).c_str());
             return -1;
         }
 
@@ -2014,7 +2025,7 @@ struct qore_ftp_private {
             resp = sendMsgAsyncBlocking(code, "TYPE", "A", xsink);
             if (*xsink || (code / 100) != 2) {
                 if (!*xsink) {
-                    xsink->raiseException("FTP-ERROR", "TYPE A failed: %s", resp ? resp->c_str() : "no response");
+                    xsink->raiseException("FTP-ERROR", "TYPE A failed: %s", ftp_reply_text(*resp).c_str());
                 }
                 return nullptr;
             }
@@ -2068,7 +2079,7 @@ struct qore_ftp_private {
         if ((code / 100) != 1) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             xsink->raiseException("FTP-LIST-ERROR",
-                "%s failed: %s", cmd, resp ? resp->c_str() : "no response");
+                "%s failed: %s", cmd, ftp_reply_text(*resp).c_str());
             return nullptr;
         }
 
@@ -2091,7 +2102,7 @@ struct qore_ftp_private {
         }
         if ((code / 100) != 2) {
             xsink->raiseException("FTP-LIST-ERROR",
-                "transfer completion failed: %s", resp ? resp->c_str() : "no response");
+                "transfer completion failed: %s", ftp_reply_text(*resp).c_str());
             return nullptr;
         }
 
@@ -2284,7 +2295,7 @@ QoreHashNode* QoreFtpClient::getFeatures(ExceptionSink* xsink) {
         return features.release();
     }
     if (code != 211) {
-        xsink->raiseException("FTP-FEAT-ERROR", "FEAT failed: %s", response->c_str());
+        xsink->raiseException("FTP-FEAT-ERROR", "FEAT failed: %s", ftp_reply_text(*response).c_str());
         return nullptr;
     }
     std::string_view text(response->c_str(), response->size());
@@ -2346,7 +2357,8 @@ static QoreListNode* ftp_parse_entries(const QoreString* response, bool control_
                 }
             }
             if (facts->existsKey(key.c_str())) {
-                xsink->raiseException("FTP-FACTS-ERROR", "duplicate FTP fact '%s'", key.c_str());
+                xsink->raiseException("FTP-FACTS-ERROR", "duplicate FTP fact '%s'",
+                    qore_msg_text(key.c_str()).c_str());
                 return nullptr;
             }
             auto value = field.substr(eq + 1);
@@ -2377,7 +2389,7 @@ QoreListNode* QoreFtpClient::mlst(const char* path, ExceptionSink* xsink) {
     }
     sl.unlock();
     if (code != 250) {
-        xsink->raiseException("FTP-MLST-ERROR", "MLST failed: %s", response->c_str());
+        xsink->raiseException("FTP-MLST-ERROR", "MLST failed: %s", ftp_reply_text(*response).c_str());
         return nullptr;
     }
     return ftp_parse_entries(*response, true, xsink);
@@ -2597,7 +2609,9 @@ int QoreFtpClient::rename(const char* from, const char* to, ExceptionSink* xsink
         return -1;
 
     if ((code / 100) != 3) {
-        xsink->raiseException("FTP-RENAME-ERROR", "rename('%s' -> '%s'): server rejected original path: FTP server replied: %s", from, to, resp.c_str());
+        xsink->raiseException("FTP-RENAME-ERROR", "rename('%s' -> '%s'): server rejected original path: FTP server "
+            "replied: %s", qore_msg_text(from).c_str(), qore_msg_text(to).c_str(),
+            ftp_reply_text(resp.getStr()).c_str());
         return -1;
     }
 
@@ -2606,7 +2620,9 @@ int QoreFtpClient::rename(const char* from, const char* to, ExceptionSink* xsink
         return -1;
 
     if ((code / 100) != 2) {
-        xsink->raiseException("FTP-RENAME-ERROR", "rename('%s' -> '%s'): server rejected target path: FTP server replied: %s", from, to, resp.c_str());
+        xsink->raiseException("FTP-RENAME-ERROR", "rename('%s' -> '%s'): server rejected target path: FTP server "
+            "replied: %s", qore_msg_text(from).c_str(), qore_msg_text(to).c_str(),
+            ftp_reply_text(resp.getStr()).c_str());
         return -1;
     }
 
@@ -2633,7 +2649,8 @@ int QoreFtpClient::cwd(const char* dir, ExceptionSink* xsink) {
         return 0;
 
     p->chomp();
-    xsink->raiseException("FTP-CWD-ERROR", "FTP server returned an error to the CWD command: %s", p->c_str());
+    xsink->raiseException("FTP-CWD-ERROR", "FTP server returned an error to the CWD command: %s",
+        ftp_reply_text(*p).c_str());
     return -1;
 }
 
@@ -2677,7 +2694,8 @@ QoreStringNode* QoreFtpClient::pwd(ExceptionSink* xsink) {
         return get_ftp_quoted_string(rv);
     }
     p->chomp();
-    xsink->raiseException("FTP-PWD-ERROR", "FTP server returned an error response to the PWD command: %s", p->c_str());
+    xsink->raiseException("FTP-PWD-ERROR", "FTP server returned an error response to the PWD command: %s",
+        ftp_reply_text(*p).c_str());
     return nullptr;
 }
 
@@ -2701,7 +2719,8 @@ int QoreFtpClient::del(const char* file, ExceptionSink* xsink) {
         return 0;
 
     p->chomp();
-    xsink->raiseException("FTP-DELETE-ERROR", "FTP server returned an error to the DELE command: %s", p->c_str());
+    xsink->raiseException("FTP-DELETE-ERROR", "FTP server returned an error to the DELE command: %s",
+        ftp_reply_text(*p).c_str());
     return -1;
 }
 
@@ -2724,7 +2743,8 @@ int QoreFtpClient::mkdir(const char* remotepath, ExceptionSink* xsink) {
         return 0;
 
     p->chomp();
-    xsink->raiseException("FTP-MKDIR-ERROR", "FTP server returned an error to the MKD command: %s", p->c_str());
+    xsink->raiseException("FTP-MKDIR-ERROR", "FTP server returned an error to the MKD command: %s",
+        ftp_reply_text(*p).c_str());
     return -1;
 }
 
@@ -2747,7 +2767,8 @@ int QoreFtpClient::rmdir(const char* remotepath, ExceptionSink* xsink) {
         return 0;
 
     p->chomp();
-    xsink->raiseException("FTP-RMDIR-ERROR", "FTP server returned an error to the RMD command: %s", p->c_str());
+    xsink->raiseException("FTP-RMDIR-ERROR", "FTP server returned an error to the RMD command: %s",
+        ftp_reply_text(*p).c_str());
     return -1;
 }
 

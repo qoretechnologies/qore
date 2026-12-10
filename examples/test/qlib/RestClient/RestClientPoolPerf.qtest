@@ -16,6 +16,10 @@
 #   requests)
 # - QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT: test-only override of ContainerTimeout in seconds, for the check
 #   that an interrupted run leaves no container; a value below the time of the test ends the container during it
+# - QORE_RESTCLIENT_POOL_PERF_STALL_URL: test-only; the URL of a server that accepts connections but never answers.
+#   The test then starts no container and runs only "request limits against a stalled server", which checks that the
+#   time limits of the clients turn each stalled request into a recorded failure (see
+#   examples/test/runner/test_leftover_processes.py)
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 #
@@ -92,9 +96,16 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         const MaxStateErrors = 3;
 
         #! The time after which podman ends and removes the nginx container, in seconds
-        /** Above the time limit of a test in run_tests.sh (300 seconds plus 60 before it is killed), so that the
-            container outlives any run of the test and is still removed when the test is interrupted or killed;
-            QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT overrides it for a test of that removal only
+        /** Above the default time limit of a test in run_tests.sh, TEST_TIMEOUT=300 seconds (run_tests.sh:2721), with
+            SIGKILL 60 seconds after its SIGABRT (run_tests.sh:2729); that is also the limit of the CI job that runs
+            the performance tests (test-perf, .gitlab-ci.yml:783, which does not set TEST_TIMEOUT; the other test jobs
+            exclude *Perf* tests, run_tests.sh:252).  So with these limits the container outlives any run of the test
+            and is still removed when the test is interrupted or killed.  Other CI jobs set TEST_TIMEOUT=600
+            (ex: .gitlab-ci.yml:484, examples/test/docker_test/test-macos.sh:291, ci-nightly-security.sh:34), and a
+            test can raise its own limit with a "# test-timeout:" comment (run_tests.sh:3992); under a limit above
+            this time, a run that takes longer than it sees podman end the container, and its remaining requests fail
+            (the test fails; nothing is left running).  QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT overrides it for
+            a test of the removal only.
         */
         const ContainerTimeout = 600;
 
@@ -102,6 +113,9 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         const RequestTimeout = 15s;
         #! The time limit of the connection of each client of the pools
         const ConnectTimeout = 10s;
+        #! The time that a load against a stalled server may take beyond RequestTimeout before the limits count as
+        #! not applied (the time of the threads and of the error handling)
+        const StallMargin = 5s;
     }
 
     private {
@@ -123,11 +137,20 @@ class RestClientPoolPerfTest inherits QUnit::Test {
         #! Temp dir for nginx config and certs
         TmpDir tmp_dir();
 
+        #! The log of the container, written by podman on the host so that it survives the removal of the container
+        string container_log;
+
         #! True once a podman command was run, so teardown has something to clean up
         bool podman_used = False;
     }
 
     constructor() : Test("RestClientPoolPerfTest", "1.0") {
+        if (stallUrl()) {
+            # test-only mode: a server that never answers, which needs no container
+            addTestCase("request limits against a stalled server", \testStalledServer());
+            set_return_value(main());
+            return;
+        }
         addTestCase("RestClientPool sequential correctness", \testRestClientPoolSequential());
         addTestCase("RestClientIoPool sequential correctness", \testRestClientIoPoolSequential());
         addTestCase("RestClientPool concurrent correctness", \testRestClientPoolConcurrent());
@@ -145,6 +168,16 @@ class RestClientPoolPerfTest inherits QUnit::Test {
 
     globalSetUp() {
         container_name = sprintf("qore-rest-pool-test-%d", getpid());
+
+        # test-only mode: the clients use the given server, which accepts connections but never answers
+        *string stall_url = stallUrl();
+        if (stall_url) {
+            base_url = stall_url;
+            if (m_options.verbose > 2) {
+                printf("stalled server: %s\n", base_url);
+            }
+            return;
+        }
 
         # Pre-flight: confirm podman is installed and the nginx:alpine
         # image is already available locally.  Without this check, the
@@ -226,20 +259,24 @@ http {
 ");
         }
 
+        # the container log is written by podman on the host, so that the startup errors of a container that ends at
+        # once (and is removed at once, as it runs with --rm) can still be given
+        container_log = tmp_dir.path + "/nginx-container.log";
+
         # Start nginx in podman with its TCP port (HTTPS) and its UDP port (QUIC/HTTP3) published on host ports that
         # podman chooses and binds itself, so that no other process can take them between the test's choice and the
         # bind (podman's own choice of a free port before its forwarder binds it is outside the test's control); the
         # ports are read back below.  --timeout and --rm make podman end and remove the container after
         # containerTimeout() seconds also if this process is interrupted or killed before globalTearDown() runs.
         string cmd = sprintf(
-            "podman run -d --rm --timeout %d --name %s"
+            "podman run -d --rm --timeout %d --name %s --log-driver k8s-file --log-opt path=%s"
             + " -v %s:/etc/nginx/nginx.conf:ro"
             + " -v %s:/etc/nginx/ssl/server.crt:ro"
             + " -v %s:/etc/nginx/ssl/server.key:ro"
             + " -p 127.0.0.1::8443/tcp"
             + " -p 127.0.0.1::8443/udp"
             + " docker.io/library/nginx:alpine 2>&1",
-            containerTimeout(), container_name, nginx_conf, cert_path, key_path);
+            containerTimeout(), container_name, container_log, nginx_conf, cert_path, key_path);
         # podman and the image are there (checked above), so a container that does not start is a failure, not a
         # skip; the container is removed by name in globalTearDown(), also when the global setup fails
         podman_used = True;
@@ -287,14 +324,15 @@ http {
                 if (++state_errors >= MaxStateErrors) {
                     throw "NGINX-SETUP-ERROR", sprintf("podman could not give the state of the nginx container %y "
                         "%d times in a row (the container may have ended and been removed): %s; it did not answer "
-                        "GET /health on port %d; last status: %y; last error: %s", container_name, state_errors,
+                        "GET /health on port %d; last status: %y; last error: %s%s", container_name, state_errors,
                         state_error, nginx_port, last_status,
-                        last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                        last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none", getContainerLog());
                 }
             } else if (state != "running") {
                 throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y is not running (state: %s) and did not "
-                    "answer GET /health on port %d; last status: %y; last error: %s", container_name, state,
-                    nginx_port, last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                    "answer GET /health on port %d; last status: %y; last error: %s%s", container_name, state,
+                    nginx_port, last_status, last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none",
+                    getContainerLog());
             } else {
                 state_errors = 0;
             }
@@ -307,9 +345,9 @@ http {
         # podman, the image and the container are there: a server that does not answer is a failure
         if (!ready) {
             throw "NGINX-SETUP-ERROR", sprintf("the nginx container %y did not answer GET /health on port %d with "
-                "status 200 within %d seconds; last status: %y; last error: %s", container_name, nginx_port,
+                "status 200 within %d seconds; last status: %y; last error: %s%s", container_name, nginx_port,
                 ProbeTimeout.durationSeconds(), last_status,
-                last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none");
+                last_ex ? sprintf("%s: %s", last_ex.err, last_ex.desc) : "none", getContainerLog());
         }
 
         if (m_options.verbose > 2) {
@@ -330,7 +368,7 @@ http {
         *string port = (output =~ x/^127\.0\.0\.1:([0-9]+)$/m)[0];
         if (rc || !port) {
             throw "NGINX-SETUP-ERROR", sprintf("podman did not give the host port of %s of the nginx container %y "
-                "(exit code %d): %s", container_port, container_name, rc, output);
+                "(exit code %d): %s%s", container_port, container_name, rc, output, getContainerLog());
         }
         return port.toInt();
     }
@@ -347,6 +385,35 @@ http {
             return;
         }
         return output;
+    }
+
+    #! Returns the last lines of the container log for a setup failure, or an empty string if there is none
+    /** The log has nginx's startup messages (its error log goes to stderr) and no credentials: the server key and
+        certificate are generated by the test.
+    */
+    private string getContainerLog() {
+        if (!container_log.val() || !is_file(container_log)) {
+            return "";
+        }
+        *string log;
+        try {
+            log = ReadOnlyFile::readTextFile(container_log);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("; the container log %y cannot be read: %s: %s", container_log, ex.err, ex.desc);
+        }
+        if (!log.val()) {
+            return "; the container log is empty";
+        }
+        # each line is "<time> <stream> <tag> <message>": the messages of the last lines are given
+        list<string> lines = map (($1 =~ x/^\S+ \S+ \S+ (.*)$/)[0] ?? $1), trim(log).split("\n");
+        int start = max(0, lines.size() - 10);
+        return "; container log: " + lines[start..].join(" | ");
+    }
+
+    #! Returns the URL of the stalled server of the test-only mode, or nothing in the normal mode
+    private static *string stallUrl() {
+        *string url = ENV.QORE_RESTCLIENT_POOL_PERF_STALL_URL;
+        return url.val() ? url : NOTHING;
     }
 
     #! Returns the time after which podman ends and removes the container, in seconds
@@ -507,7 +574,7 @@ http {
 
         @return the result of the run
     */
-    private hash<LoadResult> runLoad(int threads, int per_thread, code request) {
+    private hash<LoadResult> runLoad(int threads, int per_thread, code<hash<auto>(int, int)> request) {
         hash<LoadResult> rv();
         Counter done();
         Mutex mtx();
@@ -562,7 +629,7 @@ http {
     }
 
     #! Returns a request that a thread makes with a RestClientPool
-    private static code restClientRequest(RestClient::RestClientPool pool) {
+    private static code<hash<auto>(int, int)> restClientRequest(RestClient::RestClientPool pool) {
         return hash<auto> sub (int t, int i) {
             RestClient rc = cast<RestClient>(pool.acquire());
             on_exit pool.release();
@@ -571,7 +638,7 @@ http {
     }
 
     #! Returns a request that a thread makes with a RestClientIoPool
-    private static code restClientIoRequest(RestClientIo::RestClientIoPool pool) {
+    private static code<hash<auto>(int, int)> restClientIoRequest(RestClientIo::RestClientIoPool pool) {
         return hash<auto> sub (int t, int i) {
             RestClientIo::RestClientIo rc = pool.acquire();
             on_exit pool.release();
@@ -580,6 +647,59 @@ http {
     }
 
     # ── RestClientPool tests ────────────────────────────────────────────
+
+    #! Checks that the time limits of the clients end each request to a server that never answers
+    /** Runs only in the test-only mode (QORE_RESTCLIENT_POOL_PERF_STALL_URL): each kind of client of the test (a
+        RestClientPool, a RestClientIoPool, and a RestClientIoPool with a shared connection manager) makes requests
+        to a server that accepts connections but never answers.  Every request must be a recorded failure for a
+        time limit, and each load must end within RequestTimeout and StallMargin: without the limits of the
+        clients, a request would wait for the much longer default limits.
+    */
+    testStalledServer() {
+        int threads = 2;
+        int per_thread = 1;
+        {
+            RestClient::RestClientPool pool(restClientOptions(base_url),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
+            on_exit pool.shutdown();
+            checkStall("RestClientPool", threads, per_thread,
+                runLoad(threads, per_thread, restClientRequest(pool)));
+        }
+        {
+            RestClientIo::RestClientIoPool pool(restClientIoOptions(base_url, "h2"),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads});
+            on_exit pool.shutdown();
+            checkStall("RestClientIoPool", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager shared_mgr(sharedManagerOptions("h2"));
+            RestClientIo::RestClientIoPool pool(restClientIoOptions(base_url, "h2"),
+                <Qore::Thread::ConnectionPoolOptions>{"min": 1, "max": threads}, shared_mgr);
+            on_exit pool.shutdown();
+            checkStall("RestClientIoPool + shared manager", threads, per_thread,
+                runLoad(threads, per_thread, restClientIoRequest(pool)));
+        }
+    }
+
+    #! Asserts that every request of a load against the stalled server failed for a time limit within the limits
+    private checkStall(string label, int threads, int per_thread, hash<LoadResult> r) {
+        # each failure is printed, so that the runner test can check the errors
+        foreach string failure in (r.failures) {
+            printf("stalled %s: %s\n", label, failure);
+        }
+        printf("stalled %s: %d of %d requests failed in %.1fms\n", label, r.failures.size(), threads * per_thread,
+            r.ms);
+        assertEq(threads, r.finished, sprintf("%s: every thread made all of its requests", label));
+        assertEq(0, r.success, sprintf("%s: no request to the stalled server succeeded", label));
+        assertEq(threads * per_thread, r.failures.size(), sprintf("%s: every request is a recorded failure", label));
+        foreach string failure in (r.failures) {
+            assertRegex("^thread [0-9]+ request [0-9]+: [A-Z0-9-]*TIMEOUT[A-Z0-9-]*: ", failure,
+                sprintf("%s: the failure is a time limit", label));
+        }
+        float limit_ms = (RequestTimeout + StallMargin).durationMilliseconds();
+        assertTrue(r.ms <= limit_ms, sprintf("%s: the load ended within %d ms (took %.1f ms)", label, limit_ms, r.ms));
+    }
 
     testRestClientPoolSequential() {
         RestClient::RestClientPool pool(

@@ -13,14 +13,17 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 import fcntl
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import textwrap
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -295,7 +298,12 @@ class PodmanTestWithoutImageTest(unittest.TestCase):
         self.assertEqual("600", run_calls[0][run_calls[0].index("--timeout") + 1])
         # the probe made one attempt: the state of the container was read once
         self.assertEqual(1, sum(1 for c in calls if c.startswith("inspect")), calls)
-        self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
+        rm_calls = [c.split() for c in calls if c.startswith("rm ")]
+        self.assertEqual(1, len(rm_calls), calls)
+        # a container that podman has already removed (it runs with --rm) is not an error of the removal; older
+        # podman versions fail "rm -f" for a missing container without --ignore
+        self.assertIn("-f", rm_calls[0])
+        self.assertIn("--ignore", rm_calls[0])
         self.assertFalse(any(c.startswith("image exists") for c in calls), calls)
 
     def test_failed_removal_is_reported(self):
@@ -318,6 +326,94 @@ class PodmanTestWithoutImageTest(unittest.TestCase):
         self.assertIn("exit code 125: Error: no container", output)
         self.assertEqual(3, sum(1 for c in calls if c.startswith("inspect")), calls)
         self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
+
+
+class StalledServer:
+    """A TCP listener on a free loopback port that accepts connections but never reads from them or answers
+
+    The connections are kept open until stop(); a thread accepts them, and stop() wakes it through a pipe, so that it
+    ends without a time limit or a poll.
+    """
+
+    def __init__(self):
+        self.connections = []
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.listener.bind(("127.0.0.1", 0))
+            self.listener.listen(64)
+            self.listener.setblocking(False)
+            self.port = self.listener.getsockname()[1]
+            self.wake_read, self.wake_write = os.pipe()
+        except BaseException:
+            self.listener.close()
+            raise
+        self.thread = threading.Thread(target=self.accept_connections, daemon=True)
+        self.thread.start()
+
+    def accept_connections(self):
+        while True:
+            readable, _, _ = select.select([self.listener, self.wake_read], [], [])
+            if self.wake_read in readable:
+                return
+            try:
+                connection, _ = self.listener.accept()
+            except BlockingIOError:
+                continue
+            self.connections.append(connection)
+
+    def stop(self):
+        try:
+            os.write(self.wake_write, b"x")
+            self.thread.join()
+        finally:
+            for connection in self.connections:
+                connection.close()
+            self.listener.close()
+            os.close(self.wake_read)
+            os.close(self.wake_write)
+
+
+@unittest.skipUnless(HAVE_QORE, f"no qore build in {BUILD_DIR} (QORE_TEST_BUILD_DIR)")
+class PodmanTestStalledServerTest(unittest.TestCase):
+    """RestClientPoolPerf.qtest's clients turn requests to a server that never answers into recorded failures
+
+    The test-only QORE_RESTCLIENT_POOL_PERF_STALL_URL points the qtest at a listener that accepts but never answers;
+    the qtest then starts no container and runs only its stall case, which requires every request to fail for a time
+    limit and each load to end within the limits of the clients (qore#9103).
+    """
+
+    # the time limits of the qtest: RequestTimeout (15 s) and StallMargin (5 s) for each of its 3 loads
+    QTEST_LIMIT = 3 * (15 + 5)
+
+    def setUp(self):
+        self.server = StalledServer()
+
+    def tearDown(self):
+        self.server.stop()
+
+    def test_stalled_requests_are_recorded_failures_within_the_limits(self):
+        with tempfile.TemporaryDirectory(prefix="qore-runner-stall-") as directory:
+            tree = RunnerTree(directory, qore=True)
+            log = tree.root / "podman.log"
+            write_fake_podman(tree, log)
+            case = tree.tests / "qlib/RestClient"
+            case.mkdir(parents=True)
+            shutil.copy(PODMAN_TEST, case / PODMAN_TEST.name)
+            # run_tests.sh ends the qtest at its limits plus a margin, and the runner gives it the same and a margin
+            result = tree.run(timeout=self.QTEST_LIMIT + 120, QORE_TEST_DIRS="qlib/RestClient",
+                              TEST_TIMEOUT=str(self.QTEST_LIMIT + 60),
+                              QORE_RESTCLIENT_POOL_PERF_STALL_URL=f"https://127.0.0.1:{self.server.port}")
+            output = result.output
+            calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual(0, result.returncode, output)
+        self.assertIn("Ran 1 test case, 1 succeeded", output)
+        # the clients connected: the server stalled them, it did not refuse them
+        self.assertTrue(self.server.connections, output)
+        for label in ("RestClientPool", "RestClientIoPool", "RestClientIoPool + shared manager"):
+            self.assertIn(f"stalled {label}: 2 of 2 requests failed in ", output)
+            self.assertRegex(output, f"stalled {re.escape(label)}: thread 0 request 0: [A-Z0-9-]*TIMEOUT")
+        # no container is started for a stalled server
+        self.assertEqual([], calls, output)
 
 
 if __name__ == "__main__":

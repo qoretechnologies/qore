@@ -191,6 +191,12 @@
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
+    @par HttpServer Sends Error Text as Plain Text Unless the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends error text as an HTML page only if the request has no \c Accept field
+    or prefers \c text/html to \c text/plain, and as \c text/plain otherwise (e.g. for <tt>*</tt><tt>/</tt><tt>*</tt>);
+    2.x always sent the HTML page (see @ref httpserver_error_bodies;
+    <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -1849,6 +1855,12 @@
     endpoint's final URL); \c startOAuth2PollSendRecv(), \c startOAuth2PollRefreshToken() and
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
+
+    @par HTTPClient Refuses Control Characters in Credentials
+    @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
+    "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
+    DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
+    (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Notification of Abandoned Protocol Upgrades

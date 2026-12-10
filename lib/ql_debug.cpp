@@ -6349,9 +6349,9 @@ static void ut_policy_lookup_on_native_thread(UnitTestCounters& c) {
     released and before the socket forgets it, which is exactly where an unserialized racer would still read it.
 
     The hook gives the number to the other connection only if it is still free (F_DUPFD): a descriptor that another
-    thread opened meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-    started) can have taken it, and dup2() would then take that descriptor over, and the other thread's close of it
-    would close a descriptor of the test or of the next one.  The attempt is then inconclusive, and is made again.
+    thread opened meanwhile (ex: a file that a library reads in another thread) can have taken it, and dup2() would
+    then take that descriptor over, and the other thread's close of it would close a descriptor of the test or of the
+    next one.  The attempt is then inconclusive, and is made again.
 
     @return false if the attempt is inconclusive (another descriptor took the number), true if it was made; the
     assertions of an inconclusive attempt are made only if @p last is set
@@ -14816,10 +14816,9 @@ public:
 
         The number is never free: the new descriptor takes it over while it is open (dup2() replaces the open
         descriptor in one step).  A number that the test closed could be taken by a descriptor that another thread
-        opens meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-        started), which the test would then take over and close, and the other thread's close of its descriptor would
-        then close a descriptor that the next test made (seen as "connect close target is bound (closed);
-        getsockname() failed with errno 9").
+        opens meanwhile (ex: a file that a library reads in another thread), which the test would then take over and
+        close, and the other thread's close of its descriptor would then close a descriptor that the next test made
+        (seen as "connect close target is bound (closed); getsockname() failed with errno 9").
     */
     static void runReplaceDescriptorGeneration(UnitTestCounters& c) {
         QoreSocket qs;
@@ -34215,11 +34214,14 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
 }
 
 //! Returns the record of the last reopening of the standard descriptors as a list of hashes (qore#8533)
-/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened" or \c "closed"), and
-    \c dev and \c ino, the device and inode of the file of a descriptor found open (0 otherwise)
+/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened", \c "closed" or \c "gone":
+    found open, and closed before it could be identified, qore#8593), and \c dev and \c ino, the device and inode of
+    the file of a descriptor found open (0 otherwise)
 */
 static QoreListNode* dbg_standard_refill_record_list(ExceptionSink* xsink) {
-    static const char* states[] = {"unchecked", "open", "reopened", "closed"};
+    static const char* states[] = {"unchecked", "open", "reopened", "closed", "gone"};
+    static_assert(sizeof(states) / sizeof(states[0]) == QoreDbgStandardRefillRecord::Gone + 1,
+        "a name for each state of the record");
     QoreDbgStandardRefillRecord rec = qore_dbg_last_standard_refill();
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
     for (int fd = 0; fd < 3; ++fd) {
@@ -34242,9 +34244,10 @@ static QoreValue f_dbg_standard_refill_last(const QoreListNode* params, RuntimeC
 //! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
 //! (qore#8347)
 /** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
-    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
-    exception raised, if any; it is not raised), \c race_opened_fd, the faults left unused (\c getfd_eintr,
-    \c open_eintr, \c race_fd), and \c record (see dbg_standard_refill_record_list())
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask, \c race_retake, \c record_gone_fd,
+    \c record_gone_skip).  Returns a hash with \c rc, \c err and \c desc (the exception raised, if any; it is not
+    raised), \c race_opened_fd, \c race_retaken_mask, the faults left unused (\c getfd_eintr, \c open_eintr,
+    \c race_fd, \c record_gone_fd), and \c record (see dbg_standard_refill_record_list())
 */
 static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
@@ -34260,6 +34263,10 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         plan.race_path = race_path->c_str();
     }
     plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    plan.race_retake = static_cast<int>(h->getKeyValue("race_retake").getAsBigInt());
+    QoreValue record_gone_fd = h->getKeyValue("record_gone_fd");
+    plan.record_gone_fd = record_gone_fd.isNothing() ? -1 : static_cast<int>(record_gone_fd.getAsBigInt());
+    plan.record_gone_skip = static_cast<int>(h->getKeyValue("record_gone_skip").getAsBigInt());
     ExceptionSink refill_xsink;
     int refill_rc;
     {
@@ -34276,6 +34283,8 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         refill_xsink.clear();
     }
     rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("race_retaken_mask", plan.race_retaken_mask, xsink);
+    rv->setKeyValue("record_gone_fd", plan.record_gone_fd, xsink);
     rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
     rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
     rv->setKeyValue("race_fd", plan.race_fd, xsink);
@@ -51243,6 +51252,7 @@ DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = d
 }
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
+std::atomic<bool> qore_dbg_timer_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
@@ -51259,6 +51269,8 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
         armed = DbgHttpHold();
         if (point == QoreDbgHttpHoldPoint::ContinuePoll) {
             qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::TimerBeforeCall) {
+            qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -51551,6 +51563,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
+    } else if (!strcmp(name->c_str(), "timer-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
@@ -51608,6 +51622,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall)) {
+        qore_dbg_timer_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -51816,6 +51832,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
         }
     }
     qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }

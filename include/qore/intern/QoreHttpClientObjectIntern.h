@@ -191,11 +191,6 @@ struct con_info {
         // part of the request target (qore#8827)
         const QoreString* tmp = url.getPath();
         path = tmp ? std::string(tmp->c_str(), strcspn(tmp->c_str(), "#")) : "";
-        tmp = url.getUserName();
-        username = tmp ? tmp->c_str() : "";
-        tmp = url.getPassword();
-        password = tmp ? tmp->c_str() : "";
-
         // the credentials are written to the header of a Digest or Basic authorization: a line break, NUL or NEL
         // character in them would add header lines to the request (qore#9093); the password is not shown
         if ((url.getUserName() && q_check_http_string(*url.getUserName(), "URL user name", "URL user names",
@@ -204,6 +199,10 @@ struct con_info {
                 "HTTP-CLIENT-URL-ERROR", true, xsink))) {
             return -1;
         }
+        tmp = url.getUserName();
+        username = tmp ? tmp->c_str() : "";
+        tmp = url.getPassword();
+        password = tmp ? tmp->c_str() : "";
 
         if (username.empty() && !password.empty()) {
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid authorization credentials: password set without "
