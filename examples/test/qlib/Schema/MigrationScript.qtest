@@ -64,8 +64,10 @@ class MigrationScriptTest inherits QUnit::Test {
             \scriptSyntaxErrorTest());
         addTestCase("script migration missing migrate() throws NO-FUNCTION and rolls back", \scriptMissingEntryPointTest());
         addTestCase("script migration denied at AL_UNTRUSTED access level", \scriptAccessDeniedTest());
-        addTestCase("parse-option-restricted caller is treated as untrusted for script and sql steps",
+        addTestCase("parse-option-restricted callers are treated as untrusted across Schema (sql, script, SQL-text steps, DataSchema)",
             \poRestrictedCallerUntrustedTest());
+        addTestCase("allowed-but-restricted caller (PO_NO_EXTERNAL_INFO) passes restrictions to script Program",
+            \poAllowedCallerInheritsRestrictionsTest());
         addTestCase("sandboxed caller limits apply to migration script with unrestricted positive control",
             \sandboxedCallerLimitsTest());
         set_return_value(main());
@@ -201,8 +203,9 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
     }
 
     poRestrictedCallerUntrustedTest() {
-        # A caller restricted by parse options (e.g. PO_NO_FILESYSTEM, no SandboxManager) is treated as untrusted for
-        # "script" and "sql" steps even at the default AL_TRUSTED level, closing the file-existence oracle (qore#9216).
+        # Callers restricted by PO_NO_FILESYSTEM, PO_NO_DATABASE, PO_NO_EXTERNAL_PROCESS, or PO_NO_NETWORK are treated
+        # as AL_UNTRUSTED across Schema (sql, script, and #6578 SQL-text steps/descriptions), and PO_NO_EMBEDDED_LOGIC
+        # callers are refused script steps (qore#9216).
         TmpDir td("qore-9216-po-");
         string existing_path = td.path + "/existing.q";
         string missing_path = td.path + "/does_not_exist.q";
@@ -217,28 +220,85 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
                     return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
                 }
             }
+            hash<auto> sub trySchema(AbstractDatasource ds, hash<auto> data) {
+                try {
+                    new Schema::DataSchema(ds, data, NOTHING, Schema::AL_TRUSTED);
+                    return {\"ok\": True};
+                } catch (hash<ExceptionInfo> ex) {
+                    return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+                }
+            }
         ";
 
-        # 1. PO_NO_FILESYSTEM caller gets identical MIGRATION-ACCESS-ERROR for existing and missing paths, and for sql
-        Program p_fs(PO_NEW_STYLE | PO_NO_FILESYSTEM);
-        p_fs.loadModule("Schema");
-        p_fs.parse(helper_src, "po-fs-caller");
+        # 1. Table-driven check over all 4 RestrictedCallerDomains (kills mask-narrowing mutants)
+        foreach hash<auto> cfg in ((
+            {"label": "PO_NO_FILESYSTEM", "po": PO_NO_FILESYSTEM},
+            {"label": "PO_NO_DATABASE", "po": PO_NO_DATABASE},
+            {"label": "PO_NO_EXTERNAL_PROCESS", "po": PO_NO_EXTERNAL_PROCESS},
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+        )) {
+            Program p(PO_NEW_STYLE | cfg.po);
+            p.loadModule("Schema");
+            p.parse(helper_src, "po-" + cfg.label);
 
-        ScriptTestDatasource ds1();
-        hash<auto> r_exist = p_fs.callFunction("tryStep", ds1, {"id": "s1", "action": "script", "file": existing_path});
-        assertFalse(r_exist.ok, "PO_NO_FILESYSTEM refused script on existing path");
-        assertEq("MIGRATION-ACCESS-ERROR", r_exist.err, "PO_NO_FILESYSTEM existing path error code");
+            ScriptTestDatasource ds();
+            hash<auto> r_exist = p.callFunction("tryStep", ds, {"id": "s1", "action": "script", "file": existing_path});
+            assertFalse(r_exist.ok, cfg.label + " refused script on existing path");
+            assertEq("MIGRATION-ACCESS-ERROR", r_exist.err, cfg.label + " existing path error code");
 
-        hash<auto> r_miss = p_fs.callFunction("tryStep", ds1, {"id": "s2", "action": "script", "file": missing_path});
-        assertFalse(r_miss.ok, "PO_NO_FILESYSTEM refused script on missing path");
-        assertEq("MIGRATION-ACCESS-ERROR", r_miss.err, "PO_NO_FILESYSTEM missing path error code (no file-existence oracle)");
+            hash<auto> r_miss = p.callFunction("tryStep", ds, {"id": "s2", "action": "script", "file": missing_path});
+            assertFalse(r_miss.ok, cfg.label + " refused script on missing path");
+            assertEq("MIGRATION-ACCESS-ERROR", r_miss.err, cfg.label + " missing path error code (no oracle)");
 
-        hash<auto> r_sql = p_fs.callFunction("tryStep", ds1, {"id": "s3", "action": "sql", "statements": ("SELECT 1",)});
-        assertFalse(r_sql.ok, "PO_NO_FILESYSTEM refused sql step at AL_TRUSTED");
-        assertEq("MIGRATION-ACCESS-ERROR", r_sql.err, "PO_NO_FILESYSTEM sql step error code");
-        assertEq(0, ds1.executed.size(), "no SQL executed for refused PO_NO_FILESYSTEM caller");
+            hash<auto> r_sql = p.callFunction("tryStep", ds, {"id": "s3", "action": "sql", "statements": ("SELECT 1",)});
+            assertFalse(r_sql.ok, cfg.label + " refused sql step at AL_TRUSTED");
+            assertEq("MIGRATION-ACCESS-ERROR", r_sql.err, cfg.label + " sql step error code");
+            assertEq(0, ds.executed.size(), cfg.label + " executed no SQL");
+        }
 
-        # 2. Positive control: unrestricted caller runs both script and sql at AL_TRUSTED
+        # 2. SF1: PO_NO_DATABASE caller at AL_TRUSTED is refused #6578 SQL-text steps and DataSchema SQL-text keys
+        {
+            Program p_db(PO_NEW_STYLE | PO_NO_DATABASE);
+            p_db.loadModule("Schema");
+            p_db.parse(helper_src, "po-db-sqltext");
+            ScriptTestDatasource ds_db();
+
+            list<hash<auto>> sql_text_steps = (
+                {"id": "trig", "action": "add_trigger", "table": "t", "name": "tr", "source": "BEFORE INSERT ON t"},
+                {"id": "chk", "action": "add_constraint", "table": "t", "name": "c", "constraint_type": "check",
+                    "expression": "x > 0"},
+                {"id": "idx", "action": "add_index", "table": "t", "name": "ix", "columns": ("lower(name)",)},
+                {"id": "col", "action": "add_column", "table": "t", "column": "c", "type": "int references other_table"},
+            );
+            foreach hash<auto> step in (sql_text_steps) {
+                hash<auto> r = p_db.callFunction("tryStep", ds_db, step);
+                assertFalse(r.ok, "PO_NO_DATABASE refused SQL-text step " + step.id);
+                assertEq("MIGRATION-ACCESS-ERROR", r.err, "PO_NO_DATABASE SQL-text step " + step.id + " error code");
+            }
+
+            hash<auto> r_ds = p_db.callFunction("trySchema", ds_db, {
+                "schema": {"name": "s", "version": "1.0"},
+                "functions": {"my_fn": "() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE SQL"},
+            });
+            assertFalse(r_ds.ok, "PO_NO_DATABASE refused DataSchema with SQL-text functions key at AL_TRUSTED");
+            assertEq("SCHEMA-ACCESS-ERROR", r_ds.err, "PO_NO_DATABASE DataSchema SQL-text error code");
+        }
+
+        # 3. SF2: PO_NO_EMBEDDED_LOGIC caller at AL_TRUSTED is refused script steps (while sql is allowed)
+        {
+            Program p_el(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+            p_el.loadModule("Schema");
+            p_el.parse(helper_src, "po-embedded-logic");
+            ScriptTestDatasource ds_el();
+
+            hash<auto> r_sc = p_el.callFunction("tryStep", ds_el, {"id": "s1", "action": "script", "file": existing_path});
+            assertFalse(r_sc.ok, "PO_NO_EMBEDDED_LOGIC refused script step");
+            assertEq("MIGRATION-ACCESS-ERROR", r_sc.err, "PO_NO_EMBEDDED_LOGIC script error code");
+            assertTrue(p_el.callFunction("tryStep", ds_el, {"id": "s2", "action": "sql", "statements": ("SELECT 2",)}).ok,
+                "PO_NO_EMBEDDED_LOGIC still allowed sql step");
+        }
+
+        # 4. Positive control: unrestricted caller runs script, sql, and SQL-text DataSchema at AL_TRUSTED
         Program p_ok(PO_NEW_STYLE);
         p_ok.loadModule("Schema");
         p_ok.parse(helper_src, "unrestricted-caller");
@@ -249,6 +309,58 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
         assertTrue(p_ok.callFunction("tryStep", ds2, {"id": "s3", "action": "sql", "statements": ("SELECT 1",)}).ok,
             "unrestricted control runs sql step");
         assertEq(("RAN", "SELECT 1"), ds2.executed);
+        # Unrestricted DataSchema passes checkAccess() and reaches initDataSchema() (mock driver -> DATABASE-DRIVER-ERROR,
+        # NOT SCHEMA-ACCESS-ERROR)
+        hash<auto> r_ok_ds = p_ok.callFunction("trySchema", ds2, {
+            "schema": {"name": "s", "version": "1.0"},
+            "functions": {"my_fn": "() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE SQL"},
+        });
+        assertEq("DATABASE-DRIVER-ERROR", r_ok_ds.err,
+            "unrestricted control passes DataSchema::checkAccess() with functions at AL_TRUSTED");
+    }
+
+    poAllowedCallerInheritsRestrictionsTest() {
+        # SF3: An allowed-but-restricted caller (PO_NO_EXTERNAL_INFO) may run scripts, and its parse-option
+        # restrictions are inherited by the child script Program (PARSE-EXCEPTION on gethostname()).
+        TmpDir td("qore-9216-poei-");
+        string script_path = td.path + "/extinfo_script.q";
+        writeScript(script_path, "
+%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables t, *hash<auto> s, int v) {
+    ds.execRaw(\"HOST:\" + gethostname());
+}
+");
+        string caller_src = "%modern
+            hash<auto> sub runScript(AbstractDatasource ds, string path) {
+                try {
+                    Schema::execute_migration_action(ds, {\"id\": \"ei\", \"action\": \"script\", \"file\": path},
+                        Schema::AL_TRUSTED, 0);
+                    return {\"ok\": True};
+                } catch (hash<ExceptionInfo> ex) {
+                    return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+                }
+            }
+        ";
+
+        Program p_ei(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p_ei.loadModule("Schema");
+        p_ei.parse(caller_src, "po-extinfo-caller");
+        ScriptTestDatasource ds_ei();
+        hash<auto> r_ei = p_ei.callFunction("runScript", ds_ei, script_path);
+        assertFalse(r_ei.ok, "PO_NO_EXTERNAL_INFO script cannot call gethostname()");
+        assertEq("PARSE-EXCEPTION", r_ei.err, "PO_NO_EXTERNAL_INFO inherited restriction error code");
+        assertEq(0, ds_ei.commits);
+        assertEq(1, ds_ei.rollbacks);
+
+        # Positive control: unrestricted caller runs the exact same script
+        Program p_ok(PO_NEW_STYLE);
+        p_ok.loadModule("Schema");
+        p_ok.parse(caller_src, "po-extinfo-ctrl");
+        ScriptTestDatasource ds_ok();
+        hash<auto> r_ok = p_ok.callFunction("runScript", ds_ok, script_path);
+        assertTrue(r_ok.ok, "unrestricted control runs gethostname() script: " + (r_ok.desc ?? ""));
+        assertEq(1, ds_ok.executed.size());
+        assertEq(1, ds_ok.commits);
     }
 
     sandboxedCallerLimitsTest() {
