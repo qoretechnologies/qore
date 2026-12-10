@@ -36,7 +36,7 @@
 %requires(reexport) MapperUtil
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.14
 
 module Mapper {
     version = "1.8";
@@ -351,6 +351,8 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 
 
     @section mapperv1_8 Mapper v1.8
+    - the \c MAP-ERROR for an unknown option key describes a key that is not valid in its encoding instead of giving
+      its invalid bytes; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the bulk paths of @ref Mapper::Mapper::runAutonomous() "Mapper::runAutonomous()" and
       @ref Mapper::Mapper::mapAutoInput() "Mapper::mapAutoInput()" map each record of a block of records with no
       fields, which a bulk reader gives as a list of empty hashes
@@ -1061,8 +1063,8 @@ Mapper mapv(DataMap);
                         continue;
                     }
                     # continue to default and throw an exception
-                default: throw "INPUT-OPTION-ERROR", sprintf("\"input\" key %y value has type %y (value %y); "
-                    "expecting \"hash\"", h.key, h.value.type(), h.value);
+                default: throw "INPUT-OPTION-ERROR", sprintf("\"input\" key %s value has type %y (value %s); "
+                    "expecting \"hash\"", DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type(), DataProvider::AbstractDataProvider::getErrorValue(h.value));
             }
         }
         return input_data.getFields();
@@ -1092,13 +1094,13 @@ Mapper mapv(DataMap);
                     oh = h.value;
                     break;
                 default:
-                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %y value has type %y (value %y); "
-                        "expecting \"hash\"", h.key, h.value.type(), h.value);
+                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %s value has type %y (value %s); "
+                        "expecting \"hash\"", DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type(), DataProvider::AbstractDataProvider::getErrorValue(h.value));
             }
             foreach string k in (keys oh) {
                 if (!OutputKeys{k}) {
-                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %y hash has unknown key %y (valid keys: "
-                        "%y)", h.key, k, keys OutputKeys);
+                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %s hash has unknown key %s (valid keys: "
+                        "%y)", DataProvider::AbstractDataProvider::getErrorName(h.key), DataProvider::AbstractDataProvider::getErrorName(k), keys OutputKeys);
                 }
             }
 
@@ -1342,9 +1344,9 @@ Mapper mapv(DataMap);
             list<string> all_keys = keys optionKeys();
             *hash<auto> invalid_option_keys = opts - all_keys;
             if (invalid_option_keys) {
-                error("unknown option key%s %y passed to %s::constructor(); recognized option keys: %y",
-                    invalid_option_keys.size() == 1 ? "" : "s", keys invalid_option_keys, self.className(),
-                    all_keys);
+                error("unknown option key%s %s passed to %s::constructor(); recognized option keys: %y",
+                    invalid_option_keys.size() == 1 ? "" : "s", DataProvider::AbstractDataProvider::getErrorNames(
+                        keys invalid_option_keys), self.className(), all_keys);
             }
         }
 

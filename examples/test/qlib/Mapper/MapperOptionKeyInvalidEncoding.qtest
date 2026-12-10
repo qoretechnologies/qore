@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mapper
+%exec-class MapperOptionKeyInvalidEncodingTest
+
+#! The unknown option key error of the Mapper constructor with a name that is not valid in its encoding (qore#9006)
+/** The name was written with "%y", which put its invalid bytes in the message (a UTF-16 name cannot exist as a
+    hash key: creating it raises ENCODING-CONVERSION-ERROR) */
+class MapperOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MapperOptionKeyInvalidEncodingTest", "1.0") {
+        addTestCase("names that are not valid in their encodings", \invalidNames());
+        addTestCase("the output option errors", \invalidOutputOptions());
+        set_return_value(main());
+    }
+
+    invalidNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("MAP-ERROR", "unknown key: invalid", getError(sub () { new Mapper({"a": "b"}, {key: 1}); }),
+            "^unknown option key \\[a name that is not valid in its encoding\\] passed to "
+            "Mapper::constructor\\(\\); recognized option keys: ");
+        checkException("MAP-ERROR", "unknown key: valid", getError(sub () { new Mapper({"a": "b"}, {"zz": 1}); }),
+            "^unknown option key \\[\"zz\"\\] passed to Mapper::constructor\\(\\); recognized option keys: ");
+    }
+
+    invalidOutputOptions() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach string str in (invalidStrings()) {
+            checkException("OUTPUT-OPTION-ERROR", "output value " + str.encoding(), getError(sub () {
+                Mapper::getOutputFromHash({"a": (str,)});
+            }), "^\"output\" key \"a\" value has type \"list\" \\(value a list that holds a string that is not "
+                "valid in its encoding\\); expecting \"hash\"");
+        }
+        checkException("OUTPUT-OPTION-ERROR", "output unknown key: invalid", getError(sub () {
+            Mapper::getOutputFromHash({"a": {key: 1}});
+        }), "^\"output\" key \"a\" hash has unknown key a name that is not valid in its encoding \\(valid keys: ");
+        checkException("OUTPUT-OPTION-ERROR", "output unknown key: valid", getError(sub () {
+            Mapper::getOutputFromHash({"a": {"zz": 1}});
+        }), "^\"output\" key \"a\" hash has unknown key \"zz\" \\(valid keys: ");
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
