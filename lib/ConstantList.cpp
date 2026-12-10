@@ -638,6 +638,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
         // Enrich exception with constant name for better debugging
         if (err) {
+            qore_module_load_mark_user_code_ran();
             ExceptionSink* xsink = qore_program_ops(getProgram()).getParseExceptionSink();
             // the exceptions that the initialization raised (ExceptionSink::appendLastDescription() changes the first
             // exception of the sink, which can be another one of the parse); none if the sink does not hold the last
@@ -819,6 +820,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     }
 
     if (xsink.isEvent()) {
+        qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.

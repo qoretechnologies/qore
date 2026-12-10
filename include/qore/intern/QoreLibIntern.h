@@ -572,6 +572,9 @@ DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& 
 //! Clears the thread-local failed-module load cache across all threads via generation bump (qore#8988)
 DLLLOCAL void qore_clear_module_load_fail_cache();
 
+//! Marks that user code ran and raised a failure during the active module load so the failure is not cached (qore#8988)
+DLLLOCAL void qore_module_load_mark_user_code_ran();
+
 #ifdef DEBUG
 //! Debug-only: resets per-module load attempt counters (qore#8988)
 DLLLOCAL void qore_dbg_reset_module_load_attempts();
