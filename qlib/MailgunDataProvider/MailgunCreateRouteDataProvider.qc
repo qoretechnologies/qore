@@ -144,11 +144,11 @@ public class MailgunCreateRouteDataProvider inherits MailgunDataProviderBase {
             body.action = (req.action,);
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating route with body: %y", body));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating route with body: %y", http_mask_value(body)));
 
         hash<auto> response = doPostFormEncoded(ApiV3 + "/routes", body);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
 
         # Return the route data from response
         return response.route ?? response;

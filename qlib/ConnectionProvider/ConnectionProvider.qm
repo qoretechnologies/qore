@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.1";
+    version = "3.2";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -276,6 +276,17 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_2 ConnectionProvider 3.2
+    - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
+      is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
+      \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - a lookup of a pending scheme by code that a sandbox governs no longer consumes or replaces the host's pending
+      initialization, the initialization runs without the lock of the registry, a change of the scheme that the host
+      makes while it runs stands, and a wait for another thread's initialization is seen by deadlock detection (see
+      @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
@@ -526,9 +537,18 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - the errors of a connection option of type \c date, or of an option with allowed values or allowed element
-      values, given a string that is not valid in its encoding, raise \c CONNECTION-OPTION-ERROR and describe the
-      string without its value; they raised \c ENCODING-CONVERSION-ERROR or gave its invalid bytes; the module
-      requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      values, given a string that is not valid in its encoding, or a list or a hash that holds one, raise
+      \c CONNECTION-OPTION-ERROR and describe it without its value; they raised \c ENCODING-CONVERSION-ERROR (also
+      when a list or a hash was compared with an allowed one) or gave its invalid bytes; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of ConnectionSchemeCache::validateConnectionOptions() name a connection name or an option key that is
+      not valid in its encoding without its bytes (they gave the invalid bytes of UTF-8, and a UTF-16 connection name
+      raised \c ENCODING-CONVERSION-ERROR instead of the option error)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c HTTPCLIENT-OPTION-ERROR of @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager()
+      "HttpConnection::getAsyncConnectionManager()" for an invalid \c http_version describes a string that is not valid
+      in its encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected

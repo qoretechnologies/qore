@@ -300,6 +300,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "subpartition": Type::Hash,
         };
 
+        #! the keys of a partition specification whose values are written into the DDL as they are (qore#9135)
+        /** The \c driver key of a specification is merged into it before they are read (its keys are those of the
+            specification), so it is checked with them
+
+            @since SqlUtil 3.12.0
+        */
+        const list<string> PartitionSqlFragmentKeys = ("bound_from_sql", "bound_to_sql", "bound_sql", "values_sql");
+
         #! partition specification options
         /** @since SqlUtil 3.0.0
         */
@@ -727,11 +735,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.1
         */
         bool temp_precreated = False;
-
-        hash m_customCopMap = {};
     }
 
     private:internal {
+        # the custom column operators, which only addCustomCopOperator() adds after its check of SQL text: a subclass
+        # does not write it (qore#9135)
+        hash m_customCopMap = {};
+
         # True if the object was created while code without access of its own to the application's data was served
         # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
         # given (see getSubtableFromObject()).  An object that the library creates for such code is owned by no
@@ -748,6 +758,10 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # object gets nothing more from it, as the exemption belongs to the code, not to the object.  A copy keeps it
         # (the members of the object are copied); an object that is deserialized is not such an object
         transient *int caller_datasource_pgm;
+
+        # True while the object takes a description that the library wrote itself (setupLibraryTableIntern()): its
+        # SQL fragments are not its caller's, so they are not checked as the caller's (qore#9135)
+        bool library_description = False;
     }
 
     #! creates the object; private constructor
@@ -1170,11 +1184,20 @@ map printf("unique constraint %s\n", $1.getName()), table.getUniqueConstraintIte
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getUniqueConstraintIteratorIntern();
+        Qore::AbstractIterator<AbstractConstraint> i = getUniqueConstraintIteratorIntern();
+        if (!callerGetsDescriptionCopy()) {
+            return i;
+        }
+        # an iterator over copies (qore#9135)
+        list<AbstractConstraint> l = ();
+        while (i.next()) {
+            push l, AbstractTable::copyDescription(i.getValue());
+        }
+        return new ListIterator<AbstractConstraint>(l);
     }
 
     #! getUniqueConstraintIterator() without the check of the caller, for the library's own use (qore#8977)
-    private Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIteratorIntern() {
+    private:internal Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIteratorIntern() {
         bool lck = !l.lockOwner();
         if (lck)
             l.lock();
@@ -1989,8 +2012,18 @@ list<auto> changes = source_table.getAlignSql(target);
         setupTableIntern(desc, opt);
     }
 
+    #! setupTable() for a description that the library wrote itself, whose SQL fragments are not the caller's (qore#9135)
+    /** The object must be one that the library created for the call and that no other code holds yet; private:internal,
+        so that a subclass cannot take its own description as the library's
+    */
+    private:internal setupLibraryTableIntern(hash<auto> desc, *hash<auto> opt) {
+        library_description = True;
+        on_exit library_description = False;
+        setupTableIntern(desc, opt);
+    }
+
     #! setupTable() without the check of the caller, for the library's own tables (qore#8977)
-    private setupTableIntern(hash<auto> desc, *hash<auto> opt) {
+    private:internal setupTableIntern(hash<auto> desc, *hash<auto> opt) {
         # check description
         validateOptionsIntern("DESCRIPTION-ERROR", getTableDescriptionHashOptions(), \desc);
 
@@ -2325,7 +2358,7 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
         l.lock();
         on_exit l.unlock();
 
-        return addColumnUnlocked(cname, opt, nullable, \lsql);
+        return getDescriptionForCaller(addColumnUnlocked(cname, opt, nullable, \lsql));
     }
 
     #! returns a list of SQL strings that can be use to add a column to the table
@@ -2476,7 +2509,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
 
         # replaces the column in the internal column representation with the new definition
         addColumnToTableUnlocked(c);
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets a list of SQL strings that can be used to modify an existing column in the table
@@ -2589,7 +2622,7 @@ AbstractColumn col = table.renameColumn("name", "family_name");
 
         renameColumnIntern(c, new_name);
 
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets an SQL string that can be used to rename an existing column in the table
@@ -2726,7 +2759,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addPrimaryKeyUnlocked(pkname, cols, opt, \sql);
+        return getDescriptionForCaller(addPrimaryKeyUnlocked(pkname, cols, opt, \sql));
     }
 
     #! returns the SQL that can be used to add a primary key to the table
@@ -3047,7 +3080,7 @@ printf("%s;\n", sql);
         }
         l.lock();
         on_exit l.unlock();
-        return addUniqueConstraintUnlocked(cname, cols, opt, \sql);
+        return getDescriptionForCaller(addUniqueConstraintUnlocked(cname, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a unique constraint to the table
@@ -3185,7 +3218,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addIndexUnlocked(iname, unique, cols, opt, \sql);
+        return getDescriptionForCaller(addIndexUnlocked(iname, unique, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add an index to the table
@@ -3276,6 +3309,14 @@ printf("%s;\n", sql);
         if (!cols)
             throw "INDEX-ERROR", sprintf("%s: no column names passed to %s::addIndex()", getDesc(), self.className());
 
+        # an index expression and the predicate of a partial index are written into the DDL as they are, and have
+        # no structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        *hash<ImmediateCallerInfo> caller;
+        bool check_sql = !SandboxManager::isCallerRawSqlAllowed();
+        if (check_sql) {
+            caller = SandboxManager::getImmediateCaller();
+        }
+
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
@@ -3283,6 +3324,10 @@ printf("%s;\n", sql);
                 throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
             # only check for column if the index is not a function index
             if (!columns.hasKey(v)) {
+                if (check_sql) {
+                    sqlutil_check_caller_sql_fragment(caller, "index_expression", v, NOTHING,
+                        sprintf("the index expression %y of index %y", v, iname));
+                }
                 # actually the original check for /\(.*\)/ in the value is not correct.
                 # DBMS usually allow to specify special types of func. indexes. Like eg.
                 # Oracle's "foo desc", PGSQL "collate" etc. All these constructs are
@@ -3296,6 +3341,10 @@ printf("%s;\n", sql);
         # validate options
         hash<auto> ixopt = getIndexOptions();
         validateOptionsIntern("INDEX-ERROR", ixopt, \opt);
+        if (check_sql && exists opt.where) {
+            sqlutil_check_caller_sql_fragment(caller, "index_where", opt.where, NOTHING,
+                sprintf("the predicate %y of index %y", opt.where, iname));
+        }
 
         preparePartitionAlignedOptionsUnlocked("INDEX-OPTION-ERROR", "index", iname, unique, ch, \opt);
 
@@ -3368,7 +3417,7 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
         rename();
 
         # return the updated index
-        return ix;
+        return getDescriptionForCaller(ix);
     }
 
     #! drops the given index from the table; if the table is known to be in the database already, then it is also dropped from the database immediately; otherwise it is only removed internally
@@ -3503,7 +3552,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql);
+        return getDescriptionForCaller(addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a foreign constraint to the table
@@ -3874,7 +3923,7 @@ printf("%s;\n", sql);
         }
         l.lock();
         on_exit l.unlock();
-        return addCheckConstraintUnlocked(cname, src, opt, \sql);
+        return getDescriptionForCaller(addCheckConstraintUnlocked(cname, src, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a check constraint to the table
@@ -4048,7 +4097,7 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
         rename();
 
         # return the updated constraint
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets the SQL that can be used to drop a constraint from the table; this can be any constraint on the table, a primary key, a foreign key constraint, or a generic constraint
@@ -4276,7 +4325,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addTriggerUnlocked(tname, src, opt, \lsql);
+        return getDescriptionForCaller(addTriggerUnlocked(tname, src, opt, \lsql));
     }
 
     #! returns a list of SQL strings that can be used to add a trigger to the table
@@ -4535,6 +4584,21 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         # check valid options and option value types
         validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name, cname));
+
+        # the native type and the native default value are written into the DDL as they are: code whose sandbox
+        # refuses SQL text gives them only as a type name and a literal or a function without arguments (qore#9135)
+        if (!library_description && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            string drv = getDriverOptionKeys()[0];
+            if (exists opt.native_type) {
+                sqlutil_check_caller_sql_fragment(caller, "native_type", opt.native_type, drv,
+                    sprintf("the native type %y of column %y", opt.native_type, cname));
+            }
+            if (opt.default_value_native && exists opt.default_value) {
+                sqlutil_check_caller_sql_fragment(caller, "default_value_native", opt.default_value, drv,
+                    sprintf("the native default value %y of column %y", opt.default_value, cname));
+            }
+        }
 
         hash otm = getTypeMapImpl();
         # the description of the native type: none when the type is not in the map, which is checked below
@@ -5010,6 +5074,14 @@ table.insert(row);
                 v = v[0];
             if (v."_iop".typeCode() == NT_STRING) {
                 string iop = v."_iop";
+                # the name of a sequence is written into the SQL, or read by the database as a name: code whose
+                # sandbox refuses SQL text gives only a name, with an optional schema (qore#9135); the row is always
+                # the caller's data, and the immediate caller here can be a driver module that overrides the insert,
+                # so no caller is exempt; the name is checked before the operator, also on a database without it
+                if ((iop == IOP_SEQ || iop == IOP_SEQ_CURRVAL) && !SandboxManager::isCallerRawSqlAllowed()) {
+                    sqlutil_check_caller_sql_fragment(NOTHING, "sql_name", v.arg, NOTHING,
+                        sprintf("the sequence name %y of insert operator %y for column %y", v.arg, iop, key));
+                }
                 if (!exists im)
                     im = getInsertOperatorMap();
                 *hash cmd = im{iop};
@@ -7396,11 +7468,11 @@ string sql = table.getSelectSql(sh, \args);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return matchAnyUniqueIntern(cols);
+        return getDescriptionForCaller(matchAnyUniqueIntern(cols));
     }
 
     #! matchAnyUnique() without the check of the caller, for the library's own use of the description (qore#8977)
-    private *AbstractUniqueConstraint matchAnyUniqueIntern(softlist<auto> cols) {
+    private:internal *AbstractUniqueConstraint matchAnyUniqueIntern(softlist<auto> cols) {
         if (!manual) {
             getPrimaryKeyUnlocked();
         }
@@ -8389,7 +8461,9 @@ string sql = table.getSelectSql(sh, \args);
         # datasource that it gave (qore#8947): it is created without the internal option "caller_datasource"
         Tables cte_cache();
         AbstractTable cte = AbstractTable::getTable(ds, name, {"template": cte_cache});
-        cte.setupTable({"columns": desc_columns}, {"table_cache": cte_cache});
+        # the description is the library's: its native types are the type names of casts, which
+        # sql_check_cast_type() checked (qore#9135)
+        cte.setupLibraryTableIntern({"columns": desc_columns}, {"table_cache": cte_cache});
         cte.setRecursiveCte();
 
         # the step references the CTE by a join
@@ -12900,7 +12974,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
 Columns cols = table.describe();
         @endcode
 
-        @return an object of class Columns describing the table
+        @return an object of class Columns describing the table; code whose sandbox refuses SQL text, other than library
+        code, gets a copy, so that what it changes in it is not part of the description that the library writes the
+        SQL of the table from (see @ref sqlutil_sandbox_subclasses); the same holds for the other methods that give
+        description objects of the table, such as getIndexes(), getConstraints() and addColumn()
     */
     Columns describe() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
@@ -12913,7 +12990,7 @@ Columns cols = table.describe();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return describeIntern();
+        return getDescriptionForCaller(describeIntern());
     }
 
     #! returns @ref True if the table has a column of the given name
@@ -12935,8 +13012,58 @@ bool has_id = table.hasColumn("id");
         return describeIntern().hasKey(name);
     }
 
+    #! the description objects that a caller gets (qore#9135)
+    /** Code whose sandbox refuses SQL text, other than library code, gets a copy of them: what it changes in them or
+        adds to them (a column or an index that it creates with SQL text of its own) is never part of the description
+        that the library writes the SQL of the table from (getUniqueConstraintIterator() gives an iterator over copies)
+    */
+    private:internal auto getDescriptionForCaller(auto v) {
+        return exists v && callerGetsDescriptionCopy() ? AbstractTable::copyDescription(v) : v;
+    }
+
+    #! if the caller gets copies of the description objects (qore#9135)
+    private:internal static bool callerGetsDescriptionCopy() {
+        if (SandboxManager::isCallerRawSqlAllowed()) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return !caller.library || caller.restricted;
+    }
+
+    #! a copy of a description object that shares no description object with it (qore#9135)
+    /** The copy() methods of the description classes and their containers copy the description objects that they
+        hold while the thread data of the module marks the copy (sqlutil_description_copy()); the copies that other
+        code makes keep sharing them, as before
+    */
+    private:internal static object copyDescription(object v) {
+        if (sqlutil_description_copy()) {
+            return v.copy();
+        }
+        save_thread_data(SqlUtilDescriptionCopyKey, True);
+        on_exit delete_thread_data(SqlUtilDescriptionCopyKey);
+        return v.copy();
+    }
+
+    #! describe() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as describe() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Columns describeForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return describeIntern();
+    }
+
     #! describe() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Columns describeIntern() {
+    private:internal Columns describeIntern() {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
@@ -12965,11 +13092,29 @@ bool has_id = table.hasColumn("id");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        return getDescriptionForCaller(getPrimaryKeyIntern());
+    }
+
+    #! getPrimaryKey() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getPrimaryKey() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final AbstractPrimaryKey getPrimaryKeyForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
         return getPrimaryKeyIntern();
     }
 
     #! getPrimaryKey() without the check of the caller, for the library's own use of the description (qore#8977)
-    private AbstractPrimaryKey getPrimaryKeyIntern() {
+    private:internal AbstractPrimaryKey getPrimaryKeyIntern() {
         if (!primaryKey) {
             l.lock();
             on_exit l.unlock();
@@ -12999,11 +13144,11 @@ my *AbstractUniqueConstraint uk = table.findUniqueConstraint("uk_table2");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return findUniqueConstraintIntern(name);
+        return getDescriptionForCaller(findUniqueConstraintIntern(name));
     }
 
     #! findUniqueConstraint() without the check of the caller, for the library's own use of the description (qore#8977)
-    private *AbstractUniqueConstraint findUniqueConstraintIntern(string name) {
+    private:internal *AbstractUniqueConstraint findUniqueConstraintIntern(string name) {
         if (!primaryKey) {
             getPrimaryKeyIntern();
         }
@@ -13064,11 +13209,29 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        return getDescriptionForCaller(getIndexesIntern());
+    }
+
+    #! getIndexes() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getIndexes() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Indexes getIndexesForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
         return getIndexesIntern();
     }
 
     #! getIndexes() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Indexes getIndexesIntern() {
+    private:internal Indexes getIndexesIntern() {
         if (!indexes) {
             l.lock();
             on_exit l.unlock();
@@ -13099,11 +13262,11 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getForeignConstraintsIntern(opt);
+        return getDescriptionForCaller(getForeignConstraintsIntern(opt));
     }
 
     #! getForeignConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
-    private ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
+    private:internal ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
             on_exit l.unlock();
@@ -13124,11 +13287,11 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getConstraintsIntern();
+        return getDescriptionForCaller(getConstraintsIntern());
     }
 
     #! getConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Constraints getConstraintsIntern() {
+    private:internal Constraints getConstraintsIntern() {
         if (!constraints) {
             l.lock();
             on_exit l.unlock();
@@ -13158,11 +13321,29 @@ Triggers trig = table.getTriggers();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        return getDescriptionForCaller(getTriggersIntern());
+    }
+
+    #! getTriggers() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getTriggers() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Triggers getTriggersForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
         return getTriggersIntern();
     }
 
     #! getTriggers() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Triggers getTriggersIntern() {
+    private:internal Triggers getTriggersIntern() {
         if (!triggers) {
             l.lock();
             on_exit l.unlock();
@@ -13376,6 +13557,19 @@ string sql = table.getCreateTableSql();
             throw err, sprintf("%s: partition strategy key %y must be a hash; got %y", getDesc(), "subpartition",
                 strategy.subpartition.type());
         }
+        # the driver block and the automatic partition policy are written into the DDL as they are, and have no
+        # structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        if ((exists strategy.driver || exists strategy.auto) && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (exists strategy.driver) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_driver", strategy.driver, NOTHING,
+                    "the \"driver\" key of a partition strategy");
+            }
+            if (exists strategy.auto) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_auto", strategy.auto, NOTHING,
+                    "the automatic partition policy (\"auto\") of a partition strategy");
+            }
+        }
         *hash<auto> driver = strategy.driver;
         *hash<auto> substrategy = strategy.subpartition;
         delete strategy.driver;
@@ -13525,6 +13719,20 @@ string sql = table.getCreateTableSql();
             hash<PartitionStrategy> strategy, string err) {
         hash<auto> ps = {} + spec;
         validateOptionsIntern(err, PartitionSpecOptions, \ps);
+
+        # the SQL bounds of a partition, also from its driver block, which validateOptionsIntern() merged, are
+        # written into the DDL as they are, and have no structured form (the typed bounds and values are): code whose
+        # sandbox refuses SQL text gives none (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller;
+            foreach string k in (PartitionSqlFragmentKeys) {
+                if (exists ps{k}) {
+                    caller = caller ?? SandboxManager::getImmediateCaller();
+                    sqlutil_check_caller_sql_fragment(caller, "partition_bound", ps{k}, NOTHING,
+                        sprintf("the %y key of partition %y", k, ps.name));
+                }
+            }
+        }
 
         if (!ps.method) {
             ps.method = strategy.method;

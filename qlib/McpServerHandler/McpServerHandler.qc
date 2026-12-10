@@ -1518,7 +1518,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             }
         }
         if (!session.val() && cx.url.path =~ /\?/) {
-            hash<UriQueryInfo> info = parse_uri_query(cx.url.path);
+            # a query parameter that carries a credential of the platform is the platform's: it is never the session,
+            # which the code of the tools gets (qore#9161)
+            hash<UriQueryInfo> info = parse_uri_query(withholdQueryCredentials(cx, cx.url.path));
             if (info.params.session.val()) {
                 session = info.params.session;
                 # Session from query parameter indicates an SSE client (2024-11-05 protocol)

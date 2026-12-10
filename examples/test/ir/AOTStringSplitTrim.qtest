@@ -99,10 +99,16 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
         assertLine(out, "UTF-16LE-result-encoding: [\"UTF-16LE\", \"UTF-16LE\", \"UTF-16LE\"]");
         assertLine(out, "generic-utf16-le-bom-enc: [\"UTF-16LE\", \"UTF-16LE\", \"UTF-16LE\"]");
         assertLine(out, "generic-utf16-le-bom-text: [\"A\", \"B\", \"€\"]");
-        assertLine(out, "generic-utf16-be-bom-enc: [\"UTF-16BE\", \"UTF-16BE\", \"UTF-16BE\"]");
+        assertLine(out, "generic-utf16-be-bom-enc: [\"UTF-16\", \"UTF-16BE\", \"UTF-16\"]");
         assertLine(out, "generic-utf16-be-bom-text: [\"A\", \"\uFEFFB\", \"C\"]");
+        assertLine(out, "generic-utf16-be-bom-zwnbsp-enc: [\"UTF-16BE\", \"UTF-16BE\", \"UTF-16\"]");
+        assertLine(out, "generic-utf16-be-bom-zwnbsp-text: [\"\uFEFFA\", \"\uFEFFB\", \"C\"]");
         assertLine(out, "generic-utf16-nobom-enc: [\"UTF-16\", \"UTF-16BE\", \"UTF-16\"]");
         assertLine(out, "generic-utf16-nobom-text: [\"A\", \"\uFEFFB\", \"C\"]");
+        assertLine(out, "generic-utf32-le-bom-enc: [\"UTF-32LE\", \"UTF-32LE\"]");
+        assertLine(out, "generic-utf32-le-bom-text: [\"A\", \"B\"]");
+        assertLine(out, "generic-utf32-be-bom-enc: [\"UTF-32\", \"UTF-32BE\", \"UTF-32\"]");
+        assertLine(out, "generic-utf32-be-bom-text: [\"A\", \"\uFEFFB\", \"\uFFFE\"]");
         assertRegex("(?m)^generic-utf16-odd-error: \\[\"ENCODING-CONVERSION-ERROR\", .*, \"<string>::split\", "
             + "\"builtin\"\\]$", out);
         assertLine(out, "ISO-8859-1-multi-byte: [\"é,\", \"b,,\"]");

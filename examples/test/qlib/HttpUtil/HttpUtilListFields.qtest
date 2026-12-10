@@ -72,6 +72,16 @@ class HttpUtilListFieldsTest inherits QUnit::Test {
         # a quoted pair: an escaped quote does not end the quoted string, nor does an escaped backslash start one
         assertEq(("a;x=\"q\\\", r\"", "b"), http_split_list("a;x=\"q\\\", r\", b"));
         assertEq(("a;x=\"q\\\\\"", "b"), http_split_list("a;x=\"q\\\\\", b"));
+        # multi-byte characters, in and out of quoted strings
+        assertEq(("é;x=\"ü, ö\"", "ä"), http_split_list("é;x=\"ü, ö\", ä"));
+        # a backslash at the end of an unterminated quoted string ends it with the value
+        assertEq(("a;x=\"b, c\\",), http_split_list("a;x=\"b, c\\"));
+        # long values, as long as a header size limit, of one or many elements
+        string long_elem = "text/plain;x=\"" + strmul("é,", 32000) + "\"";
+        assertEq((long_elem, "b"), http_split_list(long_elem + ", b"));
+        list<string> many = http_split_list(strmul("ä;q=0.5, ", 8000));
+        assertEq(8000, many.size());
+        assertEq("ä;q=0.5", many[7999]);
         # a backslash outside a quoted string is an ordinary character
         assertEq(("a\\", "b"), http_split_list("a\\, b"));
         # an unterminated quoted string ends at the end of the value

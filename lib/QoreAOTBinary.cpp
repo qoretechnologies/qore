@@ -11875,8 +11875,26 @@ enum class AOTMemberDefaultEncoding {
     NativeExpr,
 };
 
+namespace {
+struct AOTWriterConstReverseMapScope {
+    QoreAOTBinaryWriter& writer;
+    const AOTConstantReverseMap* old_const_reverse_map;
+
+    AOTWriterConstReverseMapScope(QoreAOTBinaryWriter& n_writer,
+            const AOTConstantReverseMap* const_reverse_map)
+            : writer(n_writer), old_const_reverse_map(n_writer.const_reverse_map) {
+        writer.const_reverse_map = const_reverse_map;
+    }
+
+    ~AOTWriterConstReverseMapScope() {
+        writer.const_reverse_map = old_const_reverse_map;
+    }
+};
+} // anonymous namespace
+
 static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const QoreValue& v,
-        const std::vector<AOTLocalSlotId>* parent_locals, std::string* error) {
+        const std::vector<AOTLocalSlotId>* parent_locals, std::string* error,
+        const AOTConstantReverseMap* const_reverse_map = nullptr) {
     uint32_t start_pos = writer.position();
     writer.writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_EXPR_NATIVE));
     uint32_t size_pos = writer.position();
@@ -11888,8 +11906,8 @@ static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const Qore
     static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
     const std::vector<AOTLocalSlotId>& locals = parent_locals ? *parent_locals : no_locals;
     qoreAOTClearExprSerializationError();
-    bool ok = classifyAndWriteExpr(writer, v, locals, no_globals,
-        writer.const_reverse_map);
+    const AOTConstantReverseMap* active_crm = const_reverse_map ? const_reverse_map : writer.const_reverse_map;
+    bool ok = classifyAndWriteExpr(writer, v, locals, no_globals, active_crm);
     std::string expr_error;
     bool expr_error_set = qoreAOTTakeExprSerializationError(expr_error);
 
@@ -11964,10 +11982,16 @@ static bool writeMemberDefaultValue(QoreAOTBinaryWriter& writer, const QoreValue
 
 static bool qoreAOTWriteDefaultArgValuePayloadImpl(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
-        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals) {
+        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals,
+        const AOTConstantReverseMap* const_reverse_map = nullptr) {
+    // Use the caller's active constant reverse map (e.g. ctx.const_reverse_map in write_slot_CLOSURE_CREATE
+    // or const_reverse_map in classifyAndWriteExprIntern) and install it on writer.const_reverse_map so both
+    // writeNativeMemberDefaultExpr() and writer.writeValue() resolve class/namespace constants to FQNs (#9021).
+    const AOTConstantReverseMap* active_crm = const_reverse_map ? const_reverse_map : writer.const_reverse_map;
+    AOTWriterConstReverseMapScope crm_scope(writer, active_crm);
     if (v.hasNode() && v.needsEval()) {
         std::string native_error;
-        if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error)) {
+        if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error, active_crm)) {
             return true;
         }
         if (!aotValueTagPreservesMemberDefault(v)) {
@@ -12015,7 +12039,7 @@ static bool qoreAOTWriteDefaultArgValuePayloadImpl(QoreAOTBinaryWriter& writer, 
     }
 
     std::string native_error;
-    if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error)) {
+    if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error, active_crm)) {
         return true;
     }
 
@@ -13414,9 +13438,10 @@ void collectDeclaredSourceFiles(qore_ns_private* ns, std::unordered_set<std::str
 
 bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
-        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals) {
+        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals,
+        const AOTConstantReverseMap* const_reverse_map) {
     return qoreAOTWriteDefaultArgValuePayloadImpl(writer, v, owner_kind, owner_name,
-        param_name, error, parent_locals);
+        param_name, error, parent_locals, const_reverse_map);
 }
 
 //! Lowers a closure with terminating throws, or with debugger continuations using the native slot layout.
@@ -15356,7 +15381,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                         // in the slot domain of the closure's parent, so that a closure in the default value binds
                         // the variables that it captures by their slots, as the closure's own captures do (#5903)
                         if (!qoreAOTWriteDefaultArgValuePayload(writer, sig->getDefaultArgList()[p],
-                                "closure", ucf->getName(), pname, &default_error, &parent_locals)) {
+                                "closure", ucf->getName(), pname, &default_error, &parent_locals,
+                                const_reverse_map)) {
                             qoreAOTSetExprSerializationError(std::move(default_error));
                             return false;
                         }

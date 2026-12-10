@@ -290,7 +290,14 @@ check-build-separate-units:
 # pipeline-passed also waits for).  The checker's tests: examples/test/runner/test_check_build_warnings.py and
 # examples/test/runner/test_ci_compile_memory.py
 check-build-warnings:
-  extends: .not-nightly
+  # not in the nightly or MR pipelines (same filters as .not-nightly), but when: always so a failed
+  # needed job (for example a test failure in test-macos) does not skip the warnings report (qore#9148)
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - when: always
   stage: test
   needs:
     - job: resolve-qore-test-base-images
@@ -350,6 +357,7 @@ build-ubuntu-amd64:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build.sh
   artifacts:
+    when: always
     paths:
       - build/
     expire_in: 1 day
@@ -387,6 +395,7 @@ build-ubuntu-arm64:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build.sh
   artifacts:
+    when: always
     paths:
       - build/
     expire_in: 1 day
@@ -409,6 +418,7 @@ build-alpine-amd64:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build.sh
   artifacts:
+    when: always
     paths:
       - build/
     expire_in: 1 day
@@ -438,6 +448,7 @@ build-alpine-arm64:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build.sh
   artifacts:
+    when: always
     paths:
       - build/
     expire_in: 1 day
@@ -460,6 +471,7 @@ build-perf:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build-perf.sh
   artifacts:
+    when: always
     paths:
       - build/
     expire_in: 1 day

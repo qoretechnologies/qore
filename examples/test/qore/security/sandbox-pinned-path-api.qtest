@@ -62,6 +62,19 @@ hash<auto> sub op_thread(int id, string op, *hash<auto> args) {
     }();
     return q.get(60s);
 }
+# pins a path with a sink that holds an exception already (qore#8669); returns the ID or the errors of the pin
+hash<auto> sub pin_after_error(string path, list<string> mode) {
+    try {
+        return call_function("dbg_pin_path", path, mode, False, 0, True);
+    } catch (hash<ExceptionInfo> ex) {
+        list<string> errs = (ex.err,);
+        while (ex.next) {
+            ex = ex.next;
+            errs += ex.err;
+        }
+        return {"errs": errs};
+    }
+}
 bool sub free(int id) {
     return call_function("dbg_pinned_path_free", id);
 }
@@ -131,6 +144,7 @@ hash<auto> sub pool_check(string path) {
         addTestCase("the other files are checked on the thread that pinned the path", \threadTest());
         addTestCase("the other files are checked in the work that pinned the path", \poolThreadTest());
         addTestCase("a path is pinned without a sandbox", \noSandboxTest());
+        addTestCase("a pin whose sink holds an exception already", \priorErrorTest());
         addTestCase("errors name the path as given", \messageTest());
         addTestCase("a path that reaches a pipe without a sandbox", \stdoutPipeTest());
         addTestCase("a link at the path that reaches a file without a sandbox", \stdoutFileTest());
@@ -523,6 +537,21 @@ hash<auto> sub pool_check(string path) {
         assertEq({"rc": -1, "errno": ENOENT}, r.direct,
             "another file is checked on the thread of the code that submitted the pinning task");
         assertEq((), getEntries(allowed));
+    }
+
+    #! the pin decides the same whatever the caller's sink holds already (qore#8669)
+    priorErrorTest() {
+        string path = allowed + DirSep + "out.csv";
+        foreach hash<auto> i in ({"name": "no sandbox", "p": plain}, {"name": "sandbox", "p": sandbox}) {
+            hash<auto> h = i.p.callFunction("pin_after_error", path, ("write", "create"));
+            assertEq(NOTHING, h.errs, i.name + ": the path is pinned");
+            if (h.id) {
+                freePin(i.p, h.id);
+            }
+        }
+        # a path that the policy denies: the denial follows the exception already raised
+        hash<auto> h = denying.callFunction("pin_after_error", allowed + DirSep + "denied.tmp", ("write", "create"));
+        assertEq(("DBG-PRIOR-ERROR", "FILESYSTEM-ACCESS-DENIED"), h.errs, "the denial is raised");
     }
 
     noSandboxTest() {

@@ -105,17 +105,17 @@ public class JotformUpdateSubmissionDataProvider inherits JotformDataProviderBas
         }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: updating submission %s with raw data: %y",
-            submission_id, submission_data));
+            submission_id, http_mask_value(submission_data)));
 
         # Transform to JotForm's expected format: submission[qid_subfield] = value
         hash<auto> transformed_data = transformSubmissionData(submission_data, form_id);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: transformed data: %y", transformed_data));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: transformed data: %y", http_mask_value(transformed_data)));
 
         # JotForm requires form-encoded POST for submissions, not JSON
         hash<auto> response = doPostFormEncoded(sprintf("/submission/%s", submission_id), transformed_data);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: update response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: update response=%y", http_mask_value(response)));
 
         # Fetch the updated submission to return full data
         hash<auto> getResponse = doGet(sprintf("/submission/%s", submission_id));

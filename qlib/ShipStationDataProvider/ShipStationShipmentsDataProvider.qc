@@ -267,7 +267,7 @@ public class ShipStationShipmentsDataProvider inherits ShipStationDataProviderBa
             params.pageSize = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/shipments", params);
         list<hash<auto>> records = response.shipments ?? ();

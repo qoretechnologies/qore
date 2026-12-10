@@ -320,6 +320,47 @@ int probe_pin_open(Datasource* ds, ExceptionSink* xsink) {
     return 0;
 }
 
+//! dbipinpriorprobe: pins the database name, if it is an absolute path, with qore_dbi_pin_connect_path() for reading,
+//! with a sink that holds an exception already, and reads the first line of the file (qore#8669)
+/** The pin is decided without regard to the exception: an allowed path is pinned (the exception is then discarded),
+    and a refused one raises its error after it.
+*/
+int probe_pin_prior_open(Datasource* ds, ExceptionSink* xsink) {
+    std::string content;
+#ifdef QORE_HAS_DBI_PIN_CONNECT_PATH
+    const char* db = ds->getDBName();
+    if (db && db[0] == '/') {
+        ExceptionSink pin_xsink;
+        pin_xsink.raiseException("DBIPINPROBE-PRIOR-ERROR", "an exception raised before the path is pinned");
+        QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, db, QSEC_READ, &pin_xsink);
+        if (!pin) {
+            xsink->assimilate(pin_xsink);
+            return -1;
+        }
+        pin_xsink.clear();
+        int fd = qore_dbi_pinned_path_open(pin, nullptr, O_RDONLY, 0);
+        int err = errno;
+        qore_dbi_pinned_path_free(pin);
+        if (fd < 0) {
+            xsink->raiseErrnoException("DBIPINPROBE-ERROR", err, "cannot open '%s'", db);
+            return -1;
+        }
+        char buf[256];
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            content = buf;
+        }
+    }
+#endif
+    if (probe_open(ds, xsink)) {
+        return -1;
+    }
+    ds->getPrivateData<ProbeConnection>()->content = content;
+    return 0;
+}
+
 QoreValue probe_select(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) {
     ProbeConnection* conn = ds->getPrivateData<ProbeConnection>();
     assert(conn);
@@ -512,6 +553,11 @@ void dbitargetprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     );
     probe_register("dbinotargetprobe", probe_open, false, DBI_CAP_TRANSACTION_MANAGEMENT);
     probe_register("dbipinprobe", probe_pin_open, false, DBI_CAP_TRANSACTION_MANAGEMENT
+#ifdef DBI_CAP_LOCAL_ONLY
+        | DBI_CAP_LOCAL_ONLY
+#endif
+    );
+    probe_register("dbipinpriorprobe", probe_pin_prior_open, false, DBI_CAP_TRANSACTION_MANAGEMENT
 #ifdef DBI_CAP_LOCAL_ONLY
         | DBI_CAP_LOCAL_ONLY
 #endif

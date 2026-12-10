@@ -141,13 +141,14 @@ public class MailgunSendEmailDataProvider inherits MailgunDataProviderBase {
             body."h:Reply-To" = req."h:Reply-To";
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: sending email via domain %s with body: %y", domain, body));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: sending email via domain %s with body: %y", domain,
+            http_mask_value(body)));
 
         # Send using form-encoded POST (Mailgun's preferred format)
         string path = sprintf("%s/%s/messages", ApiV3, domain);
         hash<auto> response = doPostFormEncoded(path, body);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
 
         return response;
     }

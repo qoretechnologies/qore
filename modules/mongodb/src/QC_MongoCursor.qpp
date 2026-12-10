@@ -28,11 +28,12 @@
 #include "qore/Qore.h"
 #include "QC_MongoCursor.h"
 
-QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor, const QoreTypeInfo* docTypeInfo) {
+QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor,
+        const qore_mongo_error_mask_t& mask, const QoreTypeInfo* docTypeInfo) {
     type_vec_t type_args;
     type_args.push_back(docTypeInfo ? docTypeInfo : autoHashTypeInfo);
 
-    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, new QoreMongoCursor(cursor));
+    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, new QoreMongoCursor(cursor, mask));
     rv->setInstantiatedTypeInfo(QC_MONGOCURSOR->getTypeInfo(type_args));
     return rv;
 }

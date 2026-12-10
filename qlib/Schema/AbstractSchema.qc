@@ -114,6 +114,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *string dts, *string its, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, <SchemaOptionInfo>{
                 "data_ts": dts,
                 "index_ts": its,
@@ -126,6 +128,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *hash<SchemaOptionInfo> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, opts);
         }
 
@@ -133,6 +137,8 @@ public namespace Schema {
         /** @since Schema 1.1
         */
         private constructor() {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
         }
 
         #! returns the name of the schema

@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a module whose initialization, which runs with the lock of the module loader held, looks up a scheme whose
+#! pending initialization another thread runs (qore#9062)
+%modern
+%requires SchemeInitDeadlockSync
+%requires ConnectionProvider
+
+module SchemeInitDeadlockW {
+    version = "1.0";
+    desc = "looks up a scheme in its initialization while another thread initializes it";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        SchemeInitDeadlockSync::signalInit();
+        SchemeInitDeadlockSync::lookup = exists ConnectionSchemeCache::getScheme("sid");
+    };
+}

@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpClientDataProvider
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class HttpClientDataProviderInvalidHttpVersionTest
+
+#! The http_version error of HttpClientDataProviderBase::getHttpConnectionManager() for a string that is not valid in
+#! its encoding (qore#9006)
+/** A UTF-16 string with a lone surrogate raised ENCODING-CONVERSION-ERROR where the version was looked up, and invalid
+    UTF-8 put its bytes in the message
+*/
+class HttpClientDataProviderInvalidHttpVersionTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientDataProviderInvalidHttpVersion", "1.0") {
+        addTestCase("invalid http_version", \invalidVersion());
+        set_return_value(main());
+    }
+
+    invalidVersion() {
+        foreach string str in (bool_option_invalid_strings()) {
+            checkException("CONSTRUCTOR-ERROR", "^invalid http_version a string that is not valid in its encoding; "
+                "expecting one of: \\[\"auto\", \"1.0\", \"1.1\", \"2.0\", \"3.0\"\\]$", getError(sub () {
+                    HttpClientDataProviderBase::getHttpConnectionManager({"http_version": str});
+                }), bool_option_label(str));
+        }
+        # a valid version that is not known is given, and a known one is accepted
+        checkException("CONSTRUCTOR-ERROR", "^invalid http_version \"9\"; expecting one of: ", getError(sub () {
+            HttpClientDataProviderBase::getHttpConnectionManager({"http_version": "9"});
+        }), "unknown version");
+        assertTrue(HttpClientDataProviderBase::getHttpConnectionManager({"http_version": "1.1"}) instanceof
+            HttpClientIo::HttpClientConnectionManager);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string regex, *hash<ExceptionInfo> ex, string label) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

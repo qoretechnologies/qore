@@ -116,7 +116,8 @@ public class MailgunListMailingListMembersDataProvider inherits MailgunDataProvi
             params.limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s params=%y", list_address, params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: list_address=%s params=%y", list_address,
+            http_mask_value(params)));
 
         string path = sprintf("%s/lists/%s/members/pages", ApiV3, list_address);
         hash<auto> response = doGet(path, params);

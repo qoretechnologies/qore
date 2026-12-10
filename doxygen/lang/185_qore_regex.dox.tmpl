@@ -205,6 +205,58 @@
     |regex_count()|Returns the number of non-overlapping matches (since %Qore 3.0)
     |regex_escape()|Escapes all non-alphanumeric characters for use as a literal regex pattern (since %Qore 3.0)
 
+    @section qore_regex_global_matches Global Matches and Empty Matches
+
+    A global match (@ref Qore::RE_Global "RE_Global", or the \c g option of the
+    @ref regex_extract_operator "=~ x//" operator), a count of matches (@ref Qore::regex_count() "regex_count()"), a
+    split (@ref <string>::splitRegex() "<string>::splitRegex()") and the regular expression iterators
+    (@ref Qore::RegexMatchIterator "RegexMatchIterator", @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator")
+    find the matches of a pattern one after the other as PCRE2 and Perl (\c //g) do:
+    - a match is looked for from the end of the previous match, so matches never overlap
+    - a match can be empty; after an empty match, a non-empty match that starts at the same position is looked for
+      first, and only when there is none does the search continue after the next character
+    - a match is also looked for at the end of the subject, after a non-empty match that ends there, and in an empty
+      subject; the matches end after an empty match at the end of the subject
+
+    @par Example
+    @code{.py}
+# a non-empty match is found at the position of an empty one
+*list<*string> l = ("aa" =~ x/(|a)/g);         # ("", "a", "", "a", "")
+# the empty match at the end of the subject
+l = ("ab cd" =~ x/(\w*)/g);                    # ("ab", "", "cd", "")
+# a match in an empty subject
+l = ("" =~ x/^(.*)$/);                         # ("",)
+    @endcode
+
+    An extraction (@ref regex_extract_operator "=~ x//", @ref Qore::regex_extract() "regex_extract()",
+    @ref <string>::regexExtract() "<string>::regexExtract()") returns a list of the captured substrings:
+    - a global extraction returns one element for each capturing group of the pattern for every match, with
+      @ref nothing for a group that the match does not set, so that the groups of a match are always at the same
+      positions in the list
+    - an extraction without @ref Qore::RE_Global "RE_Global" returns the groups of the first match up to the last
+      group that the match sets, and @ref nothing if it sets none
+    - an empty capture is an empty string, and @ref nothing is returned if there is no match
+
+    @par Example
+    @code{.py}
+*list<*string> l = ("b ab" =~ x/(a)?b/g);      # (NOTHING, "a")
+l = ("\nclass" =~ x/\n(x?)class/);             # ("",)
+l = ("aaa" =~ x/(a)a/g);                       # ("a",)
+    @endcode
+
+    @note %Qore 2 stopped a global extraction at a match whose first group was empty or that set no group, returned
+    @ref nothing for an empty sole capture, started the next match at the end of the last capture (so that matches
+    could overlap), and found no match at the end of the subject (see @ref qore_3_0_0_compatibility)
+
+    @since %Qore 3.0 these rules apply to global matching, extraction and counting, to splitting, and to the
+    @ref Qore::RegexMatchIterator "RegexMatchIterator" and
+    @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator" classes
+
+    @note as in earlier versions, @ref <string>::splitRegex() "<string>::splitRegex()" returns no piece after a
+    separator that ends at the end of the subject, and no piece for an empty subject; the
+    @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator" class (also as in earlier versions) gives an
+    empty last piece in both cases
+
     @section qore_regex_escape_patterns Qore Regular Expression Escape Codes
 
     Escape characters in the pattern string are processed by the <a href="http://www.pcre.org">PCRE</a> library

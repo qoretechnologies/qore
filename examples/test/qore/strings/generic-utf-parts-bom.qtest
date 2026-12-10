@@ -1,0 +1,698 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Every part of a string in the generic UTF-16 or UTF-32 encoding is tagged by one rule (qore#9024, qore#8762): after
+# a little-endian byte order mark, a part without the mark is tagged UTF-16LE/UTF-32LE; a part that does not start at
+# the start of the string and starts with U+FEFF or U+FFFE is tagged UTF-16BE/UTF-32BE, so that the character is not
+# a byte order mark; any other part keeps the generic encoding.  generic-utf-split-paths.qtest checks the split
+# operations in qcc binaries
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class GenericUtfPartsBomTest
+
+class GenericUtfPartsBomTest inherits QUnit::Test {
+    private {
+        const FeffUtf8 = "\xef\xbb\xbf";   # U+FEFF (ZERO WIDTH NO-BREAK SPACE / BOM)
+        const FffeUtf8 = "\xef\xbf\xbe";   # U+FFFE (noncharacter, byte-swapped BOM)
+    }
+
+    constructor() : QUnit::Test("GenericUtfPartsBomTest", "1.0", \ARGV) {
+        addTestCase("substr() and indexing on generic UTF-16/UTF-32 (short & view)", \substrTest());
+        addTestCase("split(), quoted split(), splitIter(), splitLines() on generic UTF-16/UTF-32", \splitTest());
+        addTestCase("extract and splice on generic UTF-16/UTF-32", \spliceExtractTest());
+        addTestCase("regex captures, regex_split, and regex subst on generic UTF-16/UTF-32", \regexTest());
+        addTestCase("ltrim()/trim() and DataLineIterator on generic UTF-16/UTF-32", \trimAndLineIterTest());
+        addTestCase("Scanner::extractRange() on generic UTF-16/UTF-32", \scannerTest());
+        addTestCase("replace() on generic UTF-16/UTF-32", \replaceTest());
+        addTestCase("reverse(), getLine() and remove on generic UTF-16/UTF-32", \reverseLineRemoveTest());
+        addTestCase("the rule of a part at every site: little-endian BOM text and text without a BOM",
+            \partRuleTest());
+        addTestCase("results converted from UTF-8 and characters removed from the start", \convertedAndStartTest());
+        set_return_value(main());
+    }
+
+    private string toUtf8Hex(string s) {
+        return binary(convert_encoding(s, "UTF-8")).toHex();
+    }
+
+    private string makeGeneric(binary raw, string generic_enc) {
+        return raw.toString(generic_enc);
+    }
+
+    private list<hash<auto>> encodingMatrix() {
+        return (
+            {
+                "name": "UTF-16",
+                "be": "UTF-16BE",
+                "le": "UTF-16LE",
+                "be_bom": <feff>,
+                "le_bom": <fffe>,
+                # a separator whose code unit has the same bytes in both byte orders (2C 2C)
+                "sym": "\u2c2c",
+                "unit": 2,
+                # U+FFFE at the start of a part is FF FE, the bytes of a byte order mark, so the part is big-endian
+                "fffe_tag": "UTF-16BE",
+            },
+            {
+                "name": "UTF-32",
+                "be": "UTF-32BE",
+                "le": "UTF-32LE",
+                "be_bom": <0000feff>,
+                "le_bom": <fffe0000>,
+                # a separator whose code unit has the same bytes in both byte orders (00 01 01 00)
+                "sym": "\U00010100",
+                "unit": 4,
+                # U+FFFE at the start of a part is 00 00 FF FE, which is not a byte order mark of UTF-32, so the part
+                # keeps the generic encoding (qore#9024)
+                "fffe_tag": "UTF-32",
+            },
+        );
+    }
+
+    substrTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            string le = em.le;
+
+            # 1. No-BOM (default BE): leading U+FEFF and U+FFFE at offset > 0
+            string s_feff = convert_encoding("a" + FeffUtf8 + "b", gen);
+            string sub1 = s_feff.substr(1);
+            assertEq(be, get_encoding(sub1), sprintf("%s no-BOM substr(1) tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(sub1),
+                sprintf("%s no-BOM substr(1) preserves U+FEFF", gen));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(substr(s_feff, 1)),
+                sprintf("%s function substr(s, 1) preserves U+FEFF", gen));
+
+            string s_fffe = convert_encoding("a" + FffeUtf8 + "b", gen);
+            string sub2 = s_fffe.substr(1);
+            assertEq(em.fffe_tag, get_encoding(sub2), sprintf("%s no-BOM U+FFFE substr(1) tagged %s", gen,
+                em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(sub2),
+                sprintf("%s no-BOM substr(1) preserves U+FFFE without byte-swapping 'b'", gen));
+
+            # String indexing s[1] and range slice s[1..2]
+            assertEq(binary(FeffUtf8).toHex(), toUtf8Hex(s_feff[1]),
+                sprintf("%s s[1] preserves U+FEFF", gen));
+            assertEq(em.fffe_tag, get_encoding(s_fffe[1..2]), sprintf("%s s[1..2] tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(s_fffe[1..2]),
+                sprintf("%s s[1..2] preserves U+FFFE + 'b'", gen));
+
+            # 2. BE BOM: substr(0) keeps BOM; substr(2) after BOM+'a' tagged BE
+            binary be_raw = em.be_bom + binary(convert_encoding("a" + FeffUtf8 + "b", be));
+            string s_be = makeGeneric(be_raw, gen);
+            assertEq(binary("a" + FeffUtf8 + "b").toHex(), toUtf8Hex(s_be.substr(0)),
+                sprintf("%s BE-BOM substr(0) resolves BOM", gen));
+            string s_be_sub = s_be.substr(2);
+            assertEq(be, get_encoding(s_be_sub), sprintf("%s BE-BOM substr(2) tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(s_be_sub),
+                sprintf("%s BE-BOM substr(2) preserves U+FEFF", gen));
+
+            # 3. LE BOM: substr(0) resolves LE BOM; for UTF-16, substr(2) is tagged UTF-16LE and preserves U+FEFF/U+FFFE
+            # (raw LE-BOM UTF-32 cannot be char-indexed in generic UTF-32 without converting first)
+            binary le_raw_feff = em.le_bom + binary(convert_encoding("a" + FeffUtf8 + "b", le));
+            string s_le_feff = makeGeneric(le_raw_feff, gen);
+            assertEq(binary("a" + FeffUtf8 + "b").toHex(), toUtf8Hex(s_le_feff),
+                sprintf("%s LE-BOM converts cleanly", gen));
+            if (gen == "UTF-16") {
+                assertEq(binary("a" + FeffUtf8 + "b").toHex(), toUtf8Hex(s_le_feff.substr(0)),
+                    sprintf("%s LE-BOM substr(0) resolves LE BOM", gen));
+                string s_le_sub = s_le_feff.substr(2);
+                assertEq(le, get_encoding(s_le_sub), sprintf("%s LE-BOM substr(2) tagged %s", gen, le));
+                assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(s_le_sub),
+                    sprintf("%s LE-BOM substr(2) preserves U+FEFF", gen));
+
+                binary le_raw_fffe = em.le_bom + binary(convert_encoding("a" + FffeUtf8 + "b", le));
+                string s_le_fffe = makeGeneric(le_raw_fffe, gen);
+                string s_le_sub2 = s_le_fffe.substr(2);
+                assertEq(le, get_encoding(s_le_sub2), sprintf("%s LE-BOM U+FFFE substr(2) tagged %s", gen, le));
+                assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(s_le_sub2),
+                    sprintf("%s LE-BOM substr(2) preserves U+FFFE without byte-swapping", gen));
+            }
+
+            # 4. BOM-only string: BE BOM-only substr(0) and LE BOM-only convert to empty
+            string be_bom_only = makeGeneric(em.be_bom, gen);
+            assertEq("", convert_encoding(be_bom_only.substr(0), "UTF-8"),
+                sprintf("%s BE BOM-only substr(0) converts to empty", gen));
+            string le_bom_only = makeGeneric(em.le_bom, gen);
+            assertEq("", convert_encoding(le_bom_only, "UTF-8"),
+                sprintf("%s LE BOM-only converts to empty", gen));
+
+            # 5. Large string (>= 4096 bytes -> makeView() path in QoreStringNode::substr())
+            string tail = strmul("x", 3000);
+            string big = convert_encoding("a" + FeffUtf8 + tail, gen);
+            string big_view = big.substr(1);
+            assertEq(be, get_encoding(big_view), sprintf("%s large view substr(1) tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + tail).toHex(), toUtf8Hex(big_view),
+                sprintf("%s large view substr(1) preserves U+FEFF", gen));
+            # View-of-view keeps explicit encoding
+            string big_view2 = big_view.substr(0);
+            assertEq(be, get_encoding(big_view2), sprintf("%s view-of-view keeps %s", gen, be));
+            # Middle slice of large string (byte_offset + byte_len != pp->len copy path in makeView)
+            string big_mid = big.substr(1, 2500);
+            assertEq(be, get_encoding(big_mid), sprintf("%s large middle substr tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + strmul("x", 2499)).toHex(), toUtf8Hex(big_mid),
+                sprintf("%s large middle substr preserves U+FEFF", gen));
+        }
+    }
+
+    splitTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            string le = em.le;
+
+            # 1. No-BOM BE split() and <string>::split()
+            string s = convert_encoding("a," + FeffUtf8 + "b," + FffeUtf8 + "c", gen);
+            list<string> parts = s.split(",");
+            assertEq(3, parts.size(), sprintf("%s split() 3 parts", gen));
+            assertEq("a", convert_encoding(parts[0], "UTF-8"));
+            assertEq(be, get_encoding(parts[1]), sprintf("%s split part 1 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(parts[1]),
+                sprintf("%s split part 1 preserves U+FEFF", gen));
+            assertEq(em.fffe_tag, get_encoding(parts[2]), sprintf("%s split part 2 tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(parts[2]),
+                sprintf("%s split part 2 preserves U+FFFE", gen));
+
+            list<string> fparts = split(",", s);
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(fparts[1]),
+                sprintf("%s function split() preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(fparts[2]),
+                sprintf("%s function split() preserves U+FFFE", gen));
+
+            # 2. LE-BOM split(): the separator is converted to the generic encoding (big-endian), so a separator with the
+            # same bytes in both byte orders is used to find the parts of the little-endian text
+            string sym = em.sym;
+            binary le_raw = em.le_bom + binary(convert_encoding("a" + sym + FeffUtf8 + "b" + sym + FffeUtf8 + "c",
+                le));
+            string s_le = makeGeneric(le_raw, gen);
+            list<string> le_parts = s_le.split(sym);
+            assertEq(3, le_parts.size(), sprintf("%s LE-BOM split() 3 parts", gen));
+            assertEq("a", convert_encoding(le_parts[0], "UTF-8"));
+            assertEq(le, get_encoding(le_parts[1]), sprintf("%s LE-BOM split part 1 tagged %s", gen, le));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(le_parts[1]),
+                sprintf("%s LE-BOM split part 1 preserves U+FEFF", gen));
+            assertEq(le, get_encoding(le_parts[2]), sprintf("%s LE-BOM split part 2 tagged %s", gen, le));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(le_parts[2]),
+                sprintf("%s LE-BOM split part 2 preserves U+FFFE", gen));
+
+            # 3. Quoted split()
+            string sq = convert_encoding("\"" + FeffUtf8 + "a\",\"" + FffeUtf8 + "b\"", gen);
+            list<string> qparts = split(",", sq, "\"");
+            assertEq(2, qparts.size(), sprintf("%s quoted split 2 parts", gen));
+            assertEq(be, get_encoding(qparts[0]), sprintf("%s quoted split part 0 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "a").toHex(), toUtf8Hex(qparts[0]),
+                sprintf("%s quoted split part 0 preserves U+FEFF", gen));
+            assertEq(em.fffe_tag, get_encoding(qparts[1]), sprintf("%s quoted split part 1 tagged %s", gen,
+                em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(qparts[1]),
+                sprintf("%s quoted split part 1 preserves U+FFFE", gen));
+
+            # 4. StringSplitIterator (splitString and splitLines)
+            list<string> iparts = map $1, s.splitString(",");
+            assertEq(3, iparts.size(), sprintf("%s splitIter 3 parts", gen));
+            assertEq(be, get_encoding(iparts[1]), sprintf("%s splitIter part 1 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(iparts[1]),
+                sprintf("%s splitIter part 1 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(iparts[2]),
+                sprintf("%s splitIter part 2 preserves U+FFFE", gen));
+
+            string slines = convert_encoding("a\n" + FeffUtf8 + "b\n" + FffeUtf8 + "c", gen);
+            list<string> lparts = map $1, slines.splitLines();
+            assertEq(3, lparts.size(), sprintf("%s splitLines 3 parts", gen));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(lparts[1]),
+                sprintf("%s splitLines line 1 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(lparts[2]),
+                sprintf("%s splitLines line 2 preserves U+FFFE", gen));
+        }
+    }
+
+    spliceExtractTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            string le = em.le;
+
+            # 1. extract at offset > 0 (to end and fixed length)
+            string s1 = convert_encoding("a" + FeffUtf8 + "b", gen);
+            string ext1 = extract s1, 1;
+            assertEq(be, get_encoding(ext1), sprintf("%s extract(1) tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(ext1),
+                sprintf("%s extract(1) preserves U+FEFF", gen));
+
+            string s2 = convert_encoding("a" + FffeUtf8 + "bc", gen);
+            string ext2 = extract s2, 1, 2;
+            assertEq(em.fffe_tag, get_encoding(ext2), sprintf("%s extract(1, 2) tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(ext2),
+                sprintf("%s extract(1, 2) preserves U+FFFE + 'b'", gen));
+
+            # 2. splice removing prefix (offset = 0, len = 1) -> remaining string starts at old offset 1
+            string s3 = convert_encoding("a" + FeffUtf8 + "b", gen);
+            splice s3, 0, 1;
+            assertEq(be, get_encoding(s3), sprintf("%s splice(0, 1) remaining tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(s3),
+                sprintf("%s splice(0, 1) remaining preserves U+FEFF", gen));
+
+            # 3. LE-BOM extract at offset > 0 (UTF-16; raw LE-BOM UTF-32 is not BE-char-indexable)
+            if (gen == "UTF-16") {
+                binary le_raw = em.le_bom + binary(convert_encoding("a" + FffeUtf8 + "b", le));
+                string s4 = makeGeneric(le_raw, gen);
+                string ext4 = extract s4, 2;
+                assertEq(le, get_encoding(ext4), sprintf("%s LE-BOM extract(2) tagged %s", gen, le));
+                assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(ext4),
+                    sprintf("%s LE-BOM extract(2) preserves U+FFFE", gen));
+            }
+
+            # 4. extract with a replacement at offset > 0
+            string s5 = convert_encoding("a" + FeffUtf8 + "bc", gen);
+            string ext5 = extract s5, 1, 2, "x";
+            assertEq(be, get_encoding(ext5), sprintf("%s extract(1, 2, \"x\") tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(ext5),
+                sprintf("%s extract(1, 2, \"x\") preserves U+FEFF", gen));
+            assertEq(gen, get_encoding(s5), sprintf("%s extract(1, 2, \"x\") keeps the string's encoding", gen));
+            assertEq("axc", convert_encoding(s5, "UTF-8"), sprintf("%s extract(1, 2, \"x\") result", gen));
+
+            # 5. extract at offset 0 keeps the generic encoding
+            string s6 = convert_encoding("ab", gen);
+            string ext6 = extract s6, 0, 1;
+            assertEq(gen, get_encoding(ext6), sprintf("%s extract(0, 1) keeps %s", gen, gen));
+            assertEq("a", convert_encoding(ext6, "UTF-8"));
+        }
+
+        # the part extracted to the end of a string whose characters have NUL bytes is extracted whole
+        string s7 = convert_encoding("abc", "UTF-16LE");
+        string ext7 = extract s7, 1;
+        assertEq("UTF-16LE", get_encoding(ext7));
+        assertEq("bc", convert_encoding(ext7, "UTF-8"), "UTF-16LE extract(1) with NUL bytes");
+        assertEq("a", convert_encoding(s7, "UTF-8"));
+    }
+
+    regexTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+
+            # 1. Regex capture starting with U+FEFF and U+FFFE
+            string s = convert_encoding("a:" + FeffUtf8 + "b:" + FffeUtf8 + "c", gen);
+            *list<*string> caps = (s =~ x/^a:([^:]+):(.+)$/);
+            assertEq(2, caps.size(), sprintf("%s regex captures 2 groups", gen));
+            assertEq(be, get_encoding(caps[0]), sprintf("%s regex cap 0 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(caps[0]),
+                sprintf("%s regex cap 0 preserves U+FEFF", gen));
+            assertEq(em.fffe_tag, get_encoding(caps[1]), sprintf("%s regex cap 1 tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(caps[1]),
+                sprintf("%s regex cap 1 preserves U+FFFE", gen));
+
+            # 2. StringRegexSplitIterator
+            list<string> rparts = map $1, new StringRegexSplitIterator(s, ":");
+            assertEq(3, rparts.size(), sprintf("%s StringRegexSplitIterator 3 parts", gen));
+            assertEq(be, get_encoding(rparts[1]), sprintf("%s regex split part 1 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(rparts[1]),
+                sprintf("%s regex split part 1 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(rparts[2]),
+                sprintf("%s regex split part 2 preserves U+FFFE", gen));
+
+            # 3. Regex substitution removing leading 'a:' -> result starts with U+FEFF
+            string rsub = regex_subst(s, "^a:", "");
+            assertEq(be, get_encoding(rsub), sprintf("%s regex_subst tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b:" + FffeUtf8 + "c").toHex(), toUtf8Hex(rsub),
+                sprintf("%s regex_subst preserves leading U+FEFF", gen));
+
+            # 4. LE-BOM subject: the subject is matched in UTF-8, so its captures are big-endian
+            binary le_raw = em.le_bom + binary(convert_encoding("a:" + FeffUtf8 + "b:" + FffeUtf8 + "c", em.le));
+            string s_le = makeGeneric(le_raw, gen);
+            *list<*string> le_caps = (s_le =~ x/^a:([^:]+):(.+)$/);
+            assertEq(2, le_caps.size(), sprintf("%s LE-BOM regex captures 2 groups", gen));
+            assertEq(be, get_encoding(le_caps[0]), sprintf("%s LE-BOM regex cap 0 tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(le_caps[0]),
+                sprintf("%s LE-BOM regex cap 0 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(le_caps[1]),
+                sprintf("%s LE-BOM regex cap 1 preserves U+FFFE", gen));
+        }
+    }
+
+    trimAndLineIterTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+
+            # 1. ltrim() / trim() removing leading space before U+FEFF / U+FFFE
+            string s1 = convert_encoding("  " + FeffUtf8 + "b", gen);
+            string t1 = ltrim(s1);
+            assertEq(be, get_encoding(t1), sprintf("%s ltrim() tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(t1),
+                sprintf("%s ltrim() preserves U+FEFF", gen));
+
+            string s2 = convert_encoding(" " + FffeUtf8 + "b ", gen);
+            string t2 = trim(s2);
+            assertEq(em.fffe_tag, get_encoding(t2), sprintf("%s trim() tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(t2),
+                sprintf("%s trim() preserves U+FFFE", gen));
+
+            # 2. DataLineIterator on generic UTF-16/UTF-32 (no-BOM and LE-BOM)
+            string d1 = convert_encoding("first\n" + FeffUtf8 + "second\n" + FffeUtf8 + "third", gen);
+            list<string> lines1 = ();
+            DataLineIterator it1(d1);
+            while (it1.next()) {
+                push lines1, it1.getValue();
+            }
+            assertEq(3, lines1.size(), sprintf("%s DataLineIterator 3 lines", gen));
+            assertEq("first", lines1[0]);
+            assertEq(binary(FeffUtf8 + "second").toHex(), toUtf8Hex(lines1[1]),
+                sprintf("%s DataLineIterator line 1 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "third").toHex(), toUtf8Hex(lines1[2]),
+                sprintf("%s DataLineIterator line 2 preserves U+FFFE", gen));
+
+            binary le_raw = em.le_bom + binary(convert_encoding("first\n" + FeffUtf8 + "second\n" + FffeUtf8 + "third", em.le));
+            string d2 = makeGeneric(le_raw, gen);
+            list<string> lines2 = ();
+            DataLineIterator it2(d2);
+            while (it2.next()) {
+                push lines2, it2.getValue();
+            }
+            assertEq(3, lines2.size(), sprintf("%s LE-BOM DataLineIterator 3 lines", gen));
+            assertEq("first", lines2[0]);
+            assertEq(binary(FeffUtf8 + "second").toHex(), toUtf8Hex(lines2[1]),
+                sprintf("%s LE-BOM DataLineIterator line 1 preserves U+FEFF", gen));
+            assertEq(binary(FffeUtf8 + "third").toHex(), toUtf8Hex(lines2[2]),
+                sprintf("%s LE-BOM DataLineIterator line 2 preserves U+FFFE", gen));
+        }
+    }
+
+    scannerTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            string le = em.le;
+            int unit = em.unit;
+
+            # 1. no BOM: a range after the first character
+            Scanner sc(convert_encoding("a" + FeffUtf8 + "b" + FffeUtf8 + "c", gen));
+            string r1 = sc.extractRange(unit, 2 * unit);
+            assertEq(be, get_encoding(r1), sprintf("%s extractRange(%d) tagged %s", gen, unit, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(r1),
+                sprintf("%s extractRange(%d) preserves U+FEFF", gen, unit));
+            string r2 = sc.extractRange(3 * unit, 2 * unit);
+            assertEq(em.fffe_tag, get_encoding(r2), sprintf("%s extractRange(%d) tagged %s", gen, 3 * unit,
+                em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "c").toHex(), toUtf8Hex(r2),
+                sprintf("%s extractRange(%d) preserves U+FFFE", gen, 3 * unit));
+            # a range at the start keeps the generic encoding
+            string r0 = sc.extractRange(0, unit);
+            assertEq(gen, get_encoding(r0), sprintf("%s extractRange(0) keeps %s", gen, gen));
+            assertEq("a", convert_encoding(r0, "UTF-8"));
+
+            # 2. little-endian BOM: a range after the BOM and the first character has the byte order of the BOM
+            binary le_raw = em.le_bom + binary(convert_encoding("a" + FeffUtf8 + "b", le));
+            Scanner sc_le(makeGeneric(le_raw, gen));
+            string r3 = sc_le.extractRange(2 * unit, 2 * unit);
+            assertEq(le, get_encoding(r3), sprintf("%s LE-BOM extractRange(%d) tagged %s", gen, 2 * unit, le));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(r3),
+                sprintf("%s LE-BOM extractRange(%d) preserves U+FEFF", gen, 2 * unit));
+        }
+    }
+
+    replaceTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+
+            # 1. the start of the text is removed: the result starts with U+FEFF
+            string s1 = convert_encoding("a" + FeffUtf8 + "b", gen);
+            string r1 = replace(s1, "a", "");
+            assertEq(be, get_encoding(r1), sprintf("%s replace() at the start tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(r1),
+                sprintf("%s replace() at the start preserves U+FEFF", gen));
+
+            # 2. the start of the text is replaced with U+FFFE
+            string r2 = replace(convert_encoding("ab", gen), "a", FffeUtf8);
+            assertEq(em.fffe_tag, get_encoding(r2), sprintf("%s replace() with U+FFFE at the start tagged %s", gen,
+                em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(r2),
+                sprintf("%s replace() with U+FFFE at the start preserves it", gen));
+
+            # 3. a replacement after the start keeps the generic encoding and the text's start
+            string r3 = replace(s1, "b", "c");
+            assertEq(gen, get_encoding(r3), sprintf("%s replace() after the start keeps %s", gen, gen));
+            assertEq(binary("a" + FeffUtf8 + "c").toHex(), toUtf8Hex(r3),
+                sprintf("%s replace() after the start result", gen));
+
+            # 4. the same as regex_subst()
+            assertEq(toUtf8Hex(regex_subst(s1, "^a", "")), toUtf8Hex(r1),
+                sprintf("%s replace() and regex_subst() give the same text", gen));
+        }
+    }
+
+    reverseLineRemoveTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            int unit = em.unit;
+
+            # 1. reverse(): the result starts with the last character
+            string r1 = reverse(convert_encoding("ab" + FeffUtf8, gen));
+            assertEq(be, get_encoding(r1), sprintf("%s reverse() tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "ba").toHex(), toUtf8Hex(r1), sprintf("%s reverse() preserves U+FEFF", gen));
+            # a descending range is reversed as well
+            string s1 = convert_encoding("a" + FffeUtf8 + "b", gen);
+            string r2 = s1[2..1];
+            assertEq(binary("b" + FffeUtf8).toHex(), toUtf8Hex(r2), sprintf("%s s[2..1]", gen));
+            string r3 = s1[1..0];
+            assertEq(em.fffe_tag, get_encoding(r3), sprintf("%s s[1..0] tagged %s", gen, em.fffe_tag));
+            assertEq(binary(FffeUtf8 + "a").toHex(), toUtf8Hex(r3), sprintf("%s s[1..0] preserves U+FFFE", gen));
+
+            # 2. getLine() at an offset after the start of the text
+            string s2 = convert_encoding("a\n" + FeffUtf8 + "b\n", gen);
+            *string l1 = s2.getLine(2 * unit);
+            assertEq(be, get_encoding(l1), sprintf("%s getLine(%d) tagged %s", gen, 2 * unit, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(l1),
+                sprintf("%s getLine(%d) preserves U+FEFF", gen, 2 * unit));
+            *string l0 = s2.getLine();
+            assertEq(gen, get_encoding(l0), sprintf("%s getLine() at the start keeps %s", gen, gen));
+            assertEq("a", convert_encoding(l0, "UTF-8"));
+
+            # 3. remove of a list of characters
+            string s3 = convert_encoding("a" + FeffUtf8 + "bc", gen);
+            string removed = remove s3[1, 2];
+            assertEq(be, get_encoding(removed), sprintf("%s remove s[1, 2] tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(removed),
+                sprintf("%s remove s[1, 2] preserves U+FEFF", gen));
+            assertEq("ac", convert_encoding(s3, "UTF-8"), sprintf("%s remove s[1, 2] leaves the rest", gen));
+            # a list of offsets given at runtime takes another path in the AST interpreter
+            string s4 = convert_encoding("a" + FeffUtf8 + "bc", gen);
+            list<int> idx = (1, 2);
+            string removed2 = remove s4[idx];
+            assertEq(be, get_encoding(removed2), sprintf("%s remove s[<list>] tagged %s", gen, be));
+            assertEq(binary(FeffUtf8 + "b").toHex(), toUtf8Hex(removed2),
+                sprintf("%s remove s[<list>] preserves U+FEFF", gen));
+            assertEq("ac", convert_encoding(s4, "UTF-8"), sprintf("%s remove s[<list>] leaves the rest", gen));
+
+            # 4. reverse() and descending ranges of text that starts with a byte order mark: the mark is a character
+            # of the string, as length() and the offsets count it (qore#9024), so it ends the result, which starts with
+            # the last character of the text and has the byte order of the mark
+            foreach hash<auto> bom in (("enc": be, "mark": em.be_bom, "name": "BE"),
+                    ("enc": em.le, "mark": em.le_bom, "name": "LE")) {
+                string text = makeGeneric(bom.mark + binary(convert_encoding("ab" + FeffUtf8, bom.enc)), gen);
+                assertEq("ab" + FeffUtf8, convert_encoding(text, "UTF-8"), sprintf("%s %s-BOM text", gen, bom.name));
+                string rb = reverse(text);
+                assertEq(bom.enc, get_encoding(rb), sprintf("%s %s-BOM reverse() tagged %s", gen, bom.name,
+                    bom.enc));
+                assertEq(4, rb.length(), sprintf("%s %s-BOM reverse() has the mark and the 3 characters", gen,
+                    bom.name));
+                assertEq(binary(FeffUtf8 + "ba" + FeffUtf8).toHex(), toUtf8Hex(rb),
+                    sprintf("%s %s-BOM reverse() ends with the mark as U+FEFF", gen, bom.name));
+                # the result is in the byte order of the mark
+                assertEq(binary(FeffUtf8 + "ba" + FeffUtf8).toHex(),
+                    toUtf8Hex(binary(rb).toString(bom.enc)), sprintf("%s %s-BOM reverse() byte order", gen, bom.name));
+                # reversed twice, the mark is a U+FEFF at the start of the text, as the result is in an explicit
+                # byte order
+                assertEq(FeffUtf8 + "ab" + FeffUtf8, convert_encoding(reverse(rb), "UTF-8"),
+                    sprintf("%s %s-BOM reverse() twice", gen, bom.name));
+                # the offsets of a range count the mark; a descending range is the reverse of the ascending range of
+                # the same offsets (raw LE-BOM UTF-32 cannot be char-indexed in generic UTF-32, as above)
+                if (gen == "UTF-16" || bom.name == "BE") {
+                    string asc = text[0..2];
+                    assertEq(binary("ab").toHex(), toUtf8Hex(asc), sprintf("%s %s-BOM s[0..2]", gen, bom.name));
+                    # the result starts with "b": text after a little-endian mark is tagged with its byte order,
+                    # other text keeps the generic encoding
+                    string desc = text[2..0];
+                    string desc_enc = bom.name == "LE" ? em.le : gen;
+                    assertEq(desc_enc, get_encoding(desc), sprintf("%s %s-BOM s[2..0] tagged %s", gen, bom.name,
+                        desc_enc));
+                    assertEq(binary("ba" + FeffUtf8).toHex(), toUtf8Hex(desc),
+                        sprintf("%s %s-BOM s[2..0] ends with the mark as U+FEFF", gen, bom.name));
+                    string desc2 = text[3..1];
+                    assertEq(bom.enc, get_encoding(desc2), sprintf("%s %s-BOM s[3..1] tagged %s", gen, bom.name,
+                        bom.enc));
+                    assertEq(binary(FeffUtf8 + "ba").toHex(), toUtf8Hex(desc2),
+                        sprintf("%s %s-BOM s[3..1] preserves U+FEFF", gen, bom.name));
+                }
+                # a mark alone is a string of one character, which it reverses to as U+FEFF in its byte order
+                string only = makeGeneric(bom.mark, gen);
+                string ronly = reverse(only);
+                assertEq(only.length(), ronly.length(), sprintf("%s %s-BOM only reverse() length", gen, bom.name));
+                assertEq(bom.enc, get_encoding(ronly), sprintf("%s %s-BOM only reverse() tagged %s", gen, bom.name,
+                    bom.enc));
+                assertEq(FeffUtf8, convert_encoding(ronly, "UTF-8"), sprintf("%s %s-BOM only reverse()", gen,
+                    bom.name));
+            }
+        }
+    }
+
+    #! checks a part that a string operation made: its tag is \a enc, it reads as \a chars in that encoding, and its
+    #! bytes (with no byte order mark) are the characters in \a byte_order
+    private checkPart(string label, string part, string enc, string byte_order, string chars) {
+        assertEq(enc, get_encoding(part), label + ": tag");
+        assertEq(chars, convert_encoding(part, "UTF-8"), label + ": characters");
+        assertEq(chars, convert_encoding(binary(part).toString(byte_order), "UTF-8"), label + ": byte order");
+    }
+
+    # results made from the text in UTF-8 keep the generic tag unless they start with a BOM look-alike, and characters
+    # taken from the start of a string keep its BOM (qore#8762, qore#9024)
+    convertedAndStartTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string be = em.be;
+            string le = em.le;
+            string s = convert_encoding("a,b,c", gen);
+
+            # ordinary regex captures and substitutions
+            *list<*string> caps = (s =~ x/(b)/);
+            assertEq(gen, get_encoding(caps[0]), sprintf("%s: an ordinary regex capture", gen));
+            assertEq("b", convert_encoding(caps[0], "UTF-8"));
+            string t = s;
+            t =~ s/a/x/;
+            assertEq(gen, get_encoding(t), sprintf("%s: a regex substitution", gen));
+            assertEq("x,b,c", convert_encoding(t, "UTF-8"));
+            assertEq(gen, get_encoding(regex_subst(s, "^a", "y")), sprintf("%s: regex_subst()", gen));
+
+            # split() with a quote character, as split() without one
+            list<string> fields = s.split(",", "\"");
+            assertEq(("a", "b", "c"), map convert_encoding($1, "UTF-8"), fields);
+            assertEq((gen, gen, gen), map get_encoding($1), fields, sprintf("%s: quoted split() fields", gen));
+            list<string> unquoted_encs = map get_encoding($1), s.split(",");
+            list<string> quoted_encs = map get_encoding($1), fields;
+            assertEq(unquoted_encs, quoted_encs, sprintf("%s: quoted and unquoted split() fields", gen));
+
+            # a capture that starts with U+FFFE: a BOM look-alike only in UTF-16, as for substr()
+            string f = convert_encoding("a" + FffeUtf8 + "b", gen);
+            *list<*string> fcaps = (f =~ x/a(.b)/);
+            assertEq(em.fffe_tag, get_encoding(fcaps[0]), sprintf("%s: a capture starting with U+FFFE", gen));
+            assertEq(em.fffe_tag, get_encoding(f.substr(1)), sprintf("%s: substr() starting with U+FFFE", gen));
+            assertEq(binary(FffeUtf8 + "b").toHex(), toUtf8Hex(fcaps[0]));
+
+            # characters removed from the start of a string with its BOM keep it, with a list as with a range
+            foreach hash<auto> src in (
+                    {"name": "BE-BOM", "raw": em.be_bom + binary(convert_encoding("ab", be))},
+                    {"name": "LE-BOM", "raw": em.le_bom + binary(convert_encoding("ab", le))},
+                    ) {
+                string label = sprintf("%s %s", gen, src.name);
+                string l = makeGeneric(src.raw, gen);
+                string r = makeGeneric(src.raw, gen);
+                string ls = remove l[0, 1];
+                string rs = remove r[0..1];
+                assertEq(gen, get_encoding(ls), label + ": remove with a list from the start");
+                assertEq(gen, get_encoding(rs), label + ": remove with a range from the start");
+                assertEq(binary(ls), binary(rs), label + ": the characters removed");
+                assertEq("a", convert_encoding(ls, "UTF-8"), label + ": the BOM is read as a BOM");
+                # taken in another order, the first character taken is not the start of the string
+                string o = makeGeneric(src.raw, gen);
+                string os = remove o[1, 0];
+                assertEq(src.name == "LE-BOM" ? le : gen, get_encoding(os), label + ": remove [1, 0]");
+                assertEq("a" + FeffUtf8, convert_encoding(os, "UTF-8"), label + ": the BOM is a character");
+                # delete takes the same path
+                string d = makeGeneric(src.raw, gen);
+                delete d[0, 1];
+                assertEq("b", convert_encoding(d, "UTF-8"), label + ": delete with a list from the start");
+            }
+        }
+    }
+
+    #! every site that makes a part of a string, on text after a little-endian byte order mark and on text without one
+    /** After a little-endian byte order mark, a part without the mark has the little-endian tag; in text without a
+        byte order mark, a part that does not start with U+FEFF or U+FFFE keeps the generic tag (qore#9024, qore#8762)
+    */
+    partRuleTest() {
+        foreach hash<auto> em in (encodingMatrix()) {
+            string gen = em.name;
+            string le = em.le;
+            string be = em.be;
+            int unit = em.unit;
+            foreach hash<auto> src in (
+                    {"name": "LE-BOM", "raw": em.le_bom + binary(convert_encoding("ab\ncd", le)), "order": le,
+                        "bom": unit},
+                    {"name": "no-BOM", "raw": binary(convert_encoding("ab\ncd", be)), "order": be, "bom": 0},
+                    ) {
+                string s = makeGeneric(src.raw, gen);
+                assertEq("ab\ncd", convert_encoding(s, "UTF-8"), sprintf("%s %s: the text", gen, src.name));
+                # the tag that a part without the byte order mark at its start gets
+                string part_enc = src.name == "LE-BOM" ? le : gen;
+                string label = sprintf("%s %s", gen, src.name);
+                # the character offset of "b": after the mark, which the offsets of the string count as a character
+                int b = (src.bom ? 1 : 0) + 1;
+
+                # substr() and the [] operator, ascending and descending
+                checkPart(label + " substr()", s.substr(b, 2), part_enc, src.order, "b\n");
+                checkPart(label + " s[b..b+1]", s[b..b + 1], part_enc, src.order, "b\n");
+                checkPart(label + " s[b+1..b]", s[b + 1..b], part_enc, src.order, "\nb");
+
+                # split(): the fields after the first
+                list<string> fields = s.split("\n");
+                checkPart(label + " split() field 1", fields[1], part_enc, src.order, "cd");
+
+                # extract
+                {
+                    string t = s;
+                    string x = extract t, b, 2;
+                    checkPart(label + " extract", x, part_enc, src.order, "b\n");
+                }
+
+                # ltrim(): the text after the trimmed characters (text without a mark starts with them)
+                if (!src.bom) {
+                    string t = makeGeneric(binary(convert_encoding("  cd", be)), gen);
+                    checkPart(label + " ltrim()", ltrim(t), gen, src.order, "cd");
+                }
+
+                # Scanner::extractRange(), in bytes
+                {
+                    Scanner sc(s);
+                    checkPart(label + " Scanner::extractRange()", sc.extractRange(src.bom + 3 * unit, 2 * unit),
+                        part_enc, src.order, "cd");
+                }
+
+                # reverse(): the mark is a character of the string, so it ends the result as U+FEFF (qore#9024)
+                checkPart(label + " reverse()", reverse(s), part_enc, src.order,
+                    "dc\nba" + (src.bom ? FeffUtf8 : ""));
+
+                # replace(): the start of the text is replaced only in text without a mark, and the result then
+                # starts with the replacement; after a mark, the result keeps the mark at its start
+                if (src.bom) {
+                    string r = replace(s, "c", "x");
+                    assertEq(gen, get_encoding(r), label + " replace(): keeps the mark and the tag");
+                    assertEq("ab\nxd", convert_encoding(r, "UTF-8"), label + " replace(): characters");
+                } else {
+                    checkPart(label + " replace() at the start", replace(s, "a", "x"), gen, src.order, "xb\ncd");
+                }
+
+                # getLine() after the first line, at a byte offset
+                checkPart(label + " getLine()", s.getLine(src.bom + 3 * unit), part_enc, src.order, "cd");
+
+                # remove and delete with a list of offsets (the AST path and the IR/JIT path take a runtime list)
+                {
+                    string t = s;
+                    list<int> idx = (b, b + 2);
+                    string removed = remove t[idx];
+                    checkPart(label + " remove t[<list>]", removed, part_enc, src.order, "bc");
+                    string t2 = s;
+                    string removed2 = remove t2[b, b + 2];
+                    checkPart(label + " remove t[b, b+2]", removed2, part_enc, src.order, "bc");
+                }
+            }
+        }
+    }
+}

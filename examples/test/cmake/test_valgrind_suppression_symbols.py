@@ -12,10 +12,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SUPPRESSIONS = ROOT / "examples/test/valgrind.supp"
-# The library frames in this file belong to LLVM, to Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556) and to the
-# allocator that valgrind replaces. Match LLVM's namespace, not mentions of LLVM in argument types: optimizeModule takes
-# an llvm::Module but is a file-local function in libqore.
+# The library frames in this file belong to LLVM, to ICU (system ICU and V8/libnode's bundled ICU, qore#9171), to
+# Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556), and to the allocator that valgrind replaces. Match LLVM's and
+# ICU's namespaces, not mentions of LLVM in argument types: optimizeModule takes an llvm::Module but is a file-local
+# function in libqore.
 LLVM_FUNCTION = re.compile(r"^_ZN[rVKRO]*4llvm")
+ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9*])|\?icu\*(?=[0-9]))")
 FOREIGN_FUNCTION = re.compile(r"^(?:malloc|sasl_client_[a-z_]+|gs2_client_[a-z_]+)$")
 
 
@@ -33,7 +35,7 @@ def qore_frames(source):
             entry = line
         elif entry and line.startswith("fun:"):
             frame = line[4:]
-            if not LLVM_FUNCTION.match(frame) and not FOREIGN_FUNCTION.match(frame):
+            if not LLVM_FUNCTION.match(frame) and not ICU_FUNCTION.match(frame) and not FOREIGN_FUNCTION.match(frame):
                 yield entry, frame
 
 
@@ -92,9 +94,15 @@ class QoreFramesTest(unittest.TestCase):
             fun:sasl_client_add_plugin
             fun:sasl_client_init
             fun:_ZN4llvm11PassBuilder7exampleEv
+            fun:_ZN?icu*13UnicodeString8allocateEi*
+            fun:_ZNK?icu*12UnifiedCache4_getERKNS_12CacheKeyBaseERPKNS_12SharedObjectEPKvR10UErrorCode*
+            fun:_ZN3icu13UnicodeString8allocateEi
+            fun:_ZN6icu_7813UnicodeString8allocateEi
+            fun:_ZN10icu_helper3fooEv
             fun:qore_frame
         }"""
-        self.assertEqual(list(qore_frames(source)), [("sasl-fixture", "qore_frame")])
+        self.assertEqual(list(qore_frames(source)),
+                         [("sasl-fixture", "_ZN10icu_helper3fooEv"), ("sasl-fixture", "qore_frame")])
 
 
 class BuildTypeTest(unittest.TestCase):

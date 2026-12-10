@@ -4006,15 +4006,17 @@ public:
 // base constructor evaluated argument node; created locally at run time
 class BCEANode {
 public:
-   const QoreProgramLocation* loc;
+   const QoreProgramLocation* loc = nullptr;
    QoreListNode* args = nullptr;
    const AbstractQoreFunctionVariant* variant = nullptr;
    bool execed = false;
+   //! explicit base class constructor arguments (including an empty list) have already been recorded (qore#9076)
+   bool args_set = false;
    //! for a class without a constructor: its base class constructors have been walked for the object (qore#6513)
    bool walked = false;
    LexicalSemanticPolicy semantic_policy;
 
-   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)) {
+   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)), args_set(true) {
    }
 
    DLLLOCAL BCEANode(bool n_execed = true) : execed(n_execed) {
@@ -5773,6 +5775,20 @@ public:
         setNamespaceIntern(n);
     }
 
+    //! Moves the class of \a qc to the namespace \a n that its namespace is merged into, unless \a qc is a copy that
+    //! shares the data of a class declared in another namespace (qore#8592)
+    /** Only the namespace that declared the class holds the wrapper that created it (cls); a copy (an imported class,
+        or a class of a copy of a namespace) leaves the class in the namespace that declared it, which clears it when
+        it is destroyed (QoreClassList::namespaceDeleted()): the namespace that a copy is merged into belongs to
+        another Program, which can be deleted before the class
+    */
+    DLLLOCAL static void move_namespace(QoreClass& qc, qore_ns_private& n) {
+        qore_class_private* p = get(qc);
+        if (&qc == p->cls) {
+            p->updateNamespace(&n);
+        }
+    }
+
     //! Called when the namespace tree of the class has been attached to another namespace
     //! (qore_ns_private::addCommitNamespaceIntern()): the Program that owns it is looked up again (qore#8155)
     DLLLOCAL void namespaceOwnerChanged() {
@@ -5912,6 +5928,14 @@ public:
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
         return ns_deleted.load(std::memory_order_relaxed);
+    }
+
+    //! Returns true if the Program that owned the class through its namespace has been deleted: the class has no
+    //! source Program, was not released by one, and the namespace that declared it has been destroyed with the
+    //! namespace tree of that Program; its static methods are not found, none of its methods is callable
+    //! (runtimeHasCallableMethod()) and its code does not run (qore#8592)
+    DLLLOCAL bool ownerDeleted() const {
+        return !spgm.load() && !released_spgm_id.load() && !hasNamespace() && namespaceIsDeleted();
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes

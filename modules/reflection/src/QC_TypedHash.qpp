@@ -41,8 +41,8 @@
 #include "QC_FunctionVariant.h"
 #include "qore/intern/qore_aot_deps.h"
 
-QoreReflectionTypedHash::QoreReflectionTypedHash(ExceptionSink* xsink, const char* path, QoreProgram* pgm)
-    : AbstractReflectionObject(pgm) {
+QoreReflectionTypedHash::QoreReflectionTypedHash(ExceptionSink* xsink, const char* path, QoreProgram* pgm,
+        const QoreNamespace*& ns) : AbstractReflectionObject(pgm) {
     th = qore_reflection_find_hashdecl(pgm, path, ns);
 
     if (!th) {
@@ -103,7 +103,8 @@ static void TypedHash_deserializer(QoreObject& self, const QoreHashNode* sdata, 
             th = new QoreReflectionTypedHash(lookup_pgm, hd);
         }
     } else {
-        th = new QoreReflectionTypedHash(xsink, path->c_str(), lookup_pgm);
+        const QoreNamespace* ns;
+        th = new QoreReflectionTypedHash(xsink, path->c_str(), lookup_pgm, ns);
     }
     if (*xsink) {
         QoreStringValueHelper err(xsink->getExceptionErr());
@@ -128,7 +129,7 @@ static QoreValue find_all_typedhashes(const ReflectionLookupCaller& caller, cons
         if (!caller.canSeeDeclaration(pgm, i.second, reflection_exported(i.first))) {
             continue;
         }
-        l->push(new QoreObject(QC_TYPEDHASH, pgm, new QoreReflectionTypedHash(pgm, i.first, i.second)), xsink);
+        l->push(new QoreObject(QC_TYPEDHASH, pgm, new QoreReflectionTypedHash(pgm, i.first)), xsink);
     }
 
     return l.release();
@@ -183,13 +184,14 @@ TypedHash::constructor(string path) {
     QoreProgram* lookup_pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
     // the export boundary of a user module applies only to a lookup in another module's Program
     ReflectionLookupCaller caller(lookup_pgm);
-    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), lookup_pgm),
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), lookup_pgm, ns),
         xsink);
     if (*xsink) {
         return;
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(lookup_pgm, th->ns, reflection_exported(th->th))) {
+    if (!caller.canSeeDeclaration(lookup_pgm, ns, reflection_exported(th->th))) {
         xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'", npath->c_str());
         return;
     }
@@ -538,9 +540,9 @@ Namespace ns = th.getNamespace();
     @endcode
 
     @return the namespace for the typed hash
-    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the typed hash has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
+    @throw PROGRAM-ERROR the Program of the reflection object has been deleted (since %Qore 3.0)
  */
 Namespace TypedHash::getNamespace() [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
@@ -548,14 +550,17 @@ Namespace TypedHash::getNamespace() [flags=RET_VALUE_ONLY] {
     if (reflection_check_structural_access(caller, thd->pgm, "navigate the namespaces of", xsink)) {
         return QoreValue();
     }
-    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    // get read access to the Program of the reflection object: its namespaces, classes and symbols are freed when it
+    // is deleted (qore#8836); the namespace is read there, not kept by the handle, as the Program that owns it can
+    // destroy it while the handle lives (qore#8591)
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
     if (*xsink) {
         return QoreValue();
     }
-    // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the
-    // Program of the reflection object
-    const QoreNamespace* ns = reflection_program_namespace(thd->pgm, thd->ns, xsink);
+    // the declaring namespace of an inherited symbol belongs to the declaring Program, which can destroy it in another
+    // thread: it is looked up in the Program of the reflection object while it cannot be destroyed, and navigation
+    // stays in the Program of the reflection object (qore#8591)
+    const QoreNamespace* ns = reflection_decl_namespace(thd->pgm, *thd->th, xsink);
     if (!ns) {
         return QoreValue();
     }
@@ -938,13 +943,14 @@ static TypedHash TypedHash::forName(string path) [flags=RET_VALUE_ONLY] {
     QoreProgram* lookup_pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
     // the export boundary of a user module applies only to a lookup in another module's Program
     ReflectionLookupCaller caller(lookup_pgm);
-    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), lookup_pgm),
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), lookup_pgm, ns),
         xsink);
     if (*xsink) {
         return QoreValue();
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(lookup_pgm, th->ns, reflection_exported(th->th))) {
+    if (!caller.canSeeDeclaration(lookup_pgm, ns, reflection_exported(th->th))) {
         xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'", npath->c_str());
         return QoreValue();
     }
@@ -984,12 +990,13 @@ static TypedHash TypedHash::forName(Program[QoreProgram] pgm, string path) [flag
         return QoreValue();
     }
 
-    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), *pgm), xsink);
+    const QoreNamespace* ns;
+    ReferenceHolder<QoreReflectionTypedHash> th(new QoreReflectionTypedHash(xsink, npath->c_str(), *pgm, ns), xsink);
     if (*xsink) {
         return QoreValue();
     }
     // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeDeclaration(*pgm, th->ns, reflection_exported(th->th))) {
+    if (!caller.canSeeDeclaration(*pgm, ns, reflection_exported(th->th))) {
         xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'", npath->c_str());
         return QoreValue();
     }
@@ -1114,7 +1121,7 @@ static TypedHash TypedHash::create(list<auto> fields, *string label) [flags=RET_
     TypedHashDecl* thd = TypedHashDecl::createRuntime(name.c_str());
     ReferenceHolder<QoreReflectionTypedHash> rh(xsink);
     try {
-        rh = new QoreReflectionTypedHash(pgm, thd, nullptr);
+        rh = new QoreReflectionTypedHash(pgm, thd);
     } catch (...) {
         thd->deref();
         throw;

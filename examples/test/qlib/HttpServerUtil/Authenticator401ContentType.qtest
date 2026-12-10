@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# The Content-Type of a 401 response of AbstractAuthenticator is HTML only if the Accept field of the request gives
+# text/html a higher quality value than application/json (RFC 9110 section 12.5.1), and the HTML body has the markup
+# of the message escaped (qore#8746).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires json
+%requires HttpServerUtil
+
+%exec-class Authenticator401ContentTypeTest
+
+class TestAuthenticator inherits AbstractAuthenticator {
+}
+
+class Authenticator401ContentTypeTest inherits QUnit::Test {
+    public {
+        #! Accept field lines, and whether the 401 response is HTML
+        const Cases = (
+            # no Accept field: an API client
+            ((), False),
+            (("",), False),
+            # browsers prefer text/html
+            (("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",), True),
+            (("text/html",), True),
+            (("TEXT/HTML",), True),
+            (("text/html;q=0.9, application/json;q=0.5",), True),
+            (("application/json;q=0.5", "text/html"), True),
+            # no preference for HTML
+            (("*/*",), False),
+            (("text/*",), True),
+            (("application/json",), False),
+            (("text/html, application/json",), False),
+            (("text/html;q=0.5, application/json",), False),
+            # text/html is not acceptable
+            (("text/html;q=0",), False),
+            (("text/html;q=0, */*",), False),
+            # text/html only inside a parameter
+            (("application/json;x=\"text/html\"",), False),
+            # not valid: no preference that can be relied on
+            (("text/html;q=2",), False),
+            (("text/html;q=0.5;q=0.6",), False),
+            (("text/html, te xt",), False),
+        );
+
+        const Message = "<b>user</b> & <script>x()</script>";
+    }
+
+    constructor() : Test("Authenticator401ContentTypeTest", "1.0", \ARGV) {
+        addTestCase("the Content-Type of a 401 response", \contentTypeTest());
+        addTestCase("the body of a 401 response", \bodyTest());
+        set_return_value(main());
+    }
+
+    contentTypeTest() {
+        TestAuthenticator auth();
+        foreach list<auto> c in (Cases) {
+            string desc = sprintf("%y", c[0]);
+            assertEq(c[1] ? MimeTypeHtml : MimeTypeJson,
+                auth.getDefault401ContentType({"hdr": {"headers": {"accept": c[0]}}}), desc);
+            if (c[0]) {
+                # the field as one line, and with the name as sent in a header hash of user code
+                assertEq(c[1] ? MimeTypeHtml : MimeTypeJson,
+                    auth.getDefault401ContentType({"hdr": {"accept": c[0].join(", ")}}), desc + " joined");
+                assertEq(c[1] ? MimeTypeHtml : MimeTypeJson,
+                    auth.getDefault401ContentType({"hdr": {"Accept": c[0].join(", ")}}), desc + " Accept");
+            }
+        }
+        assertEq(MimeTypeJson, auth.getDefault401ContentType());
+        assertEq(MimeTypeJson, auth.getDefault401ContentType({}));
+    }
+
+    bodyTest() {
+        TestAuthenticator auth();
+        # an HTML body has the markup of the message escaped
+        hash<HttpResponseInfo> rv = auth.do401(Message, {"hdr": {"accept": "text/html"}});
+        assertEq(401, rv."code");
+        assertEq(MimeTypeHtml, rv.hdr."Content-Type");
+        assertEq("&lt;b&gt;user&lt;/b&gt; &amp; &lt;script&gt;x()&lt;/script&gt;", rv.body);
+        assertEq(html_encode(Message), auth.format401Body(Message, MimeTypeHtml + ";charset=utf-8"));
+        # a JSON body has the message in its envelope
+        rv = auth.do401(Message, {"hdr": {"accept": "*/*"}});
+        assertEq(MimeTypeJson, rv.hdr."Content-Type");
+        assertEq({"err": "AUTH-REQUIRED", "desc": Message}, parse_json(rv.body));
+        # the default message
+        rv = auth.do401(NOTHING, {"hdr": {"accept": "text/html"}});
+        assertEq("Authentication is required to access this server", rv.body);
+        # a body of a given type is sent as it is
+        rv = auth.do401(Message, MimeTypeHtml, NOTHING, {"hdr": {"accept": "text/html"}});
+        assertEq(Message, rv.body);
+        # XHTML, and types with whitespace or parameters, that an override can give
+        assertEq(html_encode(Message), auth.format401Body(Message, "application/xhtml+xml"));
+        assertEq(html_encode(Message), auth.format401Body(Message, " text/html"));
+        assertEq(html_encode(Message), auth.format401Body(Message, "TEXT/HTML; charset=utf-8"));
+        # another type is not changed
+        assertEq(Message, auth.format401Body(Message, MimeTypeText));
+    }
+}

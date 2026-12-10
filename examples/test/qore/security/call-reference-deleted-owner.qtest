@@ -59,6 +59,8 @@ class CallReferenceDeletedOwnerTest inherits QUnit::Test {
             foreach string m in (Methods) {
                 rv += (n + "-direct-" + m, n + "-ref-before-" + m, n + "-get-ref-before-" + m, n + "-ref-after-" + m);
             }
+            rv += (n + "-fresh-static-ref-after", n + "-fresh-unknown-ref-after",
+                n + "-fresh-user-static-ref-after", n + "-direct-unknown");
             rv += (n + "-get-ref-after", n + "-owner-ref", n + "-owner-static-ref",
                 n + "-owner-runtime-static-ref-staticFsTouch", n + "-owner-runtime-static-ref-staticPlainTouch",
                 n + "-named-ref-before", n + "-named-ref-after", n + "-ref-args-not-evaluated", n + "-hash-member-ref",

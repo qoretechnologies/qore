@@ -14,6 +14,13 @@
 #   QORE_THIRD_PARTY_MIRROR is set and the mirror provides it; otherwise the upstream URL.  The SHA-256 is verified
 #   whichever URL is used.
 #
+# qore_third_party_disable_warnings(<source dir> [WARNINGS <name>...] [GCC_WARNINGS <name>...])
+#   compiles the libraries that the project fetched into <source dir> (added with FetchContent_MakeAvailable()) and its
+#   subdirectories define with the named warnings turned off (-Wno-<name>; GCC_WARNINGS with GCC only): the warnings
+#   that third-party code gives are not Qore's to fix, but only those that a build gives are turned off, so that the
+#   upstream projects' other warnings and their -Werror= options (such as -Werror=implicit-function-declaration)
+#   still apply; Qore's own targets and flags are unchanged (qore#9102)
+#
 # QORE_THIRD_PARTY_MIRROR: the base URL of the mirror (<mirror>/<name>/<version>/<file>); when it is not set with -D,
 # it is taken from the environment.  The mirror is read with the header "JOB-TOKEN: $CI_JOB_TOKEN" in a CI job, or
 # "PRIVATE-TOKEN: $QORE_THIRD_PARTY_MIRROR_TOKEN" when that is set.  The token goes only to the mirror: the archive is
@@ -164,6 +171,79 @@ function(qore_third_party_source_args name var)
         endif()
     endif()
     set(${var} URL "${_url}" URL_HASH "SHA256=${_tp_SHA256}" PARENT_SCOPE)
+endfunction()
+
+function(qore_third_party_disable_warnings dir)
+    cmake_parse_arguments(_qtw "" "" "WARNINGS;GCC_WARNINGS" ${ARGN})
+    if (_qtw_UNPARSED_ARGUMENTS OR (NOT _qtw_WARNINGS AND NOT _qtw_GCC_WARNINGS))
+        message(FATAL_ERROR "qore_third_party_disable_warnings(): usage: <source dir> [WARNINGS <name>...] "
+            "[GCC_WARNINGS <name>...]")
+    endif()
+    if (NOT IS_DIRECTORY "${dir}")
+        message(FATAL_ERROR "qore_third_party_disable_warnings(): not a directory: ${dir}")
+    endif()
+    # the -Wno-<name> options, for GCC and Clang (WARNINGS) or for GCC only (GCC_WARNINGS, which Clang does not know
+    # and would report as unknown); MSVC gets none
+    set(_opts)
+    foreach (_lang C CXX)
+        # GCC or Clang, in one argument (a list of compiler IDs in one $<..._COMPILER_ID:...> needs CMake 3.15)
+        set(_gcc_clang "$<OR:$<${_lang}_COMPILER_ID:GNU>,$<${_lang}_COMPILER_ID:Clang>")
+        string(APPEND _gcc_clang ",$<${_lang}_COMPILER_ID:AppleClang>>")
+        foreach (_w IN LISTS _qtw_WARNINGS)
+            list(APPEND _opts "$<$<AND:$<COMPILE_LANGUAGE:${_lang}>,${_gcc_clang}>:-Wno-${_w}>")
+        endforeach()
+        foreach (_w IN LISTS _qtw_GCC_WARNINGS)
+            list(APPEND _opts "$<$<AND:$<COMPILE_LANGUAGE:${_lang}>,$<${_lang}_COMPILER_ID:GNU>>:-Wno-${_w}>")
+        endforeach()
+    endforeach()
+    set(_dirs "${dir}")
+    set(_count 0)
+    while (_dirs)
+        list(GET _dirs 0 _d)
+        list(REMOVE_AT _dirs 0)
+        get_property(_targets DIRECTORY "${_d}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach (_t IN LISTS _targets)
+            get_target_property(_type "${_t}" TYPE)
+            if (NOT _type MATCHES "^(STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|EXECUTABLE)$")
+                continue()
+            endif()
+            math(EXPR _count "${_count} + 1")
+            # the upstream projects give their sources -W options of their own in the sources' COMPILE_FLAGS (ngtcp2
+            # and nghttp3 their WARNCFLAGS, among them -Winline), which come after the target's options on the
+            # command line; the options are appended to the sources' COMPILE_OPTIONS, which come after them, so that
+            # they win (CMake 3.18 or later; an older CMake gives them to the target, which covers the warnings that
+            # no source's own flags turn on).  -Werror= options and the warnings that are not named stay on
+            if (CMAKE_VERSION VERSION_LESS 3.18)
+                target_compile_options("${_t}" PRIVATE ${_opts})
+                continue()
+            endif()
+            get_target_property(_srcs "${_t}" SOURCES)
+            get_target_property(_srcdir "${_t}" SOURCE_DIR)
+            get_target_property(_bindir "${_t}" BINARY_DIR)
+            foreach (_s IN LISTS _srcs)
+                # a source given in a generator expression (such as $<TARGET_OBJECTS:...> or a source of one
+                # configuration) is not covered: none of the libraries has one
+                if (_s MATCHES "^\\$<")
+                    continue()
+                endif()
+                # a relative path is relative to the source directory, or, as CMake resolves it, to the binary
+                # directory for a file that is not in the source directory (a file that is generated)
+                if (NOT IS_ABSOLUTE "${_s}")
+                    if (EXISTS "${_srcdir}/${_s}")
+                        set(_s "${_srcdir}/${_s}")
+                    else()
+                        set(_s "${_bindir}/${_s}")
+                    endif()
+                endif()
+                set_property(SOURCE "${_s}" TARGET_DIRECTORY "${_t}" APPEND PROPERTY COMPILE_OPTIONS ${_opts})
+            endforeach()
+        endforeach()
+        get_property(_subdirs DIRECTORY "${_d}" PROPERTY SUBDIRECTORIES)
+        list(APPEND _dirs ${_subdirs})
+    endwhile()
+    if (NOT _count)
+        message(FATAL_ERROR "qore_third_party_disable_warnings(): no library or executable targets in ${dir}")
+    endif()
 endfunction()
 
 include("${QORE_THIRD_PARTY_SOURCES_FILE}")

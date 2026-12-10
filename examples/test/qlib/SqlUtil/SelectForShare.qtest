@@ -604,7 +604,7 @@ class SelectForShareTest inherits QUnit::Test {
             rit.close();
             ds.commit();
 
-            # getStatementNoExec and getStatementNoExecWithInfo must NOT begin a transaction
+            # getStatementNoExec, getStatementNoExecWithInfo, and getRowIteratorNoExec must NOT begin a transaction
             AbstractSQLStatement nst = t.getStatementNoExec(sh);
             assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExec does not begin tx");
             assertFalse(ds.in_tx);
@@ -614,6 +614,11 @@ class SelectForShareTest inherits QUnit::Test {
             assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExecWithInfo does not begin tx");
             assertFalse(ds.in_tx);
             nsinfo.result.close();
+
+            AbstractSQLStatement nrit = t.getRowIteratorNoExec(sh);
+            assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getRowIteratorNoExec does not begin tx");
+            assertFalse(ds.in_tx);
+            nrit.close();
 
             # failed getStatement / getStatementWithInfo / getRowIterator roll back an implicitly started transaction
             ds.fail_select = True;
@@ -867,13 +872,29 @@ class SelectForShareTest inherits QUnit::Test {
                 assertNothing(setup_err, sprintf("worker setup error: %y", setup_err));
                 assertTrue(exists worker_pid && worker_pid > 0, "FOR UPDATE worker backend pid obtained");
                 if (started_ok && exists worker_pid && worker_pid > 0) {
+                    assertFalse(waitForPgsqlBlocked(observer, holder_pid, holder_pid, new Counter(0)),
+                        "negative control: unblocked holder pid is not reported as blocked");
                     assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, done),
                         "FOR UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
                     assertEq(1, done.getCount(), "FOR UPDATE worker has not finished while blocked");
+                    if (tb.supportsLockWait("nowait")) {
+                        bool nowait_blocked = False;
+                        try {
+                            tb.selectRow({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                            nowait_blocked = True;
+                        }
+                        b.rollback();
+                        assertTrue(nowait_blocked,
+                            "FOR UPDATE NOWAIT from another session confirms FOR SHARE lock is still held");
+                    }
                 }
                 # Release session A's shared lock; worker must unblock and acquire the row
                 a.rollback();
                 assertEq(0, done.waitForZero(10s), "FOR UPDATE unblocks after FOR SHARE is released");
+                assertFalse(waitForPgsqlBlocked(observer, worker_pid, holder_pid, done),
+                    "negative control: finished FOR UPDATE worker is not reported as blocked");
                 assertNothing(worker_err, sprintf("worker error: %y", worker_err));
                 assertEq(LockedRow, worker_result.id.toInt());
             }
@@ -929,9 +950,23 @@ class SelectForShareTest inherits QUnit::Test {
                     assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, upd_done),
                         "UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
                     assertEq(1, upd_done.getCount(), "UPDATE worker has not finished while blocked");
+                    if (tb.supportsLockWait("nowait")) {
+                        bool nowait_blocked = False;
+                        try {
+                            tb.selectRow({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                            nowait_blocked = True;
+                        }
+                        b.rollback();
+                        assertTrue(nowait_blocked,
+                            "FOR UPDATE NOWAIT from another session confirms FOR SHARE lock is still held (UPDATE)");
+                    }
                 }
                 a.rollback();
                 assertEq(0, upd_done.waitForZero(10s), "UPDATE unblocks after FOR SHARE is released");
+                assertFalse(waitForPgsqlBlocked(observer, worker_pid, holder_pid, upd_done),
+                    "negative control: finished UPDATE worker is not reported as blocked");
                 assertNothing(upd_err, sprintf("UPDATE worker error: %y", upd_err));
                 assertEq(1, upd_rows);
             }
@@ -947,8 +982,9 @@ class SelectForShareTest inherits QUnit::Test {
             try {
                 tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
             } catch (hash<ExceptionInfo> ex) {
-                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
-                    sprintf("%s: %s", ex.err, ex.desc));
+                assertTrue(tw.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                assertEq(1205, sqlutil_get_vendor_error_code(ex),
+                    "FOR UPDATE lock wait timeout vendor code is 1205");
                 got_forupdate_timeout = True;
             }
             assertTrue(got_forupdate_timeout, "FOR UPDATE blocked by FOR SHARE on MySQL/MariaDB");
@@ -964,8 +1000,9 @@ class SelectForShareTest inherits QUnit::Test {
             try {
                 tw.update({"val": 99}, {"id": LockedRow});
             } catch (hash<ExceptionInfo> ex) {
-                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
-                    sprintf("%s: %s", ex.err, ex.desc));
+                assertTrue(tw.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                assertEq(1205, sqlutil_get_vendor_error_code(ex),
+                    "UPDATE lock wait timeout vendor code is 1205");
                 got_update_timeout = True;
             }
             assertTrue(got_update_timeout, "UPDATE blocked by FOR SHARE on MySQL/MariaDB");
@@ -1133,7 +1170,8 @@ class SelectForShareTest inherits QUnit::Test {
             fu_stmt.close();
             a.rollback();
 
-            # getStatementNoExec and getStatementNoExecWithInfo prepare without executing or acquiring any row lock
+            # getStatementNoExec, getStatementNoExecWithInfo, and getRowIteratorNoExec prepare without executing or
+            # acquiring any row lock
             foreach string lock_opt in ("forshare", "forupdate") {
                 AbstractSQLStatement noexec_nobind = ta.getStatementNoExec({lock_opt: True});
                 assertFalse(a.currentThreadInTransaction(),
@@ -1144,6 +1182,11 @@ class SelectForShareTest inherits QUnit::Test {
                 assertFalse(a.currentThreadInTransaction(),
                     "getStatementNoExecWithInfo(" + lock_opt + ") without binds does not start transaction");
                 noexec_info_nobind.result.close();
+
+                AbstractSQLStatement noexec_rit_nobind = ta.getRowIteratorNoExec({lock_opt: True});
+                assertFalse(a.currentThreadInTransaction(),
+                    "getRowIteratorNoExec(" + lock_opt + ") without binds does not start transaction");
+                noexec_rit_nobind.close();
 
                 AbstractSQLStatement noexec = ta.getStatementNoExec({"where": {"id": LockedRow}, lock_opt: True});
                 if (tb.supportsLockWait("nowait")) {
@@ -1164,6 +1207,17 @@ class SelectForShareTest inherits QUnit::Test {
                     b.rollback();
                 }
                 noexec_info.result.close();
+                a.rollback();
+
+                AbstractSQLStatement noexec_rit = ta.getRowIteratorNoExec(
+                    {"where": {"id": LockedRow}, lock_opt: True});
+                if (tb.supportsLockWait("nowait")) {
+                    assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                        "lock_wait": "nowait"}).val.toInt(),
+                        "getRowIteratorNoExec(" + lock_opt + ") does not lock the row");
+                    b.rollback();
+                }
+                noexec_rit.close();
                 a.rollback();
             }
         }

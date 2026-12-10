@@ -86,7 +86,7 @@ public class MailgunValidateEmailDataProvider inherits MailgunDataProviderBase {
         # Email validation API uses /v4 endpoint (most other APIs use /v3)
         hash<auto> response = doGet("/v4/address/validate", {"address": address});
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validation response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validation response=%y", http_mask_value(response)));
 
         return response;
     }

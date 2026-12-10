@@ -115,6 +115,11 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of query strings that
+      @ref Util::parse_uri_query() "parse_uri_query()" and the request filter of the HTTP server use; a query string
+      is now split on both \c "&" and \c ";", also when it has both: before, only on \c ";" if it had one, else
+      on \c "&"; the name of a parameter is the text before its first \c "=", also when it is empty: before,
+      \c "=a=b" gave the name \c "a" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
       as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
       does not have raises \c INVALID-MEMBER and the error that is handled is lost
@@ -420,9 +425,10 @@ public hashdecl UriQueryInfo {
         separated by ";" characters
         (according to a w3c recommendation:
         http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), however this function supports
-        both \c ";" and \c "&" as argument separators; if the arguments are not key=value, then each element without a
-        value is assigned @ref True "True".  Separators are detected and applied before URL-decoding keys and values,
-        so encoded separators such as \c "%26", \c "%3D", and \c "%3B" are treated as data.
+        both \c ";" and \c "&" as argument separators, also mixed in one query (see parse_uri_query_params()); if the
+        arguments are not key=value, then each element without a value is assigned @ref True "True".  Separators are
+        detected and applied before URL-decoding keys and values, so encoded separators such as \c "%26", \c "%3D", and
+        \c "%3B" are treated as data.
 
         @note Only present if a "?" character is present in the input)
     */
@@ -432,6 +438,23 @@ public hashdecl UriQueryInfo {
     /** @since Util 1.9
     */
     *hash<auto> path_params;
+}
+
+#! One parameter of a URI query string, as parse_uri_query_params() gives it
+/** @since Util 3.0
+*/
+public hashdecl UriQueryParamInfo {
+    #! the parameter as it is in the query string, without its separator
+    string raw;
+
+    #! the separator before the parameter in the query string: \c "&" or \c ";", or an empty string for the first
+    string separator;
+
+    #! the URL-decoded name of the parameter: the text before the first \c "=" character, or the whole parameter
+    string name;
+
+    #! the URL-decoded value of the parameter, or no value if the parameter has no \c "=" character
+    *string value;
 }
 
 #! Returns @ref True "True" if the IP address is a private IP address
@@ -1866,6 +1889,66 @@ bool sub serialize_needs_quotes(string str, bool key) {
     }
 }
 
+#! Splits a URI query string into its parameters
+/** @par Example:
+    @code{.py}
+list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c");
+    @endcode
+
+    The one tokenizer of query strings of the Qore library: parse_uri_query() and the request filter of the HTTP
+    server (which removes the query parameters that carry credentials of the platform from the request that the code
+    of a restricted %Program gets) both use it, so that a parameter that one of them finds is the parameter that the
+    other finds.
+
+    @param query the query string, without the \c "?" character before it
+
+    @return the parameters in the order of the query string; empty parameters (as between two separators) are
+    skipped
+
+    @note
+    - the parameters are separated by \c "&" and by \c ";" (a w3c recommendation:
+      http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), also mixed in one query string
+    - the query string is split into parameters before URL-decoding each name and value, so encoded separators such
+      as \c "%26", \c "%3B" and \c "%3D" are data
+    - the name is the text before the first \c "=" and the value the text after it, so \c "=a=b" has an empty name
+      and the value \c "a=b" (the WHATWG URL Standard); a parameter without \c "=" has a name and no value
+    - a \c "#" character is data: a query string has no fragment (a request target cannot have one: RFC 9112
+      section 3.2), and the HTTP server refuses a request target with a \c "#"
+    - the work is linear in the size of the query string
+    - a name or a value that cannot be decoded raises the error of decode_url()
+
+    @since Util 3.0
+*/
+public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
+    list<hash<UriQueryParamInfo>> rv = cast<list<hash<UriQueryParamInfo>>>(());
+    *list<*string> tokens = uri_query_tokens(query);
+    for (int i = 1; i < tokens.size(); i += 2) {
+        *string raw = tokens[i];
+        if (!raw.val()) {
+            continue;
+        }
+        # the name is the text before the first "=", also when it is empty (as in "=a=b": the name is empty and the
+        # value is "a=b"), and the value the text after it (the WHATWG URL Standard,
+        # application/x-www-form-urlencoded parsing)
+        (*string name, *string value) = (raw =~ x/^([^=]*)(?:=(.*))?$/s);
+        rv += <UriQueryParamInfo>{
+            "raw": raw,
+            "separator": tokens[i - 1] ?? "",
+            "name": decode_url(name ?? ""),
+            "value": raw.find("=") == -1 ? NOTHING : decode_url(value ?? ""),
+        };
+    }
+    return rv;
+}
+
+# returns the parameters of a query string with their separators: (separator, parameter, separator, parameter, ...);
+# the one tokenizer of query strings of parse_uri_query() and parse_uri_query_params() (qore#9161): one match of a
+# regular expression over the query, linear in its size; the separator of a parameter is the character before it
+# ("&" or ";"), or empty for the first one
+*list<*string> sub uri_query_tokens(string query) {
+    return query =~ x/([&;]?)([^&;]*)/g;
+}
+
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
 /** @param path the URI path to parse
 
@@ -1898,35 +1981,35 @@ public hash<UriQueryInfo> sub parse_uri_query(string path) {
     # remove method and "?" char; leave only args in path
     splice path, 0, i + 1;
 
-    # iterate through args
-    # w3c recommends ";" instead of "&" to separate arguments
-    # http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2
-    # however we support both
-    string sep = path.find(";") == -1 ? "&" : ";";
-    foreach string arg in (split(sep, path)) {
-        if (arg.val()) {
-            (*string key, *string value) = (arg =~ x/([^=]+)=(.*)$/ms);
-            # a parameter name is a key, which cannot contain a NUL character
-            string name = decode_url(key ?? arg);
-            if (name.contains(chr(0))) {
-                throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
-                    replace(name, chr(0), "\\x00"));
-            }
-            if (exists key) {
-                value = decode_url(value);
-                reference kv = \h.params{name};
-                if (exists kv) {
-                    if (kv.typeCode() != NT_LIST) {
-                        kv = (kv, value);
-                    } else {
-                        kv += value;
-                    }
+    # iterate through args, split with the one tokenizer of query strings (as parse_uri_query_params() splits them)
+    *list<*string> tokens = uri_query_tokens(path);
+    for (int t = 1; t < tokens.size(); t += 2) {
+        *string raw = tokens[t];
+        if (!raw.val()) {
+            continue;
+        }
+        # the name is the text before the first "=" (see parse_uri_query_params())
+        (*string key, *string value) = (raw =~ x/^([^=]*)(?:=(.*))?$/s);
+        string name = decode_url(key ?? "");
+        # a parameter name is a key, which cannot contain a NUL character
+        if (name.contains(chr(0))) {
+            throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
+                replace(name, chr(0), "\\x00"));
+        }
+        if (raw.find("=") != -1) {
+            value = decode_url(value ?? "");
+            reference kv = \h.params{name};
+            if (exists kv) {
+                if (kv.typeCode() != NT_LIST) {
+                    kv = (kv, value);
                 } else {
-                    kv = value;
+                    kv += value;
                 }
             } else {
-                h.params{name} = True;
+                kv = value;
             }
+        } else {
+            h.params{name} = True;
         }
     }
     return h;

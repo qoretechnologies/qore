@@ -117,7 +117,9 @@ bool Regex::match(string subject) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 
 //! Extracts captured groups from the string using the compiled pattern
 /** @param subject the string to extract from
-    @return a list of captured groups, or @ref nothing if the pattern does not match
+    @return a list of captured groups, or @ref nothing if the pattern does not match; with
+    @ref Qore::RE_Global "RE_Global" the list has an element for every capturing group of every match, with
+    @ref nothing for a group that a match does not set (see @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}

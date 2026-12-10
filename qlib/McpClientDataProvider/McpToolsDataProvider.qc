@@ -177,7 +177,8 @@ public class McpToolCallDataProvider inherits McpClientDataProviderBase {
         hash<auto> result = mcp.callTool(req.name, req.arguments);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stdout.printf("Tool %y returned: %y\n", req.name, result);
+                # only the size: a tool result can carry credentials (qore#9180)
+                stdout.printf("Tool %y returned %d content items\n", req.name, result.content.size());
             }
         }
         return result;

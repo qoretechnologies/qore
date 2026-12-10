@@ -1478,10 +1478,14 @@ static void visit_namespace_tree(qore_ns_private& tree, F visit) {
     }
 }
 
-//! Clears the namespace of the classes declared in the namespace tree \a ns, including the namespaces that it retains;
-//! allocates nothing, as it is called by a destructor (see qore_root_ns_private::clearClassNamespaces())
+//! Clears the namespace of the classes, hashdecls and enums declared in the namespace tree \a ns, including the
+//! namespaces that it retains; allocates nothing, as it is called by a destructor (see
+//! qore_root_ns_private::clearClassNamespaces())
 static void clear_class_namespaces(qore_ns_private& ns) {
     ns.classList.namespaceDeleted(&ns);
+    // and those of its hashdecls and enums, which other threads read under their locks too (qore#8591)
+    ns.hashDeclList.namespaceDeleted(&ns);
+    ns.enumList.namespaceDeleted(&ns);
     for (QoreNamespace* rns : ns.retained_ns) {
         clear_class_namespaces(*qore_ns_private::get(*rns));
     }
@@ -1492,6 +1496,71 @@ static void clear_class_namespaces(qore_ns_private& ns) {
 
 void qore_root_ns_private::clearClassNamespaces() {
     clear_class_namespaces(*this);
+}
+
+qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
+        const std::atomic<qore_ns_private*>& decl_ns, [[maybe_unused]] const char* name) {
+    // the entry holds nothing yet (it is released before a retry)
+    assert(!state);
+    while (true) {
+        qore_ns_private* n;
+        QoreRuntimeNamespaceLock* l;
+        {
+            // the namespace and the Program that owns it, read together under the lock of the declaration, which the
+            // root namespace takes to clear the namespace before it is destroyed: the runtime namespace lock of the
+            // root is referenced while the declaration has the namespace (see QoreRuntimeNamespaceLock)
+            std::lock_guard<std::mutex> al(m);
+            n = decl_ns.load(std::memory_order_relaxed);
+            if (!n) {
+                return nullptr;
+            }
+            const qore_root_ns_private* root = n->getRoot();
+            // no Program destroys a namespace that no Program owns
+            if (!root || !root->pgm) {
+                return n;
+            }
+            // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock; tested before
+            // the current Program, which only a thread known to Qore has
+            if (!is_valid_qore_thread()) {
+                return nullptr;
+            }
+            // a Program destroys its namespaces only once no thread is in it
+            if (root->pgm == ::getProgram()) {
+                return n;
+            }
+            l = root->runtime_ns_lock;
+            l->ref();
+        }
+        // released by the entry, also if this fails
+        state = reinterpret_cast<uintptr_t>(l) | REFERENCED;
+#ifdef DEBUG
+        // the lock is referenced and its read lock is taken next (qore#8591)
+        qore_decl_path_test_hook(name, 15);
+#endif
+        // the read lock, which waits for a writer of the runtime namespace, as for a reader in the Program; the root
+        // namespace waits for it before it is destroyed
+        if (qore_root_ns_private::runtimeNamespaceReadLock(l)) {
+            state |= LOCKED;
+#ifdef DEBUG
+            // the read lock is held (qore#8591)
+            qore_decl_path_test_hook(name, 16);
+#endif
+        }
+        if (l->dead) {
+            // the root namespace has been destroyed: its namespaces with it
+            release();
+            return nullptr;
+        }
+        // the namespace is used under the read lock if it is still that of the declaration: a declaration moved to
+        // another namespace meanwhile is looked up again
+        {
+            std::lock_guard<std::mutex> al(m);
+            if (decl_ns.load(std::memory_order_relaxed) == n) {
+                return n;
+            }
+        }
+        release();
+    }
 }
 
 #ifdef DEBUG

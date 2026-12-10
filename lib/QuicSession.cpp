@@ -3740,6 +3740,24 @@ QuicTimerWriteResult QuicSession::processTimerAndWrite(QuicPacketBatch& packets,
 
 // ===== HTTP/3 Request/Response =====
 
+static int quic_check_plain_connect(const char* method, const qore_http_header_pairs_t& headers,
+        ExceptionSink* xsink) {
+    // a CONNECT request that is not an extended CONNECT has only the ":method" and ":authority" pseudo-headers, with
+    // the target in ":authority" (RFC 9114 section 4.4); the request built here would have the pseudo-headers of
+    // another request, which a server rejects as malformed, so it is refused before it is sent (qore#9089; support
+    // for it is qore#9133)
+    if (!method || strcmp(method, "CONNECT")) {
+        return 0;
+    }
+    const std::string* protocol = qore_find_http_header(headers, ":protocol");
+    if (protocol && !protocol->empty()) {
+        return 0;
+    }
+    xsink->raiseException("HTTP3-CONNECT-UNSUPPORTED", "a CONNECT request without a \":protocol\" pseudo-header "
+        "(that is not an extended CONNECT request) cannot be sent on an HTTP/3 connection; the request was not sent");
+    return -1;
+}
+
 int64_t QuicSession::submitRequest(const char* method, const char* path,
                                    const qore_http_header_pairs_t& headers,
                                    const void* body, size_t body_len, ExceptionSink* xsink) {
@@ -3756,6 +3774,9 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
                 "\":protocol\" pseudo-header) must be made as a streaming request; the request was not sent");
             return -1;
         }
+    }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
     // reallocations: 4 pseudo-headers + user headers).
@@ -3776,28 +3797,12 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
         });
     };
 
-    // Defensive path normalization: RFC 9114 §4.3.1 requires ":path" to start
-    // with "/" (the only exceptions are the asterisk-form "*" for OPTIONS and
-    // "CONNECT" where ":path" is omitted).  nghttp3 enforces this — a server
-    // receiving a malformed ":path" responds with H3_MALFORMED_HTTP_HEADER
-    // (-105) and closes the QUIC connection before the handler runs, leaving
-    // no clue in the service log.  Silently prepend the slash here and log a
-    // warning so the caller can find and fix the root cause instead of
-    // chasing a mysterious "QUIC connection closed by peer during read".
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9114
+    // section 4.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; every CONNECT request is refused
+    // above (an extended CONNECT is a streaming request, and a plain CONNECT is not supported)
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequest: caller passed non-absolute :path %s for "
-            "method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
-    }
+    QoreHttpTargetForm target_form;
+    path = qore_http_request_target(method, path, path_norm, target_form);
 
     // Pseudo-headers
     add_nv(":method", 7, method, strlen(method));
@@ -3921,6 +3926,9 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     if (q_check_http_fields(headers, true, xsink)) {
         return -1;
     }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitRequest)
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 4);
@@ -3933,20 +3941,14 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
         });
     };
 
-    // Defensive path normalization — see submitRequest() for rationale
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form, with a
+    // leading '/' prefixed if missing, except "*" for OPTIONS; a CONNECT request here is an extended CONNECT request
+    // (RFC 9220: with a ":protocol" pseudo-header), as a plain CONNECT is refused above
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequestStreaming: caller passed non-absolute "
-            ":path %s for method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
+    QoreHttpTargetForm target_form;
+    {
+        const std::string* protocol = qore_find_http_header(headers, ":protocol");
+        path = qore_http_request_target(method, path, path_norm, target_form, protocol && !protocol->empty());
     }
 
     // Pseudo-headers

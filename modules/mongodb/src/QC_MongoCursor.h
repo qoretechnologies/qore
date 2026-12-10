@@ -32,19 +32,25 @@
 
 #include <mongoc/mongoc.h>
 
+#include "QoreMongoErrorMask.h"
+
 DLLEXPORT extern qore_classid_t CID_MONGOCURSOR;
 DLLLOCAL extern QoreClass* QC_MONGOCURSOR;
 
 DLLLOCAL void preinitMongoCursorClass();
 DLLLOCAL QoreClass* initMongoCursorClass(QoreNamespace& ns);
 DLLLOCAL QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor,
-    const QoreTypeInfo* docTypeInfo = autoHashTypeInfo);
+    const qore_mongo_error_mask_t& mask, const QoreTypeInfo* docTypeInfo = autoHashTypeInfo);
 
 //! MongoDB cursor wrapper class
 class QoreMongoCursor : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_cursor_t
-    DLLLOCAL QoreMongoCursor(mongoc_cursor_t* c) : cursor(c) {
+    /** @param c the cursor
+        @param mask the mask of the driver's error texts of the cursor's client
+    */
+    DLLLOCAL QoreMongoCursor(mongoc_cursor_t* c, const qore_mongo_error_mask_t& mask) : cursor(c), mask(mask) {
+        assert(mask);
     }
 
     //! Destructor
@@ -78,6 +84,8 @@ public:
 
 private:
     mongoc_cursor_t* cursor = nullptr;
+    //! the mask of the driver's error texts of the cursor's client
+    qore_mongo_error_mask_t mask;
 };
 
 #endif // _QORE_MODULE_MONGODB_QC_MONGOCURSOR_H

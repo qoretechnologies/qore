@@ -134,6 +134,12 @@ foreach hash<auto> i in ({"name": "restricted", "po": PO_NO_FILESYSTEM}, {"name"
         check(n + "-get-ref-before-" + m, ProgramError, call_all(get_before{m}));
         check(n + "-ref-after-" + m, ProgramError, call_all(MakeRef{m}(doo)));
     }
+    # a reference made after the deletion by code that made none before (no cached method of the class), to a static
+    # method and to a method that the class does not have: refused as a direct call through the object is (qore#8592)
+    check(n + "-fresh-static-ref-after", ProgramError, run(auto sub () { return call_all(\doo.staticPlainTouch()); }));
+    check(n + "-fresh-unknown-ref-after", ProgramError, run(auto sub () { return call_all(\doo.noSuchMethod()); }));
+    check(n + "-fresh-user-static-ref-after", ProgramError, run(auto sub () { return call_all(\uo.staticFs()); }));
+    check(n + "-direct-unknown", ProgramError, run(auto sub () { return call_object_method(doo, "noSuchMethod"); }));
     check(n + "-get-ref-after", ProgramError, run(auto sub () { return doo.getCallReference("fsTouch"); }));
     check(n + "-owner-ref", ProgramError, call_all(owner_ref));
     check(n + "-owner-static-ref", ProgramError, call_all(owner_static_ref));

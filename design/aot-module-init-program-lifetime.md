@@ -132,6 +132,35 @@ switching to it unless the thread is in it already, as a Program destroys its
 namespaces only once no thread is in it.  A root namespace clears the namespace of
 the classes declared in its tree before its own data is destroyed.
 
+Only the wrapper that created a class (`qore_class_private::cls`) moves with its
+namespace: when a namespace is merged into another one (`assimilate()`,
+`runtimeAssimilate()`), a copy of a class whose data it shares with the class of
+another Program (the copy of a binary module's namespace, for example) stays in
+the namespace that declared it, which belongs to that Program (qore#8565).  A class
+whose namespace was destroyed with the namespace tree of its Program
+(`qore_class_private::ownerDeleted()`) has no static methods to find and no
+callable methods, and its code is restricted; `QoreClass::findMethod()` still finds
+its normal methods for the objects that outlive the Program, whose calls are
+refused with `PROGRAM-ERROR` (qore#8592).
+
+Hashdecls and enums outlive their namespace as classes do (qore#8591).  The
+namespace of a hashdecl is held in a cell (`typed_hash_decl_private::ns_cell`) that
+a generic hashdecl shares with its concrete instances, so that it is set and cleared
+for all of them at once; the namespace of an enum is held by the enum.  Each is
+written under a lock of its own (`nsLock()`: a stripe of `qore_class_data_lock()`,
+of the cell or of the enum), which the root namespace takes when it clears them
+(`clearClassNamespaces()` clears the hashdecls and enums of its tree with the
+classes).  Readers that need only the path, the Program or the wrapper read it under
+that lock (`withNamespaceLocked()`); readers that dereference the namespace
+otherwise go through `enterNamespace()`, which calls
+`QoreNamespaceEntry::enterDeclNamespace()`: nothing is taken for a namespace that no
+Program owns or that the current Program owns; otherwise the runtime namespace lock
+of the root is referenced under the declaration's lock and its read lock taken, as
+for a class, and a thread unknown to Qore gets no namespace.  The reflection objects
+look up the namespace of their class, hashdecl or enum in their own Program under
+such an entry (`qore_program_find_decl_namespace()`), as it can belong to another
+Program that destroys it in another thread.
+
 Cold AOT calls also build their slot contexts at runtime. That construction uses
 Program access and a namespace reader lock, not parse ownership. The existing
 per-variant and per-metadata resolver mutexes serialize context publication and

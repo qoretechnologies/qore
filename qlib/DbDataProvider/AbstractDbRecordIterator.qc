@@ -53,6 +53,8 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     constructor(bool release_transaction, AbstractSQLStatement stmt, *hash<auto> search_options)
             : AbstractDataProviderRecordIterator(search_options.requires_result,
                 search_options.max_records, search_options.limit) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.release_transaction = release_transaction;
         self.stmt = stmt;
     }

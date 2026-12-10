@@ -2888,7 +2888,7 @@ end";
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
         /** @since MysqlSqlUtil 1.6 the schema and the name are quoted if they are not ordinary names
         */
-        string getSqlName() {
+        final string getSqlName() {
             # issue #3544: the common table expression of a recursive query has no schema
             if (recursive_cte) {
                 return mysql_get_sql_identifier(name);

@@ -144,6 +144,22 @@ public class Http3ClientConnection inherits HttpClientConnection {
         return poll_op.isHandshakeComplete();
     }
 
+    #! Returns @ref True if the connection takes no new request for good: it is closed, or it is closing
+    /** Extends the base class check: a connection that is ready whose QUIC session has closed (the server or a timeout
+        closed it, as when the server refuses the client's certificate after the handshake) is closing; the connection
+        is marked closed once its poll operation has recorded the error of the close, and until then
+        @ref tryReserveStream() refuses it, as it refuses a closed connection
+
+        Does not block
+    */
+    bool isClosing() {
+        # the state is read before the session: a connection goes from ready only to draining or closed, and a closed
+        # session never opens again, so a ready connection whose session is closed after the state was read is seen
+        int cs = getConnectionState();
+        return cs == HttpClientConnectionState::Closed || cs == HttpClientConnectionState::Draining
+            || (cs == HttpClientConnectionState::Ready && !poll_op.isQuicSessionOpen());
+    }
+
     #! Returns the QUIC session ID (0 if not yet connected)
     int getSessionId() {
         return poll_op.getSessionId();

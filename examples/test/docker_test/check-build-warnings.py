@@ -366,7 +366,7 @@ def macos_trace_log(body, job_status):
     return ("\n".join([f"qore-ci-build-log source-dir={source}", *warnings]) + "\n").encode()
 
 
-def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen, jobs=None):
+def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen, jobs=None, missing_failed=None):
     """Downloads a file of the artifacts of each job of job_files ({label: (job name, path)}) of the pipeline into the
     directory as <job name><suffix>; returns {label: path}"""
     api = os.environ.get("CI_API_V4_URL")
@@ -385,10 +385,17 @@ def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen,
             trace = api_get(f"{api}/projects/{project}/jobs/{job['id']}/trace", opener)
             body = macos_trace_log(trace, job["status"])
             if body is None:
+                if job.get("status") == "failed" and missing_failed is not None:
+                    missing_failed.append(f"{label} ({name})")
                 continue
         if body is None:
-            # the job ended before its build (the tree had already passed, see tree-tested-skip.sh), or failed in it
-            print(f"{label}: no {Path(log_path).name} in {name}")
+            if job.get("status") == "failed":
+                print(f"{label}: no {Path(log_path).name} in {name} (job failed before producing the log)")
+                if missing_failed is not None:
+                    missing_failed.append(f"{label} ({name})")
+            else:
+                # the job ended before its build (the tree had already passed, see tree-tested-skip.sh)
+                print(f"{label}: no {Path(log_path).name} in {name}")
             continue
         path = Path(directory) / f"{name}{suffix}"
         path.write_bytes(body)
@@ -396,9 +403,9 @@ def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen,
     return rv
 
 
-def fetch_logs(directory, opener=urllib.request.urlopen, jobs=None):
+def fetch_logs(directory, opener=urllib.request.urlopen, jobs=None, missing_failed=None):
     """Downloads the build log of each build job of the pipeline into the directory; returns {label: path}"""
-    return fetch_artifacts(directory, BUILD_JOBS, ".log", opener, jobs)
+    return fetch_artifacts(directory, BUILD_JOBS, ".log", opener, jobs, missing_failed=missing_failed)
 
 
 def fetch_memory(directory, opener=urllib.request.urlopen, jobs=None):
@@ -444,6 +451,7 @@ def main(argv=None):
     source_dir = args.source_dir or args.log_source_dir
     logs = {}
     memory = {}
+    missing_failed_logs = []
     try:
         for arg_name, specs, files, what in (("--log", args.log, logs, "build log"),
                                              ("--memory", args.memory, memory, "compile memory report")):
@@ -459,7 +467,7 @@ def main(argv=None):
         if args.fetch:
             Path(args.download_dir).mkdir(parents=True, exist_ok=True)
             jobs = pipeline_jobs(urllib.request.urlopen)
-            logs.update(fetch_logs(args.download_dir, jobs=jobs))
+            logs.update(fetch_logs(args.download_dir, jobs=jobs, missing_failed=missing_failed_logs))
             memory.update(fetch_memory(args.download_dir, jobs=jobs))
         warnings_by_label = {}
         for label, path in logs.items():
@@ -490,6 +498,8 @@ def main(argv=None):
             rv = WARNINGS_FOUND
     text = write_report(warnings_by_label, args.report)
     count = sum(len(w) for w in warnings_by_label.values())
+    if missing_failed_logs:
+        print(f"missing build log(s) from failed build job(s): {', '.join(missing_failed_logs)}")
     if not logs:
         print("no build log to check")
         return rv

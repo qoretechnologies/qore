@@ -1152,7 +1152,8 @@ class XmlRpcClient inherits Qore::HTTPClient {
 
     Because base class constructors are executed before subclass constructors, the only local variables in the constructor that can be referenced are those declared in the subclass constructor declaration (if any). What this means is that if you declare local variables in the expressions giving base class arguments, these local variables are not accessible from the constructor body.
 
-    @note Base classes that give explicit arguments to their base class constructors can be overridden by subclasses by simply listing the base class in the base class constructor list and providing new arguments.
+    @anchor base_class_constructor_args
+    @note Base classes that give explicit arguments to their base class constructors can be overridden by subclasses by listing the base class in the subclass's base class constructor list and providing new arguments (including an empty argument list \c Base()).  A base class is constructed once, when the depth-first, left-to-right constructor order first reaches it, with the most-derived argument list recorded by then; any argument list given later (including by a later branch of a diamond, even if it is the only explicit list) is ignored without evaluating its arguments.  Listing the same base class more than once in a single constructor's base-class argument list, or passing non-empty arguments to a base class that has no constructor, is a parse error.
 
     @anchor multiple_inheritance_resolution
     @subsection multiple_inheritance_order Method Resolution Order with Multiple Inheritance

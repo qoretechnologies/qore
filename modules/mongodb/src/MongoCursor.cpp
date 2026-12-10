@@ -39,7 +39,7 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
     if (!mongoc_cursor_next(cursor, &doc)) {
         bson_error_t error;
         if (mongoc_cursor_error(cursor, &error)) {
-            xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor error: %s", error.message);
+            mask->raise(xsink, "MONGODB-CURSOR-ERROR", "cursor error", error);
         }
         return nullptr;
     }
@@ -74,7 +74,7 @@ QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
 
     bson_error_t error;
     if (mongoc_cursor_error(cursor, &error)) {
-        xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor error: %s", error.message);
+        mask->raise(xsink, "MONGODB-CURSOR-ERROR", "cursor error", error);
         return nullptr;
     }
 

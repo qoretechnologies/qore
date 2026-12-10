@@ -186,6 +186,10 @@ hash<auto> desc = {
     schema alignment.
 
     @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
+    - the public static helpers \c MssqlDatabase::tryExecArgs() and \c MssqlDatabase::tryExecRaw() refuse the SQL
+      text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
+      and \c getSqlName() of @ref MssqlSqlUtilBase::MssqlTable "MssqlTable" is final (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - the select of a create-as-select is generated with the table in its \c into clause, so a value or a quoted name
@@ -2086,7 +2090,17 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecArgs(AbstractDatasource ds, string sql, *softlist<auto> args) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("save tran " + mssql_TempSavepoint);
 
         auto rv;
@@ -2101,7 +2115,17 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecRaw(AbstractDatasource ds, string sql) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("save tran " + mssql_TempSavepoint);
 
         auto rv;
@@ -2920,7 +2944,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return mssql_get_sql_identifier(name);

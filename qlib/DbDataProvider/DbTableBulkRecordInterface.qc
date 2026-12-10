@@ -52,6 +52,8 @@ public class DbTableBulkRecordInterface inherits AbstractDataProviderBulkRecordI
     constructor(int block_size, AbstractTable table, *hash<auto> where_cond, *hash<auto> search_options)
             : AbstractDataProviderBulkRecordInterface(block_size, search_options.requires_result,
                 search_options.max_records, search_options.limit) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.table = table;
         recursive = search_options.recursive;
         # release the transaction with a rollback in the destructor if we do not already have a transaction lock

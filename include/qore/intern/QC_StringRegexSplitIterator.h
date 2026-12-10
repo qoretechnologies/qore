@@ -36,6 +36,8 @@
 #include <qore/ReferenceHolder.h>
 #include <qore/intern/QoreRegex.h>
 
+#include <memory>
+
 DLLEXPORT extern QoreClass* QC_STRINGREGEXSPLITITERATOR;
 DLLEXPORT extern qore_classid_t CID_STRINGREGEXSPLITITERATOR;
 
@@ -103,9 +105,7 @@ private:
 
     bool with_separator;
 
-    // Byte offset in subject for the next pcre2_match() call.
-    size_t search_offset = 0;
-    size_t offset = 0;  // Start of the next piece, even when an empty match advances the search.
+    size_t offset = 0;  // Start of the next piece: the end of the last separator.
 
     // Byte range of the current piece (set by next(), consumed by getValue()).
     size_t piece_off = 0;
@@ -117,14 +117,9 @@ private:
     // true once the final piece has been produced; next() will return false.
     bool exhausted = false;
 
-    // Tracks whether pcre2_match has already validated the subject as UTF-8.
-    // PCRE2 re-validates the entire subject from byte 0 on every call by
-    // default — O(N) per call, O(N^2) per iteration loop.  After the first
-    // successful match, future calls pass PCRE2_NO_UTF_CHECK to skip the
-    // rescan.  See QoreRegex::extractWithPattern for the same pattern.
-    bool utf_validated = false;
-    //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    //! the separators: the matches on the subject, as PCRE2's global match loop finds them (qore#8957); created by
+    //! the first next()
+    std::unique_ptr<QoreRegexGlobalMatch> matches;
 };
 
 #endif

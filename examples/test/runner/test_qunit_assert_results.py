@@ -49,8 +49,93 @@ def sources():
     return sorted(files)
 
 
+# the regular expression literals of Qore: (prefix, number of delimited parts, takes options, opening delimiters), as
+# lib/scanner.lpp takes them after =~ (regex_googleplex): every form, a match also as m/.../
+REGEX_FORMS = (("tr", 2, False, "/{"), ("s", 2, True, "/{"), ("x", 1, True, "/{"), ("m", 1, True, "/{"),
+               ("", 1, True, "/"))
+# after !~ (regex_negative_universe): a match only
+NEGATIVE_REGEX_FORMS = (("m", 1, True, "/{"), ("", 1, True, "/"))
+# after case (case_state): a match, as /.../ or m{...}, after spaces, tabs or carriage returns
+CASE_REGEX_FORMS = (("m", 1, True, "{"), ("", 1, True, "/"))
+REGEX_OPTIONS = "gimxsunU"
+
+
+def regex_end(text, i, forms=REGEX_FORMS):
+    """Returns the end of the regular expression literal that starts at i, or -1 if none starts there
+
+    A literal is /.../, s/.../.../, tr/.../.../ or x/.../ (a part ends at an unescaped '/'), or m{...}, s{...}{...},
+    tr{...}{...} or x{...} (a part ends at the brace that closes its opening brace, nested braces counted, escapes
+    skipped), followed by its options
+    """
+    n = len(text)
+    for prefix, parts, options, delimiters in forms:
+        if not text.startswith(prefix, i):
+            continue
+        j = i + len(prefix)
+        if j >= n or text[j] not in delimiters:
+            continue
+        if text[j] == "/":
+            j += 1
+            for _ in range(parts):
+                while j < n and text[j] != "/":
+                    j += 2 if text[j] == "\\" else 1
+                if j >= n:
+                    return -1
+                j += 1
+        else:
+            for part in range(parts):
+                if part:
+                    while j < n and text[j].isspace():
+                        j += 1
+                    if j >= n or text[j] != "{":
+                        return -1
+                depth, j = 1, j + 1
+                while j < n and depth:
+                    if text[j] == "\\":
+                        j += 2
+                        continue
+                    if text[j] == "{":
+                        depth += 1
+                    elif text[j] == "}":
+                        depth -= 1
+                    j += 1
+                if depth:
+                    return -1
+        while options and j < n and text[j] in REGEX_OPTIONS:
+            j += 1
+        return min(j, n)
+    return -1
+
+
+def regex_operand(text, i):
+    """Returns the start and the end of the regular expression literal that the operator at i takes, or None
+
+    A literal follows =~ (any form), !~ (a match) and case (case /.../: or case m{...}:, with or without whitespace);
+    its '#', quotes and comment delimiters are not code
+    """
+    space = " \t\r\n"
+    if text.startswith("=~", i):
+        j = i + 2
+        forms = REGEX_FORMS
+    elif text.startswith("!~", i):
+        j = i + 2
+        forms = NEGATIVE_REGEX_FORMS
+    elif text.startswith("case", i) and not (i and (text[i - 1].isalnum() or text[i - 1] == "_")) \
+            and not (i + 4 < len(text) and (text[i + 4].isalnum() or text[i + 4] == "_")):
+        j = i + 4
+        forms = CASE_REGEX_FORMS
+        space = " \t\r"
+    else:
+        return None
+    while j < len(text) and text[j] in space:
+        j += 1
+    end = regex_end(text, j, forms)
+    return (j, end) if end >= 0 else None
+
+
 def code_mask(text):
-    """Returns a mask of the characters of Qore code: not string literals and not comments ('$#' is code)"""
+    """Returns a mask of the characters of Qore code: not string literals, not regular expression literals and not
+    comments ('$#' is code)"""
     mask = bytearray(len(text))
     i, n, start = 0, len(text), 0
 
@@ -60,6 +145,12 @@ def code_mask(text):
 
     while i < n:
         c = text[i]
+        if c in "=!c":
+            literal = regex_operand(text, i)
+            if literal:
+                code(start, literal[0])
+                i = start = literal[1]
+                continue
         if (c == "#" and not (i and text[i - 1] == "$")) or (c == "/" and text.startswith("/*", i)):
             code(start, i)
             if c == "#":
@@ -160,6 +251,67 @@ class QUnitAssertResultTest(unittest.TestCase):
         ])
         self.assertEqual([1, 2, 3, 4, 5, 6], [line for line, _ in used_results(sample, names)])
 
+    def test_regex_literals_are_not_comments(self):
+        # a '#' in a regular expression literal starts no comment (qore#8944: a false positive in
+        # modules/mongodb/test/mongodb-error-mask.qtest); each line has a used assert after its literal, which a
+        # checker that reads the rest of the line as a comment does not find, and a statement assert on the next line,
+        # which a checker that reads the literal as code takes as used
+        names = ["assertEq", "assertTrue"]
+        lines = [
+            ("*string t = (ex.desc =~ x/^ping failed: (#+) \\(domain/)[0];", False),
+            ("assertTrue(exists t, \"a statement\");", False),
+            ("bool b = (s =~ /a#b/) && assertTrue(x);", True),
+            ("s =~ s{#{1}}{x}g; bool c = !assertTrue(x);", True),
+            ("s =~ s{a}  {#}; bool c = !assertTrue(x);", True),
+            ("s =~ tr/#/x/; bool c = !assertTrue(x);", True),
+            ("s =~ tr{#}{x}; bool c = !assertTrue(x);", True),
+            ("s =~ x{(#)}; bool c = !assertTrue(x);", True),
+            ("if (s !~ m{\\}#}i) { bool c = !assertTrue(x);", True),
+            ("s =~ m/#/; bool c = !assertTrue(x);", True),
+            ("bool d = s !~ m/#/i && !assertTrue(x);", True),
+            ("    assertTrue(z);", False),
+            ("}", False),
+            ("s =~ s/a\\/#/b/; bool c = !assertTrue(x); # if (!assertTrue(x)) in a comment", True),
+            ("auto v = (s =~ /\\/#/) ? assertTrue(x) : 0;", True),
+            ("switch (s) { case /#/: bool c = !assertTrue(x); }", True),
+            ("switch (s) { case/#/: bool c = !assertTrue(x); }", True),
+            ("switch (s) { case m{#}: bool c = !assertTrue(x); }", True),
+            ("switch (s) { case =~ /#/: bool c = !assertTrue(x); }", True),
+            ("int i = x / 2; bool c = !assertTrue(i);", True),
+            ("assertEq(1, x);", False),
+        ]
+        sample = "\n".join(line for line, _ in lines)
+        expected = [n + 1 for n, (_, used) in enumerate(lines) if used]
+        self.assertEqual(expected, [line for line, _ in used_results(sample, names)])
+
+        # the end of each form, with its options
+        for text, end in (("/a#b/gi;", 7), ("s/a/b/g;", 7), ("tr/a/b/g;", 7), ("x/(a)/;", 6), ("m{a{b}c}i;", 9),
+                          ("s{a}{b}g;", 8), ("s{a} \n {b};", 10), ("tr{a}{b}i;", 8), ("x{a\\}b}u;", 8), ("/a\\/b/;", 6)):
+            self.assertEqual(end, regex_end(text, 0), text)
+        # after case, only /.../ and m{...}
+        self.assertEqual(-1, regex_end("x/2:", 0, CASE_REGEX_FORMS))
+        self.assertEqual(-1, regex_end("s/a/b/:", 0, CASE_REGEX_FORMS))
+        self.assertEqual(4, regex_end("m{a}:", 0, CASE_REGEX_FORMS))
+        self.assertEqual(5, regex_end("m/a/i", 0))
+        # after case, no m/.../; after !~, only a match
+        self.assertEqual(-1, regex_end("m/a/:", 0, CASE_REGEX_FORMS))
+        self.assertIsNone(regex_operand("s !~ s/a/b/;", 2))
+        self.assertIsNone(regex_operand("s !~ x/(a)/;", 2))
+        self.assertEqual((5, 10), regex_operand("s !~ m/#/i;", 2))
+        # a literal without its closing delimiter is not one: the line is read as before
+        self.assertEqual(-1, regex_end("/abc", 0))
+        self.assertEqual(-1, regex_end("s{a}", 0))
+        self.assertEqual(-1, regex_end("s{a} x", 0))
+        self.assertEqual((5, 8), regex_operand("x =~ /#/;", 2))
+        self.assertEqual((4, 7), regex_operand("case/#/:", 0))
+        self.assertEqual((6, 9), regex_operand("case \t/#/:", 0))
+        # case_state skips spaces, tabs and carriage returns only: after a line break, '/' is not a literal
+        self.assertIsNone(regex_operand("case\n/#/:", 0))
+        self.assertIsNone(regex_operand("x =~ y;", 2))
+        self.assertIsNone(regex_operand("showcase /a/", 4))
+        self.assertIsNone(regex_operand("case_x /a/", 0))
+        # a division after case (case x/2: ... a / b) is not a literal
+        self.assertIsNone(regex_operand("case x/2: y = a / b;", 0))
 
 if __name__ == "__main__":
     unittest.main()

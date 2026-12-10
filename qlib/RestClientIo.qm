@@ -27,7 +27,7 @@
 %allow-weak-references
 
 %requires Logger
-%requires DataProvider
+%requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.7
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo
@@ -1426,9 +1426,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             # Normalize http_version (RestClient legacy) → protocol (RestClientIo/HttpClientIo)
             if (exists opts.http_version) {
-                if (!HttpVersionMap{opts.http_version}) {
+                # a string that is not valid in its encoding is no version: it cannot be looked up (UTF-16) nor
+                # written (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.http_version)
+                    || !HttpVersionMap{opts.http_version}) {
                     throw "RESTCLIENTIO-OPTION-ERROR",
-                        sprintf("invalid http_version %y; valid values: %y", opts.http_version,
+                        sprintf("invalid http_version %s; valid values: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(opts.http_version),
                             keys HttpVersionMap);
                 }
                 if (exists opts.protocol && opts.protocol != HttpVersionMap{opts.http_version}) {

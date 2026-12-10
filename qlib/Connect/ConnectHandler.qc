@@ -469,8 +469,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             hash<auto> cx, hash<auto> hdr, *data body) {
         @debug {
             if (m_debug && SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("ConnectHandler::handleRequest() method=%y path=%y ct=%y body_size=%d\n",
-                    hdr.method, hdr.path, http_get_field(hdr, "content-type"), body.size());
+                    hdr.method, cx.masked_path ?? http_mask_url(hdr.path ?? ""), http_get_field(hdr, "content-type"),
+                    body.size());
             }
         }
 

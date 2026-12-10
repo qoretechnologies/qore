@@ -547,6 +547,13 @@ mv.doRequest({"concurrent": True});
       rule of the connection and the raw SQL policy of the caller's sandbox: code of a tenant gives it only through a
       provider whose connection it may use, and code whose sandbox refuses SQL text gives none
       (\c DB-SANDBOX-ERROR; see @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
+      providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text gives neither the predicate (\c where) nor the driver block (\c driver) of
+      an index of a table description (\c DB-SANDBOX-ERROR; see @ref sqlutil_sandbox_sql_fragments;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
     - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object

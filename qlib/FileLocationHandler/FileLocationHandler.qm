@@ -507,6 +507,12 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
+    - the \c LOCATION-ERROR for an invalid \c http_version option describes a string that is not valid in its
+      encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c LOCATION-ERROR of a handler bound to a connection manager or an HTTP client, for a request option it does
+      not support, describes an option key that is not valid in its encoding instead of giving its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c max_response_body_size option of \c http and \c https locations limits the size of a response body
       received into memory (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - the error of an SFTP location when the \c ssh2 module cannot be loaded gives the location with any

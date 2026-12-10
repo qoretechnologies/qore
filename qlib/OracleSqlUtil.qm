@@ -88,7 +88,11 @@ module OracleSqlUtil {
       @c SELECT_CATALOG_ROLE and, if the table has no materialized view log or the table or one of its columns has
       a comment, COMMENT ANY TABLE (Oracle's documented list is not enough: @c DBMS_METADATA needs the role, and
       COMMENT ANY TABLE is needed for the interim's comments and for the materialized view log that the operation
-      creates on a table without one, which Oracle comments).
+      creates on a table without one, which Oracle comments). The preflight checks the privileges when the operation
+      starts; if a comment is added to the table or its columns after that, or its materialized view log is
+      dropped, the operation checks COMMENT ANY TABLE again just before it copies each comment and before it creates
+      the log, and raises the same ORA-20015 error naming it instead of Oracle's ORA-41900, after removing its
+      interim table.
 
     The module's tests migrate tables with users that hold exactly these privileges, and check that the preflight
     names each missing one. Where the administrator that the tests use (@c SYSTEM) cannot grant EXECUTE on
@@ -145,8 +149,8 @@ module OracleSqlUtil {
     other session's log is kept. The operation only ever drops a log that it created itself, and only if the table's
     log is still that object (a log that another session replaced is kept), with one exception that it cannot
     detect: if another session drops the operation's log and creates its own in the moment between the operation's
-    @c CREATE and its reading of the new log's object id, the operation takes that log for its own. A log that the operation created is not
-    copied to the table that replaces the original; it goes away with the old copy.
+    @c CREATE and its reading of the new log's object id, the operation takes that log for its own. A log that the
+    operation created is not copied to the table that replaces the original; it goes away with the old copy.
     If a failure leaves the log that the operation created and the table is locked until the failed call ends, the
     plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
     to run: <tt>DROP MATERIALIZED VIEW LOG ON "OWNER"."TABLE"</tt>. When SqlUtil executes the change

@@ -118,7 +118,8 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
         @see https://api.jotform.com/docs/#post-submission-id
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: updating submission %s with raw data: %y", submissionID, set));
+        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: updating submission %s with raw data: %y", submissionID,
+            http_mask_value(set)));
 
         # Get formID from the submission to transform field names
         hash<auto> submission_info = doGet(sprintf("/submission/%s", submissionID));
@@ -128,12 +129,12 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
         # Transform to JotForm's expected format: submission[qid_subfield] = value
         hash<auto> transformed_data = transformSubmissionData(set, form_id);
 
-        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: transformed data: %y", transformed_data));
+        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: transformed data: %y", http_mask_value(transformed_data)));
 
         # JotForm requires form-encoded POST for submissions, not JSON
         hash<auto> response = doPostFormEncoded(sprintf("/submission/%s", submissionID), transformed_data);
 
-        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: update complete, response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "updateRecordsImpl: update complete, response=%y", http_mask_value(response)));
         return 1;
     }
 
@@ -158,7 +159,7 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
 
         hash<auto> response = doDelete(sprintf("/submission/%s", submissionID));
 
-        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: delete complete, response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: delete complete, response=%y", http_mask_value(response)));
         return 1;
     }
 

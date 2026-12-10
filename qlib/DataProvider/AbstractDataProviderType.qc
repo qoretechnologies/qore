@@ -1241,17 +1241,25 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # declared outside the condition: a variable declared in it is not in scope after the statement, where
         # "options" is the member that holds the values of the options set
         *hash<string, hash<DataProviderTypeOptionInfo>> supported = getSupportedOptions();
-        if (!supported{opt}) {
-            throw "TYPE-OPTION-ERROR", sprintf("option %y is not supported by type %y; supported options: %y",
-                opt, getName(), keys supported);
+        # a key that is not valid in its encoding is no option, and cannot be looked up (a UTF-16 key raises
+        # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
+        if (AbstractDataProvider::isEncodingInvalid(opt) || !supported{opt}) {
+            throw "TYPE-OPTION-ERROR", sprintf("option %s is not supported by type %y; supported options: %y",
+                AbstractDataProvider::getErrorName(opt), getName(), keys supported);
         }
         string value_type = value.type();
         if (value_type == "object") {
             value_type = value.fullType();
         }
         if (supported{opt}.type != value_type) {
+            # the value of an option can be a credential, so a value that can hold one is not given, and a string
+            # that is not valid in its encoding is described (qore#9006)
+            string value_desc = (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST
+                    || value.typeCode() == NT_OBJECT)
+                ? "the value is not given"
+                : "value: " + AbstractDataProvider::getErrorValue(value);
             throw "TYPE-OPTION-ERROR", sprintf("type %y expects type %y for option %y; got type %y instead "
-                "(value: %y)", getName(), supported{opt}.type, opt, value.type(), value);
+                "(%s)", getName(), supported{opt}.type, opt, value.type(), value_desc);
         }
 
         setOptionIntern(opt, value);

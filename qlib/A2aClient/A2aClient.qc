@@ -655,7 +655,9 @@ public class A2aClient {
         # creates it grants, bound to its target (qore#7262)
         creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url);
         self.url = url;
-        url_path = parse_url(url).path ?? "/";
+        # the request target: the path and query of the URL, encoded, without any fragment, and always starting with
+        # "/" (qore#9089)
+        url_path = Util::get_http_request_target(url);
         connect_timeout = opts.connect_timeout ?? DefaultConnectTimeout;
         timeout = opts.timeout ?? DefaultTimeout;
         logger = opts.logger;

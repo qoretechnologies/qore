@@ -31,6 +31,8 @@
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
+# masks the request target in debug output
+%requires HttpServerUtil >= 1.6
 
 %modern
 
@@ -187,7 +189,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       @ref DataStreamClient::DataStreamClient::resetProtocolCache() "resetProtocolCache()"
     - updated copyright year to 2026
     - added \c %strict-args compile-time requirement
-    - added debug logging support
+    - added debug logging support; the debug output never contains credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9180">issue 9180</a>)
     - updated copyright year to 2025
     - added a connection class
 
@@ -397,8 +400,9 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::recvDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
@@ -537,8 +541,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::sendDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
@@ -777,8 +782,9 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::sendRecvDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);

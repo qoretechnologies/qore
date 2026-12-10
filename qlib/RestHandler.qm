@@ -271,6 +271,13 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     The keys that the REST classes get besides those are set with
     @ref RestHandler::RestHandler::setRestContextKeys() "RestHandler::setRestContextKeys()"; only trusted code can
     call either setter: they refuse restricted callers.
+    The query parameters that the handler's trusted authenticator declares as credentials of the platform
+    (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
+    are removed from the paths of the request, and one rule applies to the values that the handler gives a REST class
+    that gets the request filtered: no argument and no field of a body that is a hash has a declared name (compared
+    without regard to case), whatever it came from (the query, the path or the message body, also one read after
+    the dispatch); the message body as received (\c orig-request-body) is not rewritten.  A schema validator of a
+    restricted %Program is hosted code as the REST classes are: it parses the request without its credentials.
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -1259,8 +1266,9 @@ public namespace RestHandler {
                         && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
                     return rest_refuse_connection_socket(cls);
                 }
-                return cls.handleRequest(listener, rh, s, cl, mn,
-                    rh.filtersRequestsFor(cls) ? rh.getRestClassContext(cx) : cx, args);
+                bool filtered = rh.filtersRequestsFor(cls);
+                return cls.handleRequest(listener, rh, s, cl, mn, filtered ? rh.getRestClassContext(cx) : cx,
+                    filtered ? rh.getRestClassArgs(args) : args);
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
@@ -1304,6 +1312,9 @@ public namespace RestHandler {
             if (cx.body.typeCode() == NT_HASH) {
                 map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
             }
+            # a REST class that gets the request filtered gets no argument and no body field with the name of a
+            # declared credential, also from a body read after dispatching (qore#9161)
+            rh.withholdLateBodyArgs(self, \cx, \ah);
         }
 
         #! this method is called to dispatch streamed requests on the given object
@@ -1335,6 +1346,9 @@ public namespace RestHandler {
                                 if (cx.body.typeCode() == NT_HASH) {
                                     map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
                                 }
+                                # see readBodyWhole(): no declared credential name from a body read after
+                                # dispatching (qore#9161)
+                                rh.withholdLateBodyArgs(self, \cx, \ah);
                             }
                         } else if (*HttpServer::Http1BodyReader body_reader = rest_body_readers
                                 ? rest_body_readers.last() : NOTHING) {
@@ -1573,12 +1587,12 @@ public namespace RestHandler {
             *list<string> rest_context_keys;
         }
 
-        #! Returns the REST classes of the handler, whose code it runs (qore#7305)
-        /** A REST class of a sandboxed Program makes the handler's code get the socket of its HTTP/1.x request (see
-            @ref httpserver_handler_socket)
+        #! Returns the REST classes and the schema validator of the handler, whose code it runs (qore#7305, qore#9161)
+        /** A REST class or a schema validator of a sandboxed Program makes the handler's code get the socket of its
+            HTTP/1.x request (see @ref httpserver_handler_socket)
         */
         private list<object> hostedObjects() {
-            return class_hash ? class_hash.values() : ();
+            return (class_hash ? class_hash.values() : ()) + (validator ? (validator,) : ());
         }
 
         #! create the object optionally with the given HttpServer::AbstractAuthenticator
@@ -1864,8 +1878,9 @@ public namespace RestHandler {
             # socket object needed for call; will not be used
             Socket s();
 
+            bool filtered = filtersRequestsFor(rcls);
             hash<HttpHandlerResponseInfo> rv = rcls.handleRequest(listener, self, s, cl, mn,
-                filtersRequestsFor(rcls) ? getRestClassContext(rcx) : rcx, args);
+                filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(args) : args);
             if (rv.code < 200 || rv.code >= 300)
                 throw "REST-ERROR", rv.body, rv.code;
             return rv.body;
@@ -1924,7 +1939,7 @@ public namespace RestHandler {
                     logDebug("REST DBG: body: %s", bstr);
                 }
 
-                req = validator.parseRequest(hdr.method, path, body, \hdr);
+                req = parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -2234,7 +2249,50 @@ public namespace RestHandler {
                 }
             }
             rcx.hdr = filtered.hdr;
+            # the body, also a request's arguments as its body, has no field with the name of a declared credential, as
+            # the arguments (see getRestClassArgs(); qore#9161)
+            if (rcx.body.typeCode() == NT_HASH) {
+                rcx.body = getRestClassArgs(rcx.body);
+            }
             return rcx;
+        }
+
+        #! Removes the declared credential names from the body and the arguments of a REST class that gets the
+        #! request filtered, after a body was read after dispatching (qore#9161)
+        /** @param cls the REST class that gets the request
+            @param cx the request context of the REST class, whose body is updated
+            @param ah the arguments of the REST class, updated
+
+            @since RestHandler 1.6.8
+        */
+        final withholdLateBodyArgs(object cls, reference<hash<auto>> cx, reference<*hash<auto>> ah) {
+            if (!filtersRequestsFor(cls)) {
+                return;
+            }
+            if (cx.body.typeCode() == NT_HASH) {
+                cx.body = getRestClassArgs(cx.body);
+            }
+            ah = getRestClassArgs(ah);
+        }
+
+        #! Returns the arguments that a REST class gets when the request is filtered for its code
+        /** Without the arguments whose names are those of the query parameters that the trusted authenticators of the
+            handler declared as credentials of the platform
+            (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
+            compared without regard to case, as the request filter removes them from the paths of the request; an
+            argument of the same name from the message body or the path is not given either, and neither is a field of
+            the name in the body of the request context (see @ref rest_request_credentials)
+
+            @param args the arguments of the REST call
+
+            @return the arguments that the REST class gets
+
+            @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read
+
+            @since RestHandler 1.6.8
+        */
+        final *hash<auto> getRestClassArgs(*hash<auto> args) {
+            return withholdQueryArguments(args);
         }
 
         #! Sets more keys of the request context that the REST classes get
@@ -2309,8 +2367,9 @@ public namespace RestHandler {
                     && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
                 return rest_refuse_connection_socket(rcls);
             }
+            bool filtered = filtersRequestsFor(rcls);
             return rcls.handleRequest(listener, self, s, class_list, method_name,
-                filtersRequestsFor(rcls) ? getRestClassContext(cx) : cx, args);
+                filtered ? getRestClassContext(cx) : cx, filtered ? getRestClassArgs(args) : args);
         }
 
         #! method that determines how exceptions handling REST requests are returned
@@ -2362,7 +2421,7 @@ public namespace RestHandler {
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
             hash<auto> hdr = cx.hdr;
             try {
-                cx.body = validator.parseRequest(hdr.method, getRequestPath(cx), body, \hdr).body;
+                cx.body = parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr).body;
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -2392,6 +2451,32 @@ public namespace RestHandler {
         /** private:internal, so that it cannot clash with a method of a subclass, such as a \c getRequestPath()
             method with another signature
         */
+        #! Parses the request with the schema validator: a validator of a restricted %Program gets it without its
+        #! credentials, as the REST classes do (qore#9161)
+        /** The path is given without the query parameters that the authenticator of the handler declares as
+            credentials of the platform, and the header fields as the request filter gives them (without the cookies,
+            the declared fields and the \c Authorization field unless the handler opted in to it); the default header
+            values that the validator adds are taken over when they are plain data and the request has no field of
+            that name
+        */
+        private:internal hash<RestRequestServerInfo> parseRequestWithValidator(hash<auto> cx, string method,
+                string path, *data body, reference<hash<auto>> hdr) {
+            if (!AbstractHttpRequestHandler::objectIsRestricted(validator)) {
+                return validator.parseRequest(method, path, body, \hdr);
+            }
+            hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, hdr);
+            hash<auto> fhdr = filtered.hdr;
+            hash<RestRequestServerInfo> req = validator.parseRequest(method, withholdQueryCredentials(cx, path), body,
+                \fhdr);
+            foreach hash<auto> i in (fhdr.pairIterator()) {
+                if (!hdr.hasKey(i.key) && !filtered.hdr.hasKey(i.key)
+                        && !AbstractHttpRequestHandler::holdsObjectOrCode(i.value)) {
+                    hdr{i.key} = i.value;
+                }
+            }
+            return req;
+        }
+
         private:internal string getRequestPath(hash<auto> cx) {
             # Preserve URI component boundaries until after query parsing and path splitting.
             # HttpServer's decoded display path can turn an encoded slash into a routing

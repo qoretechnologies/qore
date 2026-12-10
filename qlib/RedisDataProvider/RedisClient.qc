@@ -397,12 +397,15 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         # Encode and send
         string encoded = encodeRESP(cmdlist);
-        @debug(logTrace("RedisClient: sending command: %y", cmdlist));
+        # only the command name: its arguments can be credentials (AUTH, HELLO ... AUTH) or secret values (qore#9180)
+        @debug(logTrace("RedisClient: sending command: %y (%d argument%s)", cmd, args.size(),
+            args.size() == 1 ? "" : "s"));
         sock.send(encoded);
 
         # Read and decode response
         auto result = decodeRESP();
-        @debug(logTrace("RedisClient: received response: %y", result));
+        # only the type of the response: it can be a secret value (qore#9180)
+        @debug(logTrace("RedisClient: received response of type %y", result.type()));
         return result;
     }
 

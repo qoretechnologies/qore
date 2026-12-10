@@ -42,6 +42,7 @@ string sub connect(int port) {
         addTestCase("a host that cannot be converted to the default encoding", \hostConversionTest());
         addTestCase("an allowed host pattern in another encoding", \patternEncodingTest());
         addTestCase("an allowed host pattern with a NUL character", \patternNulTest());
+        addTestCase("an allowed host pattern in UTF-16", \patternUtf16Test());
         set_return_value(main());
     }
 
@@ -105,6 +106,19 @@ string sub connect(int port) {
         assertEq("allowed", p.callFunction("check", host, 80));
         assertEq("allowed", p.callFunction("check", convert_encoding(host, "ISO-8859-1"), 80));
         # an address that the pattern does not name is denied
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "127.0.0.1", 80));
+    }
+
+    #! a host pattern in UTF-16, whose bytes have NUL characters, is converted, not kept cut at its first NUL byte
+    /** before qore#9064, UTF-16LE "*.localhost" was kept as "*", which allows every host
+    */
+    patternUtf16Test() {
+        SandboxManager sm();
+        sm.addNetworkAllowedHost(convert_encoding("*.localhost", "UTF-16LE"));
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "check");
+        p.setSandboxManager(sm);
+        assertEq("allowed", p.callFunction("check", "a.localhost", 80));
         assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check", "127.0.0.1", 80));
     }
 

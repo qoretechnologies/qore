@@ -209,7 +209,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                 "Connection: Keep-Alive",
                 "Server: Qore-HTTP-Server/<server-version>",
                 "Content-Type: text/html;charset=utf-8",
-                "Content-Length: 7",
+                "Content-Length: <n>",
             ),
             "GET /h/error-typed": (
                 "HTTP/1.1 409 Conflict",
@@ -376,7 +376,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                 "Connection: Keep-Alive",
                 "Server: Qore-HTTP-Server/<server-version>",
                 "Content-Type: text/html;charset=utf-8",
-                "Content-Length: 7",
+                "Content-Length: <n>",
             ),
             "GET /h/error-typed": (
                 "HTTP/1.1 409 Conflict",
@@ -502,7 +502,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
             ),
             "GET /h/error": (
                 "alt-svc: h3=\":<port>\"; ma=3600",
-                "content-length: 7",
+                "content-length: <n>",
                 "content-type: text/html;charset=utf-8",
                 "date: <date>",
                 "server: Qore-HTTP-Server/<server-version>",
@@ -582,7 +582,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                     "Date: <date>",
                     "Connection: Keep-Alive",
                     "Content-Type: text/html;charset=utf-8",
-                    "Content-Length: 7",
+                    "Content-Length: <n>",
                 ),
                 "GET /none": (
                     "HTTP/1.1 501 Not Implemented",
@@ -647,7 +647,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                     "Date: <date>",
                     "Connection: Keep-Alive",
                     "Content-Type: text/html;charset=utf-8",
-                    "Content-Length: 7",
+                    "Content-Length: <n>",
                 ),
                 "GET /none": (
                     "HTTP/1.1 501 Not Implemented",
@@ -728,7 +728,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                     "Date: <date>",
                     "Connection: Keep-Alive",
                     "Content-Type: text/html;charset=utf-8",
-                    "Content-Length: 7",
+                    "Content-Length: <n>",
                 ),
                 "GET /none": (
                     "HTTP/1.1 501 Not Implemented",
@@ -796,7 +796,7 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
                 "Connection: Keep-Alive",
                 "Server: Qore-HTTP-Server/<server-version>",
                 "Content-Type: text/html;charset=utf-8",
-                "Content-Length: 7",
+                "Content-Length: <n>",
             ),
             "GET /none": (
                 "HTTP/1.1 501 Not Implemented",
@@ -1099,8 +1099,9 @@ class HttpServerReplyHeadersTest inherits QUnit::Test {
     }
 
     # the length of a message that the server generates (an error message with the response of a handler, or an
-    # HTML page) is not compared, as it changes with the text
-    const GeneratedMessagePaths = {"/h/invalid": True, "/none": True, "/h/error-default": True};
+    # HTML page, also the page of the error text that a handler returns to a request that prefers HTML) is not
+    # compared, as it changes with the text and the host name
+    const GeneratedMessagePaths = {"/h/invalid": True, "/none": True, "/h/error-default": True, "/h/error": True};
 
     private list<string> normalize(list<string> lines, string label, string path) {
         string server_version = HttpServer::HttpServerString;

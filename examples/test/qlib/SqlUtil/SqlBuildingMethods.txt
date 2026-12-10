@@ -1,0 +1,376 @@
+# The method variants of the library's SQL classes whose names say that they build SQL and that a subclass
+# can override (neither final nor private:internal), one per line; checked by SqlUtilSqlBuildingGuards.qtest
+# (qore#9135).  A subclass that a tenant declares can put SQL into the statements that the library builds and runs
+# as library code through such a method: a new one needs a decision, to declare it final or private:internal, or to
+# add it here.
+SqlUtil::AbstractTable method doSelectOrderBySqlIntern(hash<::SqlUtil::QueryInfo> info, reference<string> sql, list<auto> coll) private
+SqlUtil::AbstractTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+SqlUtil::AbstractTable method doWhereExpressionIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, auto we, *string column_name, *string cprefix) private
+SqlUtil::AbstractTable method execNontransactionalPartitionSql(string sql) private
+SqlUtil::AbstractTable method execSql(softlist lsql) private
+SqlUtil::AbstractTable method getAddCheckConstraintSql(string cname, string src, *hash copt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddForeignConstraintSql(string cname, softlist cols, string table, *softlist tcols, *hash fkopt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddIndexSql(string iname, bool unique, softlist cols, *hash<auto> ixopt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddPartitionSql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+SqlUtil::AbstractTable method getAddPrimaryKeySql(string pkname, softlist cols, *hash pkopt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddTriggerSql(string tname, string src, *hash topt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAddUniqueConstraintSql(string cname, softlist cols, *hash ukopt, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAliasSqlName(string alias) public
+SqlUtil::AbstractTable method getAlignSql(object<::SqlUtil::AbstractTable> t, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> t, *hash<auto> opt) private
+SqlUtil::AbstractTable method getAlignSqlString(object<::SqlUtil::AbstractTable> t, *hash<auto> opt) public
+SqlUtil::AbstractTable method getAlignSqlUnlocked(object<::SqlUtil::AbstractTable> t, *hash<auto> opt, *hash<string, code<list<auto>(object<::SqlUtil::AbstractTable>, object<::SqlUtil::AbstractColumn>)>> prepared) private
+SqlUtil::AbstractTable method getColumnSqlName(string col) public
+SqlUtil::AbstractTable method getColumnSqlNames(softlist cols) public
+SqlUtil::AbstractTable method getCreateAsSelectSql(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateAsSelectSql(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *reference<list<auto>> args) public
+SqlUtil::AbstractTable method getCreateAsSelectSql(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *reference<list<auto>> args, *hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateAsSelectSqlImpl(string select_sql, *hash<auto> opt) private
+SqlUtil::AbstractTable method getCreateAsSelectSqlIntern(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, reference<list<auto>> args, *hash<auto> opt) private
+SqlUtil::AbstractTable method getCreateAsSelectSqlWithInfo(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateConstraintsSql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreateConstraintsSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreateForeignConstraintsSql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreateForeignConstraintsSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreateIndexesSql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreateIndexesSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreateMiscSql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreateMiscSqlImpl(*hash<auto> opt, bool cache) private
+SqlUtil::AbstractTable method getCreateMiscSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreatePartitionsSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreatePrimaryKeySql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreatePrimaryKeySqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreateSql(*hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateSqlImpl(list<auto> l) private
+SqlUtil::AbstractTable method getCreateSqlString(*hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getCreateTableCommentSqlUnlocked(*hash<auto> opt) private
+SqlUtil::AbstractTable method getCreateTableSql(*hash<auto> opt) public
+SqlUtil::AbstractTable method getCreateTableSqlImpl(*hash<auto> opt) private
+SqlUtil::AbstractTable method getCreateTableSqlUnlocked(*hash<auto> opt) private
+SqlUtil::AbstractTable method getCreateTableStartSql() private
+SqlUtil::AbstractTable method getCreateTableTempClauseSql() private
+SqlUtil::AbstractTable method getCreateTriggersSql(*hash<auto> opt, bool cache = True) public
+SqlUtil::AbstractTable method getCreateTriggersSqlUnlocked(*hash<auto> opt, bool cache = True) private
+SqlUtil::AbstractTable method getDetachPartitionConcurrentlySql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDetachPartitionConcurrentlySql(string partition_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDetachPartitionConcurrentlySqlImpl(string partition_name, *hash<auto> opt) private
+SqlUtil::AbstractTable method getDetachPartitionSql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDetachPartitionSql(string partition_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDetachPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+SqlUtil::AbstractTable method getDropAllConstraintsAndIndexesOnColumnSql(string cname, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropAllConstraintsAndIndexesOnColumnSqlUnlocked(string cname, *hash<auto> opt) private
+SqlUtil::AbstractTable method getDropColumnSql(string cname, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropConstraintIfExistsSql(string cname, *hash<auto> opt, *reference<object<::SqlUtil::AbstractConstraint>> cref) public
+SqlUtil::AbstractTable method getDropConstraintSql(string cname, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropIndexSql(string iname, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropPartitionSql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropPartitionSql(string partition_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+SqlUtil::AbstractTable method getDropPrimaryKeySql(*hash<auto> opt) public
+SqlUtil::AbstractTable method getDropReferencingForeignConstraintsSqlUnlocked(list<string> columns, *hash<auto> opt) private
+SqlUtil::AbstractTable method getDropSql(*hash<auto> opt) public
+SqlUtil::AbstractTable method getDropSqlImpl(*hash<auto> opt) private
+SqlUtil::AbstractTable method getDropTriggerSql(string tname, *hash<auto> opt) public
+SqlUtil::AbstractTable method getExchangePartitionSql(hash<auto> spec, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt) public
+SqlUtil::AbstractTable method getExchangePartitionSql(string partition_name, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt) public
+SqlUtil::AbstractTable method getExchangePartitionSqlImpl(string partition_name, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt) private
+SqlUtil::AbstractTable method getFinalizePartitionDetachSql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getFinalizePartitionDetachSql(string partition_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getFinalizePartitionDetachSqlImpl(string partition_name, *hash<auto> opt) private
+SqlUtil::AbstractTable method getInsertFromSelectSql(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *reference<list<auto>> args, *hash<auto> opt) public
+SqlUtil::AbstractTable method getInsertFromSelectSqlIntern(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, reference<list<auto>> args, *hash<auto> opt) private
+SqlUtil::AbstractTable method getInsertFromSelectSqlWithInfo(list<auto> cols, object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, *hash<auto> opt) public
+SqlUtil::AbstractTable method getInsertSqlAndArgs(hash<auto> row) private
+SqlUtil::AbstractTable method getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) public
+SqlUtil::AbstractTable method getPartitionReadSqlNameImpl(string partition_name) private
+SqlUtil::AbstractTable method getRecursiveCreateAsSelectSqlImpl(string with_sql, string select_sql, hash<auto> rq, *hash<auto> opt) private
+SqlUtil::AbstractTable method getRecursiveInsertSelectSqlImpl(string insert_sql, string with_sql, string select_sql, hash<auto> rq) private
+SqlUtil::AbstractTable method getRecursiveQuerySqlImpl(string with_sql, string select_sql, hash<auto> rq) private
+SqlUtil::AbstractTable method getRecursiveSelectSqlIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) private
+SqlUtil::AbstractTable method getRecursiveSelectSqlParts(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt, *string into) private
+SqlUtil::AbstractTable method getRecursiveSelectSqlPartsIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt, *string into) private
+SqlUtil::AbstractTable method getRecursiveWithSqlImpl() private
+SqlUtil::AbstractTable method getRenameColumnSql(string old_name, string new_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getRenameSql(string new_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getRenameSqlImpl(string new_name) private
+SqlUtil::AbstractTable method getSelectDpqlSql(*hash<auto> sh, *reference<list<auto>> args) public
+SqlUtil::AbstractTable method getSelectSql(*hash<auto> sh, *reference<list<auto>> args) public
+SqlUtil::AbstractTable method getSelectSqlName(*hash<auto> qh) private
+SqlUtil::AbstractTable method getSelectSqlStringIntern(*hash<auto> qh, reference<list<auto>> args, *hash<auto> opt, *string into) private
+SqlUtil::AbstractTable method getSelectSqlStringIntern(*hash<auto> qh, string from, reference<list<auto>> args, *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map, *string into) private
+SqlUtil::AbstractTable method getSelectWhereSqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql) private
+SqlUtil::AbstractTable method getSetLoggingSql(bool enabled, *hash<auto> opt) public
+SqlUtil::AbstractTable method getSetLoggingSqlImpl(bool enabled) private
+SqlUtil::AbstractTable method getSetOperationSelectSqlParts(object<::SqlUtil::AbstractTable> source, *hash<auto> select_hash, reference<list<auto>> args, *hash<auto> opt, string operation, *string into) private
+SqlUtil::AbstractTable method getSetOperatorSql(string op) private
+SqlUtil::AbstractTable method getSetStatsPreferencesSql(hash<auto> preferences, *hash<auto> opt) public
+SqlUtil::AbstractTable method getSetStatsPreferencesSqlImpl(hash<auto> preferences) private
+SqlUtil::AbstractTable method getSqlDataCallbackOptions() private
+SqlUtil::AbstractTable method getSqlFromList(list<auto> l) public
+SqlUtil::AbstractTable method getSqlName() public
+SqlUtil::AbstractTable method getSqlTableName() private
+SqlUtil::AbstractTable method getSqlValue(auto v) public
+SqlUtil::AbstractTable method getSqlValueImpl(auto v) private
+SqlUtil::AbstractTable method getTableCommentSqlImpl(*string comment) private
+SqlUtil::AbstractTable method getTruncatePartitionSql(hash<auto> spec, *hash<auto> opt) public
+SqlUtil::AbstractTable method getTruncatePartitionSql(string partition_name, *hash<auto> opt) public
+SqlUtil::AbstractTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+SqlUtil::AbstractTable method getTruncateSql(*hash<auto> opt) public
+SqlUtil::AbstractTable method getTruncateSqlImpl() private
+SqlUtil::AbstractTable method getUpdateSql(hash<auto> set, *hash<auto> cond) public
+SqlUtil::AbstractTable method getUpsertInsertSql(hash<auto> row) private
+SqlUtil::AbstractTable method getUpsertKeySelectSql(object<::SqlUtil::Columns> cols, hash<auto> example_row) private
+SqlUtil::AbstractTable method getUpsertSelectSql(hash<auto> row, object<::SqlUtil::Columns> cols, reference<list<string>> updc, *hash<auto> opt, *hash<string, string> compare_sql) private
+SqlUtil::AbstractTable method getUpsertUpdateSql(hash<auto> row, object<::SqlUtil::Columns> cols, reference updc, *hash<auto> opt) private
+SqlUtil::AbstractTable method getWhereClause(auto cond, reference<list<auto>> args, *string cprefix, *hash<string, object<::SqlUtil::AbstractTable>> join_map) private
+SqlUtil::AbstractTable method getWhereClauseIntern(reference<hash<::SqlUtil::QueryInfo>> info, auto cond, *string cprefix) private
+SqlUtil::AbstractTable method getWhereClauseListIntern(reference<hash<::SqlUtil::QueryInfo>> info, *hash<auto> cond, *string cprefix) private
+SqlUtil::AbstractTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
+SqlUtil::AbstractTable method getWhereColumnIntern(hash<::SqlUtil::QueryInfo> info, string column_name, *string cprefix) private
+SqlUtil::AbstractTable method getWhereConditionIntern(reference<hash<::SqlUtil::QueryInfo>> info, auto cond, *string cprefix) private
+SqlUtil::AbstractTable method getWhereExpressionIntern(reference<hash<::SqlUtil::QueryInfo>> info, hash<::DataProvider::DataProviderExpression> cond, *string cprefix) private
+SqlUtil::AbstractTable method getWhereOperatorMap() public
+SqlUtil::AbstractTable method partitionSqlExecutedByCallback(*hash<auto> opt) private
+SqlUtil::AbstractTable method prepareCreateSqlOptionsImpl(reference<hash<auto>> opt) private
+SqlUtil::AbstractDatabase method doDropSql(*softlist l, string type, string name, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method dropSqlUnlocked(string type, hash schema_hash, code get, code make, *hash<auto> opt, string make_arg_type) private
+SqlUtil::AbstractDatabase method getAlignFunctionSql(object<::SqlUtil::AbstractFunction> f, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getAlignProcedureSql(object<::SqlUtil::AbstractFunction> f, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getAlignSql(hash schema_hash, *hash<auto> opt, *object<::SqlUtil::Tables> table_cache) public
+SqlUtil::AbstractDatabase method getAlignSqlImpl(hash schema_hash, *hash<auto> opt) private
+SqlUtil::AbstractDatabase method getCreateSqlImpl(list l) private
+SqlUtil::AbstractDatabase method getDropFunctionSqlIfExists(string name, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getDropProcedureSqlIfExists(string name, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getDropSchemaSql(hash schema_hash, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getDropSchemaSqlImpl(hash schema_hash, *hash<auto> opt) private
+SqlUtil::AbstractDatabase method getDropSequenceSqlIfExists(string name, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getDropTableSqlIfExists(string name, *hash<auto> opt) public
+SqlUtil::AbstractDatabase method getSqlFromList(list l) public
+SqlUtil::AbstractDatabase method getViewCommentSqlImpl(object<::SqlUtil::AbstractView> view, *string comment, *string old_comment) private
+Sqlite3SqlUtil::Sqlite3Table method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+Sqlite3SqlUtil::Sqlite3Table method getAliasSqlName(string alias) public
+Sqlite3SqlUtil::Sqlite3Table method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash<auto> opt) private
+Sqlite3SqlUtil::Sqlite3Table method getColumnSqlName(string col) public
+Sqlite3SqlUtil::Sqlite3Table method getColumnSqlNames(softlist<auto> cols) public
+Sqlite3SqlUtil::Sqlite3Table method getCreateConstraintsSqlUnlocked(*hash<auto> opt, bool cache = True) private
+Sqlite3SqlUtil::Sqlite3Table method getCreateForeignConstraintsSqlUnlocked(*hash<auto> opt, bool cache = True) private
+Sqlite3SqlUtil::Sqlite3Table method getCreateMiscSqlImpl(*hash<auto> opt, bool cache) private
+Sqlite3SqlUtil::Sqlite3Table method getCreatePrimaryKeySqlUnlocked(*hash<auto> opt, bool cache = True) private
+Sqlite3SqlUtil::Sqlite3Table method getCreateSqlImpl(list l) private
+Sqlite3SqlUtil::Sqlite3Table method getCreateTableSqlImpl(*hash<auto> opt) public
+Sqlite3SqlUtil::Sqlite3Table method getCreateTableStartSql() private
+Sqlite3SqlUtil::Sqlite3Table method getDropSqlImpl(*hash<auto> opt) private
+Sqlite3SqlUtil::Sqlite3Table method getRenameSqlImpl(string new_name) private
+Sqlite3SqlUtil::Sqlite3Table method getSqlIdentifier(string name) public
+Sqlite3SqlUtil::Sqlite3Table method getSqlValueImpl(auto v) private
+Sqlite3SqlUtil::Sqlite3Table method getWhereOperatorMap() public
+Sqlite3SqlUtil::Sqlite3Database method getAlignSqlImpl(hash schema_hash, *hash<auto> opt) private
+Sqlite3SqlUtil::Sqlite3Database method getCreateSqlImpl(list<auto> l) private
+Sqlite3SqlUtil::Sqlite3Database method getDropSchemaSqlImpl(hash<auto> schema_hash, *hash<auto> opt) private
+Sqlite3SqlUtil::Sqlite3Database method getSqlIdentifier(string name) public
+PgsqlSqlUtilBase::PgsqlTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+PgsqlSqlUtilBase::PgsqlTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getColumnSqlName(string col) public
+PgsqlSqlUtilBase::PgsqlTable method getColumnSqlNames(softlist<auto> cols) public
+PgsqlSqlUtilBase::PgsqlTable method getCreateMiscSqlImpl(*hash opt, bool cache) private
+PgsqlSqlUtilBase::PgsqlTable method getCreateSqlImpl(list l) private
+PgsqlSqlUtilBase::PgsqlTable method getCreateTableSqlImpl(*hash opt) private
+PgsqlSqlUtilBase::PgsqlTable method getCreateTableStartSql() private
+PgsqlSqlUtilBase::PgsqlTable method getCreateTableTempClauseSql() private
+PgsqlSqlUtilBase::PgsqlTable method getDetachPartitionConcurrentlySqlImpl(string partition_name, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getDetachPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getDropSqlImpl(*hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getFinalizePartitionDetachSqlImpl(string partition_name, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getInsertSqlAndArgs(hash<auto> row) private
+PgsqlSqlUtilBase::PgsqlTable method getPartitionDropSql(*hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getPartitionSqlName(hash<::SqlUtil::PartitionSpec> spec) private
+PgsqlSqlUtilBase::PgsqlTable method getPgAddPartitionSql(hash<::SqlUtil::PartitionSpec> spec, string parent_sql, hash<::SqlUtil::PartitionStrategy> strategy) private
+PgsqlSqlUtilBase::PgsqlTable method getPgPartitionBoundSql(hash<::SqlUtil::PartitionSpec> spec) private
+PgsqlSqlUtilBase::PgsqlTable method getPgPartitionBoundValuesSql(auto value) private
+PgsqlSqlUtilBase::PgsqlTable method getPgPartitionStrategySql(hash<::SqlUtil::PartitionStrategy> strategy) private
+PgsqlSqlUtilBase::PgsqlTable method getPgsqlUpsertClosure(hash<auto> row, int upsert_strategy, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getQuotedPartitionSqlName(string pschema, string relation_name) private
+PgsqlSqlUtilBase::PgsqlTable method getRenameSqlImpl(string new_name) private
+PgsqlSqlUtilBase::PgsqlTable method getSetLoggingSqlImpl(bool enabled) private
+PgsqlSqlUtilBase::PgsqlTable method getSqlIdentifier(string name) public
+PgsqlSqlUtilBase::PgsqlTable method getSqlTableName() private
+PgsqlSqlUtilBase::PgsqlTable method getSqlValueImpl(auto v) private
+PgsqlSqlUtilBase::PgsqlTable method getTableCommentSqlImpl(*string comment) private
+PgsqlSqlUtilBase::PgsqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+PgsqlSqlUtilBase::PgsqlTable method getUpdateSql(hash<auto> set, *hash<auto> cond) public
+PgsqlSqlUtilBase::PgsqlTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
+PgsqlSqlUtilBase::PgsqlTable method hasPgsqlArrayBind() private
+PgsqlSqlUtilBase::PgsqlDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) private
+PgsqlSqlUtilBase::PgsqlDatabase method getCreateSqlImpl(list l) private
+PgsqlSqlUtilBase::PgsqlDatabase method getDropSchemaSqlImpl(hash schema_hash, *hash opt) private
+PgsqlSqlUtilBase::PgsqlDatabase method getSqlIdentifier(string name) public
+PgsqlSqlUtilBase::PgsqlDatabase method getViewCommentSqlImpl(object<::SqlUtil::AbstractView> view, *string comment, *string old_comment) private
+MysqlSqlUtil::MysqlTable method assertNoMysqlDefaultPartitionForAddUnlocked(hash<::SqlUtil::PartitionSpec> spec) private
+MysqlSqlUtil::MysqlTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+MysqlSqlUtil::MysqlTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+MysqlSqlUtil::MysqlTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash opt) private
+MysqlSqlUtil::MysqlTable method getColumnSqlName(string col) public
+MysqlSqlUtil::MysqlTable method getColumnSqlNames(softlist cols) public
+MysqlSqlUtil::MysqlTable method getCreateMiscSqlImpl(*hash opt, bool cache) private
+MysqlSqlUtil::MysqlTable method getCreatePrimaryKeySqlUnlocked(*hash opt, bool cache = True) private
+MysqlSqlUtil::MysqlTable method getCreateSqlImpl(list l) private
+MysqlSqlUtil::MysqlTable method getCreateTableSqlImpl(*hash opt) public
+MysqlSqlUtil::MysqlTable method getCreateTableStartSql() private
+MysqlSqlUtil::MysqlTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MysqlSqlUtil::MysqlTable method getDropSqlImpl(*hash<auto> opt) private
+MysqlSqlUtil::MysqlTable method getLastMysqlPartitionUpperSqlUnlocked(hash<string, hash<::SqlUtil::PartitionInfo>> ph) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionBoundSql(hash<::SqlUtil::PartitionSpec> spec) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionBoundValueSql(auto value) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionBoundValuesSql(auto value) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionCreateClause() private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionDefinitionSql(hash<::SqlUtil::PartitionSpec> spec) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionTypedUpperBoundUnlocked(hash<::SqlUtil::PartitionInfo> pi) private
+MysqlSqlUtil::MysqlTable method getMysqlPartitionUpperSqlUnlocked(hash<::SqlUtil::PartitionInfo> pi) private
+MysqlSqlUtil::MysqlTable method getPartitionReadSqlNameImpl(string partition_name) private
+MysqlSqlUtil::MysqlTable method getRecursiveCreateAsSelectSqlImpl(string with_sql, string select_sql, hash<auto> rq, *hash<auto> opt) private
+MysqlSqlUtil::MysqlTable method getRecursiveInsertSelectSqlImpl(string insert_sql, string with_sql, string select_sql, hash<auto> rq) private
+MysqlSqlUtil::MysqlTable method getRecursiveQuerySqlImpl(string with_sql, string select_sql, hash<auto> rq) private
+MysqlSqlUtil::MysqlTable method getRenameSqlImpl(string new_name) private
+MysqlSqlUtil::MysqlTable method getSetOperatorSql(string op) private
+MysqlSqlUtil::MysqlTable method getSqlIdentifier(string name) public
+MysqlSqlUtil::MysqlTable method getSqlValueImpl(auto v) private
+MysqlSqlUtil::MysqlTable method getTableCommentSqlImpl(*string comment) private
+MysqlSqlUtil::MysqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MysqlSqlUtil::MysqlTable method getWhereOperatorMap() public
+MysqlSqlUtil::MysqlTable method isStrictSqlMode() private
+MysqlSqlUtil::MysqlTable method parseMysqlPartitionBoundValue(string sql, *object<::SqlUtil::AbstractColumn> col) private
+MysqlSqlUtil::MysqlTable method parseMysqlPartitionBoundValues(string sql, softlist<string> pcols) private
+MysqlSqlUtil::MysqlTable method parseMysqlPartitionColumns(string expr) private
+MysqlSqlUtil::MysqlTable method parseMysqlPartitionTypedLiteral(string value, *object<::SqlUtil::AbstractColumn> col) private
+MysqlSqlUtil::MysqlTable method populateMysqlListPartitionValues(reference<hash<::SqlUtil::PartitionInfo>> info, string sql) private
+MysqlSqlUtil::MysqlTable method resolveMysqlPartitionInfoUnlocked(string partition_name) private
+MysqlSqlUtil::MysqlTable method validateMysqlPartitionColumnsUnlocked() private
+MysqlSqlUtil::MysqlDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) private
+MysqlSqlUtil::MysqlDatabase method getCreateSqlImpl(list l) private
+MysqlSqlUtil::MysqlDatabase method getDropSchemaSqlImpl(hash schema_hash, *hash opt) private
+MysqlSqlUtil::MysqlDatabase method getSqlIdentifier(string name) public
+OracleSqlUtilBase::OracleTable method doSelectForUpdateWithLimitSqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, string sort, softint limit, softint offset) private
+OracleSqlUtilBase::OracleTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+OracleSqlUtilBase::OracleTable method execSql(softlist lsql) private
+OracleSqlUtilBase::OracleTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+OracleSqlUtilBase::OracleTable method getAliasSqlName(string alias) public
+OracleSqlUtilBase::OracleTable method getAliasSqlNameIntern(string alias) private
+OracleSqlUtilBase::OracleTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> t, *hash opt) private
+OracleSqlUtilBase::OracleTable method getColumnSqlName(string col) public
+OracleSqlUtilBase::OracleTable method getColumnSqlNames(softlist cols) public
+OracleSqlUtilBase::OracleTable method getCreateMiscSqlImpl(*hash opt, bool cache) private
+OracleSqlUtilBase::OracleTable method getCreateSqlImpl(list l) private
+OracleSqlUtilBase::OracleTable method getCreateTableSqlImpl(*hash opt) public
+OracleSqlUtilBase::OracleTable method getCreateTableStartSql() private
+OracleSqlUtilBase::OracleTable method getCreateTableTempClauseSql() private
+OracleSqlUtilBase::OracleTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+OracleSqlUtilBase::OracleTable method getDropSqlImpl(*hash<auto> opt) private
+OracleSqlUtilBase::OracleTable method getExchangePartitionSqlImpl(string partition_name, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt) private
+OracleSqlUtilBase::OracleTable method getLastOraclePartitionUpperSqlUnlocked(hash<string, hash<::SqlUtil::PartitionInfo>> ph) private
+OracleSqlUtilBase::OracleTable method getOraclePartitionBoundSql(hash<::SqlUtil::PartitionSpec> spec) private
+OracleSqlUtilBase::OracleTable method getOraclePartitionBoundValuesSql(auto value) private
+OracleSqlUtilBase::OracleTable method getOraclePartitionDefinitionSql(hash<::SqlUtil::PartitionSpec> spec) private
+OracleSqlUtilBase::OracleTable method getOraclePartitionUpperSqlUnlocked(hash<::SqlUtil::PartitionInfo> pi) private
+OracleSqlUtilBase::OracleTable method getOracleStatsPreferenceSqlValue(auto value) private
+OracleSqlUtilBase::OracleTable method getPartitionReadSqlNameImpl(string partition_name) private
+OracleSqlUtilBase::OracleTable method getRecursiveWithSqlImpl() private
+OracleSqlUtilBase::OracleTable method getRenameSqlImpl(string new_name) private
+OracleSqlUtilBase::OracleTable method getSelectWhereSqlIntern(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql) private
+OracleSqlUtilBase::OracleTable method getSetLoggingSqlImpl(bool enabled) private
+OracleSqlUtilBase::OracleTable method getSetOperatorSql(string op) private
+OracleSqlUtilBase::OracleTable method getSetStatsPreferencesSqlImpl(hash<auto> preferences) private
+OracleSqlUtilBase::OracleTable method getSqlIdentifier(string name) public
+OracleSqlUtilBase::OracleTable method getSqlTableName() private
+OracleSqlUtilBase::OracleTable method getSqlValueImpl(auto v) private
+OracleSqlUtilBase::OracleTable method getTableCommentSqlImpl(*string comment) private
+OracleSqlUtilBase::OracleTable method getTimestampRedefinitionSql(string column, string source_type, string target_type, bool source_zoned, string zone) public
+OracleSqlUtilBase::OracleTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+OracleSqlUtilBase::OracleTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
+OracleSqlUtilBase::OracleTable method getWhereOperatorMap() public
+OracleSqlUtilBase::OracleTable method rownumInWhere(*hash<auto> qh) private
+OracleSqlUtilBase::OracleDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) private
+OracleSqlUtilBase::OracleDatabase method getCreateSqlImpl(list l) private
+OracleSqlUtilBase::OracleDatabase method getDropSchemaSqlImpl(hash<auto> schema_hash, *hash<auto> opt) private
+OracleSqlUtilBase::OracleDatabase method getSqlIdentifier(string name) public
+OracleSqlUtilBase::OracleDatabase method getViewCommentSqlImpl(object<::SqlUtil::AbstractView> view, *string comment, *string old_comment) private
+MssqlSqlUtilBase::MssqlTable method describeMssqlImpl() private
+MssqlSqlUtilBase::MssqlTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+MssqlSqlUtilBase::MssqlTable method getAddPartitionSqlImpl(hash<::SqlUtil::PartitionSpec> spec, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getAliasSqlName(string alias) public
+MssqlSqlUtilBase::MssqlTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash opt) private
+MssqlSqlUtilBase::MssqlTable method getColumnCommentSql(string column, string proc, *string comment) public
+MssqlSqlUtilBase::MssqlTable method getColumnSqlName(string col) public
+MssqlSqlUtilBase::MssqlTable method getColumnSqlNames(softlist cols) public
+MssqlSqlUtilBase::MssqlTable method getConstraintsMssqlImpl() private
+MssqlSqlUtilBase::MssqlTable method getCreateAsSelectSqlImpl(string select_sql, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getCreateMiscSqlImpl(*hash opt, bool cache) private
+MssqlSqlUtilBase::MssqlTable method getCreateSqlImpl(list l) private
+MssqlSqlUtilBase::MssqlTable method getCreateTableSqlImpl(*hash opt) private
+MssqlSqlUtilBase::MssqlTable method getDropPartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getDropSqlImpl(*hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getExchangePartitionSqlImpl(string partition_name, object<::SqlUtil::AbstractTable> exchange_table, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getForeignConstraintsMssqlImpl(*hash<auto> opts) private
+MssqlSqlUtilBase::MssqlTable method getIndexesMssqlImpl() private
+MssqlSqlUtilBase::MssqlTable method getMssqlGeneratedPartitionObjectName(string prefix) private
+MssqlSqlUtilBase::MssqlTable method getMssqlMergeUpsertClosure(hash<auto> row, int upsert_strategy, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getMssqlMonthNumber(string mon) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionBoundariesUnlocked(list<hash<::SqlUtil::PartitionInfo>> plist) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionCreatePrefix(*hash opt) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionFilegroupSqlName(string fg) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionFunctionNameUnlocked() private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionSchemeNameUnlocked() private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionSplitValueUnlocked(hash<::SqlUtil::PartitionSpec> spec) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionSqlValue(auto value) private
+MssqlSqlUtilBase::MssqlTable method getMssqlPartitionStorageMetadataUnlocked() private
+MssqlSqlUtilBase::MssqlTable method getMssqlServerMajorYear() private
+MssqlSqlUtilBase::MssqlTable method getMssqlSortedPartitionInfoUnlocked() private
+MssqlSqlUtilBase::MssqlTable method getPrimaryKeyMssqlImpl() private
+MssqlSqlUtilBase::MssqlTable method getRecursiveCreateAsSelectSqlImpl(string with_sql, string select_sql, hash<auto> rq, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getRecursiveInsertSelectSqlImpl(string insert_sql, string with_sql, string select_sql, hash<auto> rq) private
+MssqlSqlUtilBase::MssqlTable method getRecursiveQuerySqlImpl(string with_sql, string select_sql, hash<auto> rq) private
+MssqlSqlUtilBase::MssqlTable method getRecursiveWithSqlImpl() private
+MssqlSqlUtilBase::MssqlTable method getRenameSqlImpl(string new_name) private
+MssqlSqlUtilBase::MssqlTable method getSqlIdentifier(string name) public
+MssqlSqlUtilBase::MssqlTable method getSqlValueImpl(auto v) private
+MssqlSqlUtilBase::MssqlTable method getTableCommentSqlImpl(*string comment) private
+MssqlSqlUtilBase::MssqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
+MssqlSqlUtilBase::MssqlTable method getWhereOperatorMap() public
+MssqlSqlUtilBase::MssqlTable method mssqlPartitionBoundaryExistsUnlocked(auto value) private
+MssqlSqlUtilBase::MssqlTable method normalizeMssqlPartitionBoundaryValue(auto value, *object<::SqlUtil::AbstractColumn> col) private
+MssqlSqlUtilBase::MssqlTable method parseMssqlPartitionDateBoundary(string value) private
+MssqlSqlUtilBase::MssqlTable method prepareCreateSqlOptionsImpl(reference<hash<auto>> opt) private
+MssqlSqlUtilBase::MssqlTable method resolveMssqlPartitionInfoUnlocked(string partition_name) private
+MssqlSqlUtilBase::MssqlTable method validateMssqlPartitionSpecUnlocked(hash<::SqlUtil::PartitionSpec> spec) private
+MssqlSqlUtilBase::MssqlTable method validateMssqlPartitionStrategyUnlocked(string err) private
+MssqlSqlUtilBase::MssqlDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) private
+MssqlSqlUtilBase::MssqlDatabase method getCreateSqlImpl(list l) private
+MssqlSqlUtilBase::MssqlDatabase method getDropSchemaSqlImpl(hash schema_hash, *hash opt) private
+MssqlSqlUtilBase::MssqlDatabase method getSqlIdentifier(string name) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method doSelectOrderByWithOffsetSqlInternImpl(reference<hash<::SqlUtil::QueryInfo>> info, reference<string> sql, list<auto> coll) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getAliasSqlName(string alias) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getAlignSqlImpl(object<::SqlUtil::AbstractTable> table, *hash<auto> opt) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getAvgSql(string exp, *bool exact) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getCastSql(string exp, string type, auto size, auto scale) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getColumnSqlName(string col) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getColumnSqlNames(softlist<auto> cols) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getCreateAsSelectSqlImpl(string select_sql, *hash<auto> opt) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getCreateMiscSqlImpl(*hash<auto> opt, bool cache) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getCreateSqlImpl(list l) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getCreateTableSqlImpl(*hash<auto> opt) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getDateArithmeticSql(reference<hash<::SqlUtil::QueryInfo>> info, int role, list<auto> args, bool minus, code<string(reference<hash<::SqlUtil::QueryInfo>>, int, list<auto>)> default_code) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getDurationAmountSql(reference<hash<::SqlUtil::QueryInfo>> info, int role, hash<::FirebirdDurationTerm> term) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getRenameSqlImpl(string new_name) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getSetOperatorSql(string op) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getSqlIdentifier(string name) public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getSqlValueImpl(auto v) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getTruncateSqlImpl() private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdTable method getWhereOperatorMap() public
+XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase method getAlignSqlImpl(hash schema_hash, *hash<auto> opt) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase method getCreateSqlImpl(list<auto> l) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase method getDropSchemaSqlImpl(hash<auto> schema_hash, *hash<auto> opt) private
+XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase method getSqlIdentifier(string name) public

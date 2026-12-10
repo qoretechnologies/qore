@@ -305,6 +305,39 @@ struct qore_encoding_private {
         return target_enc;
     }
 
+    //! returns the encoding of a part of text in \a enc: the one rule of every operation that makes a part of a
+    //! string (qore#9024, qore#8762)
+    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"; see @ref generic_unicode_string_parts):
+        - if the source text starts with the swapped (little-endian) byte order mark, a non-empty part that does not
+          keep the mark at its start is tagged \c swapped_enc (ex: \c "UTF-16LE"), so that little-endian bytes are
+          never left without a mark under the generic encoding;
+        - otherwise, a part that does not start at the start of the text (\a at_start false) and whose first bytes
+          are those of a byte order mark (\c U+FEFF or \c U+FFFE) is tagged getFragmentEncoding(\a enc) (ex:
+          \c "UTF-16BE"), so that the character is not read as a byte order mark;
+        - any other part keeps the generic encoding.
+
+        Any other encoding is returned unchanged.
+
+        @param enc the encoding of the source text
+        @param src the source text, which the part is taken from
+        @param src_len the length of the source text in bytes
+        @param part the bytes of the part, in the byte order of the source text (a slice of \a src, or text made from
+        it, such as its reversed characters)
+        @param part_len the length of the part in bytes
+        @param at_start true if the part starts at the start of the source text (with its byte order mark, if any)
+    */
+    DLLLOCAL const QoreEncoding* getPartEncoding(const QoreEncoding* enc, const char* src, size_t src_len,
+            const char* part, size_t part_len, bool at_start) const {
+        assert(get(*enc) == this);
+        if (!part_len || !isGenericUnicode()) {
+            return enc;
+        }
+        if (hasSwappedBom(src, src_len)) {
+            return (!at_start || part_len < swapped_bom.size()) ? swapped_enc : enc;
+        }
+        return (!at_start && startsWithBom(part, part_len)) ? getFragmentEncoding(enc) : enc;
+    }
+
     //! sets the character functions and widths of the encoding
     DLLLOCAL void setCharFunctions(const form_functions& f);
 
@@ -387,21 +420,23 @@ struct qore_encoding_private {
 
     //! Result of resolving a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
     struct GenericBomResolution {
-        const QoreEncoding* out_enc;
-        const QoreEncoding* eff_enc;
+        const QoreEncoding* out_enc = nullptr;
+        const QoreEncoding* eff_enc = nullptr;
         size_t bom_len = 0;
     };
 
     //! Resolves a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)
     /** For UTF-8 or non-generic encodings, sets \c out_enc and \c eff_enc to \a enc and \c bom_len to 0.
-        For a generic Unicode encoding with a leading BOM, sets \c out_enc and \c eff_enc to the BOM's explicit
-        byte-order encoding and \c bom_len to the BOM byte length; when \a validate_after_bom is true and the
-        remaining byte length is not a multiple of \c out_enc->getMinCharWidth(), raises \c ENCODING-CONVERSION-ERROR
-        and returns false.  For a BOM-less generic Unicode string, keeps \c out_enc = \a enc and sets \c eff_enc to
-        \c getFragmentEncoding(enc).
+        For a generic Unicode encoding with a leading BOM, sets \c eff_enc to the BOM's explicit byte-order
+        encoding, \c out_enc to \c swapped_enc for a little-endian BOM or \a enc for a big-endian BOM (so BE-BOM
+        parts stay generic unless promoted by getPartEncoding() for a leading BOM look-alike), and \c bom_len to
+        the BOM byte length; when \a validate_after_bom is true and the remaining byte length is not a multiple of
+        \c bom_enc->getMinCharWidth(), raises \c ENCODING-CONVERSION-ERROR and returns false.  For a BOM-less generic
+        Unicode string, keeps \c out_enc = \a enc and sets \c eff_enc to \c getFragmentEncoding(enc).
     */
     DLLLOCAL static bool resolveGenericBom(const QoreEncoding* enc, const char* data, size_t len,
             GenericBomResolution& out, bool validate_after_bom = false, ExceptionSink* xsink = nullptr) {
+        assert(!validate_after_bom || xsink);
         out.out_enc = enc;
         out.eff_enc = enc;
         out.bom_len = 0;
@@ -410,13 +445,11 @@ struct qore_encoding_private {
             if (ep->isGenericUnicode()) {
                 if (const QoreEncoding* bom_enc = ep->getBomEncoding(enc, data, len, out.bom_len)) {
                     out.eff_enc = bom_enc;
-                    out.out_enc = bom_enc;
+                    out.out_enc = (bom_enc == ep->swapped_enc) ? bom_enc : enc;
                     if (validate_after_bom && (len - out.bom_len) % bom_enc->getMinCharWidth()) {
-                        if (xsink) {
-                            xsink->raiseException("ENCODING-CONVERSION-ERROR",
-                                "invalid truncated %s byte sequence of length %zu after BOM",
-                                bom_enc->getCode(), len - out.bom_len);
-                        }
+                        xsink->raiseException("ENCODING-CONVERSION-ERROR",
+                            "invalid truncated %s byte sequence of length %zu after BOM",
+                            bom_enc->getCode(), len - out.bom_len);
                         return false;
                     }
                 } else {

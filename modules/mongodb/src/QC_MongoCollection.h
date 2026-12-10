@@ -111,6 +111,11 @@ public:
     //! Run an aggregation pipeline
     DLLLOCAL mongoc_cursor_t* aggregate(const QoreListNode* pipeline, ExceptionSink* xsink) const;
 
+    //! Returns the mask of the driver's error texts of the collection's client
+    DLLLOCAL const qore_mongo_error_mask_t& getErrorMask() const {
+        return client->getErrorMask();
+    }
+
     //! Reference self
     DLLLOCAL QoreMongoCollection* refSelf() const {
         ref();

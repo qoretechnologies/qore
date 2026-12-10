@@ -48,6 +48,9 @@ class QoreNamespace;
 //! defined if TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime(), isRuntime() and getRuntimeCount() are available (qore#2152)
 #define _QORE_HAS_RUNTIME_HASHDECL 1
 
+//! defined if TypedHashDecl::getProgramDepRef() is available (qore#8591)
+#define _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF 1
+
 //! typed hash declaration
 /** @since %Qore 0.8.13
  */
@@ -271,6 +274,45 @@ public:
     */
     DLLEXPORT QoreProgram* getProgram() const;
 
+    //! Returns the Program owning this declaration's namespace with a dependency reference for the caller
+    /** Unlike getProgram(), the returned %Program is retained: its object stays allocated until the caller releases
+        the reference with QoreProgram::depDeref(), also when the %Program is deleted in another thread meanwhile.  The
+        reference is taken under the lock that is held while the namespace is destroyed, so the %Program cannot be
+        freed between the lookup and the reference.  This holds for a %Program that destroys its namespaces before its
+        last dependency reference is released, as one does that is cleared (QoreProgram::deref(ExceptionSink*),
+        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being
+        cleared keeps its namespaces (qore#8902).
+
+        @return the owning %Program with a dependency reference that the caller must release with
+        QoreProgram::depDeref(), or @c nullptr (and no reference) for a declaration in the static system namespace,
+        one not yet assigned to a namespace, or one that outlived its namespace
+
+        @note A dependency reference keeps the %Program object allocated, not its namespaces or declarations: to read
+        them, enter the %Program (QoreExternalProgramContextHelper), which fails if the %Program is being deleted.
+
+        @par Example
+        @code{.cpp}
+// releases the dependency reference when it goes out of scope, also when an exception is thrown
+struct ProgramDepRefHolder {
+    QoreProgram* pgm;
+    ~ProgramDepRefHolder() {
+        if (pgm) {
+            pgm->depDeref();
+        }
+    }
+};
+
+ProgramDepRefHolder h{hashdecl->getProgramDepRef()};
+if (h.pgm) {
+    // the Program object is safe to use here, also if it is deleted in another thread
+    bool in_module = h.pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
+}
+        @endcode
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreProgram* getProgramDepRef() const;
+
     //! returns the full namespace path of the class
     /** @param anchored if true then the path will always be prefixed by "::" for the unnamed root namespace
 
@@ -290,7 +332,13 @@ public:
     DLLEXPORT const char* getModuleName() const;
 
     //! Returns the namespace owning the typed hash declaration
-    /** @since %Qore 0.9.4
+    /** @return the owning namespace, or @c nullptr if there is none
+
+        @note the namespace is destroyed with the %Program that owns it (getProgram()), possibly in another thread,
+        while the typed hash declaration, or a copy of it in another %Program, is still in use: the caller uses the
+        namespace returned only while it keeps that %Program from being destroyed, for example from code running in it
+
+        @since %Qore 0.9.4
     */
     DLLEXPORT const QoreNamespace* getNamespace() const;
 

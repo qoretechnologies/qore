@@ -237,6 +237,9 @@ class HttpServerFastRoutesHttp3Test inherits QUnit::Test {
         assertEq(400, get("/itext?q=%FF").status_code);
         assertEq(invalid_before + 1, hs.getFastRouteInfo().fallbacks.invalid_text);
         assertEq("fast", get("/itext?q=caf%C3%A9").body);
+        # a target with a "#", which a request target cannot have, is refused by the normal path (qore#9161)
+        assertEq(400, mgr.acquireStream(url).request("GET", "/itext?q=a#&b", NOTHING, NOTHING, 30s).status_code);
+        assertEq(invalid_before + 2, hs.getFastRouteInfo().fallbacks.invalid_text);
     }
 
     testLarge() {

@@ -103,6 +103,14 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             \leastPrivilege(), (True, "nocomment-rowid"));
         addTestCase("a least-privilege user migrates another owner's table with a log and no comments without "
             "COMMENT ANY TABLE", \leastPrivilege(), (True, "log"));
+        addTestCase("a log dropped after the preflight: the plan names COMMENT ANY TABLE (primary key mode)",
+            \changedAfterPreflight(), (False, "log"));
+        addTestCase("a log dropped after the preflight: the plan names COMMENT ANY TABLE (rowid mode)",
+            \changedAfterPreflight(), (True, "log"));
+        addTestCase("a comment added after the preflight: the plan names COMMENT ANY TABLE",
+            \changedAfterPreflight(), (False, "comment"));
+        addTestCase("a column comment added after the preflight: the plan names COMMENT ANY TABLE",
+            \changedAfterPreflight(), (False, "colcomment"));
         addTestCase("the preflight names each missing privilege of a table in the user's own schema",
             \privilegeChecks(), (False,));
         addTestCase("the preflight names each missing privilege of another owner's table",
@@ -968,6 +976,83 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         owner_ds.commit();
         assertEq(0, admin.selectRow("select count(*) n from all_objects where owner=%v and object_name like %v", owner,
             "QORE_TZ_%").n);
+    }
+
+    #! Another owner's table has a materialized view log and no comments when the plan starts, so the preflight does
+    #! not need COMMENT ANY TABLE; then the log is dropped before the plan creates its own (\a change \c "log"), or a
+    #! comment is added to the table (\c "comment") or a column (\c "colcomment") just before the plan's loop that
+    #! copies that kind of comment, which then needs it
+    /** The owner's autonomous procedure makes the change at that exact point of the plan (a deterministic stand-in for
+        another session): the plan refuses with ORA-20015 naming the privilege, not Oracle's ORA-41900, and leaves the
+        table as it was, without its interim table or a log that the plan created.
+    */
+    private changedAfterPreflight(bool rowid, string change) {
+        Datasource ds = connection();
+        if (!ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            testSkip("QORE_DB_CONNSTR_ORACLE_SYS is required to create users with the documented privileges");
+        }
+        Datasource admin = migrationConnection(ds);
+        on_exit admin.rollback();
+        # a name of its own for each case, so that a user that a failed case left behind fails no other case
+        string user = ds.getUserName().upr() + "_CA" + {"log": "L", "comment": "T", "colcomment": "K"}{change}
+            + (rowid ? "R" : "P");
+        on_exit if (admin.selectRow("select count(*) n from all_users where username=%v", user).n) {
+            admin.exec("drop user " + user + " cascade");
+            admin.commit();
+        }
+        # every privilege of the preflight for another owner's table with a log and no comment
+        string pass = createUser(admin, user, ("create session", "create any table", "alter any table",
+            "drop any table", "lock any table", "select any table", "create any index", "create any trigger",
+            "select_catalog_role"));
+
+        string name = "tz_ld_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        ds.execRaw("create table " + name + " (id number" + (rowid ? "" : " primary key") + ", stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("create materialized view log on " + name + (rowid ? " with rowid" : " with primary key"));
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        string stmt;
+        switch (change) {
+            case "log": stmt = "drop materialized view log on " + name; break;
+            case "comment": stmt = "comment on table " + name + " is ''late''"; break;
+            case "colcomment": stmt = "comment on column " + name + ".stamp is ''late''"; break;
+        }
+        ds.execRaw("create procedure " + name + "_change authid definer is pragma autonomous_transaction; begin "
+            + "execute immediate '" + stmt + "'; end;");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop procedure " + name + "_change");
+            ds.commit();
+        }
+        ds.execRaw("grant execute on " + name + "_change to " + user);
+        ds.commit();
+        string owner = ds.getUserName().upr();
+
+        Datasource migration = userConnection(user, pass);
+        on_exit closeConnection(migration);
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        # the change is made where it matters: just before the statement that needs the privilege; a comment is
+        # added just before the copy loop that reads it, after every earlier step of the plan
+        string at = {
+            "log": "select count(*) into had_mvlog from",
+            "comment": "for r in (select comments from all_tab_comments",
+            "colcomment": "for r in (select column_name,comments from all_col_comments",
+        }{change};
+        plan = replacePlan(plan, at, owner + "." + name.upr() + "_CHANGE; " + at);
+        assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20015: Missing privileges for DBMS_REDEFINITION: "
+            + "COMMENT ANY TABLE(\n|$)", \migration.execRaw(), (plan,));
+        migration.rollback();
+        assertEq(change != "log", exists mvLogId(ds, name), "only the table's own log remains");
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n,
+            "the interim table is removed");
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
     }
 
     #! Each system privilege and role that the preflight checks, withheld alone, is refused by its name

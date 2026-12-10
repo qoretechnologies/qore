@@ -2675,7 +2675,9 @@ bool qore_type_owner_in_deletable_program() {
     if (qore_type_owner_program_copy_depth) {
         return false;
     }
-    QoreProgram* pgm = getProgram();
+    // a thread unknown to Qore, which a binary module can make a declaration on (an instance of a generic hashdecl,
+    // for example), has no Program (qore#8866)
+    QoreProgram* pgm = qore_thread_current_program_if_any();
     if (!pgm) {
         return false;
     }
@@ -3553,7 +3555,15 @@ const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns) {
     return ns ? ns->getProgram() : nullptr;
 }
 
-bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners, const qore_root_ns_private* root) {
+qore_program_id_t qore_type_owner_ns_program_id(const qore_ns_private* ns) {
+    // the Program is allocated while it owns the namespace: it clears the namespaces of its declarations under their
+    // locks before it is freed (qore_root_ns_private::clearClassNamespaces())
+    const QoreProgram* pgm = qore_type_owner_ns_program(ns);
+    return pgm ? pgm->getProgramId() : 0;
+}
+
+bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners, const qore_root_ns_private* root,
+        qore_program_id_t own_pgm_id) {
     if (owners.empty() || type_owner_cleanup.load(std::memory_order_acquire)) {
         return true;
     }
@@ -3592,6 +3602,10 @@ bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners
                 // the declarations of the namespace tree of root: one root namespace is that of one Program, whose
                 // namespace of a class is not dereferenced, as the Program can destroy it in another thread (qore#8155)
                 if (root && (root->pgm ? n->getTypeOwnerProgram() == root->pgm : type_owner_root(n) == root)) {
+                    continue;
+                }
+                // or of the Program with the ID given, which no declaration of a deleted Program has (qore#8866)
+                if (!root && own_pgm_id && n->getTypeOwnerProgramId() == own_pgm_id) {
                     continue;
                 }
                 xrefs.push_back(n);
@@ -4679,6 +4693,11 @@ static void type_owner_take_cross_program_refs(QoreTypeOwner* o, std::vector<Qor
 }
 
 #ifdef DEBUG
+size_t qore_dbg_type_owner_xrefs(const QoreTypeOwner* o) {
+    AutoLocker al(ctl);
+    return o->type_owner_xrefs.size();
+}
+
 size_t qore_dbg_cross_program_cycle_count() {
     std::vector<QoreTypeOwner*> garbage;
     AutoLocker al(ctl);

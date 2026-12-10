@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the split results are made by child processes in each execution mode and by qcc binaries
+# test-platform: macos - qcc code generation of the string split operations
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The split operations of strings in the generic UTF-16 and UTF-32 encodings give the same parts in every execution
+    mode and in a qcc binary, whose split() is a copy of the interpreter's (qore#8762): the parts of
+    generic-utf-split-paths.q, for strings with and without a little-endian byte order mark, are compared with those of
+    the AST interpreter, and the parts after the first keep a U+FEFF or U+FFFE at their start.
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%exec-class GenericUtfSplitPathsTest
+
+class GenericUtfSplitPathsTest inherits QUnit::Test {
+    private {
+        string binary = TestInterpreter::qore_interpreter();
+        string source = get_script_dir() + "/generic-utf-split-paths.q";
+    }
+
+    constructor() : QUnit::Test("GenericUtfSplitPathsTest", "1.0", \ARGV) {
+        addTestCase("split parts agree in every execution mode and in qcc at O0 and O3", \pathsTest());
+        set_return_value(main());
+    }
+
+    private pathsTest() {
+        string expected = run("ast", quote(binary) + " -b --enable-debug --exec-mode=ast " + quote(source));
+        checkReference(expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run(mode, quote(binary) + " -b --enable-debug --exec-mode=" + mode + " "
+                + quote(source)), mode);
+        }
+
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("generic-utf-split-paths-");
+        foreach string opt in (("0", "3")) {
+            string output = tmp.path + "/split-O" + opt;
+            auto result = ExecModeHarness::run_command(quote(qcc) + " -O" + opt + " --strip-source -o "
+                + quote(output) + " " + quote(source));
+            assertEq(0, result.rc, result.out);
+            assertEq(expected, run("qcc -O" + opt, quote(output) + " -b --enable-debug"), "qcc -O" + opt);
+        }
+    }
+
+    # the parts after the first of the strings without a byte order mark, and of those with one when the separator
+    # has the same bytes in both byte orders, keep the U+FEFF and U+FFFE at their start
+    private checkReference(string expected) {
+        list<string> lines = expected.split("\n");
+        assertEq(24, lines.size(), expected);
+        foreach string line in (lines) {
+            if (line =~ /no-BOM/ || line =~ /LE-BOM sym/) {
+                assertRegex(": 3 ", line);
+                assertRegex(":efbbbf62 ", line);
+                assertRegex(":efbfbe63$", line);
+            }
+        }
+    }
+
+    private string run(string label, string cmd) {
+        auto result = ExecModeHarness::run_command(cmd);
+        assertEq(0, result.rc, label + ": " + result.out);
+        return result.stdout;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

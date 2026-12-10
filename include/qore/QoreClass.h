@@ -1179,12 +1179,17 @@ public:
     //! finds a normal (non-static) method in the class hierarchy
     /** @note used at run-time: will not return inaccessible methods
 
+        @note the normal methods of a class whose owning Program has been deleted are still found, for the objects of
+        the class that outlive the Program: a call of one is refused with \c PROGRAM-ERROR (QoreMethod::execManaged())
+
         @see findLocalMethod()
     */
     DLLEXPORT const QoreMethod* findMethod(const char* nme) const;
 
     //! finds a static method in the class hierarchy
     /** @note used at run-time: will not return inaccessible methods
+
+        @note returns nullptr for a class whose owning Program has been deleted (since %Qore 3.0)
 
         @see findLocalStaticMethod()
     */
@@ -1193,12 +1198,17 @@ public:
     //! finds a normal (non-static) method in the class hierarchy at runtime and sets the access code
     /** @note used at run-time: will not return inaccessible methods
 
+        @note the normal methods of a class whose owning Program has been deleted are still found, for the objects of
+        the class that outlive the Program: a call of one is refused with \c PROGRAM-ERROR (QoreMethod::execManaged())
+
         @see findLocalMethod()
     */
     DLLEXPORT const QoreMethod* findMethod(const char* nme, ClassAccess& access) const;
 
     //! finds a static method in the class hierarchy and sets the priv flag if it's a private method or not
     /** @note used at run-time: will not return inaccessible methods
+
+        @note returns nullptr for a class whose owning Program has been deleted (since %Qore 3.0)
 
         @see findLocalStaticMethod()
     */

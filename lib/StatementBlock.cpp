@@ -1088,10 +1088,36 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
         // ensure that parse flags are set before initializing
         ParseWarnHelper pwh(pwo);
 
+        // reject duplicate entries for the same base class in one constructor's argument list (qore#9076)
+        assert(QoreTypeInfo::getUniqueReturnClass(typeInfo));
+        std::vector<qore_classid_t> seen_classes;
+        const char* cname = QoreTypeInfo::getUniqueReturnClass(typeInfo)->getName();
         for (auto& i : *bcal) {
-            assert(QoreTypeInfo::getUniqueReturnClass(typeInfo));
-            if (i->parseInit(bcl, QoreTypeInfo::getUniqueReturnClass(typeInfo)->getName()) && !err) {
+            if (i->parseInit(bcl, cname) && !err) {
                 err = -1;
+            }
+            if (i->classid) {
+                bool dup = false;
+                for (qore_classid_t seen : seen_classes) {
+                    if (seen == i->classid) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    const QoreClass* dup_cls = nullptr;
+                    for (const auto& bc : *bcl) {
+                        if (bc->sclass && bc->sclass->getID() == i->classid) {
+                            dup_cls = bc->sclass;
+                            break;
+                        }
+                    }
+                    parse_error(*i->loc, "duplicate base class %s in constructor base-class argument list of %s",
+                        dup_cls ? dup_cls->getName() : "<unknown>", cname);
+                    err = -1;
+                } else {
+                    seen_classes.push_back(i->classid);
+                }
             }
         }
     }

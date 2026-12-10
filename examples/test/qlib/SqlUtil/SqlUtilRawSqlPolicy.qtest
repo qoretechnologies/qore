@@ -274,7 +274,8 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
             db.getAlignProcedureSql(new OwnFunction(\"p_ap_\" + suffix, \"procedure\", \"select 1\"));
         }),
         \"Table wrapper addTriggerFunction()\": e(auto sub () {
-            (new Table(ds, \"t_data\")).addTriggerFunction(\"f_tw_\" + suffix, \"begin return new; end;\", \"t_data_tw\");
+            (new Table(ds, \"t_data\")).addTriggerFunction(\"f_tw_\" + suffix, \"begin return new; end;\",
+                \"t_data_tw\");
         }),
         \"Table wrapper getAddTriggerSql()\": e(auto sub () {
             (new Table(ds, \"t_data\")).getAddTriggerSql(\"t_data_tr\", \"select 1\");
@@ -387,8 +388,9 @@ hash<string, string> sub structured(AbstractDatasource ds, string tname) {
         \"insert\": e(auto sub () { t.insert({\"id\": 10}); }),
         \"update\": e(auto sub () { t.update({\"id\": 11}, {\"id\": 10}); }),
         \"del\": e(auto sub () { t.del({\"id\": 11}); }),
-        \"Table wrapper select\": r(auto sub () { return wrapper.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id;
-            }),
+        \"Table wrapper select\": r(auto sub () {
+            return wrapper.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id;
+        }),
         \"Table wrapper insert\": e(auto sub () { wrapper.insert({\"id\": 13}); }),
         \"getStatement\": r(auto sub () {
             AbstractSQLStatement i = t.getStatement({\"columns\": \"id\", \"where\": {\"id\": 1}});
@@ -485,7 +487,8 @@ hash<string, string> sub lent(hash<auto> o) {
             "AbstractDatabase::getAlignFunctionSql()", "AbstractDatabase::getAlignProcedureSql()",
             "AbstractDatabase::getAlignSql() views", "DataSchema::alignWithInfo() functions",
             "DataSchema::alignWithInfoInTransaction() functions", "MigrationExecutor::executeMigrations() sql",
-            "AbstractDatabase::makeProcedure()", "Datasource::describe()", "Datasource::selectColumnar()", "Datasource::selectTyped()",
+            "AbstractDatabase::makeProcedure()", "Datasource::describe()", "Datasource::selectColumnar()",
+            "Datasource::selectTyped()",
             "Datasource::selectRowsTyped()", "Datasource::vexec()", "Datasource::exec()", "DatasourcePool::exec()",
             "AbstractDatabase::tryExec()", "AbstractTable::tryExec()", "AbstractTable::setupTable() triggers",
             "Table::constructor() check constraints", "AbstractDatabase::makeTable() triggers",
@@ -667,12 +670,14 @@ hash<string, string> sub lent(hash<auto> o) {
             Datasource tds(cs);
             on_exit tds.rollback();
             SandboxManager::transferObjectToProgram(tds, p);
-            checkSqlText(p.callFunction("sql_text", tds, cs, sprintf("t%d", ++seq)), k.raw_sql, k.label + ": transferred datasource");
+            checkSqlText(p.callFunction("sql_text", tds, cs, sprintf("t%d", ++seq)), k.raw_sql,
+                k.label + ": transferred datasource");
             # opened by the tenant itself
             cs = connstr(name);
             Datasource own = p.callFunction("open", cs);
             on_exit own.rollback();
-            checkSqlText(p.callFunction("sql_text", own, cs, sprintf("o%d", ++seq)), k.raw_sql, k.label + ": own datasource");
+            checkSqlText(p.callFunction("sql_text", own, cs, sprintf("o%d", ++seq)), k.raw_sql,
+                k.label + ": own datasource");
             # the one-argument check of DbDataProviderBase, for a tenant that its sandbox does not restrict otherwise
             if (!k.strict) {
                 assertEq(k.raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("dpb_check"),

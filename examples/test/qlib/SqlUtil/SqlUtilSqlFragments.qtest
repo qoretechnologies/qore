@@ -1,0 +1,1115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A sandbox that refuses SQL text (SandboxManager::setRawSqlAllowed(False), qore#9135) also refuses the SQL fragments
+# of a structured description that the library writes into the DDL as they are, unless they have a structured form: a
+# native column type only as a type name and a native default value only as a literal or a function of the database
+# without arguments (sqlutil_native_type_is_structured(), sqlutil_native_default_is_structured()); index expressions,
+# the predicate of a partial index, the SQL bounds and driver blocks of partitions, the driver block and automatic
+# policy of a partition strategy, the native column definitions of a temporary table, and the predicate and driver
+# block of an index of a DbDataProvider description are refused (DB-SANDBOX-ERROR), and their structured equivalents
+# work.  A sandbox that allows SQL text (the default) changes nothing: the result and the SQL are those of the host.
+# Runs for tenants with and without uncontrolled APIs, on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires DbDataProvider
+%requires dataframe
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilSqlFragmentsTest
+
+class SqlUtilSqlFragmentsTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires DbDataProvider
+%requires dataframe
+
+# the result of a call: \"ok\" or the code of its error (DB-SANDBOX-ERROR also when it is wrapped), and the SQL that it
+# gave, if any
+hash<auto> sub run(AbstractDatasource ds, string entry, auto value, string drv, string suffix) {
+    on_exit ds.rollback();
+    *string sql;
+    try {
+        sql = call(ds, entry, value, drv, suffix);
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"r\": (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) ? \"DB-SANDBOX-ERROR\" : ex.err,
+            \"err\": ex.err, \"desc\": ex.desc};
+    }
+    return {\"r\": \"ok\", \"sql\": sql};
+}
+
+# starts a native bulk load with the names given and ends it: the result, or the code of the error
+string sub bulk(AbstractDatasource ds, string table, list<string> columns) {
+    # a bulk load that the database refused can end the connection
+    on_exit {
+        try {
+            ds.rollback();
+        } catch () {
+        }
+    }
+    try {
+        bool rv = ds.bulkLoadBegin(table, columns);
+        ds.bulkLoadEnd(False);
+        return rv ? \"started\" : \"unavailable\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a table that is not in the database, with an integer column
+AbstractTable sub mem(AbstractDatasource ds) {
+    return AbstractDatabase::getDatabase(ds).makeTable(\"t_fr\", {\"columns\": {\"id\": {\"qore_type\": Type::Int}}});
+}
+
+# a partitioned table that is not in the database
+AbstractTable sub part(AbstractDatasource ds, *hash<auto> strategy, *hash<auto> partitions) {
+    return AbstractDatabase::getDatabase(ds).makeTable(\"t_fr\", {
+        \"columns\": {\"id\": {\"qore_type\": Type::Int, \"notnull\": True}},
+        \"partition_strategy\": {\"method\": \"range\", \"columns\": \"id\"} + strategy,
+        \"partitions\": partitions ?? {\"p1\": {\"bound_from\": 0, \"bound_to\": 10}},
+    });
+}
+
+# a string column with a native default value
+hash<auto> sub dcol(auto value) {
+    return {\"qore_type\": Type::String, \"size\": 20, \"default_value\": value, \"default_value_native\": True};
+}
+
+# the fields of a data provider
+hash<string, AbstractDataField> sub fields() {
+    return {\"id\": new QoreDataField(\"id\", NOTHING, IntType)};
+}
+
+# a data provider that takes every child creation option
+class AllOptionsDbDataProvider inherits DbDataProvider {
+    constructor(AbstractDatasource ds) : DbDataProvider(ds) {
+    }
+
+    private *hash<auto> validateChildCreateOptions(*hash<auto> opts) {
+        return opts;
+    }
+}
+
+# adds a field to a table through its data provider, which sets up a template of the table from the description that
+# it reads from the database (with the native types, defaults and index expressions of the database)
+string sub add_field(AbstractDatasource ds, string table, string field) {
+    on_exit ds.rollback();
+    try {
+        (new DbDataProvider(ds)).getChildProvider(table).addField(new QoreDataField(field, NOTHING, IntType));
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) ? \"DB-SANDBOX-ERROR\"
+            : sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+*string sub call(AbstractDatasource ds, string entry, auto value, string drv, string suffix) {
+    AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+    switch (entry) {
+        # native types
+        case \"makeTable native_type\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"c\": {\"native_type\": value}}}).getCreateSqlString();
+        case \"Table constructor native_type\":
+            return (new Table(ds, {\"columns\": {\"c\": {\"native_type\": value}}}, \"t_fr\")).getTable()
+                .getCreateSqlString();
+        case \"setupTable native_type\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_fr\");
+            t.setupTable({\"columns\": {\"c\": {\"native_type\": value}}});
+            return t.getCreateSqlString();
+        }
+        case \"column driver native_type\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"c\": {\"driver\": {drv: {\"native_type\": value}}}}})
+                .getCreateSqlString();
+        case \"addColumn native_type\": {
+            AbstractTable t = mem(ds);
+            t.addColumn(\"c\", {\"native_type\": value});
+            return t.getCreateSqlString();
+        }
+        case \"getAddColumnSql native_type\":
+            return mem(ds).getAddColumnSql(\"c\", {\"native_type\": value}).join(\";\");
+        case \"modifyColumn native_type\": {
+            AbstractTable t = mem(ds);
+            t.modifyColumn(\"id\", {\"native_type\": value});
+            return t.getCreateSqlString();
+        }
+        case \"getModifyColumnSql native_type\":
+            return mem(ds).getModifyColumnSql(\"id\", {\"native_type\": value}).join(\";\");
+        # native default values
+        case \"makeTable default_value_native\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"c\": dcol(value)}}).getCreateSqlString();
+        case \"column driver default_value_native\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"c\": {\"qore_type\": Type::String, \"size\": 20,
+                \"driver\": {drv: {\"default_value\": value, \"default_value_native\": True}}}}}).getCreateSqlString();
+        case \"addColumn default_value_native\": {
+            AbstractTable t = mem(ds);
+            t.addColumn(\"c\", dcol(value));
+            return t.getCreateSqlString();
+        }
+        case \"getModifyColumnSql default_value_native\": {
+            AbstractTable t = db.makeTable(\"t_fr\", {\"columns\": {\"c\": {\"qore_type\": Type::String, \"size\": 20}}});
+            return t.getModifyColumnSql(\"c\", dcol(value)).join(\";\");
+        }
+        # index columns: an expression, or a column of the table
+        case \"makeTable index column\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"id\": {\"qore_type\": Type::Int}},
+                \"indexes\": {\"ix_fr\": {\"columns\": (value,)}}}).getCreateSqlString();
+        case \"addIndex column\": {
+            AbstractTable t = mem(ds);
+            t.addIndex(\"ix_fr\", False, value);
+            return t.getCreateSqlString();
+        }
+        case \"getAddIndexSql column\":
+            return mem(ds).getAddIndexSql(\"ix_fr\", False, value);
+        # the predicate of a partial index
+        case \"makeTable index where\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"id\": {\"qore_type\": Type::Int}},
+                \"indexes\": {\"ix_fr\": {\"columns\": \"id\", \"where\": value}}}).getCreateSqlString();
+        case \"addIndex where\": {
+            AbstractTable t = mem(ds);
+            t.addIndex(\"ix_fr\", False, \"id\", {\"where\": value});
+            return t.getCreateSqlString();
+        }
+        case \"getAddIndexSql where\":
+            return mem(ds).getAddIndexSql(\"ix_fr\", False, \"id\", {\"where\": value});
+        case \"index driver where\":
+            return db.makeTable(\"t_fr\", {\"columns\": {\"id\": {\"qore_type\": Type::Int}},
+                \"indexes\": {\"ix_fr\": {\"columns\": \"id\", \"driver\": {drv: {\"where\": value}}}}})
+                .getCreateSqlString();
+        # partitions
+        case \"partition typed bounds\":
+            return part(ds, NOTHING, {\"p1\": {\"bound_from\": value[0], \"bound_to\": value[1]}}).getCreateSqlString();
+        case \"partition bound_from_sql\":
+            return part(ds, NOTHING, {\"p1\": {\"bound_from_sql\": value, \"bound_to_sql\": \"10\"}})
+                .getCreateSqlString();
+        case \"partition bound_to_sql\":
+            return part(ds, NOTHING, {\"p1\": {\"bound_from_sql\": \"0\", \"bound_to_sql\": value}})
+                .getCreateSqlString();
+        case \"partition one sql bound\":
+            return part(ds, NOTHING, {\"p1\": value}).getCreateSqlString();
+        case \"partition bound_sql\":
+            return part(ds, NOTHING, {\"p1\": {\"bound_sql\": value}}).getCreateSqlString();
+        case \"partition values\":
+            return part(ds, {\"method\": \"list\"}, {\"p1\": {\"values\": value}}).getCreateSqlString();
+        case \"partition values_sql\":
+            return part(ds, {\"method\": \"list\"}, {\"p1\": {\"values_sql\": value}}).getCreateSqlString();
+        case \"partition driver bounds\":
+            return part(ds, NOTHING, {\"p1\": {\"driver\": value}}).getCreateSqlString();
+        case \"partition driver\":
+            return part(ds, NOTHING, {\"p1\": {\"bound_from\": 0, \"bound_to\": 10, \"driver\": value}})
+                .getCreateSqlString();
+        case \"partition strategy driver\":
+            return part(ds, {\"driver\": value}).getCreateSqlString();
+        case \"partition strategy auto\":
+            return part(ds, {\"auto\": value}).getCreateSqlString();
+        case \"getAddPartitionSql typed bounds\":
+            return part(ds).getAddPartitionSql({\"name\": \"p2\", \"bound_from\": value[0], \"bound_to\": value[1]});
+        case \"getAddPartitionSql bound_from_sql\":
+            return part(ds).getAddPartitionSql({\"name\": \"p2\", \"bound_from_sql\": value, \"bound_to_sql\": \"20\"});
+        case \"findPartitionBySpec bound_sql\":
+            part(ds).findPartitionBySpec({\"bound_sql\": value});
+            return;
+        # temporary tables: the table is created
+        case \"createTempTable qore_type\":
+        case \"createTempTable native_type\":
+        case \"createTempTable default_value_native\":
+        case \"createTempTable driver\": {
+            ds.beginTransaction();
+            AbstractTable t = db.createTempTable(\"tt_fr_\" + suffix, {\"c\": value});
+            return t.getSqlName() =~ /tt_fr_/ ? NOTHING : \"WRONG-NAME\";
+        }
+        # data provider descriptions
+        case \"makeTableDesc index\":
+            (new DbDataProvider(ds)).makeTableDesc(\"t_fr\", fields(), {\"indexes\": {\"ix_fr\": value}});
+            return;
+        case \"DbDataProvider subclass index\":
+            (new AllOptionsDbDataProvider(ds)).createChildProvider(\"t_frdp_\" + suffix, fields(),
+                {\"indexes\": {\"ix_frdp_\" + suffix: value}});
+            return;
+        # the sequence names of insert operators (t_seq: a table with an integer column)
+        case \"insert iop_seq\": {
+            string sql;
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(value)}, \\sql);
+            return sql;
+        }
+        case \"insert iop_seq_currval\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(\"s_fr\")});
+            string sql;
+            t.insert({\"id\": iop_seq_currval(value)}, \\sql);
+            return sql;
+        }
+        case \"getInsertArgs make_iop\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            return sprintf(\"%y\", t.getInsertArgs({\"id\": make_iop(IOP_SEQ, value)}));
+        }
+        case \"insertWithInfo operator hash\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            return t.insertWithInfo({\"id\": {\"_iop\": IOP_SEQ, \"arg\": value}}).sql;
+        }
+        case \"bulkInsert iop_seq\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            # rows with a list of values, with the operator in every row
+            return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq(value), \"v\": (1, 2)}));
+        }
+        case \"bulkInsert iop_seq_currval\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(\"s_fr\")});
+            return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq_currval(value), \"v\": (1, 2)}));
+        }
+        # the sequence names of insert operators in a record of a table data provider
+        case \"DbTableDataProvider createRecord\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecord({\"id\": iop_seq(value), \"v\": 1});
+            return;
+        case \"DbTableDataProvider createRecord currval\": {
+            AbstractDataProvider dp = (new DbDataProvider(ds)).getChildProvider(\"t_seq\");
+            dp.createRecord({\"id\": iop_seq(\"s_fr\"), \"v\": 1});
+            dp.createRecord({\"id\": iop_seq_currval(value), \"v\": 2});
+            return;
+        }
+        case \"DbTableDataProvider createRecordsBulk\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(({\"id\": iop_seq(value), \"v\": 1},
+                {\"id\": iop_seq(value), \"v\": 2}));
+            return;
+        case \"DbTableDataProvider createRecordsBulk hash\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk({\"id\": (iop_seq(value),
+                iop_seq(value)), \"v\": (1, 2)});
+            return;
+        case \"DbTableDataProvider createRecordsShape\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsShape(({\"id\": iop_seq(value),
+                \"v\": 1},), DataProviderShape::RowRecords);
+            return;
+        case \"DbTableDataProvider createRecordsBulk DataFrame\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new DataFrame({
+                \"id\": (iop_seq(value),), \"v\": (1,)}));
+            return;
+        case \"DbTableDataProvider createRecordsBulk stream\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new DefaultBulkRecordInterface(10,
+                new DefaultRecordIterator(new ListIterator(({\"id\": iop_seq(value), \"v\": 1},)))));
+            return;
+        case \"DbTableDataProvider createRecordsBulk iterator\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new HashListIterator({
+                \"id\": (iop_seq(value),), \"v\": (1,)}));
+            return;
+        case \"DbTableDataProvider bulk inserter\": {
+            AbstractDataProviderBulkOperation op = (new DbDataProvider(ds)).getChildProvider(\"t_seq\")
+                .getBulkInserter();
+            op.queueData({\"id\": iop_seq(value), \"v\": (1, 2)});
+            op.flush();
+            return;
+        }
+        # the template of a recursive query, whose native types are the type names of casts
+        case \"recursive cast\": {
+            list<auto> l = map $1.lvl, (new Table(ds, \"t_data\")).getTable().selectRows({
+                \"recursive\": {
+                    \"name\": \"r\",
+                    \"columns\": (\"id\",),
+                    \"anchor\": {\"columns\": (cop_as(cop_cast(\"id\", value), \"id\"),), \"where\": {\"id\": 1}},
+                    \"step\": {\"alias\": \"e\", \"columns\": (\"e.id\",),
+                        \"join\": join_inner_recursive(\"t\", {\"id\": \"id\"})},
+                    \"depth\": \"lvl\",
+                    \"max_depth\": 1,
+                },
+                \"columns\": (\"id\", \"lvl\"),
+            });
+            return l == (0, 1) ? NOTHING : sprintf(\"WRONG %y\", l);
+        }
+    }
+    throw \"TEST-ERROR\", sprintf(\"unknown entry %y\", entry);
+}
+";
+
+        #! the drivers of the databases (the keys of their options in a description)
+        const Drivers = {
+            "sqlite": "sqlite3",
+            "pgsql": "pgsql",
+        };
+
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+
+        #! the native types that are only a type name, by driver
+        const ValidTypes = {
+            "sqlite3": ("integer", "INTEGER", "varchar(10)", "VARCHAR( 20 )", "numeric(10,2)", "double precision",
+                "text", "character varying(30)", "decimal(*,2)"),
+            "pgsql": ("integer", "character varying(20)", "numeric(10,2)", "numeric(10, 2)",
+                "timestamp(3) with time zone", "timestamp without time zone", "int[]", "text[][]", "int4 [3]",
+                "double precision", "pg_catalog.int8", "interval day to second(3)", "bit varying(5)"),
+        };
+
+        #! native types that are not only a type name, for every driver (injection attempts)
+        const InvalidTypes = (
+            "int; drop table t_data",
+            "varchar(10)) ; --",
+            "varchar(10)); drop table t_data; --",
+            "int /* x */",
+            "int/**/",
+            "int -- x",
+            "int--",
+            "varchar((10))",
+            "varchar(10)(20)",
+            "numeric(10,2,3)",
+            "int references t_data",
+            "int default 1",
+            "int not null",
+            "int primary key",
+            "\"int\"",
+            "'int'",
+            "`int`",
+            "[int]",
+            # a Cyrillic "і"
+            "іnt",
+            # a fullwidth semicolon
+            "int；drop table t_data",
+            "int\tunsigned",
+            "int\nunsigned",
+            "int  unsigned",
+            " int",
+            "int ",
+            "(select 1)",
+            "int)",
+            "int,int",
+            "a.b.c",
+            "1int",
+            "int*",
+            "timestamp with time zone with",
+            "character set utf8",
+        );
+
+        #! native types that are only a type name for another driver
+        const OtherDriverTypes = {
+            "sqlite3": ("int[]", "int unsigned", "varchar(10) character set utf8mb4", "blob sub_type text"),
+            "pgsql": ("int unsigned", "varchar(10) character set utf8mb4", "blob sub_type text"),
+        };
+
+        #! native default values that are a literal or a function without arguments, by driver
+        const ValidDefaults = {
+            "sqlite3": ("1", "-1.5", "1e3", " 2 ", "'abc'", "'it''s'", "'a -- b /* c */ ; d'", "''", "NULL", "null",
+                "TRUE", "false", "current_timestamp", "CURRENT_DATE", "current_time"),
+            "pgsql": ("1", "-1.5", "'abc'", "'it''s'", "NULL", "true", "now()", "NOW( )", "current_timestamp",
+                "current_timestamp(3)", "localtimestamp", "clock_timestamp()", "gen_random_uuid()",
+                "'abc'::character varying", "'{}'::text[]", "0::numeric", "'é'", "'é'::text"),
+        };
+
+        #! native default values that are not strings: a number, a boolean or NULL
+        const NonStringDefaults = (1, 1.5, True, 1n, NULL, NOTHING);
+
+        #! native default values that are not a literal or a function without arguments, for every driver
+        const InvalidDefaults = (
+            "(select 1)",
+            "(select max(id) from t_data)",
+            "1; drop table t_data",
+            "'a'; drop table t_data; --",
+            "'a'' or 1=1 --'x",
+            "'a\\'; drop table t_data; --'",
+            "'a",
+            "a'",
+            "'a''",
+            "1 -- x",
+            "1 /* x */",
+            "1 + 1",
+            "-(1)",
+            "random()",
+            "pg_sleep(1)",
+            "now()()",
+            "current_timestamp(123)",
+            "nextval('s')",
+            "lower('A')",
+            "sysdate()",
+            # typographic quotes
+            "’a’",
+            # fullwidth letters
+            "ｎｏｗ()",
+            "",
+            "default",
+            "id",
+            "e'a'",
+        );
+
+        #! native default values that are a function of another driver only
+        const OtherDriverDefaults = {
+            "sqlite3": ("now()", "getdate()", "sysdate", "'a'::text", "now(1)"),
+            "pgsql": ("getdate()", "sysdate", "curdate()", "now(1)"),
+        };
+
+        #! the entry points of native types, with a valid type of every driver
+        const TypeEntries = ("Table constructor native_type", "setupTable native_type", "column driver native_type",
+            "addColumn native_type", "getAddColumnSql native_type", "modifyColumn native_type",
+            "getModifyColumnSql native_type");
+
+        #! the entry points of native default values
+        const DefaultEntries = ("column driver default_value_native", "addColumn default_value_native",
+            "getModifyColumnSql default_value_native");
+
+        #! the entry points of index columns
+        const IndexEntries = ("makeTable index column", "addIndex column", "getAddIndexSql column");
+
+        #! names that are only a name, with an optional schema
+        const ValidSqlNames = ("s", "S_1", "_s", "s$1", "a.b", "A_1.b$2", "_._");
+
+        #! names that are not only a name
+        const InvalidSqlNames = ("", "1s", "$s", "s.", ".s", "a.b.c", "a..b", "a b", " s", "s ", "\"s\"", "\"a\".s",
+            "[s]", "`s`", "s;", "s--", "s/**/", "s'", "x'); drop table t_data; --", "s\n", "s\t", "s-1", "s#",
+            "#s", "@s", "s(1)", "nextval('s')",
+            # a Cyrillic "ѕ"
+            "ѕ",
+            # a fullwidth semicolon
+            "s；drop");
+
+        #! the entry points of the sequence names of insert operators
+        const SequenceEntries = ("insert iop_seq", "insert iop_seq_currval", "getInsertArgs make_iop",
+            "insertWithInfo operator hash", "bulkInsert iop_seq", "bulkInsert iop_seq_currval");
+
+        #! index expressions
+        const IndexExpressions = ("(id + 1)", "lower(id)", "id desc", "id); drop table t_data; --");
+    }
+
+    private {
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        bool have_sqlite;
+        bool have_pgsql;
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SQL fragments of structured descriptions in a sandbox that refuses SQL text", "1.0") {
+        addTestCase("native type grammar", \nativeTypeGrammarTest());
+        addTestCase("native default grammar", \nativeDefaultGrammarTest());
+        addTestCase("fragment kinds", \fragmentKindsTest());
+        addTestCase("name grammar", \sqlNameGrammarTest());
+        foreach string name in (("sqlite", "pgsql")) {
+            string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
+            addTestCase(db_name + ": native types", \nativeTypeTest(), name);
+            addTestCase(db_name + ": native default values", \nativeDefaultTest(), name);
+            addTestCase(db_name + ": index expressions", \indexTest(), name);
+            addTestCase(db_name + ": temporary tables", \tempTableTest(), name);
+            addTestCase(db_name + ": data provider indexes", \dataProviderTest(), name);
+            addTestCase(db_name + ": the library's own description", \libraryDescriptionTest(), name);
+            addTestCase(db_name + ": sequence names", \sequenceNameTest(), name);
+            addTestCase(db_name + ": sequence names through a data provider", \dataProviderSequenceTest(), name);
+            addTestCase(db_name + ": native bulk load names", \bulkLoadNameTest(), name);
+            addTestCase(db_name + ": library code that sets up a table from the database", \libraryCallerTest(), name);
+        }
+        addTestCase("PostgreSQL: partial indexes", \partialIndexTest(), "pgsql");
+        addTestCase("PostgreSQL: partitions", \partitionTest(), "pgsql");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the library's own code is exempt only for library code (qore#7860): run the test with run_tests.sh, or with
+        # the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        have_sqlite = True;
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilSqlFragments");
+            have_pgsql = True;
+            Datasource ds(PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL));
+            ds.exec("create table t_data (id integer)");
+            ds.exec("insert into t_data values (1)");
+            ds.exec("create table t_seq (id integer, v integer)");
+            ds.exec("create sequence s_fr");
+            ds.exec("create sequence \"s fr\"");
+            ds.commit();
+            ds.close();
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        if (have_pgsql) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the native type grammar, without a sandbox
+    nativeTypeGrammarTest() {
+        foreach hash<auto> i in (ValidTypes.pairIterator()) {
+            foreach string t in (i.value) {
+                assertTrue(sqlutil_native_type_is_structured(t, i.key), sprintf("%s: %y", i.key, t));
+                assertTrue(sqlutil_native_type_is_structured(t), sprintf("no driver: %y", t));
+                assertTrue(sqlutil_sql_fragment_is_structured("native_type", t, i.key), sprintf("kind: %y", t));
+            }
+        }
+        foreach string t in (InvalidTypes + ("",)) {
+            foreach string drv in (("sqlite3", "pgsql", "mysql", "oracle", "freetds", "firebird")) {
+                assertFalse(sqlutil_native_type_is_structured(t, drv), sprintf("%s: %y", drv, t));
+            }
+            assertFalse(sqlutil_native_type_is_structured(t), sprintf("no driver: %y", t));
+            assertFalse(sqlutil_sql_fragment_is_structured("native_type", t, "pgsql"), sprintf("kind: %y", t));
+        }
+        foreach hash<auto> i in (OtherDriverTypes.pairIterator()) {
+            foreach string t in (i.value) {
+                assertFalse(sqlutil_native_type_is_structured(t, i.key), sprintf("%s: %y", i.key, t));
+            }
+        }
+        # the qualifiers of the drivers
+        map assertTrue(sqlutil_native_type_is_structured($1, "mysql"), $1), ("int unsigned", "INT UNSIGNED",
+            "int(11) unsigned zerofill", "bigint signed", "varchar(10) character set utf8mb4",
+            "varchar(10) charset latin1", "varchar(10) binary", "tinyint(1)");
+        map assertFalse(sqlutil_native_type_is_structured($1, "mysql"), $1), ("int[]", "varchar(10) character set",
+            "varchar(10) charset", "varchar(10) character set utf8;", "int unsigned unsigned x", "int zerofill(1)(2)",
+            "enum('a','b')", "set('a')", "int unsigned comment 'x'", "varchar(10) character set 'x'",
+            "varchar(10) character set a.b", "varchar(10) charset utf8 x");
+        map assertTrue(sqlutil_native_type_is_structured($1, "firebird"), $1), ("blob sub_type text",
+            "blob sub_type 1 segment size 80", "varchar(10) character set utf8", "double precision");
+        map assertFalse(sqlutil_native_type_is_structured($1, "firebird"), $1), ("blob sub_type",
+            "blob segment size", "int unsigned", "blob sub_type text text");
+        map assertTrue(sqlutil_native_type_is_structured($1, "oracle"), $1), ("varchar2(10 char)",
+            "varchar2(10 BYTE)", "number(*,0)", "number(10,-2)", "timestamp(6) with local time zone",
+            "interval year(2) to month", "interval day(2) to second(6)", "long raw", "nvarchar2(10)");
+        map assertFalse(sqlutil_native_type_is_structured($1, "oracle"), $1), ("varchar2(10 bits)", "number(-1)",
+            "number(10,--2)", "number(1-0)", "int[]", "interval year to");
+        map assertTrue(sqlutil_native_type_is_structured($1, "freetds"), $1), ("nvarchar(max)", "datetime2(7)",
+            "varbinary(MAX)", "dbo.mytype");
+        # array brackets only at the end, for PostgreSQL
+        map assertFalse(sqlutil_native_type_is_structured($1, "pgsql"), $1), ("int[1] x", "int[a]", "int[",
+            "int]", "[]", "int[]x", "int[-1]", "int[1 ]");
+        # not a string
+        map assertFalse(sqlutil_native_type_is_structured($1, "pgsql"), sprintf("%y", $1)), (1, NOTHING, ("int",),
+            {"a": "int"}, <696e74>);
+        # longer than 256 characters
+        assertFalse(sqlutil_native_type_is_structured(strmul("x", 257), "pgsql"));
+        assertTrue(sqlutil_native_type_is_structured(strmul("x", 256), "pgsql"));
+    }
+
+    #! the native default value grammar, without a sandbox
+    nativeDefaultGrammarTest() {
+        foreach hash<auto> i in (ValidDefaults.pairIterator()) {
+            foreach auto v in (i.value) {
+                assertTrue(sqlutil_native_default_is_structured(v, i.key), sprintf("%s: %y", i.key, v));
+                assertTrue(sqlutil_native_default_is_structured(v), sprintf("no driver: %y", v));
+                assertTrue(sqlutil_sql_fragment_is_structured("default_value_native", v, i.key),
+                    sprintf("kind: %y", v));
+            }
+        }
+        foreach string v in (InvalidDefaults) {
+            foreach string drv in (("sqlite3", "pgsql", "mysql", "oracle", "freetds", "sybase", "firebird")) {
+                assertFalse(sqlutil_native_default_is_structured(v, drv), sprintf("%s: %y", drv, v));
+            }
+            assertFalse(sqlutil_native_default_is_structured(v), sprintf("no driver: %y", v));
+            assertFalse(sqlutil_sql_fragment_is_structured("default_value_native", v, "pgsql"),
+                sprintf("kind: %y", v));
+        }
+        foreach hash<auto> i in (OtherDriverDefaults.pairIterator()) {
+            foreach string v in (i.value) {
+                assertFalse(sqlutil_native_default_is_structured(v, i.key), sprintf("%s: %y", i.key, v));
+            }
+        }
+        # the forms of each function: the name alone, with empty parentheses, with a precision
+        assertTrue(sqlutil_native_default_is_structured("current_timestamp(6)", "mysql"));
+        assertTrue(sqlutil_native_default_is_structured("current_timestamp()", "mysql"));
+        assertFalse(sqlutil_native_default_is_structured("current_timestamp()", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("now", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("current_date(3)", "pgsql"));
+        assertTrue(sqlutil_native_default_is_structured("sysdate", "oracle"));
+        assertFalse(sqlutil_native_default_is_structured("sysdate()", "oracle"));
+        assertTrue(sqlutil_native_default_is_structured("systimestamp(3)", "oracle"));
+        assertTrue(sqlutil_native_default_is_structured("GETDATE()", "freetds"));
+        assertTrue(sqlutil_native_default_is_structured("newid()", "freetds"));
+        assertFalse(sqlutil_native_default_is_structured("newid()", "sqlite3"));
+        assertTrue(sqlutil_native_default_is_structured("getdate()", "sybase"));
+        assertTrue(sqlutil_native_default_is_structured("utc_timestamp(3)", "mysql"));
+        assertTrue(sqlutil_native_default_is_structured("localtime(2)", "firebird"));
+        assertFalse(sqlutil_native_default_is_structured("now()", "firebird"));
+        # a cast only for PostgreSQL, to a type name, of a literal
+        assertFalse(sqlutil_native_default_is_structured("'a'::text", "mysql"));
+        assertFalse(sqlutil_native_default_is_structured("'a'::text; drop table t_data", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("'a'::text::int", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("'a'::\"text\"", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("now()::text", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("'a'::int unsigned", "pgsql"));
+        assertTrue(sqlutil_native_default_is_structured("-1.5::numeric(10,2)", "pgsql"));
+        # NUL characters and backslashes in a string literal
+        assertFalse(sqlutil_native_default_is_structured("'a\x00'", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("'a\\b'", "pgsql"));
+        # other types and sizes
+        map assertTrue(sqlutil_native_default_is_structured($1, "pgsql"), sprintf("%y", $1)), NonStringDefaults;
+        assertTrue(sqlutil_native_default_is_structured("now(1)", "mysql"));
+        map assertFalse(sqlutil_native_default_is_structured($1, "pgsql"), sprintf("%y", $1)), (2026-01-01,
+            ("1",), {"a": 1}, <31>);
+        assertTrue(sqlutil_native_default_is_structured("'" + strmul("a", 3998) + "'", "pgsql"));
+        assertFalse(sqlutil_native_default_is_structured("'" + strmul("a", 3999) + "'", "pgsql"));
+    }
+
+    #! the kinds of the fragments
+    fragmentKindsTest() {
+        assertEq(("native_type", "default_value_native", "sql_name"),
+            (map $1.key, SqlFragmentKinds.pairIterator(), $1.value));
+        foreach string kind in (keys SqlFragmentKinds) {
+            if (!SqlFragmentKinds{kind}) {
+                assertFalse(sqlutil_sql_fragment_is_structured(kind, "id", "pgsql"), kind);
+                assertFalse(sqlutil_sql_fragment_is_structured(kind, NOTHING), kind);
+            }
+        }
+        assertThrows("SQL-FRAGMENT-ERROR", \sqlutil_sql_fragment_is_structured(), ("native", "int"));
+        # nothing is checked for code that no sandbox governs
+        sqlutil_check_caller_sql_fragment(NOTHING, "index_where", "1 = 1", NOTHING, "x");
+        sqlutil_check_caller_sql_fragment(NOTHING, "native_type", "int; drop table t_data", NOTHING, "x");
+        assertEq(NOTHING, sqlutil_check_caller_sql_fragment(NOTHING, "unknown", NOTHING, NOTHING, "x"));
+    }
+
+    #! the name grammar, without a sandbox
+    sqlNameGrammarTest() {
+        foreach string n in (ValidSqlNames) {
+            assertTrue(sqlutil_sql_name_is_structured(n), sprintf("%y", n));
+            assertTrue(sqlutil_sql_fragment_is_structured("sql_name", n), sprintf("kind: %y", n));
+        }
+        foreach string n in (InvalidSqlNames) {
+            assertFalse(sqlutil_sql_name_is_structured(n), sprintf("%y", n));
+            assertFalse(sqlutil_sql_fragment_is_structured("sql_name", n, "pgsql"), sprintf("kind: %y", n));
+        }
+        # not a string
+        map assertFalse(sqlutil_sql_name_is_structured($1), sprintf("%y", $1)), (1, NOTHING, ("s",), {"s": 1},
+            <73>);
+        # at most 256 characters
+        assertTrue(sqlutil_sql_name_is_structured(strmul("s", 256)));
+        assertFalse(sqlutil_sql_name_is_structured(strmul("s", 257)));
+        assertTrue(sqlutil_sql_name_is_structured(strmul("s", 127) + "." + strmul("s", 128)));
+        assertFalse(sqlutil_sql_name_is_structured(strmul("s", 128) + "." + strmul("s", 128)));
+    }
+
+    #! the sequence names of insert operators: a name is taken, any other is refused, also where the immediate caller
+    #! of SqlUtil is library code (on PostgreSQL, the driver module, which overrides the insert, and which writes the
+    #! SQL of a bulk insert itself); SQLite has no sequences: its tables do not have the operators, which are refused
+    #! as for the host, but a name that is not only a name is refused first
+    sequenceNameTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = ();
+        foreach string entry in (SequenceEntries) {
+            list<string> valid = ("s_fr",);
+            list<string> invalid = ("\"s fr\"", "x'); drop table t_data; --", "s_fr; drop table t_data");
+            if (name == "pgsql") {
+                cases += map ("entry": entry, "value": $1, "ok": True), valid;
+                # the host takes a quoted name, which a tenant that gives no SQL text cannot give
+                cases += {"entry": entry, "value": "\"s fr\"", "ok": False, "host_ok": entry !~ /currval/};
+                cases += map ("entry": entry, "value": $1, "ok": False), invalid[1..];
+            } else {
+                # the name is checked before the operator, which SQLite does not have (the currval case inserts
+                # with iop_seq("s_fr") first, which fails there)
+                cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": False), valid;
+                cases += map ("entry": entry, "value": $1, "ok": entry =~ /currval/, "host_ok": False), invalid;
+            }
+        }
+        check(name, cases);
+    }
+
+    #! the sequence names of insert operators in the records of a table data provider: a name that is not only a name
+    #! is refused with DB-SANDBOX-ERROR itself (not wrapped in CREATE-RECORD-ERROR), and the message names it; a name
+    #! with a schema is taken (on SQLite, whose tables have no sequence operators, as for the host)
+    dataProviderSequenceTest(string name) {
+        checkDb(name);
+        string schema = name == "pgsql" ? PgsqlRunSchema::getName() : "main";
+        list<string> valid = ("s_fr", schema + ".s_fr");
+        list<string> invalid = ("\"s fr\"", "x'); drop table t_data; --", "a.b.s_fr", "s_fr; drop table t_data");
+        list<hash<auto>> cases = ();
+        foreach string entry in (("DbTableDataProvider createRecord", "DbTableDataProvider createRecord currval",
+                "DbTableDataProvider createRecordsBulk", "DbTableDataProvider createRecordsBulk hash",
+                "DbTableDataProvider createRecordsShape", "DbTableDataProvider createRecordsBulk DataFrame",
+                "DbTableDataProvider createRecordsBulk stream",
+                "DbTableDataProvider createRecordsBulk iterator", "DbTableDataProvider bulk inserter")) {
+            cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": name == "pgsql"), valid;
+            # the host takes a quoted name of a sequence that it has
+            # on SQLite the currval case inserts with iop_seq("s_fr") first, which fails there
+            cases += map ("entry": entry, "value": $1, "ok": name == "sqlite" && entry =~ /currval/,
+                "host_ok": name == "pgsql" && $1 == "\"s fr\"" && entry !~ /currval/), invalid;
+        }
+        check(name, cases);
+        # the error of a refused name is DB-SANDBOX-ERROR itself, and names the argument
+        foreach bool strict in ((False, True)) {
+            Program p = tenant(name, sprintf("frdps-%s-%d-%d", name, strict, ++seq), strict, False);
+            Datasource ds(connstr(name));
+            on_exit ds.rollback();
+            SandboxManager::transferObjectToProgram(ds, p);
+            foreach hash<auto> c in (cases) {
+                if (c.ok) {
+                    continue;
+                }
+                hash<auto> res = p.callFunction("run", ds, c.entry, c.value, Drivers{name}, sprintf("m%d", ++seq));
+                string what = sprintf("%s: %s: %s: %y", name, strict ? "strict tenant" : "tenant", c.entry, c.value);
+                assertEq("DB-SANDBOX-ERROR", res.err, what);
+                assertTrue(res.desc.find(sprintf("the sequence name %y of insert operator", c.value)) >= 0,
+                    what + ": " + res.desc);
+            }
+        }
+    }
+
+    #! the table and column names of a native bulk load (a method of the core, which the driver writes into the SQL):
+    #! names are taken, any other is refused before the driver is called, with a datasource and a pool (SQLite has
+    #! no native bulk load: names are refused before the driver's capabilities are checked, others are refused by the
+    #! core as for the host)
+    bulkLoadNameTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = (
+            {"table": "t_seq", "columns": ("id", "v"), "ok": True},
+            {"table": "t_seq", "columns": ("v",), "ok": True},
+            # empty names are refused by the core first, as for the host
+            {"table": "", "columns": ("id",), "ok": True},
+            {"table": "t_seq (id) from stdin; drop table t_data; copy t_seq", "columns": ("id",), "ok": False},
+            {"table": "\"t_seq\"", "columns": ("id",), "ok": False},
+            {"table": "t_seq;", "columns": ("id",), "ok": False},
+            {"table": "t seq", "columns": ("id",), "ok": False},
+            {"table": "a.b.t_seq", "columns": ("id",), "ok": False},
+            {"table": "t_seq", "columns": ("id) from stdin; drop table t_data; copy t_seq (id",), "ok": False},
+            {"table": "t_seq", "columns": ("id", "\"v\""), "ok": False},
+            {"table": "t_seq", "columns": ("id", "v -- x"), "ok": False},
+            {"table": "t_seq", "columns": ("id", ""), "ok": False},
+            # at most 256 bytes: the database refuses the longest name as the host's
+            {"table": strmul("t", 256), "columns": ("id",), "ok": True, "host_ok": False},
+            {"table": strmul("t", 257), "columns": ("id",), "ok": False},
+            {"table": "t_seq", "columns": (strmul("c", 257),), "ok": False},
+            {"table": "1t_seq", "columns": ("id",), "ok": False},
+            {"table": "s..t_seq", "columns": ("id",), "ok": False},
+            {"table": ".t_seq", "columns": ("id",), "ok": False},
+            {"table": "t_seq.", "columns": ("id",), "ok": False},
+        );
+        string what_db = name == "sqlite" ? "SQLite" : "PostgreSQL";
+        Program h = hostProgram(name);
+        foreach bool pool in ((False, True)) {
+            # the host's results, each on a connection of its own
+            list<string> expected = map h.callFunction("bulk", newDs(name, pool), $1.table, $1.columns), cases;
+            foreach hash<auto> c in (cases) {
+                string what = sprintf("host: %s: pool %y: %y %y", what_db, pool, c.table, c.columns);
+                assertNeq("DB-SANDBOX-ERROR", expected[$#], what);
+                if (c.host_ok ?? (c.ok && c.table)) {
+                    assertEq(name == "sqlite" ? "DBI-BULK-LOAD-ERROR" : "started", expected[$#], what);
+                }
+            }
+            foreach bool strict in ((False, True)) {
+                foreach bool raw_sql in ((False, True)) {
+                    Program p = tenant(name, sprintf("frb-%s-%d-%d-%d-%d", name, pool, strict, raw_sql, ++seq),
+                        strict, raw_sql);
+                    foreach hash<auto> c in (cases) {
+                        AbstractDatasource ds = newDs(name, pool);
+                        SandboxManager::transferObjectToProgram(ds, p);
+                        string res = p.callFunction("bulk", ds, c.table, c.columns);
+                        string what = sprintf("%s: pool %y: %s, SQL text %s: %y %y", what_db, pool,
+                            strict ? "strict tenant" : "tenant", raw_sql ? "allowed" : "refused", c.table, c.columns);
+                        assertEq((!raw_sql && !c.ok) ? "DB-SANDBOX-ERROR" : expected[$#], res, what);
+                    }
+                }
+            }
+        }
+        # the table that the injection attempts named is still there (each SQLite connection has a database of its own)
+        if (name == "pgsql") {
+            Datasource hds(connstr(name));
+            on_exit hds.close();
+            assertEq(1, hds.selectRow("select count(*) as c from t_data").c);
+        }
+    }
+
+    #! a datasource or a pool for the database
+    private AbstractDatasource newDs(string name, bool pool) {
+        string cs = connstr(name);
+        return pool ? new DatasourcePool(cs) : new Datasource(cs);
+    }
+
+    #! native types: every value at the first entry point, one valid and one invalid value at the others
+    nativeTypeTest(string name) {
+        checkDb(name);
+        string drv = Drivers{name};
+        list<hash<auto>> cases = ();
+        cases += map ("entry": "makeTable native_type", "value": $1, "ok": True), ValidTypes{drv};
+        cases += map ("entry": "makeTable native_type", "value": $1, "ok": False), InvalidTypes + OtherDriverTypes{drv};
+        foreach string entry in (TypeEntries) {
+            # SQLite cannot change the type of a column
+            cases += {"entry": entry, "value": ValidTypes{drv}[2], "ok": True,
+                "host_ok": name != "sqlite" || entry !~ /odify/};
+            cases += {"entry": entry, "value": "int; drop table t_data", "ok": False};
+            cases += {"entry": entry, "value": "int /* x */", "ok": False};
+        }
+        check(name, cases);
+    }
+
+    #! native default values
+    nativeDefaultTest(string name) {
+        checkDb(name);
+        string drv = Drivers{name};
+        list<hash<auto>> cases = ();
+        cases += map ("entry": "makeTable default_value_native", "value": $1, "ok": True), ValidDefaults{drv};
+        cases += map ("entry": "makeTable default_value_native", "value": $1, "ok": False),
+            InvalidDefaults + OtherDriverDefaults{drv};
+        foreach string entry in (DefaultEntries) {
+            # SQLite cannot change the default value of a column
+            cases += {"entry": entry, "value": ValidDefaults{drv}[4], "ok": True,
+                "host_ok": name != "sqlite" || entry !~ /odify/};
+            cases += {"entry": entry, "value": "(select 1)", "ok": False};
+            cases += {"entry": entry, "value": "'a'; drop table t_data; --", "ok": False};
+        }
+        check(name, cases);
+    }
+
+    #! index expressions are refused; a column of the table is not
+    indexTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = ();
+        foreach string entry in (IndexEntries) {
+            cases += {"entry": entry, "value": "id", "ok": True};
+            cases += map ("entry": entry, "value": $1, "ok": False), IndexExpressions;
+        }
+        check(name, cases);
+    }
+
+    #! the predicate of a partial index is refused (PostgreSQL: the only driver with the option)
+    partialIndexTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = ();
+        foreach string entry in (("makeTable index where", "addIndex where", "getAddIndexSql where",
+                "index driver where")) {
+            cases += {"entry": entry, "value": "id > 0", "ok": False};
+            cases += {"entry": entry, "value": "id > 0; drop table t_data", "ok": False};
+        }
+        # the structured equivalent: an index of the column
+        cases += {"entry": "makeTable index column", "value": "id", "ok": True};
+        check(name, cases);
+    }
+
+    #! the SQL bounds and driver blocks of partitions, and the driver block and automatic policy of a strategy are
+    #! refused; typed bounds and values are not
+    partitionTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = (
+            {"entry": "partition typed bounds", "value": (0, 10), "ok": True},
+            {"entry": "partition values", "value": (1, 2), "ok": True},
+            {"entry": "getAddPartitionSql typed bounds", "value": (10, 20), "ok": True},
+            {"entry": "partition bound_from_sql", "value": "0", "ok": False},
+            {"entry": "partition bound_from_sql", "value": "0) to (10); drop table t_data; --", "ok": False},
+            {"entry": "partition bound_to_sql", "value": "10", "ok": False},
+            # each SQL bound is refused on its own, before the bounds are checked as a pair
+            {"entry": "partition one sql bound", "value": {"bound_from_sql": "0"}, "ok": False},
+            {"entry": "partition one sql bound", "value": {"bound_to_sql": "10"}, "ok": False},
+            {"entry": "partition bound_sql", "value": "for values from (0) to (10)", "ok": False},
+            {"entry": "partition values_sql", "value": "1, 2", "ok": False},
+            # the driver block of a partition is merged into it, and its keys are checked as the partition's
+            {"entry": "partition driver bounds", "value": {"pgsql": {"bound_sql": "for values from (0) to (10)"}},
+                "ok": False},
+            {"entry": "partition driver bounds", "value": {"pgsql": {"bound_from_sql": "0", "bound_to_sql": "10"}},
+                "ok": False},
+            {"entry": "partition driver", "value": {"pgsql": {}}, "ok": True},
+            {"entry": "partition driver bounds", "value": {"pgsql": {"bound_from": 0, "bound_to": 10}}, "ok": True},
+            {"entry": "partition strategy driver", "value": {"pgsql": {}}, "ok": False},
+            {"entry": "partition strategy auto", "value": {"interval": "1"}, "ok": False},
+            {"entry": "getAddPartitionSql bound_from_sql", "value": "10", "ok": False},
+            {"entry": "findPartitionBySpec bound_sql", "value": "for values from (0) to (10)", "ok": False},
+        );
+        check(name, cases);
+    }
+
+    #! the native column definitions of a temporary table are refused, also with a valid type; Qore types are not
+    tempTableTest(string name) {
+        checkDb(name);
+        string drv = Drivers{name};
+        check(name, (
+            {"entry": "createTempTable qore_type", "value": {"qore_type": Type::Int}, "ok": True},
+            {"entry": "createTempTable qore_type", "value": {"qore_type": Type::String, "size": 10,
+                "default_value": "a"}, "ok": True},
+            {"entry": "createTempTable native_type", "value": {"native_type": "integer"}, "ok": False},
+            {"entry": "createTempTable default_value_native", "value": {"qore_type": Type::Int,
+                "default_value": "1", "default_value_native": True}, "ok": False},
+            {"entry": "createTempTable driver", "value": {"qore_type": Type::Int, "driver": {drv: {"notnull": True}}},
+                "ok": False},
+        ));
+    }
+
+    #! the predicate and the driver block of an index of a data provider description are refused; a subclass that
+    #! takes every option is refused itself
+    dataProviderTest(string name) {
+        checkDb(name);
+        string drv = Drivers{name};
+        check(name, (
+            {"entry": "makeTableDesc index", "value": {"columns": ("id",)}, "ok": True},
+            {"entry": "makeTableDesc index", "value": {"columns": ("id",), "where": "id > 0"}, "ok": False},
+            {"entry": "makeTableDesc index", "value": {"columns": ("id",), "driver": {drv: {}}}, "ok": False},
+            # a tenant that refuses SQL text creates no object of a data provider class of its own (qore#9135), so it
+            # is refused also with a structured index; the host and a tenant that allows SQL text create it
+            {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",)}, "ok": False, "host_ok": True},
+            {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",), "where": "id > 0"}, "ok": False},
+            {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",), "driver": {drv: {}}},
+                "ok": False},
+        ));
+    }
+
+    #! the template of a recursive query is a description that the library writes: the type names of its casts are
+    #! not checked as the caller's native types
+    libraryDescriptionTest(string name) {
+        checkDb(name);
+        check(name, (
+            {"entry": "recursive cast", "value": "big integer", "ok": True},
+            {"entry": "recursive cast", "value": "integer", "ok": True},
+        ));
+    }
+
+    #! the code of a library module that sets up a table from a description that it read from the database (a data
+    #! provider that adds a field) is not refused the fragments of the description: an index expression, the
+    #! predicate of a partial index and the native types of the database
+    libraryCallerTest(string name) {
+        checkDb(name);
+        foreach bool strict in ((False, True)) {
+            foreach bool raw_sql in ((False, True)) {
+                string label = sprintf("%s, SQL text %s", strict ? "strict tenant" : "tenant",
+                    raw_sql ? "allowed" : "refused");
+                Program p = tenant(name, sprintf("frl-%s-%d-%d-%d", name, strict, raw_sql, ++seq), strict, raw_sql);
+                string cs = connstr(name);
+                string table = sprintf("t_cat_%d", ++seq);
+                {
+                    # the host creates the table
+                    Datasource hds(cs);
+                    on_exit hds.close();
+                    if (name == "sqlite") {
+                        # SQLite reads an expression index from the database without its columns
+                        hds.exec(sprintf("create table %s (id integer primary key autoincrement, "
+                            "c varchar(10), d timestamp)", table));
+                        hds.exec(sprintf("create index %s_ixc on %s (c)", table, table));
+                    } else {
+                        hds.exec(sprintf("create table %s (id serial primary key, c character varying(10), "
+                            "d timestamp(3) with time zone, e numeric(10,2), f int[])", table));
+                        hds.exec(sprintf("create index %s_ixw on %s (c) where c is not null", table, table));
+                        hds.exec(sprintf("create index %s_ixe on %s (lower(c))", table, table));
+                    }
+                    hds.commit();
+                }
+                Datasource ds(cs);
+                on_exit ds.rollback();
+                SandboxManager::transferObjectToProgram(ds, p);
+                assertEq("ok", p.callFunction("add_field", ds, table, "n"), sprintf("%s: %s", name, label));
+                # the field was added
+                Datasource hds(cs);
+                on_exit hds.close();
+                assertTrue(AbstractTable::getTable(hds, table).describe().hasKey("n"), sprintf("%s: %s: the field",
+                    name, label));
+            }
+        }
+    }
+
+    #! skips the test if the database is not available
+    private checkDb(string name) {
+        if (!(name == "sqlite" ? have_sqlite : have_pgsql)) {
+            testSkip(skips{name});
+        }
+    }
+
+    #! a Program of the host, which no sandbox governs
+    private Program hostProgram(string name) {
+        Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map h.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "dataframe");
+        h.parse(Source, "host");
+        return h;
+    }
+
+    #! a datasource string for a database with the table t_data (id 1): a new SQLite file in the root of the
+    #! sandboxes, or the run's PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+            Datasource ds(cs);
+            ds.exec("create table t_data (id integer)");
+            ds.exec("insert into t_data values (1)");
+            ds.exec("create table t_seq (id integer, v integer)");
+            ds.commit();
+            ds.close();
+            return cs;
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a Program of a tenant that refuses SQL text or not; \a strict leaves out the uncontrolled APIs
+    private Program tenant(string name, string domain, bool strict, bool raw_sql) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "dataframe");
+        p.parse(Source, "code");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        sm.setRawSqlAllowed(raw_sql);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! runs the cases in the host and in tenants with and without uncontrolled APIs, refusing SQL text and not, on a
+    #! datasource that the tenant owns: a case that is not \c ok is refused with DB-SANDBOX-ERROR when SQL text is
+    #! refused; every other case gives the host's result and SQL
+    private check(string name, list<hash<auto>> cases) {
+        string drv = Drivers{name};
+        Program h = hostProgram(name);
+        string hcs = connstr(name);
+        Datasource hds(hcs);
+        on_exit hds.rollback();
+        list<hash<auto>> expected = map h.callFunction("run", hds, $1.entry, $1.value, drv, sprintf("h%d", ++seq)),
+            cases;
+        # the host is never refused, and a structured case succeeds
+        foreach hash<auto> c in (cases) {
+            hash<auto> e = expected[$#];
+            assertNeq("DB-SANDBOX-ERROR", e.r, sprintf("host: %s: %y", c.entry, c.value));
+            if (c.host_ok ?? (c.ok && c.entry !~ /^recursive cast/)) {
+                assertEq("ok", e.r, sprintf("host: %s: %y", c.entry, c.value));
+            }
+        }
+        foreach bool strict in ((False, True)) {
+            foreach bool raw_sql in ((False, True)) {
+                string label = sprintf("%s, SQL text %s", strict ? "strict tenant" : "tenant",
+                    raw_sql ? "allowed" : "refused");
+                Program p = tenant(name, sprintf("fr-%s-%d-%d-%d", name, strict, raw_sql, ++seq), strict, raw_sql);
+                string cs = connstr(name);
+                Datasource ds(cs);
+                on_exit ds.rollback();
+                SandboxManager::transferObjectToProgram(ds, p);
+                foreach hash<auto> c in (cases) {
+                    hash<auto> res = p.callFunction("run", ds, c.entry, c.value, drv, sprintf("t%d", ++seq));
+                    string what = sprintf("%s: %s: %s: %y", name, label, c.entry, c.value);
+                    if (!raw_sql && !c.ok) {
+                        assertEq("DB-SANDBOX-ERROR", res.r, what);
+                    } else {
+                        hash<auto> e = expected[$#];
+                        assertEq(e.r, res.r, what);
+                        assertEq(e.sql, res.sql, what + ": the SQL");
+                    }
+                }
+            }
+        }
+    }
+}

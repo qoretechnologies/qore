@@ -1232,7 +1232,8 @@ static bool write_slot_CLOSURE_CREATE(AOTExprSlotWriteCtx& ctx) {
             // in the slot domain of the closure's parent, so that a closure in the default value binds the variables
             // that it captures by their slots, as the closure's own captures do (issue #5903)
             if (!qoreAOTWriteDefaultArgValuePayload(ctx.writer, sig->getDefaultArgList()[p],
-                    "closure", ucf->getName(), pname, &default_error, &ctx.parent_locals)) {
+                    "closure", ucf->getName(), pname, &default_error, &ctx.parent_locals,
+                    ctx.const_reverse_map)) {
                 return false;
             }
         }

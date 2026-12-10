@@ -227,14 +227,10 @@ public class AgUiHttpAgent {
         }
     }
 
-    #! Returns the request path from the endpoint URL
+    #! Returns the request target from the endpoint URL: its path and query, encoded, without any fragment, and always
+    #! starting with "/" (qore#9089)
     private string getPath() {
-        hash<UrlInfo> u = parse_url(url);
-        string path = u.path ?? "/";
-        if (path[0] != "/") {
-            path = "/" + path;
-        }
-        return path;
+        return Util::get_http_request_target(url);
     }
 }
 

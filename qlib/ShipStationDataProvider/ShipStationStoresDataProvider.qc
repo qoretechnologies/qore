@@ -101,7 +101,7 @@ public class ShipStationStoresDataProvider inherits ShipStationDataProviderBase 
             params.marketplaceId = search_options.marketplaceId;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         auto response = doGet("/stores", params);
         list<hash<auto>> records = response.typeCode() == NT_LIST

@@ -309,8 +309,13 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
                 return str->substr(start, stop - start + 1, xsink);
             }
 
-            SimpleRefHolder<QoreStringNode> tmp(str->reverse());
-            return tmp->substr(seq_size - start - 1, start - stop + 1, xsink);
+            // a descending range is the reverse of the ascending range of the same offsets, so its encoding is the
+            // one that reverse() gives that part (qore#8762)
+            SimpleRefHolder<QoreStringNode> part(str->substr(stop, start - stop + 1, xsink));
+            if (!part) {
+                return QoreValue();
+            }
+            return part->reverse();
         }
         case NT_BINARY: {
             if (empty) {

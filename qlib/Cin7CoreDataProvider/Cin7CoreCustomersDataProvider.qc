@@ -156,7 +156,7 @@ public class Cin7CoreCustomersDataProvider inherits Cin7CoreDataProviderBase {
             params.Limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/Customer", params);
         list<hash<auto>> records = response.CustomerList ?? ();

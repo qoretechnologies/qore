@@ -301,17 +301,50 @@ while (i.next()) {
     "convert_encoding()", concatenation, comparison, and every other conversion of the string to another encoding
     (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
     to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
-    which give big-endian text without the BOM; without a BOM, the string is big-endian.  Slices and mutations that
-    drop or move a leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
-    @ref Qore::split() "split()", @ref Qore::join() "join()", and @ref Qore::strmul() "strmul()") tag the resulting
-    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and raise
-    \c ENCODING-CONVERSION-ERROR in \c split(), \c join(), and \c strmul() if a truncated code unit follows the BOM
-    (BOM-less odd-length strings keep their raw bytes, matching explicit \c "UTF-16BE").  A slice that does not start
-    at the beginning of the string, a split piece after the first, or a BOM-less @ref Qore::join() "join()" result
-    whose first code unit is U+FEFF or U+FFFE is tagged \c "UTF-16BE" so that character is preserved while ordinary
-    BOM-less slices keep the generic tag.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE"
-    and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
-    order and is not converted, and no BOM is written when text is converted to it.
+    which give big-endian text without the BOM; without a BOM, the string is big-endian.  The parts of such a string
+    that string operations make are tagged by the rule given @ref generic_unicode_string_parts "below".
+    \c split(), \c join(), \c strmul(), and \c + / \c += (on either operand) raise
+    \c ENCODING-CONVERSION-ERROR if a truncated code unit follows a leading BOM (BOM-less odd-length strings keep
+    their raw bytes, matching explicit \c "UTF-16BE" / \c "UTF-32BE").  The generic \c "UTF-32" encoding behaves the
+    same way (using \c "UTF-32LE" and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order
+    at its start gives its byte order and is not converted, and no BOM is written when text is converted to it.
+
+    @anchor generic_unicode_string_parts
+    Every part of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding that a string operation
+    makes is tagged by one rule:
+    - if the string starts with a little-endian BOM, a part that does not keep the BOM at its start is tagged
+      \c "UTF-16LE" or \c "UTF-32LE", the byte order of its text;
+    - otherwise, a part that does not start at the start of the string and that starts with the bytes of a BOM
+      (U+FEFF, or U+FFFE in \c "UTF-16") is tagged \c "UTF-16BE" or \c "UTF-32BE", so that the character is a
+      character of the text and not a BOM (in \c "UTF-32", a leading U+FFFE is not read as a BOM, so such a part
+      keeps \c "UTF-32");
+    - any other part keeps the generic encoding: its text is big-endian without a BOM, or it starts with the BOM of
+      the string.
+
+    Unlike file and stream reads, which tag every chunk after the first with the explicit encoding of the byte order
+    that they found, string operations thus keep ordinary big-endian parts generic.
+
+    The rule applies to:
+    - @ref <string>::substr() "substr()", the @ref list_element_operator_section "[]" operator, @ref extract
+      "extract", \c splice and @ref Qore::ltrim() "ltrim()";
+    - the fields of @ref <string>::split() "split()" and @ref Qore::StringSplitIterator "StringSplitIterator", and
+      the results of @ref Qore::join() "join()" and @ref Qore::strmul() "strmul()";
+    - @ref Qore::Scanner::extractRange() "Scanner::extractRange()", and a line that @ref <string>::getLine()
+      "getLine()" reads;
+    - the result of @ref Qore::replace() "replace()" when the text at the start of the string is replaced, which
+      then starts with the replacement;
+    - text reversed with @ref Qore::reverse() "reverse()" or taken with a descending range of the
+      @ref list_element_operator_section "[]" operator (ex: <tt>str[2..0]</tt>), which starts with the last
+      character of the text; a BOM is a character of the string, as @ref <string>::length() "length()" and the
+      offsets count it, so it ends the result as U+FEFF (a descending range is the reverse of the ascending range of
+      the same offsets);
+    - the characters that the @ref remove "remove" and @ref delete "delete" operators take out of a string with a
+      list of offsets, which are written in the byte order of the string.
+
+    Results made from the text in \c UTF-8 (ex: regular expression captures and substitutions, and the fields of
+    @ref Qore::split() "split()" with a quote character) are converted to big-endian text without a BOM, which is
+    tagged by the same rule as a part that does not start at the start of the string: the generic encoding, or the
+    big-endian encoding if it starts with a BOM look-alike.
 
     The following classes support parsing UTF-16 data by converting it to UTF-8 and processing the UTF-8 data:
     - @ref Qore::DataLineIterator
@@ -352,7 +385,9 @@ while (i.next()) {
     conversion instead, which uses the display width of the argument.
 
     @ref qore_regex "Regular expression" operators and functions convert UTF-16 strings to \c UTF-8 before
-    matching. Captures, split pieces and substitution results use the subject's encoding. Match offsets and
+    matching. Captures, split pieces and substitution results use the subject's encoding (for a subject in the
+    byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding, as @ref generic_unicode_string_parts "above"). Match
+    offsets and
     lengths count bytes in the UTF-8 representation used for matching.
 
     Conversions of UTF-16 strings to numbers, booleans and dates (ex: \c int(), \c float(), \c number(),

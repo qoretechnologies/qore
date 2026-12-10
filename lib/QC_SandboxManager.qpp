@@ -487,7 +487,9 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 // returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
 // SandboxManager::isCodeFromRestrictedProgram())
 static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
-    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
+    // the code of a method of a class whose owning Program has been deleted has unknown restrictions: it fails closed
+    // (qore#8592)
+    if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)) {
         return true;
     }
     // a closure or call reference that restricted code created is that code's
@@ -1712,8 +1714,8 @@ bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
 /** SQL text is an SQL statement or query that the code gives and that the database runs as it is, such as the SQL of
     a \c tryExecRaw() call or of a \c DbExecSqlDataProvider request.  A sandbox that allows it (the default) lets the
     code give it where the rules of the library allow it: on a connection that the code was given or owns (see
-    @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all SQL
-    text (\c DB-SANDBOX-ERROR), also on a datasource that the code owns, such as one that the host transferred to it
+    @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all
+    SQL text (\c DB-SANDBOX-ERROR), also on a datasource that the code owns, such as one that the host transferred to it
     so that it owns its credentials: credential ownership and SQL text are separate permissions.  The code gives no SQL
     text to the \c exec(), \c select*(), \c describe() and \c prepare*() methods of
     @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
@@ -3089,7 +3091,8 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     the %Program that defines a closure, that declares the class of the method that a method reference calls (the
     object's class, which a call dispatches on), or the %Program of a function reference; or when the code that
     created the closure or call reference was restricted so.  It is evaluated at each call, and fails closed: a
-    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted.
+    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted, and so is the code of a
+    method of a class whose %Program has been deleted.
 
     Library code that hands data to code that another component registered with it, such as a request dispatcher that
     calls the callbacks of an application, uses it to give restricted code only what it may see, also when trusted code

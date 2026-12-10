@@ -116,6 +116,16 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
     }
 
     constructor(hash<VectorStoreConfig> config) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's: refused to code whose sandbox
+        # refuses SQL text, as SqlUtil's sqlutil_check_sql_object_class() does (this module does not load SqlUtil;
+        # qore#9135)
+        if (SandboxManager::isFromSandboxedProgram(self) && !SandboxManager::isCallerRawSqlAllowed()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot create an object of class "
+                "%y, which code that a sandbox governs declares: the library runs the SQL that the methods of its "
+                "objects write as its own (SandboxManager::setRawSqlAllowed()); create an object of a class of the "
+                "library",
+                self.className());
+        }
         self.config = config;
 
         if (!config.collection.val()) {
@@ -423,7 +433,7 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
 
         @return the clause, or an empty string if the filter has no criteria
     */
-    private string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
+    private:internal string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
         list<string> where_clauses = ();
         if (filter.where_sql.typeCode() == NT_STRING && filter.where_sql.val()) {
             # Pass-through raw WHERE fragment for users who want full SQL
@@ -442,7 +452,7 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
     }
 
     #! Wraps an identifier in double quotes, escaping any embedded quotes
-    private string quoteIdent(string ident) {
+    private:internal string quoteIdent(string ident) {
         string esc = ident;
         esc =~ s/"/""/g;
         return "\"" + esc + "\"";

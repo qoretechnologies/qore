@@ -1651,9 +1651,10 @@ public namespace Mime {
         }
         # all encoded words are found in one match: matching the rest of the header for each word copied the rest,
         # so that decoding took time that grew with the square of the number of words (issue #6139); each match
-        # gives the text before the word, the charset, the encoding, the encoded text and the end of the word (a
-        # match continues after the last group that it captures), and the last one the text after the last word, if
-        # any
+        # gives five elements: the text before the word, the charset, the encoding, the encoded text and the end of
+        # the word; the first match without a word gives the text after the last word (empty if there is none) and
+        # NOTHING for the other four groups, which it does not set; an empty match at the end of the header can follow
+        # it, and is not used (issue #8957)
         *list<*string> l = (hdr =~ x/(.*?)(?:=\?([^?]+)\?([QqBb])\?([^?]+)(\?=)|\z)/gs);
         if (scan_counting) {
             # the match, the text captured, and the decoded text joined
@@ -1666,7 +1667,7 @@ public namespace Mime {
         int size = l.size();
         for (int i = 0; i < size; i += 5) {
             string pre = l[i];
-            if (i + 1 == size) {
+            if (!exists l[i + 4]) {
                 # the text after the last word
                 rv += pre;
                 break;

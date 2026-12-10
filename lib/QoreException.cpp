@@ -228,8 +228,7 @@ QoreExceptionBase::QoreExceptionBase(const char* n_err, QoreValue n_desc, QoreVa
 QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.type), err(old.err.refSelf()),
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
-        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
-        deleted_obj(old.deleted_obj) {
+        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
@@ -429,6 +428,8 @@ int64 QoreException::getDebugId() {
 
 QoreException* QoreException::rethrow() {
     QoreExceptionHolder e(new QoreException(*this));
+    // Preserve runtime deleted-object identity only across rethrow (not arbitrary stored copies; qore#9112)
+    e->deleted_obj = deleted_obj;
 
     // insert current position as a rethrow entry in the new callstack
     QoreListNode* l = e->callStack;

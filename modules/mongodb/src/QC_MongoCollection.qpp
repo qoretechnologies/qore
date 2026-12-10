@@ -134,7 +134,7 @@ MongoCursor<hash<auto>> MongoCollection::find(*hash<auto> filter, *hash<auto> op
     if (*xsink) {
         return QoreValue();
     }
-    return qore_new_mongo_cursor_object(getProgram(), cursor);
+    return qore_new_mongo_cursor_object(getProgram(), cursor, collection->getErrorMask());
 }
 
 //! Finds a single document in the collection
@@ -332,5 +332,5 @@ MongoCursor<hash<auto>> MongoCollection::aggregate(list<hash<auto>> pipeline) {
     if (*xsink) {
         return QoreValue();
     }
-    return qore_new_mongo_cursor_object(getProgram(), cursor);
+    return qore_new_mongo_cursor_object(getProgram(), cursor, collection->getErrorMask());
 }

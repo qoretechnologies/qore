@@ -103,7 +103,7 @@ public class MailgunRoutesDataProvider inherits MailgunDataProviderBase {
             params.skip = search_options.skip;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet(ApiV3 + "/routes", params);
         list<hash<auto>> records = response.items ?? ();

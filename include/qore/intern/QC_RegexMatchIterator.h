@@ -35,6 +35,8 @@
 #include <qore/QoreIteratorBase.h>
 #include <qore/intern/QoreRegex.h>
 
+#include <memory>
+
 DLLEXPORT extern QoreClass* QC_REGEXMATCHITERATOR;
 DLLEXPORT extern qore_classid_t CID_REGEXMATCHITERATOR;
 
@@ -91,15 +93,13 @@ private:
     uint32_t name_entry_size = 0;
     PCRE2_SPTR name_table = nullptr;
 
-    size_t next_offset = 0;
     size_t match_offset = 0;
     size_t match_length = 0;
     int match_count = 0;
     bool m_valid = false;
     bool exhausted = false;
-    bool utf_validated = false;
-    //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    //! the matches on the subject, as PCRE2's global match loop finds them (qore#8957); created by the first next()
+    std::unique_ptr<QoreRegexGlobalMatch> matches;
 };
 
 #endif

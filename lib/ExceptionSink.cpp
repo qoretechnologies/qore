@@ -1433,8 +1433,9 @@ static bool qore_exception_err_is(const QoreValue& v, const char* str) {
     return sv && !strcmp(sv.c_str(), str);
 }
 
-void qore_es_private::markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj) {
-    if (!xsink || !obj || !xsink->priv->tail) {
+void qore_es_private::markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj,
+        const QoreException* prev_tail) {
+    if (!xsink || !obj || !xsink->priv->tail || xsink->priv->tail == prev_tail) {
         return;
     }
     QoreException* tail = xsink->priv->tail;
@@ -1480,9 +1481,10 @@ static void qore_raise_deleted_object_v(ExceptionSink* xsink, const QoreObject* 
         "pitfalls_background_callref", {},
         {"keep a reference to the object, as in a member or a local variable, while the call can happen",
          "call the method directly, as in \"background obj.method()\", which keeps the object alive"}), nullptr);
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
     xsink->raiseExceptionArg("OBJECT-ALREADY-DELETED", diag.release(), desc.release());
     if (obj) {
-        qore_es_private::markDeletedObjectException(xsink, obj);
+        qore_es_private::markDeletedObjectException(xsink, obj, prev_tail);
     }
 }
 

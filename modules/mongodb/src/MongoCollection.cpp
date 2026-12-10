@@ -67,7 +67,7 @@ QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, Excep
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "insertOne failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "insertOne failed", error);
         return nullptr;
     }
 
@@ -135,7 +135,7 @@ QoreHashNode* QoreMongoCollection::insertMany(const QoreListNode* documents, Exc
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "insertMany failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "insertMany failed", error);
         return nullptr;
     }
 
@@ -201,7 +201,7 @@ QoreHashNode* QoreMongoCollection::findOne(const QoreHashNode* filter, Exception
 
     bson_error_t error;
     if (mongoc_cursor_error(cursor, &error)) {
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "findOne failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "findOne failed", error);
         if (result) {
             result->deref(xsink);
             result = nullptr;
@@ -251,7 +251,7 @@ QoreHashNode* QoreMongoCollection::updateOne(const QoreHashNode* filter, const Q
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "updateOne failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "updateOne failed", error);
         return nullptr;
     }
 
@@ -299,7 +299,7 @@ QoreHashNode* QoreMongoCollection::updateMany(const QoreHashNode* filter, const 
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "updateMany failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "updateMany failed", error);
         return nullptr;
     }
 
@@ -347,7 +347,7 @@ QoreHashNode* QoreMongoCollection::replaceOne(const QoreHashNode* filter, const 
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "replaceOne failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "replaceOne failed", error);
         return nullptr;
     }
 
@@ -374,7 +374,7 @@ QoreHashNode* QoreMongoCollection::deleteOne(const QoreHashNode* filter, Excepti
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "deleteOne failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "deleteOne failed", error);
         return nullptr;
     }
 
@@ -401,7 +401,7 @@ QoreHashNode* QoreMongoCollection::deleteMany(const QoreHashNode* filter, Except
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "deleteMany failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "deleteMany failed", error);
         return nullptr;
     }
 
@@ -426,7 +426,7 @@ int64_t QoreMongoCollection::countDocuments(const QoreHashNode* filter, Exceptio
     bson_destroy(query);
 
     if (count < 0) {
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "countDocuments failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "countDocuments failed", error);
     }
 
     return count;
@@ -440,7 +440,7 @@ bool QoreMongoCollection::drop(ExceptionSink* xsink) {
 
     bson_error_t error;
     if (!mongoc_collection_drop(collection, &error)) {
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "drop failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "drop failed", error);
         return false;
     }
 

@@ -233,6 +233,7 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
     const char* cstr = str->c_str();
     size_t plen = t1->size();
 
+    bool replaced_at_start = false;
     // only execute the replace logic if there is a pattern
     if (plen) {
         const char* pattern = t1->c_str();
@@ -295,16 +296,20 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
         //printd(5, "cstr: %p str: %p size: %d cstr - str: %d\n", cstr, str->c_str(), (int)size, (int)(cstr - str->c_str()));
         assert(static_cast<size_t>(cstr - str->c_str()) < size);
         const qore_char_boundary align = qore_string_private::get_char_alignment(ccs);
-        while (const char* p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
-            pattern, plen, align, cstr - str->c_str())) {
-            //printd(5, "str: %p p: %p '%s' '%s'->'%s'\n", cstr, p, cstr, pattern, t2->c_str());
-            if (p != cstr) {
-                nstr->concat(cstr, p - cstr);
-            }
-            if (t2->size()) {
-                nstr->concat(t2->c_str(), t2->size());
-            }
-            cstr = p + plen;
+        if (const char* p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
+                pattern, plen, align, cstr - str->c_str())) {
+            replaced_at_start = (p == str->c_str());
+            do {
+                //printd(5, "str: %p p: %p '%s' '%s'->'%s'\n", cstr, p, cstr, pattern, t2->c_str());
+                if (p != cstr) {
+                    nstr->concat(cstr, p - cstr);
+                }
+                if (t2->size()) {
+                    nstr->concat(t2->c_str(), t2->size());
+                }
+                cstr = p + plen;
+            } while ((p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
+                pattern, plen, align, cstr - str->c_str())));
         }
     }
 
@@ -316,7 +321,8 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
         nstr->concat(cstr, tail);
     }
 
-    qore_string_private::get(*nstr)->resolveSwappedBomAfterMutation(eff_enc);
+    const bool keep_bom = !replaced_at_start && sp->startsWithGenericBom();
+    qore_string_private::get(*nstr)->resolveGenericAfterMutation(eff_enc, keep_bom);
     return nstr.release();
 }
 
@@ -407,7 +413,7 @@ static QoreListNode* convert_list_encoding(const QoreListNode* l, const QoreEnco
 }
 
 QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size_t sl, const QoreEncoding* enc,
-        bool with_separator, bool keep_trailing_empty, ExceptionSink* xsink) {
+        bool with_separator, bool keep_trailing_empty, ExceptionSink* xsink, bool bom_stripped) {
     if (enc && qore_encoding_private::isStateful(enc)) {
         // a character has no bytes of its own in a stateful encoding (ex: ISO-2022-JP; the bytes of a separator
         // can be part of a shifted run): the text is split in UTF-8, and the pieces are converted back; text that is
@@ -434,12 +440,12 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     QoreListNode* l = new QoreListNode(enc ? stringTypeInfo : binaryTypeInfo);
     const char* ostr = str;
     const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
-    const QoreEncoding* frag_enc = (ep && ep->isGenericUnicode()) ? ep->getFragmentEncoding(enc) : enc;
-    const bool generic = frag_enc != enc;
+    const bool generic = ep && ep->isGenericUnicode();
     const qore_char_boundary align = qore_string_private::get_char_alignment(enc);
     while (const char* p = memstr(str, pattern, pl, sl - (str - ostr), align, str - ostr)) {
         size_t plen = p - str + (with_separator ? pl : 0);
-        const QoreEncoding* pe = (generic && str != ostr && ep->startsWithBom(str, plen)) ? frag_enc : enc;
+        const QoreEncoding* pe = generic
+            ? ep->getPartEncoding(enc, nullptr, 0, str, plen, !bom_stripped && str == ostr) : enc;
         split_add_element(l, str, plen, pe);
         str = p + pl;
     }
@@ -448,7 +454,8 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     // and only a trailing separator (or an empty subject) whose empty field would otherwise be dropped
     size_t remaining = sl - (str - ostr);
     if (remaining || keep_trailing_empty) {
-        const QoreEncoding* pe = (generic && str != ostr && ep->startsWithBom(str, remaining)) ? frag_enc : enc;
+        const QoreEncoding* pe = generic
+            ? ep->getPartEncoding(enc, nullptr, 0, str, remaining, !bom_stripped && str == ostr) : enc;
         split_add_element(l, str, remaining, pe);
     }
 
@@ -526,6 +533,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
         if (!l) {
             return nullptr;
         }
+        // the conversion tags each field by the rule of every part of a string (qore#9024, qore#8762)
         return convert_list_encoding(*l, enc, xsink);
     }
 
@@ -810,13 +818,14 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
 QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int offset, ExceptionSink* xsink) {
     assert(xsink);
+    const QoreEncoding* sep_enc = p0->getEncoding();
     qore_encoding_private::GenericBomResolution bom;
-    if (!qore_encoding_private::resolveGenericBom(p0->getEncoding(), p0->c_str(), p0->size(), bom, true, xsink)) {
+    if (!qore_encoding_private::resolveGenericBom(sep_enc, p0->c_str(), p0->size(), bom, true, xsink)) {
         return nullptr;
     }
     const char* sep_ptr = p0->c_str() + bom.bom_len;
     const size_t sep_len = p0->size() - bom.bom_len;
-    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(bom.out_enc));
+    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(sep_enc));
 
     for (unsigned i = offset; i < l->size(); i++) {
         QoreValue p = l->retrieveEntry(i);
@@ -835,9 +844,9 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
         }
     }
 
-    if (bom.out_enc != bom.eff_enc && str->size()
-            && qore_encoding_private::get(*bom.out_enc)->startsWithBom(str->c_str(), str->size())) {
-        qore_string_private::get(*str)->encoding = bom.eff_enc;
+    if (sep_enc != QCS_UTF8 && str->size()) {
+        qore_string_private::get(*str)->encoding = qore_encoding_private::get(*sep_enc)->getPartEncoding(
+            sep_enc, p0->c_str(), p0->size(), str->c_str(), str->size(), false);
     }
 
     return str.release();
@@ -1453,6 +1462,9 @@ string substr = substr(str, -10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, xsink);
@@ -1479,6 +1491,9 @@ string substr = substr(str, 10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start, softint len) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, len, xsink);
@@ -1797,9 +1812,13 @@ list<string> t = split("/", "a/b/", False, True); # returns ("a", "b", "")
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
-    @ref character_encoding "character encodings" and an error occurs during encoding conversion
+    @ref character_encoding "character encodings" and an error occurs during encoding conversion, or if \a str is in
+    a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated code unit after a leading BOM
 
     @note equivalent to <string>::split(string, bool, bool)
+
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since %Qore 3.0 added the \c keep_trailing_empty parameter
  */
@@ -1815,7 +1834,7 @@ list<string> split(string separator, string str, bool with_separator = False, bo
     }
 
     return split_intern(temp->c_str(), temp->strlen(), str->c_str() + bom.bom_len, str->strlen() - bom.bom_len,
-        bom.out_enc, with_separator, keep_trailing_empty, xsink);
+        bom.out_enc, with_separator, keep_trailing_empty, xsink, bom.bom_len > 0);
 }
 
 //! Splits a string into a list of components based on a separator string and a quote character
@@ -1847,7 +1866,8 @@ list<string> l = split(",", "some,'text with spaces',here", "'"); # returns ("so
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
-    @ref character_encoding "character encodings" and an error occurs during encoding conversion
+    @ref character_encoding "character encodings" and an error occurs during encoding conversion, or if \a str is in
+    a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated code unit after a leading BOM
     @throw SPLIT-ERROR field missing closing quote character; extra text following quoted field
 
     @note equivalent to <string>::split(string, string, bool, bool)
@@ -2334,7 +2354,10 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @param pattern the regular expression to use for matching, elements should be given in parentheses
     @param options regular expression options; see @ref regex_constants for possible values
 
-    @return a list of substrings in a string based on matching patterns defined by a regular expression or @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code point after a zero-length match)
+    @return a list of substrings in a string based on matching patterns defined by a regular expression or
+    @ref nothing if no match was made; with @ref Qore::RE_Global "RE_Global" the list has an element for every
+    capturing group of every match, with @ref nothing for a group that a match does not set (see
+    @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}
@@ -2627,11 +2650,11 @@ chomp(\str);
 nothing chomp() [flags=RUNTIME_NOOP] {
 }
 
-//! Removes byte characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2639,19 +2662,21 @@ nothing chomp() [flags=RUNTIME_NOOP] {
     @code{.py}
 string tstr = trim(str);
     @endcode
+
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trim(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the start and end of a reference to an lvalue containing a string and returns string after processing (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a reference to an lvalue containing a string and returns the string after processing (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
 
-    @param str a reference to an lvalue continaing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2659,6 +2684,8 @@ string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
     @code{.py}
 trim(\str);
     @endcode
+
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 *string trim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2726,11 +2753,11 @@ ltrim(\str);
    return rv->trimLeading(xsink, chars) ? QoreValue() : rv->refSelf();
 }
 
-//! Removes byte characters from the end of a string and returns the new string
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a string and returns the new string
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2740,20 +2767,20 @@ string tstr = rtrim(str);
 # returns string " ABC"
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trimTrailing(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the end of a reference to an lvalue containing a string and returns string after processing
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a reference to an lvalue containing a string and returns the string after processing
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
-    This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
+    This variant accepts variable references, in which case it will modify the string in place and also return the modified string. If an \c INVALID-ENCODING exception is raised while decoding trailing characters, the referenced string is left unchanged.
 
     @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2762,7 +2789,7 @@ string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 rtrim(\str);
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 *string rtrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2924,7 +2951,8 @@ string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_O
    }
 
    // the result is in the encoding of the string; the bytes of the string are repeated
-   QoreStringNodeHolder ret(new QoreStringNode(bom.out_enc));
+   const QoreEncoding* str_enc = str->getEncoding();
+   QoreStringNodeHolder ret(new QoreStringNode(str_enc));
    int64 i = 0;
    while (count > 0) {
       if (i && !(i % 100) && qore_check_cancel(xsink, "multiplying string")) {
@@ -2935,6 +2963,11 @@ string strmul(softstring str, softint count, *softint offset) [flags=RET_VALUE_O
       }
       --count;
       ++i;
+   }
+
+   if (str_enc != QCS_UTF8 && ret->size()) {
+      qore_string_private::get(**ret)->encoding = qore_encoding_private::get(*str_enc)->getPartEncoding(
+         str_enc, str->c_str(), str->size(), ret->c_str(), ret->size(), false);
    }
 
    if (offset) {

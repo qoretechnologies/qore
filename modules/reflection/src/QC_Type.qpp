@@ -879,8 +879,10 @@ list<Type> args = new Type("Queue<int>").getTypeArguments();
         return QoreValue();
     }
     // the Program that declares the typed hash, if the type has no source Program: its initializers run there (they
-    // can call its functions), and the export boundary of a user module is decided on it
-    QoreProgram* pgm = t->source_pgm ? t->source_pgm : hashdecl->getProgram();
+    // can call its functions), and the export boundary of a user module is decided on it; it is retained until the
+    // handle has taken its own reference, as it can be deleted in another thread meanwhile (qore#8591)
+    ReflectionProgramDepRefHolder decl_pgm(t->source_pgm ? nullptr : hashdecl->getProgramDepRef());
+    QoreProgram* pgm = t->source_pgm ? t->source_pgm : *decl_pgm;
     if (!pgm) {
         pgm = get_reflection_lookup_program(runtime_cfg);
     }

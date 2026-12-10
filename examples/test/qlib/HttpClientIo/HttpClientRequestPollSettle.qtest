@@ -97,6 +97,72 @@ class SettleCheckOperation inherits HttpClientRequestPollOperation {
     }
 }
 
+# hands itself to a deleter thread in complete() or rejectIntern(), where the operation's lock is held, and goes on once
+# the deleter deleted it: the method that holds the lock must release it and settle the Future all the same
+class DeleteInSettleOperation inherits HttpClientRequestPollOperation {
+    public {
+        # the deleter takes the operation from here
+        Queue handoff();
+        # the deleter pushes here once it deleted the operation
+        Queue deleted();
+        # continuePoll() pushes here how a call that handed the operation over ended: {} or {"ex": <exception>}
+        Queue polls();
+    }
+
+    private {
+        # the TID of the thread that handed the operation over
+        HandOverRecord handed();
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url) : HttpClientRequestPollOperation(mgr, url, "GET") {
+    }
+
+    # records how a call that handed the operation over ended; the members are read through local references, as
+    # they are gone after the delete
+    *hash<SocketPollInfo> continuePoll() {
+        Queue q = polls;
+        HandOverRecord r = handed;
+        try {
+            *hash<SocketPollInfo> rv = HttpClientRequestPollOperation::continuePoll();
+            if (r.tid == gettid()) {
+                q.push({});
+            }
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            if (r.tid == gettid()) {
+                q.push({"ex": ex});
+            }
+            rethrow;
+        }
+    }
+
+    private complete(auto output) {
+        HttpClientRequestPollOperation::complete(output);
+        handOver();
+    }
+
+    private rejectIntern(hash<ExceptionInfo> ex) {
+        HttpClientRequestPollOperation::rejectIntern(ex);
+        handOver();
+    }
+
+    # waits until the deleter deleted the operation; the Queue is read through a local reference, as the members are
+    # gone then
+    private handOver() {
+        Queue d = deleted;
+        handed.tid = gettid();
+        handoff.push(self);
+        d.get(HttpClientRequestPollSettleTest::GuardMs);
+    }
+}
+
+# the thread that handed a DeleteInSettleOperation over to its deleter
+class HandOverRecord {
+    public {
+        *int tid;
+    }
+}
+
 public class HttpClientRequestPollSettleTest inherits QUnit::Test {
     public {
         const GuardMs = 30000;
@@ -128,14 +194,18 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("HttpClientRequestPollSettle", "1.0", \ARGV) {
-        addTestCase("the Future is settled after the lock is released when the operation completes",
+        addTestCase("complete() records the output without settling the Future when the operation completes",
             \testCompleteSettlesAfterUnlock());
-        addTestCase("the Future is rejected after the lock is released when the operation fails",
+        addTestCase("rejectIntern() records the error without settling the Future when the operation fails",
             \testErrorSettlesAfterUnlock());
-        addTestCase("the Future is rejected after the lock is released when the operation is canceled",
+        addTestCase("rejectIntern() records the error without settling the Future when the operation is canceled",
             \testCancelSettlesAfterUnlock());
-        addTestCase("the Future is rejected after the lock is released when the controller ends the operation",
-            \testOnCompleteSettlesAfterUnlock());
+        addTestCase("rejectIntern() records the error without settling the Future when the controller ends the "
+            "operation", \testOnCompleteSettlesAfterUnlock());
+        addTestCase("an operation deleted while cancel() holds its lock is canceled", \testDeleteInCancel());
+        addTestCase("an operation deleted while onComplete() holds its lock is canceled", \testDeleteInOnComplete());
+        addTestCase("an operation deleted while continuePoll() holds its lock gives its output",
+            \testDeleteInContinuePoll());
         addTestCase("an operation deleted right after get() raises no error", \testDeleteAfterGet());
         addTestCase("an operation deleted right after a failed get() raises no error", \testDeleteAfterFailedGet());
         set_return_value(main());
@@ -220,6 +290,88 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         });
         assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
         checkSettlement(op, "reject", "an operation that the controller canceled");
+    }
+
+    # an operation whose request the server holds, with a deleter that deletes it when it settles its Future
+    private HttpCancellableFuture startDeleteInSettle(DeleteInSettleOperation op, Queue deleter) {
+        HttpCancellableFuture f = op.startAsync();
+        assertTrue(handler.held.get(GuardMs), "the server receives the request");
+        Queue handoff = op.handoff;
+        Queue deleted = op.deleted;
+        background sub () {
+            *hash<ExceptionInfo> err;
+            try {
+                DeleteInSettleOperation o = handoff.get(GuardMs);
+                delete o;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            deleter.push({"err": err});
+            deleted.push(True);
+        }();
+        return f;
+    }
+
+    # runs a call in a thread of its own and returns its result (key "rv") or its exception (key "ex"); a call that
+    # does not return within GuardMs fails the case (its thread is still waited for at exit)
+    private hash<auto> runBounded(code c) {
+        Queue q();
+        background sub () {
+            try {
+                q.push({"rv": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        return q.get(GuardMs);
+    }
+
+    # the delete raised no error, the method returned normally, and the Future gives the cancellation
+    private checkDeletedAndCanceled(Queue deleter, hash<auto> call, HttpCancellableFuture f, string method) {
+        assertEq(NOTHING, deleter.get(GuardMs).err, "deleting the operation while " + method
+            + " holds its lock raises no error");
+        assertEq(NOTHING, call.ex, method + " releases the lock and returns normally");
+        assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
+    }
+
+    testDeleteInCancel() {
+        DeleteInSettleOperation op(mgr, url + "/hold");
+        Queue deleter();
+        HttpCancellableFuture f = startDeleteInSettle(op, deleter);
+        on_exit handler.release.push(True);
+        hash<auto> call = runBounded(bool sub () { return op.cancel(); });
+        checkDeletedAndCanceled(deleter, call, f, "cancel()");
+        assertEq(True, call.rv, "the operation was canceled");
+    }
+
+    testDeleteInOnComplete() {
+        DeleteInSettleOperation op(mgr, url + "/hold");
+        Queue deleter();
+        HttpCancellableFuture f = startDeleteInSettle(op, deleter);
+        on_exit handler.release.push(True);
+        # the call that the async I/O controller makes when it cancels the operation
+        hash<auto> call = runBounded(sub () {
+            op.onComplete(<SocketPollResultInfo>{
+                "sock": new Socket(),
+                "spop": op,
+                "canceled": True,
+            });
+        });
+        checkDeletedAndCanceled(deleter, call, f, "onComplete()");
+    }
+
+    testDeleteInContinuePoll() {
+        DeleteInSettleOperation op(mgr, url + "/hold");
+        Queue deleter();
+        HttpCancellableFuture f = startDeleteInSettle(op, deleter);
+        # read through a local reference: the operation is deleted when it is read
+        Queue polls = op.polls;
+        # the response completes the operation in continuePoll(), called by a worker of the controller
+        handler.release.push(True);
+        assertEq(NOTHING, deleter.get(GuardMs).err, "deleting the operation while continuePoll() holds its lock "
+            "raises no error");
+        assertEq(200, f.get(GuardMs).status_code, "the Future gives the output of the deleted operation");
+        assertEq({}, polls.get(GuardMs), "continuePoll() releases the lock and returns normally");
     }
 
     testDeleteAfterGet() {

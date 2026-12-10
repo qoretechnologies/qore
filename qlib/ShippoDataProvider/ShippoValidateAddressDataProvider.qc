@@ -109,7 +109,7 @@ public class ShippoValidateAddressDataProvider inherits ShippoDataProviderBase {
             body.is_residential = req.is_residential;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validating address with body: %y", body));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: validating address with body: %y", http_mask_value(body)));
         hash<auto> response = doPost("/addresses", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: address validated, is_complete=%y", response.is_complete));
         return response;

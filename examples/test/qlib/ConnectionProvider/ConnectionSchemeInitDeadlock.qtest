@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+
+%exec-class ConnectionSchemeInitDeadlockTest
+
+#! a pending scheme initialization that loads a module does not deadlock with a thread loading a module (qore#9062)
+/** A lookup ran the initialization of a pending scheme holding the lock of the scheme registry: an initialization
+    that loaded a module deadlocked with a thread that was loading a module whose initialization registers a scheme
+    (that thread holds the lock of the module loader and waits for the lock of the registry).  Each row runs
+    scheme-init-deadlock.q in a child process, whose steps are ordered with counters, and fails if it does not end in
+    time.
+*/
+public class ConnectionSchemeInitDeadlockTest inherits QUnit::Test {
+    public {
+        #! the lookups of the deadlock rows
+        const DeadlockLookups = ("getScheme", "getSchemeEx", "getLoadAll");
+
+        #! upper bound for the steps of the child process of a deadlock row, which a deadlock makes hang
+        const HangTimeout = 60s;
+
+        #! upper bound for the start of the child process of a deadlock row (it loads modules, but cannot deadlock)
+        const StartTimeout = 240s;
+    }
+
+    constructor() : QUnit::Test("ConnectionSchemeInitDeadlock", "1.0", \ARGV) {
+        foreach string what in (DeadlockLookups) {
+            foreach string who in (("sandbox", "trusted")) {
+                addTestCase(who + ": a " + what + "() whose pending initialization loads a module does not deadlock "
+                    "with a thread loading a module that registers a scheme", bindCase(\deadlockTest(), what, who));
+            }
+        }
+        addTestCase("a lookup made with the lock of the module loader held does not wait for the initialization that "
+            "another thread runs", bindCase(\deadlockTest(), "module-waiter", "trusted"));
+        addTestCase("two initializations that look each other up end in either order, and the waiting lookup is "
+            "woken by the end of the other's run", bindCase(\deadlockTest(), "cycle", "trusted"));
+        addTestCase("an initialization that looks up its own scheme does not wait for itself",
+            bindCase(\deadlockTest(), "own", "trusted"));
+        addTestCase("an initialization that fails for a sandbox leaves no mark of its run for another thread",
+            bindCase(\deadlockTest(), "failed-mark", "sandbox"));
+        set_return_value(main());
+    }
+
+%ifdef NoProcess
+    deadlockTest(string what, string who) {
+        testSkip("no process module 2.2 or later");
+    }
+%else
+    #! a lookup that runs a pending initialization that loads a module, while another thread loads a module whose
+    #! initialization registers a scheme (scheme-init-deadlock.q)
+    /** The initialization ran with the lock of the registry held, and the other thread held the lock of the module
+        loader and waited for it: the child process deadlocks then, and is ended after @ref HangTimeout
+    */
+    deadlockTest(string what, string who) {
+        string label = who + " " + what;
+        Process proc(executablePath(TestInterpreter::qore_interpreter()),
+            TestInterpreter::child_interpreter_options(get_script_path())
+                + (get_script_dir() + "/scheme-init-deadlock.q", what, who),
+            {"env": Process::getEnvironment()});
+        on_exit if (proc.running()) {
+            proc.terminate();
+            proc.wait();
+        }
+        string out = "";
+        # the bound for a deadlock starts when the child has started
+        while (out.find("ready\n") < 0) {
+            *string str = proc.readStdout(4096, StartTimeout);
+            if (!exists str) {
+                break;
+            }
+            out += str;
+        }
+        if (out.find("ready\n") < 0) {
+            assertTrue(False, label + ": the child process starts: " + out);
+            return;
+        }
+        bool ended = proc.wait(HangTimeout);
+        while (*string str = proc.readStdout(4096, 0)) {
+            out += str;
+        }
+        while (*string str = proc.readStderr(4096, 0)) {
+            out += str;
+        }
+        assertTrue(ended, label + ": the child process ends (no deadlock): " + out);
+        if (!ended) {
+            return;
+        }
+        assertEq(0, proc.exitCode(), label + ": exit code: " + out);
+        if (what == "getLoadAll" && who == "trusted") {
+            # a sandboxed getLoadAll() does not certify the cache as fully loaded for trusted code
+            assertRegex("(?m)^certify sandbox: False$", out, label + ": the sandbox's getLoadAll() loads no module");
+            assertRegex("(?m)^certify trusted: True$", out, label + ": the trusted getLoadAll() after it loads the "
+                "modules of SchemeMap");
+            assertRegex("(?m)^certify module: True$", out, label + ": the module of the scheme is loaded");
+        }
+        assertRegex("(?m)^lookup: True$", out, label + ": the lookup resolves the scheme");
+        switch (what) {
+            case "cycle":
+                assertRegex("(?m)^cycle: sid True sid-a True$", out, label + ": both schemes are registered");
+                assertRegex("(?m)^cycle one resolved: True$", out, label + ": one lookup waited, the other did not");
+                return;
+            case "own":
+                assertRegex("(?m)^own lookup: False$", out, label + ": the lookup in the initialization does not "
+                    "resolve its own scheme");
+                return;
+            case "failed-mark":
+                assertRegex("(?m)^sandbox: SANDBOX-INIT-FAILED$", out, label + ": the initialization fails for the "
+                    "sandbox");
+                return;
+        }
+        assertRegex("(?m)^loader: loaded$", out, label + ": the other thread loads its module");
+        if (what == "module-waiter") {
+            assertRegex("(?m)^waiter lookup: False$", out, label + ": the lookup in the module's initialization does "
+                "not wait, and does not resolve the scheme");
+        } else {
+            assertRegex("(?m)^sid: True sid-y: True$", out, label + ": both schemes are registered");
+        }
+    }
+
+    #! returns the absolute path of an executable
+    private static string executablePath(string path) {
+        return TestInterpreter::absolute_command_path(path);
+    }
+%endif
+
+    #! returns a test case that calls the given method with the given arguments; the arguments of a closure created in
+    #! a loop would be the loop's variables, which have their last values when the case runs
+    private code bindCase(code method, string what, string who) {
+        return sub () {
+            method(what, who);
+        };
+    }
+}

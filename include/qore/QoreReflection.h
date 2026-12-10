@@ -36,6 +36,8 @@
 
 class QoreExternalProgramLocation;
 class QoreClass;
+class TypedHashDecl;
+class QoreEnumDecl;
 class QoreNamespace;
 class QoreProgram;
 class QoreTypeInfo;
@@ -852,6 +854,41 @@ DLLEXPORT std::string qore_describe_functional_domains(int64 domain);
     @since %Qore 3.0
 */
 DLLEXPORT const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns);
+
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace that declared a class
+/** As qore_program_find_namespace() for the namespace of the class, which is kept from being destroyed while it is
+    looked up: it can belong to another Program than \a pgm (a class of another Program reached in \a pgm), which can
+    destroy it in another thread (qore#8591).  The caller is in \a pgm (QoreExternalProgramContextHelper), which keeps
+    the namespace returned, one of its own tree, from being destroyed while the caller is in it.
+
+    @param pgm the Program to look the namespace up in; the caller is in it
+    @param cls the class
+    @param missing_path set to the path of the namespace of the class (with a leading \c "::") if \a pgm has no
+    namespace with that path; left as it is if the class has no namespace
+
+    @return the namespace in \a pgm, or nullptr if the class has no namespace (none, or the Program that owns it has
+    been deleted) or if \a pgm has no namespace with its path (\a missing_path is set then)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreClass& cls,
+        std::string& missing_path);
+
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace of a typed hash (hashdecl)
+/** As qore_program_find_decl_namespace() for a class
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const TypedHashDecl& th,
+        std::string& missing_path);
+
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace of an enum
+/** As qore_program_find_decl_namespace() for a class
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreEnumDecl& ed,
+        std::string& missing_path);
 
 //! The privileges of code that enters a reflection API, captured before the API switches to the target's Program
 /** Reflection APIs call, read, write and navigate code and data that may belong to another Program than the

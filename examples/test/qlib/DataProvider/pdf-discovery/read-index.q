@@ -1,5 +1,8 @@
 # Copyright 2026 Qore Technologies, s.r.o. MIT License
 %modern
+
+# the child loads the modules of this tree, not those of the environment
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires ProviderIndexUtil
 %requires json
 

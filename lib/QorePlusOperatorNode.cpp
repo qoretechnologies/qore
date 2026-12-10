@@ -218,6 +218,8 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
                 return QoreValue();
             str->concat(*r, xsink);
         }
+        if (*xsink)
+            return QoreValue();
         return str.release();
     }
 

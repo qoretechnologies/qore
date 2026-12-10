@@ -621,6 +621,10 @@ class SalesforceTest inherits QUnit::Test {
 
         # a URL with no org ID element
         assertNothing(SalesforceRestClientBase::getOrgId("id"));
+        # a URL that starts with a query string or a fragment has an empty path, and so no org ID (the empty capture
+        # of the path is an empty string, not NOTHING; qore#8957)
+        assertNothing(SalesforceRestClientBase::getOrgId("?a=b/c/d"));
+        assertNothing(SalesforceRestClientBase::getOrgId("#x/y/z"));
 
         # an unauthenticated client reports no instance URL, ID service URL or org ID
         SalesforceRestClient c({

@@ -224,7 +224,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
         }
         if (separator.getEncoding() == bom.eff_enc) {
             return split_intern(separator.c_str(), separator.size(), str.c_str() + bom.bom_len,
-                str.size() - bom.bom_len, bom.out_enc, false, false, xsink);
+                str.size() - bom.bom_len, bom.out_enc, false, false, xsink, bom.bom_len > 0);
         }
         QoreStringValueHelper separator_string(fromBits(separator_bits));
         TempEncodingHelper temp(**separator_string, bom.eff_enc, xsink);
@@ -232,7 +232,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
             return QoreValue();
         }
         return split_intern(temp->c_str(), temp->strlen(), str.c_str() + bom.bom_len, str.size() - bom.bom_len,
-            bom.out_enc, false, false, xsink);
+            bom.out_enc, false, false, xsink, bom.bom_len > 0);
     }));
 }
 

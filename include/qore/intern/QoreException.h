@@ -143,9 +143,10 @@ struct QoreExceptionBase {
     //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
-    //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (compared only for
-    //! identity while the caller holds a strong reference to it, never dereferenced); copies (rethrows) keep it
-    //! (qore#9112)
+    //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (never dereferenced;
+    //! compared only for identity while the caller holds a strong reference to the target object); preserved only on
+    //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on
+    //! replaceTop() so a stale copy cannot carry a freed object's address (qore#9112)
     const void* deleted_obj = nullptr;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
@@ -524,9 +525,17 @@ struct qore_es_private {
         xsink.priv->appendListIntern(str);
     }
 
-    //! Tags the most recently raised OBJECT-ALREADY-DELETED exception in \a xsink with the deleted object's address
-    //! (qore#9112)
-    DLLLOCAL static void markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj);
+    //! Returns the current tail exception in \a xsink, or nullptr (qore#9112)
+    DLLLOCAL static const QoreException* getTail(const ExceptionSink* xsink) {
+        return xsink ? xsink->priv->tail : nullptr;
+    }
+
+    //! Tags a newly appended OBJECT-ALREADY-DELETED exception in \a xsink with the deleted object's address
+    /** Only tags the tail when it differs from \a prev_tail, so a failed raise cannot accidentally tag an older
+        exception already in \a xsink (qore#9112).
+    */
+    DLLLOCAL static void markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj,
+        const QoreException* prev_tail);
 
     //! Returns true if \a xsink has at least one exception, no thread_exit, and every exception in it is
     //! OBJECT-ALREADY-DELETED raised by the runtime for \a obj itself (qore#9112)
@@ -614,15 +623,17 @@ DLLLOCAL void qore_restrict_location_paths(QoreHashNode& h);
 //! Raises OBJECT-ALREADY-DELETED for member access on a deleted object and tags the exception with \a obj (qore#9112)
 static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
         const char* mem, const char* cname) {
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
     makeAccessDeletedObjectException(xsink, mem, cname);
-    qore_es_private::markDeletedObjectException(xsink, obj);
+    qore_es_private::markDeletedObjectException(xsink, obj, prev_tail);
 }
 
 //! Raises OBJECT-ALREADY-DELETED for access to a deleted object and tags the exception with \a obj (qore#9112)
 static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
         const char* cname) {
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
     makeAccessDeletedObjectException(xsink, cname);
-    qore_es_private::markDeletedObjectException(xsink, obj);
+    qore_es_private::markDeletedObjectException(xsink, obj, prev_tail);
 }
 
 //! Returns a copy of the call stack \a stack with the file names of the sources only, for code restricted from

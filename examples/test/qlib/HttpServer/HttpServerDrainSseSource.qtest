@@ -61,6 +61,28 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
         }
         return False;
     }
+
+    int countMessages(string substr) {
+        AutoLock al(lm);
+        int n = 0;
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    list<string> getMatchingMessages(string substr) {
+        AutoLock al(lm);
+        list<string> rv = ();
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                push rv, line;
+            }
+        }
+        return rv;
+    }
 }
 
 #! Tracks start()/stop() invocations on a raw AbstractSseEventSource returned by a handler (qore#8881)
@@ -650,6 +672,7 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             {"method": "GET",  "path": "/sse-source-bad-ct",      "code": 200, "has_src": True},
             {"method": "GET",  "path": "/sse-source-bad",         "code": 500, "has_src": False,
                 "expect_log": "expecting HttpServerAsyncIo::AbstractSseEventSource",
+                "expect_sse_error_once": "expecting HttpServerAsyncIo::AbstractSseEventSource",
                 "forbid_log": "METHOD-DOES-NOT-EXIST"},
         );
         foreach hash<auto> tc in (cases) {
@@ -665,6 +688,18 @@ class HttpServerDrainSseSourceTest inherits QUnit::Test {
             if (tc.expect_log) {
                 assertTrue(r.appender.hasMessage(tc.expect_log),
                     sprintf("%s: error log contains %y", label, tc.expect_log));
+            }
+            if (tc.expect_sse_error_once) {
+                list<string> sse_lines = r.appender.getMatchingMessages("SSE-HANDLER-ERROR");
+                assertEq(1, sse_lines.size(), sprintf("%s: SSE-HANDLER-ERROR logged once", label));
+                assertEq(1, r.appender.countMessages(tc.expect_sse_error_once),
+                    sprintf("%s: %y logged once", label, tc.expect_sse_error_once));
+                assertRegex("ipv4\\(127\\.0\\.0\\.1\\):[0-9]+\\): cid [0-9]+: handler: drain:", sse_lines[0],
+                    sprintf("%s: SSE-HANDLER-ERROR line carries listener, cid, and handler (got: %y)",
+                        label, sse_lines[0]));
+                assertTrue(sse_lines[0].find(tc.expect_sse_error_once) >= 0,
+                    sprintf("%s: SSE-HANDLER-ERROR line carries %y (got: %y)",
+                        label, tc.expect_sse_error_once, sse_lines[0]));
             }
             if (tc.forbid_log) {
                 assertFalse(r.appender.hasMessage(tc.forbid_log),

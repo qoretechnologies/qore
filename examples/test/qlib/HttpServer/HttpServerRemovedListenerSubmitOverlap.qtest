@@ -1,0 +1,252 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+/*  qore#9154: a connection whose request returns while its listener is removed is ended by both the removal and the
+    submission of its next operation (submitConnectionOpIntern() ends a connection whose listener was removed, and the
+    removal ends the connections that it finds): the two may both end it, and do so without harm.  Its delayed
+    responses are canceled once (the timer of each is canceled by whichever path finds it first), both paths flush
+    the delayed responses' callbacks, the removal once (a flush waits for a callback that runs, and discards those
+    that have not started, of which none is left after the cancel), and the connection is closed.
+
+    Both orders of the close of the connection's socket are covered: removeListener() leaves the socket to the
+    submission, and closeListenerConnections() (as the stop of a listener) closes it before the held submission goes on.
+
+    The interleaving is forced with the controller's submission hook (a debug build of the library only): the
+    submission of the connection's next operation is held after its entry is registered, the listener is removed, and
+    the submission is let go when the removal waits for the connection's delayed responses.
+*/
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ../../TestSocketRecv.qm
+%exec-class HttpServerRemovedListenerSubmitOverlapTest
+
+const HangGuard = 30s;
+
+#! records the thread of the request of the test's client
+class TidHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the local port of the test's client
+        int client_port;
+        #! the thread that ran the request of the test's client (a client of another process can connect to the port
+        #! of the test's listener, if it took it for one that it released)
+        int tid;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx."peer-info".port == client_port) {
+            tid = gettid();
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! records the messages of the error level
+class ErrorAppender inherits LoggerAppenderWithLayout {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) : LoggerAppenderWithLayout("errors", new LoggerLayoutPattern("%m")) {
+        self.q = q;
+        addFilter(new LoggerFilterLevel(LoggerLevel::getLevelError()));
+        # an appender gets no events until it is opened
+        open();
+    }
+
+    #! \a params is the message as the layout formatted it, for an EVENT_LOG event
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            q.push(params);
+        }
+    }
+}
+
+#! an I/O controller that counts the timer cancels and reports the flushes of the callbacks of delayed responses
+class CountingIo inherits AsyncSocketIoController {
+    public {
+        #! the number of timer cancels
+        int cancels;
+        #! the owner whose flushes of the callbacks of delayed responses are reported
+        string owner;
+        #! receives the owner on each of its flushes (the flushes of the listener's other connections, such as a
+        #! connection of a client of another process, are not reported)
+        Queue flushes();
+        #! called after each of its flushes
+        *code on_flush;
+        #! the number of its flushes made by each thread
+        hash<string, int> tid_flushes;
+    }
+
+    bool cancelTimer(int timer_id) {
+        ++cancels;
+        return AsyncSocketIoController::cancelTimer(timer_id);
+    }
+
+    flushCallbacksByOwner(string o) {
+        AsyncSocketIoController::flushCallbacksByOwner(o);
+        if (o == owner) {
+            ++tid_flushes{gettid()};
+            flushes.push(o);
+            if (on_flush) {
+                on_flush();
+            }
+        }
+    }
+}
+
+#! a controller that gives the test its connections and the delay of a response
+class TestController inherits HttpAsyncSocketIoController {
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    #! returns the keys of the connections
+    list<string> getConnectionKeys() {
+        AutoReadLock al(m);
+        return keys connections;
+    }
+
+    #! delays a response of the given connection, which an hour-long timer would send
+    bool delayResponse(string owner) {
+        return deferRequestResult(owner, 1h, sub () {});
+    }
+
+    #! returns the number of delayed responses
+    int getDelayedCount() {
+        AutoReadLock al(m);
+        return delayed_responses.size();
+    }
+}
+
+#! a server with the test controller
+class TestServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, AsyncSocketIoController ctrl) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new TestController(ctrl, opts.logger);
+        asyncIo.start();
+    }
+
+    #! returns the test controller
+    TestController io() {
+        return cast<TestController>(asyncIo);
+    }
+
+    #! returns the unique hash of the listener with the given ID
+    string getListenerHash(int id) {
+        return listeners{id}.uniqueHash();
+    }
+}
+
+public class HttpServerRemovedListenerSubmitOverlapTest inherits QUnit::Test {
+    constructor() : Test("HttpServerRemovedListenerSubmitOverlapTest", "1.0") {
+        addTestCase("a connection submitted while its listener is removed is ended by both; its delayed response's "
+            "timer is canceled once", \removeListenerTest());
+        addTestCase("a connection submitted while its listener's connections are closed is ended by both; its "
+            "delayed response's timer is canceled once", \closeConnectionsTest());
+        set_return_value(main());
+    }
+
+    removeListenerTest() {
+        overlapTest(False);
+    }
+
+    closeConnectionsTest() {
+        overlapTest(True);
+    }
+
+    #! the listener is removed (removeListener()), or its connections are closed (closeListenerConnections(), as a stop
+    #! of the listener does), while the submission of the next operation of the connection is held
+    private overlapTest(bool close) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the submission hook needs a debug build of the library");
+        }
+        CountingIo cio();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        Queue errors();
+        logger.addAppender(new ErrorAppender(errors));
+        # the appender gets the errors, and only them
+        logger.info("an info message");
+        logger.error("an error message");
+        assertEq("an error message", errors.get(HangGuard), "the appender gets the error messages");
+        assertEq(0, errors.size(), "the appender gets no other message");
+        TidHandler h();
+        TestServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0s}, cio);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        hash<auto> lh = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        on_exit srv.stopImmediate();
+
+        # the submission of the next operation of the request's connection, in the request's thread, waits here
+        Queue held();
+        Counter go(1);
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (h.tid && gettid() == h.tid) {
+                    held.push(uh);
+                    go.waitForZero(HangGuard);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+
+        Socket c();
+        c.connect(sprintf("127.0.0.1:%d", lh.port), HangGuard);
+        h.client_port = c.getSocketInfo().port;
+        c.sendHTTPMessage("GET", "/", "1.1", {"Host": "localhost"});
+        string uh;
+        try {
+            uh = held.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            # no submission was held: the request of the test's client was not matched by its peer port, or did not
+            # reach the handler
+            assertGt(0, h.tid, "the request of the test's client is matched by its peer port");
+            rethrow;
+        }
+        assertTrue(inlist(uh, srv.io().getConnectionKeys()),
+            "the connection's entry is registered before its submission");
+        assertTrue(srv.io().delayResponse(uh), "a response of the connection is delayed");
+        assertEq(1, srv.io().getDelayedCount(), "the delayed response is registered");
+
+        # the submission goes on once the removal waits for the connection's delayed responses: it then sees the
+        # listener removed
+        string owner = uh + ":delayed-response";
+        cio.on_flush = sub () {
+            if (go.getCount()) {
+                go.dec();
+            }
+        };
+        cio.owner = owner;
+        if (close) {
+            srv.io().closeListenerConnections(srv.getListenerHash(lh.id));
+        } else {
+            srv.io().removeListener(srv.getListenerHash(lh.id));
+        }
+        # the removal runs in this thread, and has returned
+        assertEq(1, cio.tid_flushes{gettid()}, "the removal flushes the delayed responses' callbacks once");
+        assertEq(owner, cio.flushes.get(HangGuard), "the removal waits for the delayed responses' callbacks");
+        assertEq(owner, cio.flushes.get(HangGuard), "the submission after the removal waits for them too");
+        assertEq(1, cio.cancels, "the timer of the delayed response is canceled once");
+        assertEq(0, srv.io().getDelayedCount(), "no delayed response is left");
+        assertRegex("^(CLOSED|SOCKET-CLOSED|SOCKET-RECV-ERROR)$", readToClose(c), "the connection is closed");
+        # the submission after the close of the connection's socket is no error either
+        assertEq((), map errors.get(), xrange(errors.size()), "no error is logged");
+    }
+
+    #! reads a connection until it is closed; returns the error that ends the read (the timeout is a hang guard)
+    private string readToClose(Socket s) {
+        try {
+            TestSocketRecv::recv_until_close(s, HangGuard);
+            return "CLOSED";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

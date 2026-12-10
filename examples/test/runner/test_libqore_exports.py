@@ -5,8 +5,9 @@ libqore-exported-debug-hooks.txt (qore#8546)
 
 The export lists of ELF and Mach-O libraries are read from stand-in nm output; a library compiled here with the C
 compiler (skipped without one) shows that a hidden hook is not reported and an exported one is, with the nm of the
-platform; and the libqore of the build in QORE_TEST_BUILD_DIR, or in build/ in this tree, is checked (skipped without
-one).
+platform; and the libqore of the build in QORE_TEST_BUILD_DIR, or in build/ or build-debug/ in this tree, is checked
+(failing when QORE_TEST_BUILD_DIR is present in the environment without a libqore or is empty, skipped when no build
+exists).
 """
 
 import contextlib
@@ -16,13 +17,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 SCRIPT = os.path.join(ROOT, "tools", "check-libqore-exports.py")
-BUILD_DIR = os.environ.get("QORE_TEST_BUILD_DIR", os.path.join(ROOT, "build"))
+DEFAULT_BUILD_DIRS = ("build", "build-debug")
 
 
 def load_checker():
@@ -35,12 +37,19 @@ def load_checker():
 checker = load_checker()
 
 
-def build_library():
-    """Returns the libqore of the build, or None"""
-    try:
-        return checker.find_library(BUILD_DIR)
-    except ValueError:
-        return None
+def find_build_library(root=ROOT, build_dir=None):
+    """Returns the libqore of build_dir (raising ValueError when empty or absent), or of build/ then build-debug/
+    under root (returning None when neither has one)"""
+    if build_dir is not None:
+        if not build_dir:
+            raise ValueError("QORE_TEST_BUILD_DIR is empty; set it to a build directory")
+        return checker.find_library(build_dir)
+    for name in DEFAULT_BUILD_DIRS:
+        try:
+            return checker.find_library(os.path.join(root, name))
+        except ValueError:
+            continue
+    return None
 
 
 # nm -D --defined-only output of an ELF library
@@ -565,14 +574,95 @@ void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlo
         self.assertEqual([], [sig for sig in self.exports(lib) if any(p in sig for p in self.PLANTED)])
 
 
-@unittest.skipUnless(build_library(), "no libqore build in %s (QORE_TEST_BUILD_DIR)" % BUILD_DIR)
+class BuildLibraryLookupTest(unittest.TestCase):
+    """build library discovery: explicit QORE_TEST_BUILD_DIR (including empty), then build/, then build-debug/
+    (qore#8928, matching examples/test/runner/qore_executable.py qore#8698)"""
+
+    def make_lib(self, directory, name="libqore.so.1"):
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, name)
+        with open(path, "wb") as f:
+            f.write(b"")
+        return path
+
+    def test_finds_build_dir_and_prefers_it_over_build_debug(self):
+        with tempfile.TemporaryDirectory() as root:
+            rel = self.make_lib(os.path.join(root, "build"))
+            self.make_lib(os.path.join(root, "build-debug"))
+            self.assertEqual(rel, find_build_library(root))
+
+    def test_finds_build_debug_dir(self):
+        with tempfile.TemporaryDirectory() as root:
+            dbg = self.make_lib(os.path.join(root, "build-debug"))
+            self.assertEqual(dbg, find_build_library(root))
+            # an empty build/ directory does not hide build-debug/
+            os.mkdir(os.path.join(root, "build"))
+            self.assertEqual(dbg, find_build_library(root))
+
+    def test_explicit_dir_lookup(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.make_lib(os.path.join(root, "build"))
+            explicit_dir = os.path.join(root, "custom-build")
+            explicit_lib = self.make_lib(explicit_dir, "libqore.1.dylib")
+            self.assertEqual(explicit_lib, find_build_library(root, explicit_dir))
+
+    def test_explicit_dir_without_library_raises_and_fails_test(self):
+        with tempfile.TemporaryDirectory() as root:
+            # control premise: both default dirs have libraries, so any fallback would silently pass
+            self.assertTrue(os.path.isfile(self.make_lib(os.path.join(root, "build"))))
+            self.assertTrue(os.path.isfile(self.make_lib(os.path.join(root, "build-debug"))))
+            empty_dir = os.path.join(root, "empty-build")
+            os.mkdir(empty_dir)
+            missing_dir = os.path.join(root, "no-such-build")
+            symlink_dir = os.path.join(root, "symlink-only-build")
+            os.mkdir(symlink_dir)
+            os.symlink("libqore.so.1", os.path.join(symlink_dir, "libqore.so"))
+            for bad in ("", empty_dir, missing_dir, symlink_dir):
+                with self.assertRaises(ValueError):
+                    find_build_library(root, bad)
+                with mock.patch.dict(os.environ, {"QORE_TEST_BUILD_DIR": bad}), mock.patch.object(
+                        sys.modules[__name__], "ROOT", root):
+                    res = unittest.TestResult()
+                    LibqoreExportsTest("test_libqore").run(res)
+                self.assertEqual(1, len(res.failures), repr(bad))
+                self.assertEqual(0, len(res.errors), repr(bad))
+                self.assertEqual(0, len(res.skipped), repr(bad))
+                self.assertIn("QORE_TEST_BUILD_DIR=%r" % (bad,), res.failures[0][1])
+
+    def test_plain_run_without_any_build_skips_with_reason(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(find_build_library(root))
+            env = {k: v for k, v in os.environ.items() if k != "QORE_TEST_BUILD_DIR"}
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                    sys.modules[__name__], "ROOT", root):
+                res = unittest.TestResult()
+                LibqoreExportsTest("test_libqore").run(res)
+            self.assertEqual(0, len(res.failures))
+            self.assertEqual(0, len(res.errors))
+            self.assertEqual(1, len(res.skipped))
+            reason = res.skipped[0][1]
+            self.assertIn("build", reason)
+            self.assertIn("build-debug", reason)
+            self.assertIn("QORE_TEST_BUILD_DIR", reason)
+
+
 class LibqoreExportsTest(unittest.TestCase):
     """the libqore of the build exports no debug hook that the allowlist does not list"""
 
     def test_libqore(self):
+        explicit = os.environ.get("QORE_TEST_BUILD_DIR")
+        err = None
+        try:
+            lib = find_build_library(ROOT, explicit)
+        except ValueError as e:
+            err = str(e)
+        if err is not None:
+            self.fail("QORE_TEST_BUILD_DIR=%r: %s" % (explicit, err))
+        if lib is None:
+            dirs = ", ".join(os.path.join(ROOT, d) for d in DEFAULT_BUILD_DIRS)
+            self.skipTest("no libqore build in %s (set QORE_TEST_BUILD_DIR to check another)" % dirs)
         if not shutil.which("nm") or not shutil.which("c++filt"):
             self.skipTest("nm and c++filt are required")
-        lib = build_library()
         self.assertEqual([], checker.check(lib, checker.read_allowlist(checker.DEFAULT_ALLOWLIST)),
                          "%s exports unlisted debug hooks" % lib)
 

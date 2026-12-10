@@ -625,7 +625,7 @@ class HttpServerFastRoutesTest inherits QUnit::Test {
         foreach hash<auto> i in ({"path": "/it?q=%FF"}, {"path": "/it?q=%C0%AF"},
                 {"path": binary_to_string(binary("/it?q=%C3") + <a9>, "UTF-8")},
                 {"path": binary_to_string(binary("/it?q=") + <c3> + binary("%A9"), "UTF-8")}, {"path": "/it%FF"},
-                {"path": "/it%00"}, {"path": "/it", "hdr": {"X-é": "1"}}) {
+                {"path": "/it%00"}, {"path": "/it", "hdr": {"X-é": "1"}}, {"path": "/it?q=a#&b"}, {"path": "/it#f"}) {
             Socket c1 = warmUp();
             hash<auto> r = request(c1, "GET", i.path, i.hdr);
             assertEq(400, r.code, sprintf("%y", i));
@@ -637,8 +637,9 @@ class HttpServerFastRoutesTest inherits QUnit::Test {
         # socket
         Socket c3 = warmUp();
         assertEq("handler", request(c3, "GET", "/it?q=café").body);
-        # the targets whose path is not that of the route take the normal path as no_route
-        assertEq(before + 6, hs.getFastRouteInfo().fallbacks.invalid_text);
+        # the targets whose path is not that of the route take the normal path as no_route; a target with a "#" (which
+        # a request target cannot have: qore#9161) is refused by the normal path, and so it is not answered by a route
+        assertEq(before + 7, hs.getFastRouteInfo().fallbacks.invalid_text);
     }
 
     testPipelined() {
