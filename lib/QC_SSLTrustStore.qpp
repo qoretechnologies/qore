@@ -403,7 +403,8 @@ QoreSSLTrustStore* QoreSSLTrustStore::fromCaLocations(const char* ca_file, const
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA locations (file: '%s', path: '%s') have no PEM "
-            "certificate", ca_file ? ca_file : "", ca_path ? ca_path : "");
+            "certificate", ca_file ? qore_msg_path(ca_file).c_str() : "",
+            ca_path ? qore_msg_path(ca_path).c_str() : "");
         return nullptr;
     }
     return get(holder.certs.data(), holder.certs.size(), xsink);
@@ -644,7 +645,7 @@ static SSLTrustStore SSLTrustStore::getDefault() [dom=FILESYSTEM,EXTERNAL_INFO] 
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "no CA certificate was found in the default locations '%s' and "
-            "'%s'", file.c_str(), dir.c_str());
+            "'%s'", qore_msg_path(file.c_str()).c_str(), qore_msg_path(dir.c_str()).c_str());
         return QoreValue();
     }
     QoreSSLTrustStore* ts = QoreSSLTrustStore::get(holder.certs.data(), holder.certs.size(), xsink);

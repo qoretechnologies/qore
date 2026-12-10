@@ -25,6 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
+%requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
 %requires RestClientIo >= 1.0
@@ -1064,11 +1065,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     #! Check if an exception indicates Connect rejection
     private static bool isConnectRejectionEx(hash<ExceptionInfo> ex) {
         # HTTP 415/406/501 in exception arg
-        if (ex.arg.typeCode() == NT_HASH) {
-            *int status = ex.arg.status_code;
-            if (status == 415 || status == 406 || status == 501) {
-                return True;
-            }
+        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+        if (status == 415 || status == 406 || status == 501) {
+            return True;
         }
         if (ex.err == "CONNECT-PROTOCOL-FALLBACK") {
             return True;
@@ -1082,11 +1083,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     #! Returns True only when Connect is rejected globally by the peer
     private static bool shouldCacheDataStreamFallback(hash<ExceptionInfo> ex) {
-        if (ex.arg.typeCode() == NT_HASH) {
-            *int status = ex.arg.status_code;
-            return status == 415 || status == 406 || status == 501;
-        }
-        return False;
+        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+        return status == 415 || status == 406 || status == 501;
     }
 
     #! Internal: receive streaming data

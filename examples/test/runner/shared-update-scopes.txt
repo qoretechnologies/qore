@@ -8,6 +8,7 @@ helper qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::c
 caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check  # the classes of the hierarchy: its holders keep the check in a private:internal member and give their own classes
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
+derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType

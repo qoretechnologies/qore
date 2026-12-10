@@ -3008,8 +3008,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         Subsequent connections will use the new certificate definition; the listener must have been started with the
         location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
-        raised
+        raised; the certificate of a QUIC listener that the server created for a TCP listener (\c enable_h3) is
+        reloaded with that of the TCP listener, from its locations, also when the QUIC listener's ID or name is given:
+        the reload then runs on the TCP listener, so its errors (ex: a \c REFRESH-CERTIFICATE-ERROR for a file that
+        cannot be read) are those of the TCP listener's reload; when the TCP listener has no certificate location, the
+        QUIC listener's own reload raises the error
 
+        @throw INVALID-LISTENER-ERROR there is no listener with the given ID
         @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
 
         @since HttpServer 1.1
@@ -3023,7 +3028,45 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
 
-        # Reload the TCP listener: re-reads cert/key from disk, updates the
+        reloadListenerCertificateUnlocked(id);
+    }
+
+    #! Reloads an HTTPS certificate from the original location for the given listener from the listener name
+    /** @param name the listener name or bind address
+
+        Subsequent connections will use the new certificate definition; the listener must have been started with the
+        location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
+        raised; the certificate of a QUIC listener that the server created for a TCP listener (\c enable_h3) is
+        reloaded with that of the TCP listener, from its locations, also when the QUIC listener's ID or name is given:
+        the reload then runs on the TCP listener, so its errors (ex: a \c REFRESH-CERTIFICATE-ERROR for a file that
+        cannot be read) are those of the TCP listener's reload; when the TCP listener has no certificate location, the
+        QUIC listener's own reload raises the error
+
+        @throw INVALID-LISTENER-ERROR invalid listener name or bind address
+        @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
+
+        @since HttpServer 1.1
+    */
+    reloadListenerCertificateName(string name) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+
+        reloadListenerCertificateUnlocked(getListenerIdFromBindUnlocked(name));
+    }
+
+    #! Reloads the certificate of the given listener and of its pair; the listener lock is held
+    /** A QUIC listener that the server created for a TCP listener (\c enable_h3) has no certificate location of its
+        own: its reload is that of its TCP listener, which reloads the certificate of both (issue #9046); when the TCP
+        listener has no location either, the QUIC listener's own reload raises the error
+    */
+    private:internal reloadListenerCertificateUnlocked(softstring id) {
+        *HttpListener tcp_listener = getQuicPairTcpListenerUnlocked(id);
+        if (tcp_listener && tcp_listener.hasCertificateLocation()) {
+            id = tcp_listener.getId();
+        }
+
+        # Reload the listener: re-reads cert/key from disk, updates the
         # listener Socket and the async controller's listeners-map entry.
         listeners{id}.reloadCertificate();
 
@@ -3031,8 +3074,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the TCP side leaves the QUIC udp_sock holding the original cert/key,
         # which then stalls HTTP/3 handshakes for clients that follow the
         # advertised Alt-Svc and triggers HTTPCLIENT-NEGOTIATE-TIMEOUT on the
-        # client side (and vice versa for QUIC-only reloads).  Push the cert
-        # objects we just loaded onto the paired listener too.
+        # client side.  Push the cert objects we just loaded onto the paired
+        # listener too.
         if (asyncIo && quic_listener_map.hasKey(id)) {
             int quic_id = quic_listener_map{id};
             *HttpListener quic_listener = listeners{quic_id};
@@ -3046,35 +3089,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
     }
 
-    #! Reloads an HTTPS certificate from the original location for the given listener from the listener name
-    /** @param name the listener name or bind address
-
-        Subsequent connections will use the new certificate definition; the listener must have been started with the
-        location information for the X.509 certificate and private key, or a REFRESH-CERTIFICATE-ERROR exception is
-        raised
-
-        @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
-
-        @since HttpServer 1.1
-    */
-    reloadListenerCertificateName(string name) {
-        # pinned for the scope: see @ref httpserver_lock_pin
-        Gate lm_pin = lm;
-        AutoGate ag(lm_pin);
-
-        softstring id = getListenerIdFromBindUnlocked(name);
-        listeners{id}.reloadCertificate();
-
-        # Paired listeners share the cert; see comment in reloadListenerCertificate(int).
-        if (asyncIo && quic_listener_map.hasKey(id)) {
-            int quic_id = quic_listener_map{id};
-            *HttpListener quic_listener = listeners{quic_id};
-            if (quic_listener) {
-                *Qore::SSLCertificate cert = listeners{id}.getSslCertificateObject();
-                *Qore::SSLPrivateKey key = listeners{id}.getSslPrivateKey();
-                if (cert && key) {
-                    asyncIo.reloadListenerCertificateByHttpListener(quic_listener, cert, key);
-                }
+    #! Returns the TCP listener that the server created the given QUIC listener for, if any; the listener lock is held
+    private:internal *HttpListener getQuicPairTcpListenerUnlocked(softint quic_id) {
+        foreach hash<auto> i in (quic_listener_map.pairIterator()) {
+            if (i.value == quic_id) {
+                return listeners{i.key};
             }
         }
     }
@@ -7880,7 +7899,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            logErrorIntern("%s", str);
+            if (ex.err == "SSE-HANDLER-ERROR") {
+                logErrorToListener(listener, "cid %d: %s", cx.id, str);
+            } else {
+                logErrorIntern("%s", str);
+            }
         }
     }
     #! @endcond
@@ -7940,6 +7963,38 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
+    #! Classifies whether a response is an SSE stream (returns \c SseFlag* bits)
+    /** Single source of truth for SSE stream eligibility used by refusesLongLived() and sendReply() (which passes
+        the resulting \c SseFlagStream bit to takeSseSource()) so that drain/stop refusal and stream routing cannot
+        drift (qore#9042).
+
+        @param rv the handler response hash
+        @param content_type the effective \c Content-Type header value (after canonicalization and configured-header
+        merge)
+        @param head @ref True for a HEAD request
+
+        @return a bitmask of \c SseFlagMediaType, \c SseFlagWouldStream, and \c SseFlagStream
+    */
+    private:internal static int classifySseResponse(hash<auto> rv, auto content_type, bool head) {
+        if (!content_type || content_type.typeCode() != NT_STRING
+                || !ltrim(content_type, " \t").lwr().startsWith(MimeTypeSse)
+                || !isEventStreamMediaType(content_type)) {
+            return 0;
+        }
+        int flags = SseFlagMediaType;
+        if (rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
+            if (rv.sse_source) {
+                if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+                    flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+                }
+            } else if (!exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
+                    && content_type === MimeTypeSse) {
+                flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+            }
+        }
+        return flags;
+    }
+
     #! Returns @ref True if a new long-lived connection is refused while the server stops or the listener drains
     /** A stopping server takes no new long-lived connection, which would hold its drain until the drain timeout: a
         protocol upgrade (HTTP/1.1 101, or an HTTP/2 or HTTP/3 extended CONNECT), a CONNECT tunnel or an event stream
@@ -7949,30 +8004,20 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @return @ref True if the response is refused (logged here): the caller answers with 503 and closes the
         connection
     */
-    private:internal bool refusesLongLived(HttpListener listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
+    private:internal bool refusesLongLived(HttpListener listener,
+            *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
         if (!(stopping || listener.isDraining())) {
             return False;
         }
-        bool is_sse_stream = False;
-        if (rv.sse_source) {
-            # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
-            # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
-            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource
-                    && hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
-                auto ct = rv.hdr."Content-Type";
-                if (!exists ct && rv.hdr) {
-                    foreach hash<auto> i in (rv.hdr.pairIterator()) {
-                        if (i.key.lwr() == "content-type") {
-                            ct = i.value;
-                            break;
-                        }
-                    }
-                }
-                is_sse_stream = isEventStreamMediaType(ct);
-            }
-        } else {
-            is_sse_stream = rv.hdr."Content-Type" == MimeTypeSse;
+        hash<auto> conf_hdr = self.hdr;
+        *hash<Priv::ConfiguredHeaderInfo> info = self.hdr_info;
+        if (!info || info.hdr !== conf_hdr) {
+            info = getConfiguredHeaderInfo(conf_hdr);
         }
+        hash<auto> merged_hdr = getMergedResponseHeaders(conf_hdr, info, cx."listener-id",
+            http_canonicalize_reply_header_names(rv.hdr));
+        bool is_sse_stream = boolean(classifySseResponse(rv, merged_hdr."Content-Type", hdr.method == "HEAD")
+            & SseFlagStream);
         if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
             # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
             if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
@@ -7982,6 +8027,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     logErrorToListener(listener, "cid %d: the refused SSE event source of handler %y could not be "
                         "stopped: %s", cx.id, cx.handler_name, get_exception_string(ex));
                 }
+            }
+            if (is_sse_stream) {
+                deregisterSseConnection(listener, handler, cx, getSseCid(cx));
             }
             logToListener(listener, "cid %d: refusing %s from handler %y: the server is stopping", cx.id,
                 (rv."code" == 101 || hdr.method == "CONNECT") ? "a protocol upgrade or tunnel" : "an event stream",
@@ -7998,7 +8046,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             bool head, *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
         # no local is declared and no reference is taken here: each costs every call of this method
-        if ((stopping || listeners_draining) && refusesLongLived(listener, rv, cx, hdr)) {
+        if ((stopping || listeners_draining) && refusesLongLived(listener, handler, rv, cx, hdr)) {
             cx.close = True;
             rv = <HttpResponseInfo>{
                 "code": 503,
@@ -8128,25 +8176,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             http_canonicalize_reply_header_names(rv.hdr));
 
         # SSE response classification bits (SseFlagMediaType | SseFlagWouldStream | SseFlagStream); replaces the
-        # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851)
+        # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851, qore#9042)
         int sse_flags = 0;
         if (rv.hdr."Content-Type") {
-            string ct = rv.hdr."Content-Type".lwr();
+            string ct = ltrim(rv.hdr."Content-Type", " \t").lwr();
             # the exact media type check is made only for a value that can be an event stream, as this runs for every
             # response
-            if (ct.startsWith(MimeTypeSse) && isEventStreamMediaType(ct)) {
-                sse_flags = SseFlagMediaType;
-                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
-                # the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
-                # prepareHeadResponse() so HEAD gets the same UTF-8 charset as GET (qore#8851)
-                cx."response-encoding" = "utf8";
-                # record whether a non-sse_source response is a bodyless 2xx (non-204) socket SSE stream before HEAD
-                # body stripping, so HEAD and finite/streamed text/event-stream bodies (string, binary, InputStream,
-                # send_callback, chunked_body) are never misrouted to setupSseResponse() (qore#8851)
-                if (!rv.sse_source && !exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
-                        && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
-                        && rv.hdr."Content-Type" == MimeTypeSse) {
-                    sse_flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+            if (ct.startsWith(MimeTypeSse)) {
+                sse_flags = classifySseResponse(rv, rv.hdr."Content-Type", head);
+                if (sse_flags & SseFlagMediaType) {
+                    # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset
+                    # of the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
+                    # prepareHeadResponse() so HEAD gets the same UTF-8 charset as GET (qore#8851)
+                    cx."response-encoding" = "utf8";
                 }
             }
         }
@@ -8175,13 +8217,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # thread waits for them (qore#5758): it is replaced by its run (see takeSseSource()); no local variable is
         # added to this method, which every response runs
         if (rv.sse_source) {
-            if ((sse_flags & SseFlagMediaType) && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
-                    && (!is_h1 || exists async_response_out)) {
-                sse_flags |= SseFlagWouldStream;
-            }
-            rv.sse_source = takeSseSource(rv, listener, cx, !head && boolean(sse_flags & SseFlagWouldStream));
+            rv.sse_source = takeSseSource(rv, listener, cx, boolean(sse_flags & SseFlagStream));
             if (rv.sse_source.isUsed()) {
-                sse_flags |= SseFlagStream;
                 remove rv.send_callback;
             } else if (sse_flags & SseFlagMediaType) {
                 # the response of an event source that is not sent as a stream is sent by its send_callback, which
@@ -8426,8 +8463,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     Priv::DedicatedConnectionHolder holder(request_helper, external_connections);
                     # reports the end of the stream to the request's async target if the handler takes it over
                     HttpServerAsyncIo::HttpPersistentRequestEnd pend();
+                    int stream_id = cx."header-info".stream_id;
+                    *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
                     try {
-                        int stream_id = cx."header-info".stream_id;
                         hash<auto> resp_hdr = rv.hdr ?? {};
 
                         if (is_http3) {
@@ -8435,7 +8473,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             int session_id = cx."header-info".session_id;
                             s.submitQuicConnectResponse(session_id, stream_id,
                                 rv."code" ?? 200, resp_hdr);
-                            *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
                             if (ctrl) {
                                 ctrl.wakeSocket(s);
                             }
@@ -8447,7 +8484,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.markStreamResponseStarted();
                             # Wake the I/O controller so h2op's continuePoll() flushes
                             # the pending CONNECT response
-                            *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
                             if (ctrl) {
                                 ctrl.wakeSocket(s);
                             }
@@ -8477,6 +8513,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
+                        # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                        # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves.
+                        # setDedicatedExternal() runs only after start() returns, so the stream is never
+                        # externally managed here (qore#9090).
+                        try {
+                            if (is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                            } else {
+                                s.resetHttp2Stream(stream_id);
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the socket is closed
+                        }
                         if (ex.err == "SOCKET-NOT-OPEN") {
                             logErrorToListener(listener, "cid %d: %s extended CONNECT handler %y: socket closed by "
                                 "remote", cx.id, proto_label, cx.handler_name);
@@ -8932,6 +8981,31 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
 
+    #! Returns the SSE connection ID for a request context
+    /** Uses \c "<cx.id>:<stream_id>" on HTTP/2 and HTTP/3, and \c "<cx.id>" on HTTP/1.x.
+    */
+    private:internal static string getSseCid(hash<auto> cx) {
+        if (cx."header-info".http2 || cx."header-info".http3) {
+            int stream_id = cx."header-info".stream_id;
+            return sprintf("%d:%d", cx.id, stream_id);
+        }
+        return string(cx.id);
+    }
+
+    #! Calls deregisterConnection() on a socket handler when an SSE stream is dropped before or during setup
+    private:internal deregisterSseConnection(HttpListener listener,
+            *HttpServer::AbstractHttpRequestHandler handler, hash<auto> cx, string cid) {
+        if (!(handler instanceof HttpServer::AbstractHttpSocketHandlerInterface)) {
+            return;
+        }
+        try {
+            cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler).deregisterConnection(cid);
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorToListener(listener, "cid %d: error deregistering SSE connection %y of handler %y: %s",
+                cx.id, cid, cx.handler_name, get_exception_string(ex));
+        }
+    }
+
     #! Sets up the stream of a Server-Sent Events response on the async I/O controller
     /** Called by sendReply() for an event stream: a response of a socket handler with the \c text/event-stream
         \c Content-Type, or a response with an event source that is used (see takeSseSource()).
@@ -8974,15 +9048,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             string err = sprintf("SSE response (Content-Type: %s) returned from handler %y with "
                 "connection close flag set — SSE requires a persistent connection",
                 MimeTypeSse, cx.handler_name);
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
+            deregisterSseConnection(listener, handler, cx, getSseCid(cx));
             throw "SSE-HANDLER-ERROR", err;
         } else if (!sse_run && !(handler instanceof HttpServer::AbstractHttpSocketHandlerInterface)) {
             string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
                 "handler does not inherit AbstractHttpSocketHandlerInterface (class: %y) — SSE "
                 "requires a handler that implements setupAsyncSseConnection{,Http2,Http3}()",
                 MimeTypeSse, cx.handler_name, handler.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         } else if (sse_is_http2 || sse_is_http3) {
@@ -8992,28 +9065,42 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # stream lifecycle, so mark request_helper as dedicated; the
             # async I/O controller's multiplexed-result dispatcher will
             # leave the stream alone.
+            string cid = getSseCid(cx);
+            # a handler that is not a socket handler gets the stream from the server, for its event source
+            bool sock_handler = handler instanceof HttpServer::AbstractHttpSocketHandlerInterface;
+            if (sock_handler) {
+                string setup_method = sse_is_http3 ? "setupAsyncSseConnectionHttp3" : "setupAsyncSseConnectionHttp2";
+                if (!handler.hasCallableMethod(setup_method)) {
+                    string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
+                        "handler does not implement %s()", MimeTypeSse, cx.handler_name, setup_method);
+                    logViaHandlerIfPossible(handler, cx.id, err);
+                    deregisterSseConnection(listener, handler, cx, cid);
+                    throw "SSE-HANDLER-ERROR", err;
+                }
+            }
+            bool deregistered = False;
+            bool cb_handed_over = False;
+            bool headers_submitted = False;
+            *HttpServerAsyncIo::AbstractSseConnection sse_conn;
+            int stream_id = cx."header-info".stream_id;
+            *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
             try {
-                int stream_id = cx."header-info".stream_id;
                 hash<auto> resp_hdr = rv.hdr ?? {};
                 # HTTP/2 and HTTP/3 do not use chunked Transfer-Encoding
                 remove resp_hdr."Transfer-Encoding";
-                *AsyncSocketIo::AsyncSocketIoController ctrl = getGlobalAsyncCtrl();
                 Socket sse_sock = s;
                 *code<nothing()> wake_cb;
                 if (ctrl) {
                     wake_cb = sub () { ctrl.wakeSocket(sse_sock); };
                 }
-                string cid = sprintf("%d:%d", cx.id, stream_id);
                 # the setup methods are resolved by name, so a handler that is not a
                 # ServerSentEventHandler may implement them and return nothing; that costs
                 # it the peer-close notification below but must not break its stream
-                *HttpServerAsyncIo::AbstractSseConnection sse_conn;
-                # a handler that is not a socket handler gets the stream from the server, for its event source
-                bool sock_handler = handler instanceof HttpServer::AbstractHttpSocketHandlerInterface;
                 if (sse_is_http3) {
                     int session_id = cx."header-info".session_id;
                     s.submitQuicResponseStreaming(session_id, stream_id,
                         rv."code" ?? 200, resp_hdr);
+                    headers_submitted = True;
                     # the handler and its event source get the socket of the request, which acts on its own
                     # session only; the listener's socket stays in the server's wake callback (qore#6953)
                     Socket handler_sock = request_helper.handler_sock ?? s;
@@ -9027,6 +9114,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 } else {
                     s.submitHttp2StreamingResponseHeaders(stream_id,
                         rv."code" ?? 200, resp_hdr);
+                    headers_submitted = True;
                     # the handler's socket of the stream ends it gracefully from now on (qore#7214)
                     request_helper.markStreamResponseStarted();
                     if (wake_cb) {
@@ -9054,9 +9142,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 *code<nothing(object)> register_sse_close_notify =
                     cx."header-info"."register_sse_close_notify";
                 if (sse_conn && register_sse_close_notify) {
+                    # Treat the end callback as handed over before setPeerCloseCallback(), which may invoke it
+                    # synchronously if the peer already closed the stream; in catch, notifyPeerClosed() is one-shot
+                    cb_handed_over = True;
                     sse_conn.setPeerCloseCallback(getSseStreamEndCallback(sock_handler
                         ? cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler)
-                        : NOTHING, cid, sse_run));
+                        : NOTHING, cid, sse_run, NOTHING, listener));
                     register_sse_close_notify(sse_conn);
                     # the stream stays open after the request returns: its end is reported to the request's async
                     # target, whichever side ends it
@@ -9085,12 +9176,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     remove sse_conn;
                     # a socket handler's connection, which its setup registered, has ended
                     if (sock_handler) {
-                        try {
-                            cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler).deregisterConnection(cid);
-                        } catch (hash<ExceptionInfo> ex) {
-                            logErrorToListener(listener, "cid %d: error deregistering SSE connection %y of handler %y: "
-                                "%s", cx.id, cid, cx.handler_name, get_exception_string(ex));
-                        }
+                        deregistered = True;
+                        deregisterSseConnection(listener, handler, cx, cid);
                     }
                 } else {
                     logErrorToListener(listener, "cid %d: the %s SSE stream of handler %y has no peer-close "
@@ -9112,6 +9199,40 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ctrl.wakeSocket(s);
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # End the stream first; logErrorToListener() cannot throw (qore#8731).
+                # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves (qore#8926)
+                if (cb_handed_over && sse_conn) {
+                    # notifyPeerClosed() is one-shot: runs the end callback only if it has not run yet
+                    try {
+                        sse_conn.notifyPeerClosed();
+                    } catch (hash<ExceptionInfo> ex1) {
+                        logErrorToListener(listener, "cid %d: error closing SSE connection %y of handler %y: %s",
+                            cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                    }
+                } else {
+                    if (headers_submitted) {
+                        try {
+                            if (sse_conn) {
+                                sse_conn.abort();
+                            } else if (sse_is_http3) {
+                                s.cancelQuicStream(cx."header-info".session_id, stream_id);
+                            } else {
+                                s.resetHttp2Stream(stream_id);
+                            }
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # the stream has already ended or the socket is closed
+                        }
+                    }
+                    if (!deregistered) {
+                        deregisterSseConnection(listener, handler, cx, cid);
+                    }
+                }
+                # Mark dedicated only when headers were submitted (so the controller does not submit a duplicate
+                # response on the reset/ended stream); guard with isDedicated() in case the throw occurred after
+                # setDedicated() in the try block (qore#8926)
+                if (headers_submitted && !request_helper.isDedicated()) {
+                    request_helper.setDedicated();
+                }
                 logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
                     cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
             }
@@ -9123,6 +9244,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the handler of a request that got a socket of its request gets the connection's socket for the stream
             # only after the server sent the stream's header, which ends the exchange with the connection, and only
             # for a request that asked for an event stream: the connection serves no other request (qore#7305)
+            string cid = string(cx.id);
+            bool sock_handler = handler instanceof HttpServer::AbstractHttpSocketHandlerInterface;
             bool server_header = exists request_helper.handler_sock;
             if (server_header) {
                 if (!HttpServer::requestAcceptsEventStream(hdr)) {
@@ -9130,10 +9253,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         "accept one", cx.handler_name);
                     logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
+                    deregisterSseConnection(listener, handler, cx, cid);
                     cx.close = True;
                     async_response_out = buildAsyncErrorResponse(406, "the request does not accept an event stream",
                         cx, listener, s, True);
                     return;
+                }
+                if (sock_handler && !handler.hasCallableMethod("setupAsyncSseConnectionForRequest")) {
+                    string err = sprintf("handler %y (class %y) gets the socket of its request but does not "
+                        "implement setupAsyncSseConnectionForRequest(), which sets up an HTTP/1.x event stream "
+                        "without the connection's socket", cx.handler_name, handler.className());
+                    logViaHandlerIfPossible(handler, cx.id, err);
+                    deregisterSseConnection(listener, handler, cx, cid);
+                    throw "SSE-HANDLER-ERROR", err;
                 }
                 # the stream is delimited by the end of the connection: no framing field or connection option of the
                 # handler (in any case) goes out
@@ -9150,31 +9282,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 } catch (hash<ExceptionInfo> ex) {
                     logErrorToListener(listener, "cid %d: error sending the header of the event stream of handler %y: "
                         "%s: %s", cx.id, cx.handler_name, ex.err, ex.desc);
+                    deregisterSseConnection(listener, handler, cx, cid);
                     cx.close = True;
                     async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
                     return;
                 }
             }
-            string cid = string(cx.id);
-            bool sock_handler = handler instanceof HttpServer::AbstractHttpSocketHandlerInterface;
-            # True once the server called the handler's setup of the stream's connection for a request whose header the
-            # server sent: the setup can fail after it registered the connection (in a hook of the handler)
-            bool setup_called;
+            bool close_cb_registered = False;
+            *HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
             try {
-                HttpServerAsyncIo::HttpSseStreamPollOperation poll_op;
                 if (server_header) {
                     # the server makes the stream's poll operation from the connection's socket and keeps it: the
                     # handler, its connection and its event source get the socket of the request and a stream that
                     # gives no poll operation (qore#7376)
                     poll_op = new HttpServerAsyncIo::HttpSseStreamPollOperation(s);
                     if (sock_handler) {
-                        if (!handler.hasCallableMethod("setupAsyncSseConnectionForRequest")) {
-                            throw "SSE-HANDLER-ERROR", sprintf("handler %y (class %y) gets the socket of its "
-                                "request but does not implement setupAsyncSseConnectionForRequest(), which sets up "
-                                "an HTTP/1.x event stream without the connection's socket", cx.handler_name,
-                                handler.className());
-                        }
-                        setup_called = True;
                         call_object_method(handler, "setupAsyncSseConnectionForRequest", request_helper.handler_sock,
                             h_cx, h_hdr, cid, new HttpServerAsyncIo::Http1SseConnection(poll_op, True));
                     }
@@ -9224,7 +9346,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # the controller calls it exactly once when the stream has ended, for any reason
                 poll_op.setCloseCallback(getSseStreamEndCallback(
                     sock_handler ? cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler) : NOTHING, cid,
-                    sse_run, pend));
+                    sse_run, pend, listener));
+                close_cb_registered = True;
                 request_helper.persistent_end = pend;
                 # the event source pushes the events of the stream from now on; they are sent after the
                 # response headers; the source of a handler that got the socket of its request gets a stream that
@@ -9237,18 +9360,27 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     cx.id, cx.handler_name, ex.err, ex.desc);
                 logViaHandlerIfPossible(handler, cx.id, sprintf("error setting up the event stream: %s: %s", ex.err,
                     ex.desc));
-                # the server sent the stream's header: the connection, which serves no other request, is closed, and
-                # a connection that the handler registered for the stream, which does not start, has ended (a
-                # deregistration of a connection that is not registered does nothing)
-                if (server_header) {
-                    if (setup_called) {
+                if (close_cb_registered) {
+                    # when server_header is set, async_response_out is replaced below so the controller never
+                    # receives poll_op; take and run its close callback here (one-shot), guarding both the take
+                    # and invocation so async_response_out = {close, sent} always runs
+                    if (server_header && poll_op) {
                         try {
-                            cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler).deregisterConnection(cid);
+                            *code<nothing()> end_cb = poll_op.takeCloseCallback();
+                            if (end_cb) {
+                                end_cb();
+                            }
                         } catch (hash<ExceptionInfo> ex1) {
-                            logErrorToListener(listener, "cid %d: error deregistering SSE connection %y of handler %y: "
-                                "%s", cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                            logErrorToListener(listener,
+                                "cid %d: error closing SSE connection %y of handler %y: %s",
+                                cx.id, cid, cx.handler_name, get_exception_string(ex1));
                         }
                     }
+                } else {
+                    deregisterSseConnection(listener, handler, cx, cid);
+                }
+                # the server sent the stream's header: the connection, which serves no other request, is closed
+                if (server_header) {
                     cx.close = True;
                     async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
                 }
@@ -9275,7 +9407,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!(rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
             string err = sprintf("handler %y returned an sse_source of class %y; expecting "
                 "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, rv.sse_source.className());
-            logErrorToListener(listener, "cid %d: %s", cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         }
         Priv::SseEventSourceRun run(rv.sse_source, listener, cx.id, cx.handler_name, getHandlerPoolSubmitter(), use);
@@ -9347,15 +9478,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         end to the request's async target, if given.  Created here so that the frame of sendReply() keeps no locals
         for it.
     */
-    private:internal static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler, string cid,
-            *Priv::SseEventSourceRun run, *HttpServerAsyncIo::HttpPersistentRequestEnd pend) {
+    private:internal static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler,
+            string cid, *Priv::SseEventSourceRun run, *HttpServerAsyncIo::HttpPersistentRequestEnd pend,
+            *HttpListener listener) {
         return sub () {
             # the end is reported to the request's target also if the code below raises an exception
             on_exit if (pend) {
                 pend.setEnded();
             }
             if (sse_handler) {
-                sse_handler.deregisterConnection(cid);
+                try {
+                    sse_handler.deregisterConnection(cid);
+                } catch (hash<ExceptionInfo> ex) {
+                    Priv::ListenerLog::logError(listener, "cid %s: error deregistering SSE connection: %s", cid,
+                        get_exception_string(ex));
+                }
             }
             if (run) {
                 run.end();
@@ -10607,6 +10744,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     *SSLCertificate getSslCertificateObject() {
         return opts.cert;
+    }
+
+    #! Returns @ref True if the listener has the location of its certificate, so that reloadCertificate() can reload it
+    /** @since HttpServer 1.7
+    */
+    bool hasCertificateLocation() {
+        # the condition of reloadCertificate()
+        return boolean(opts.cert_loc);
     }
 
     #! Returns the SSL private key object

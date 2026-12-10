@@ -170,13 +170,8 @@ printf(\"%s\\n\", make_json({
 
     constructor() : Test("ProviderRegistrySandboxLoadTest", "1.0", \ARGV) {
         qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        exec_mode_flag = "";
-        for (int i = 1; i < QORE_ARGV.size(); ++i) {
-            if (QORE_ARGV[i] =~ /^--exec-mode=/) {
-                exec_mode_flag = QORE_ARGV[i];
-                break;
-            }
-        }
+        *string exec_mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists exec_mode ? "--exec-mode=" + shellQuote(exec_mode) : "";
         addTestCase("sandboxed callers load no provider module", \sandboxedRegistryLoadsTest());
         set_return_value(main());
     }

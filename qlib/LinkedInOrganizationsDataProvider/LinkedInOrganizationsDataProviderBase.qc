@@ -320,9 +320,10 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
 
     #! Returns an enriched error description including the LinkedIn API error message if available
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         return sprintf("%s (request path: %y)",
-            LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, ex.arg.body),
-            ex.arg.request_path ?? path);
+            LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, arg.body),
+            arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

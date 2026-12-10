@@ -47,14 +47,24 @@ void fast_route_error(ExceptionSink* xsink, const char* fmt, ...) {
     xsink->raiseException("HTTP-FAST-ROUTE-ERROR", desc);
 }
 
-// returns the string value of a hash member; false (with an exception) if it is not a string
+int fast_route_check_header_value(const char* what, const QoreString& value, ExceptionSink* xsink) {
+    // the value is written to a header line of the response as it is: a CR, LF or NEL character, in any encoding,
+    // would end the line, and no other control character can be in a field (qore#9022)
+    return q_check_http_string(value, what, "HTTP header values", "HTTP-FAST-ROUTE-ERROR", true, xsink);
+}
+
+// returns the string value of a hash member; false (with an exception) if it is not a string, or if it is the value
+// of a header that cannot be sent
 static bool fast_route_get_string(const char* what, QoreValue v, std::string& out, ExceptionSink* xsink,
-        bool utf8 = true) {
+        bool utf8 = true, bool header = false) {
     if (v.getType() != NT_STRING) {
         fast_route_error(xsink, "%s must be a string, got type '%s'", what, v.getFullTypeName());
         return false;
     }
     QoreStringValueHelper str(v);
+    if (header && fast_route_check_header_value(what, **str, xsink)) {
+        return false;
+    }
     if (utf8) {
         TempEncodingHelper t(*str, QCS_UTF8, xsink);
         if (*xsink) {
@@ -99,7 +109,7 @@ bool fast_route_parse_parts(const char* what, QoreValue val, FastRouteResponsePa
             }
         } else if (!strcmp(key, "content_type")) {
             std::string what_ct = std::string(what) + ": \"content_type\"";
-            if (!fast_route_get_string(what_ct.c_str(), v, parts.content_type, xsink, false)) {
+            if (!fast_route_get_string(what_ct.c_str(), v, parts.content_type, xsink, false, true)) {
                 return false;
             }
         } else if (!strcmp(key, "hdr")) {
@@ -111,7 +121,7 @@ bool fast_route_parse_parts(const char* what, QoreValue val, FastRouteResponsePa
             while (hdr_i.next()) {
                 std::string value;
                 std::string what_hdr = std::string(what) + ": header \"" + hdr_i.getKey() + "\"";
-                if (!fast_route_get_string(what_hdr.c_str(), hdr_i.get(), value, xsink, false)) {
+                if (!fast_route_get_string(what_hdr.c_str(), hdr_i.get(), value, xsink, false, true)) {
                     return false;
                 }
                 parts.headers.emplace_back(hdr_i.getKey(), std::move(value));
@@ -420,7 +430,9 @@ HttpFastRoutes::copy() {
 
     A response is a hash with \c code (default \c 200; one of 200, 201, 202, 204, 301, 302, 303, 307, 308, 400, 401,
     403, 404, 405, 500, 502, 503, 504), \c body (a string, which is sent as UTF-8, or binary data), \c content_type
-    and \c hdr (a hash of header names to string values).  The server's own headers are added by
+    and \c hdr (a hash of header names to string values; a value, and the content type, cannot contain a NUL, a NEL
+    or another control character than horizontal tab in any encoding, or be invalid in its encoding).  The server's
+    own headers are added by
     \c HttpServer::addFastRoute(); the framing headers and \c Date and \c Connection are set by the server and must
     not be given.  A response is at most 64 KiB.
 

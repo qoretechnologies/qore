@@ -283,6 +283,18 @@
           "source": "The Kerberos HTTP service principal",
           "message": "Сервісний принципал HTTP Kerberos"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "Список імен додаткових заголовків, що містять облікові дані, які порівнюються без урахування регістру; як і `Authorization`, `Cookie` та заголовки, імена яких містять `token`, `secret`, `api-key`, `apikey`, `password` або `auth`, вони видаляються під час перенаправлень на інше джерело (cross-origin) і маскуються в інформації про з'єднання та в діагностиці"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "Чутливі заголовки"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "Імена додаткових заголовків з обліковими даними"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Дані сертифіката X.509 у форматі PEM (рядок) або DER (бінарні дані); якщо цей параметр встановлено, то `ssl_cert_path` ігнорується"

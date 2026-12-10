@@ -47,8 +47,7 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         addTestCase("the default rule for a name with the table's schema", \defaultSchemaRuleTest());
         # the PostgreSQL connection of the test, if any: QORE_DB_CONNSTR_PGSQL, else QORE_DB_CONNSTR for pgsql
         *string pg;
-        foreach string var in (("QORE_DB_CONNSTR_PGSQL", "QORE_DB_CONNSTR")) {
-            auto v = ENV{var};
+        foreach auto v in ((ENV.QORE_DB_CONNSTR_PGSQL, ENV.QORE_DB_CONNSTR)) {
             if (v.typeCode() == NT_STRING && v.val()) {
                 try {
                     if (parse_datasource(v).type == "pgsql") {

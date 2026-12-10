@@ -988,7 +988,7 @@ buffer<int64> ids = result.getColumn("id");
 
     @since %Qore 3.0
  */
-ColumnarResult DatasourcePool::selectColumnar(string sql, ...) [flags=RET_VALUE_ONLY] {
+ColumnarResult DatasourcePool::selectColumnar(string sql, ...) {
    ReferenceHolder<QoreListNode> vargs(args->size() > 1 ? args->copyListFrom(1) : 0, xsink);
    if (*xsink) {
       return QoreValue();
@@ -1151,7 +1151,7 @@ auto DatasourcePool::vselectTyped(string sql, *softlist<auto> arguments) [flags=
     @since %Qore 3.0
  */
 ColumnarResult DatasourcePool::vselectColumnar(string sql, *softlist<auto> arguments)
-        [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        [flags=NAMED_ARGS] {
    return qore_columnar_result_to_object(ds->selectColumnar(sql, arguments, xsink), xsink);
 }
 

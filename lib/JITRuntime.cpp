@@ -2685,7 +2685,7 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
                 const QoreMethod* method = self_call->getMethod();
                 if (method) {
                     // the error of CodeEvaluationHelper, which names the method's class
-                    qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been "
+                    qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been "
                         "deleted", method->getClass()->getName(), method->getName());
                 } else {
                     qore_raise_deleted_method_call(xsink, obj, self_call->getName(), self_call->getClass(), nullptr,
@@ -2825,7 +2825,7 @@ static int qore_check_method_call_after_args(QoreValue base, const char* name, c
     if (!args.build) {
         // a check that is not made by its call (not fused, see qore_ir_fuse_call_target_checks()) has no arguments:
         // the class of the method
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been deleted",
             m->getClass()->getName(), m->getName());
         return -1;
     }
@@ -13818,14 +13818,13 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     }
 
     if (first.isNothing()) {
-        // the start
+        // the start (QoreIRLowering only lowers MethodJoin for QCS_DEFAULT constant separators, which are always
+        // ASCII-compatible and never generic UTF-16/UTF-32)
         QoreStringValueHelper separator(separator_value);
-        const qore_string_private* sp = qore_string_private::get(**separator);
-        const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
-        const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : separator->getEncoding();
-        QoreStringNodeHolder result(new QoreStringNode(out_enc));
+        const QoreEncoding* sep_enc = separator->getEncoding();
+        QoreStringNodeHolder result(new QoreStringNode(sep_enc));
         if (value.getType() == NT_STRING) {
-            QoreStringValueHelper string(value, eff_enc, xsink);
+            QoreStringValueHelper string(value, sep_enc, xsink);
             if (xsink && *xsink) [[unlikely]] {
                 return qore_rt_string_method_join_failed(QoreValue(), value, xsink);
             }
@@ -25824,7 +25823,8 @@ extern "C" DLLEXPORT void qore_rt_check_valid_object_call_receiver(
         return;
     }
     if (xsink) {
-        qore_raise_deleted_object(xsink, 
+        const QoreObject* obj = receiver.getType() == NT_OBJECT ? receiver.get<const QoreObject>() : nullptr;
+        qore_raise_deleted_object_for(xsink, obj,
             "cannot call a method on an object that has already been deleted");
     }
 }
@@ -28425,7 +28425,7 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
     if (base.getType() == NT_WEAKREF) {
         QoreObject* o = base.get<const WeakReferenceNode>()->get();
         if (!o || !o->isValid()) {
-            qore_raise_deleted_object(xsink, 
+            qore_raise_deleted_object_for(xsink, o,
                 "cannot call '%s()' on a deleted weak reference", method_name);
             return toBits(QoreValue());
         }

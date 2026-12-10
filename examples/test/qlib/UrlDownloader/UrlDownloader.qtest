@@ -544,6 +544,30 @@ public class UrlDownloaderTest inherits QUnit::Test {
             assertEq(-1, rv.find(pw), i.key);
             assertEq(i.value, m.call(i.key, info), i.key);
         }
+
+        # fail-closed: user information that is not at the start of the authority, where the URL parser read it, is
+        # never cut out of another place of the URL; the error gives no text of the URL
+        hash<string, hash<UrlInfo>> refused = {
+            # no "//": the parser reads the user information "u:<pw>", which is not after a "://"
+            "http:u:" + pw + "@h/x": parse_url("http:u:" + pw + "@h/x"),
+            # user information that the URL does not start its authority with
+            "https://u:" + pw + "@host/x": <UrlInfo>{"username": "v", "password": pw, "host": "host"},
+            "https://u:" + pw + "@host/y": <UrlInfo>{"username": "u", "host": "host"},
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            assertTrue(exists i.value.username, i.key);
+            string err;
+            string desc;
+            try {
+                m.call(i.key, i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+            assertEq("DOWNLOAD-URL-ERROR", err, i.key);
+            assertEq("the user information of the URL is not where the URL parser read it", desc, i.key);
+            assertEq(-1, desc.find(pw), i.key);
+        }
     }
 
     requestTest() {

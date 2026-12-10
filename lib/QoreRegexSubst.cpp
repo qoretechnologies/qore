@@ -32,7 +32,9 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreRegexSubst.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_string_private.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -210,7 +212,8 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
         if (*ptr == '\\') {
             ++ptr;
             if (end - ptr >= 3 && isoctaldigit(*ptr) && isoctaldigit(*(ptr + 1)) && isoctaldigit(*(ptr + 2))) {
-                // Consecutive octal escapes are bytes in the result encoding. One character can span several.
+                // Consecutive octal escapes are bytes in the subject's resolved byte order
+                // (for an LE-BOM generic UTF-16/UTF-32 subject, decoded as LE while the result is written BE).
                 QoreString bytes(result_encoding);
                 do {
                     unsigned val = (*ptr - '0') * 64 + (ptr[1] - '0') * 8 + (ptr[2] - '0');
@@ -230,11 +233,18 @@ int QoreRegexSubst::concat(ExceptionSink& xsink, QoreString* cstr, PCRE2_SIZE* o
                     }
                     ++ptr;
                 } while (true);
-                TempEncodingHelper utf8(&bytes, QCS_UTF8, &xsink);
-                if (xsink) {
-                    return -1;
+                if (result_encoding == QCS_UTF8) {
+                    concat_case(xsink, cstr, bytes.c_str(), bytes.size(), case_mode, next_upper, next_lower);
+                } else {
+                    QoreString utf8(QCS_UTF8);
+                    // Convert directly without QoreString::convertEncoding()'s leading U+FEFF stripping,
+                    // since octal escape bytes can be a literal U+FEFF inserted into the result (qore#9027).
+                    if (qore_string_private::convert_encoding_intern(bytes.c_str(), bytes.size(), result_encoding,
+                            utf8, QCS_UTF8, &xsink)) {
+                        return -1;
+                    }
+                    concat_case(xsink, cstr, utf8.c_str(), utf8.size(), case_mode, next_upper, next_lower);
                 }
-                concat_case(xsink, cstr, utf8->c_str(), utf8->size(), case_mode, next_upper, next_lower);
             } else if (*(ptr) == '\\' || *(ptr) == '$') {
                 concat_case_char(xsink, cstr, *(ptr++), case_mode, next_upper, next_lower);
             } else if (*ptr == 'a') {
@@ -333,6 +343,19 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
     const char* subject = t->c_str();
     const size_t subject_len = t->size();
     const QoreEncoding* subject_encoding = t.is_temp() ? target->getEncoding() : QCS_UTF8;
+    // Octal escapes in the replacement insert bytes into the middle of the result; for a generic UTF-16/UTF-32
+    // subject, tag those bytes with the subject's explicit byte order (from a leading BOM if present, else
+    // big-endian) so converting them to UTF-8 does not treat a leading U+FEFF or U+FFFE as a BOM (qore#9027).
+    const QoreEncoding* octal_encoding = subject_encoding;
+    if (t.is_temp()) {
+        const qore_encoding_private* ep = qore_encoding_private::get(*subject_encoding);
+        if (ep->isGenericUnicode()) {
+            size_t bom_len = 0;
+            const QoreEncoding* bom_enc = ep->getBomEncoding(subject_encoding, target->c_str(), target->size(),
+                bom_len);
+            octal_encoding = bom_enc ? bom_enc : ep->getFragmentEncoding(subject_encoding);
+        }
+    }
 
     SimpleRefHolder<QoreStringNode> tstr(new QoreStringNode(nullptr, QCS_UTF8));
 
@@ -401,7 +424,7 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
             return nullptr;
         }
         if (concat(*xsink, *tstr, ovector, SUBST_LASTELEM, replacement ? replacement->c_str() : "",
-                replacement ? replacement->size() : 0, subject, rc, subject_encoding)) {
+                replacement ? replacement->size() : 0, subject, rc, octal_encoding)) {
             assert(*xsink);
             return nullptr;
         }

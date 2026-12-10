@@ -46,6 +46,7 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         addTestCase("UNIX domain sockets", \testUnixSockets());
         addTestCase("request targets", \testEncodeTarget());
         addTestCase("invalid arguments", \testInvalidArguments());
+        addTestCase("the URLs in the errors are masked", \testDiagnosticMask());
         set_return_value(main());
     }
 
@@ -411,11 +412,90 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         assertEq("/plain?q=1&r=%2F", HttpRedirectFollower::encodeTarget("/plain?q=1&r=%2F"));
         assertEq("/a%20b%22%3C%3E%5C%5E%60%7B%7C%7D", HttpRedirectFollower::encodeTarget("/a b\"<>\\^`{|}"));
         assertEq("/%C3%BC%09", HttpRedirectFollower::encodeTarget("/ü\t"));
+        # a fragment is never part of a request target; an encoded '#' is kept (qore#8827)
+        assertEq("/p", HttpRedirectFollower::encodeTarget("/p#frag"));
+        assertEq("/p?q=1", HttpRedirectFollower::encodeTarget("/p?q=1#frag"));
+        assertEq("", HttpRedirectFollower::encodeTarget("#frag"));
+        assertEq("/p", HttpRedirectFollower::encodeTarget("/p#a b#c"));
+        assertEq("/p%23x?q=%23y", HttpRedirectFollower::encodeTarget("/p%23x?q=%23y#z"));
+        assertEq("/%C3%BC?q", HttpRedirectFollower::encodeTarget("/ü?q#ü"));
         # a relative target gets a leading slash in the follower
         HttpRedirectFollower rf("http://a", "x?y", "GET");
         assertEq("/x?y", rf.getPath());
         rf = new HttpRedirectFollower("http://a", "", "GET");
         assertEq("/", rf.getPath());
+        rf = new HttpRedirectFollower("http://a", "#frag", "GET");
+        assertEq("/", rf.getPath());
+        rf = new HttpRedirectFollower("http://a", "/p?q#f:x@b.example", "GET");
+        assertEq("/p?q", rf.getPath());
+        assertEq("http://a/p?q", rf.getRequestUrl());
+    }
+
+    #! Every error of follow() gives the request URL and the location through the diagnostic mask, and a mask that
+    #! throws fails closed (qore#9001)
+    testDiagnosticMask() {
+        string Token = "fake-token-9001";
+        string Sig = "fake-sig-9001";
+        code mask = string sub (string url) { return regex_subst(url, "(token|sig)=[^&#]*", "$1=<m>", RE_Global); };
+        # the location, if any; the error; whether the message gives the location
+        list<list<auto>> cases = (
+            (("/a?sig=" + Sig, "/b?sig=" + Sig), "HTTP-CLIENT-REDIRECT-ERROR", "has 2 Location headers", False),
+            (NOTHING, "HTTP-CLIENT-REDIRECT-ERROR", "no redirect location given", False),
+            ("", "HTTP-CLIENT-REDIRECT-ERROR", "no redirect location given", False),
+            ("ftp://h/x?sig=" + Sig, "HTTP-CLIENT-UNKNOWN-PROTOCOL", "unsupported scheme", True),
+            # a location that the URL parser refuses is given as "<masked>"
+            ("mailto:x?sig=" + Sig, "HTTP-CLIENT-REDIRECT-ERROR", "has no host", False),
+            ("http:///x?sig=" + Sig, "HTTP-CLIENT-REDIRECT-ERROR", "has no host", True),
+            ("http://a b/x?sig=" + Sig, "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host", True),
+            ("http://[::1/x?sig=" + Sig, "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host", False),
+            ("http://socket=%2Ftmp%2Fx/y?sig=" + Sig, "HTTP-CLIENT-REDIRECT-ERROR", "names a UNIX domain socket",
+                True),
+        );
+        foreach list<auto> c in (cases) {
+            string label = sprintf("%y", c[0]);
+            *hash<auto> hdr = exists c[0] ? {"location": c[0]} : {};
+            # the mask is applied to the request URL and to the location
+            HttpRedirectFollower rf("http://a", "/start?token=" + Token, "GET");
+            rf.setDiagnosticMask(mask);
+            hash<ExceptionInfo> ex = getException(\rf.follow(), (302, NOTHING, hdr));
+            assertEq(c[1], ex.err, label);
+            assertRegex(c[2], ex.desc, label);
+            assertRegex("\"http://a/start\\?token=<m>\"", ex.desc, label);
+            if (c[3]) {
+                assertRegex("sig=<m>", ex.desc, label);
+            }
+            assertEq(-1, ex.desc.find("fake-"), label + ": " + ex.desc);
+
+            # a mask that throws fails closed
+            rf = new HttpRedirectFollower("http://a", "/start?token=" + Token, "GET");
+            rf.setDiagnosticMask(string sub (string url) { throw "MASK-ERROR", url; });
+            ex = getException(\rf.follow(), (302, NOTHING, hdr));
+            assertEq(c[1], ex.err, label);
+            assertRegex("from \"<masked>\"", ex.desc, label);
+            assertEq(-1, ex.desc.find("fake-"), label + ": " + ex.desc);
+            assertEq(-1, ex.desc.find("/start"), label + ": " + ex.desc);
+        }
+
+        # the maximum number of redirects: both URLs
+        HttpRedirectFollower rf("http://a", "/start?token=" + Token, "GET", NOTHING, NOTHING, 0);
+        rf.setDiagnosticMask(mask);
+        hash<ExceptionInfo> ex = getException(\rf.follow(), (302, NOTHING, {"location": "/n?sig=" + Sig}));
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+        assertRegex("from \"http://a/start\\?token=<m>\" to \"/n\\?sig=<m>\"", ex.desc);
+        rf = new HttpRedirectFollower("http://a", "/start?token=" + Token, "GET", NOTHING, NOTHING, 0);
+        rf.setDiagnosticMask(string sub (string url) { throw "MASK-ERROR", url; });
+        ex = getException(\rf.follow(), (302, NOTHING, {"location": "/n?sig=" + Sig}));
+        assertRegex("from \"<masked>\" to \"<masked>\"", ex.desc);
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c, list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
     }
 
     testInvalidArguments() {
@@ -423,5 +503,24 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             sub () { new HttpRedirectFollower("http://a", "/", "GET", NOTHING, NOTHING, -1); });
         assertThrows("HTTP-CLIENT-URL-ERROR", "missing host",
             sub () { new HttpRedirectFollower("/relative", "/", "GET"); });
+        # the URL is given with the values of its query and fragment masked (qore#9001)
+        foreach string url in ("/relative?token=fake-token-9001&page=2#sig=fake-sig-9001",
+                "http:///x?token=fake-token-9001&page=2#sig=fake-sig-9001") {
+            try {
+                new HttpRedirectFollower(url, "/", "GET");
+                fail("no exception for " + url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
+                assertRegex("\\?token=<masked>&page=<masked>#sig=<masked>\": missing host$", ex.desc, url);
+                assertEq(-1, ex.desc.find("fake-"), url);
+            }
+        }
+        # a parameter without a value is replaced whole, and an empty value is kept
+        try {
+            new HttpRedirectFollower("/r?fake-token-9001&a=&b", "/", "GET");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("invalid URL \"/r?<masked>&a=&<masked>\": missing host", ex.desc);
+        }
     }
 }

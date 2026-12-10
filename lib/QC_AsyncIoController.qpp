@@ -36,6 +36,7 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/SocketSyncPoll.h"
 
 #include <atomic>
 #include <climits>
@@ -772,6 +773,34 @@ static bool AsyncIoController::inCallback() {
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
     return ctrl->inCallback();
+}
+
+//! Returns @ref True "True" if the calling thread runs the continuePoll() of a poll operation for an async I/O controller, or is an I/O thread of one
+/** The check is not limited to the global singleton: it is @ref True "True" in the continuePoll() workers and the I/O
+    threads of every async I/O controller of the process.  A controller runs the
+    @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" methods of its poll operations written in %Qore
+    one at a time, so code that runs in one cannot wait for another operation of the same controller: such a wait
+    (for example
+    @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()" on the
+    global singleton) completes only when its own bound passes, and meanwhile no other Qore poll operation of that
+    controller makes progress.
+    Code that can run in a poll operation checks with this method, and when it returns @ref True "True" returns a
+    poll request to the controller instead of waiting, and continues in the next call of the operation.
+
+    @par Example:
+    @code{.py}
+if (AsyncIoController::onIoExecutionPath()) {
+    throw "NOT-READY", "the connection is not ready; the operation acquires it again in its next step";
+}
+    @endcode
+
+    @return @ref True "True" if the calling thread runs a poll operation's continuePoll() for an async I/O controller
+    or is an I/O thread of one, @ref False "False" if not
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onIoExecutionPath() [flags=RET_VALUE_ONLY] {
+    return SocketSyncPoll::onIoExecutionPath();
 }
 
 //! Calls code during which the flushes of the callbacks of the global singleton made by one thread do not wait for the callback that the calling thread runs

@@ -93,17 +93,37 @@ class ConfigErrorProbeEmbedder inherits AbstractEmbedder {
     }
 }
 
-#! The classification of an embedder backend's error as a permanent model configuration error never raises an
-#! exception of its own, whatever the type of the exception's argument (qore#9047)
-/** A read of a member of a hashdecl instance that lacks it raised INVALID-MEMBER, and a status code of another type
-    than int RUNTIME-TYPE-ERROR, which replaced the original exception.
-*/
+#! SGLang with endpoints that fail or answer as given
+class SGLangEndpointProbe inherits SGLangEmbedder {
+    public {
+        auto fail_arg;
+    }
+
+    constructor(hash<EmbedderConfig> cfg) : SGLangEmbedder(cfg) {
+    }
+
+    private list<list<float>> encodeBatchOpenAi(SGLangRestClient::SGLangRestClientIo client, list<string> texts,
+            hash<auto> opts) {
+        throw "REST-RESPONSE-ERROR", "the request failed", fail_arg;
+    }
+
+    private list<list<float>> encodeBatchNative(SGLangRestClient::SGLangRestClientIo client, list<string> texts,
+            hash<auto> opts) {
+        return ((1.0, 2.0),);
+    }
+}
+
 class VoyageRetryProbe inherits VoyageTransientRetryPolicy {
     bool probe(hash<ExceptionInfo> ex) {
         return isRetryableError(ex);
     }
 }
 
+#! The classification of an embedder backend's error as a permanent model configuration error never raises an
+#! exception of its own, whatever the type of the exception's argument (qore#9047)
+/** A read of a member of a hashdecl instance that lacks it raised INVALID-MEMBER, and a status code of another type
+    than int RUNTIME-TYPE-ERROR, which replaced the original exception.
+*/
 class EmbedderErrorArgShapesTest inherits QUnit::Test {
     public {
         #! a response body, by backend, that classifies the error as a permanent model configuration error
@@ -119,6 +139,8 @@ class EmbedderErrorArgShapesTest inherits QUnit::Test {
     constructor() : Test("EmbedderErrorArgShapesTest", "1.0", \ARGV) {
         addTestCase("isPermanentEmbedderConfigError() of every backend", \permanentClassification());
         addTestCase("the retry policy of Voyage", \voyageRetryPolicy());
+        addTestCase("the rate limiter on HTTP 429", \rateLimiter429());
+        addTestCase("SGLang: the fallback to the native endpoint", \sglangFallback());
         addTestCase("throwEmbedderModelConfigError() with a status code that is not an int", \nonIntStatusCode());
         set_return_value(main());
     }
@@ -214,6 +236,72 @@ class EmbedderErrorArgShapesTest inherits QUnit::Test {
         assertTrue(policy.probe(mkex({"status_code": 503})), "503 is retried");
         assertTrue(policy.probe(mkex(<EmbedderErrArgRest>{"status_code": 503, "body": NOTHING})),
             "503 of a hashdecl instance is retried");
+    }
+
+    #! The limiter retries only HTTP 429 of a response hash; an argument of any other type gives the original error
+    rateLimiter429() {
+        EmbedderRateLimiter limiter();
+        hash<string, auto> shapes = {
+            "hashdecl without the members": <EmbedderErrArgOther>{"other": "x"},
+            "hash without a status": {"other": "x"},
+            "plain object": new EmbedderErrArgObject(),
+            "string": "429",
+            "nothing": NOTHING,
+            "another status": {"status_code": 500},
+            "hashdecl, another status": <EmbedderErrArgRest>{"status_code": 500, "body": NOTHING},
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            auto arg = i.value;
+            try {
+                limiter.call(<RateLimitedCallInfo>{"deadline_us": limiter.getClockUs() + 10000000, "max_retries": 0},
+                    auto sub () { throw "REST-RESPONSE-ERROR", "HTTP error", arg; });
+                assertTrue(False, "the call should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+            }
+        }
+        # HTTP 429 of a hash and of a hashdecl instance, with and without a body: the provider's rejection is reported
+        foreach auto arg in (({"status_code": 429, "body": "slow down"},
+                <EmbedderErrArgRest>{"status_code": 429, "body": "slow down"},
+                <EmbedderErrArgRest>{"status_code": 429, "body": NOTHING})) {
+            EmbedderRateLimiter l();
+            auto a = arg;
+            try {
+                l.call(<RateLimitedCallInfo>{"deadline_us": l.getClockUs() + 10000000, "max_retries": 0},
+                    auto sub () { throw "REST-RESPONSE-ERROR", "HTTP error", a; });
+                assertTrue(False, "the call should have failed: 429");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("EMBEDDER-RATE-LIMIT-ERROR", ex.err, sprintf("%y", arg));
+                assertEq(429, ex.arg.status_code, sprintf("%y", arg));
+                assertEq("provider_rate_limited", ex.arg.reason_code, sprintf("%y", arg));
+                assertEq(arg.body, ex.arg.body, sprintf("%y", arg));
+            }
+        }
+    }
+
+    #! The SGLang embedder falls back to the native endpoint on HTTP 404 of a response hash only
+    sglangFallback() {
+        SGLangEndpointProbe probe(config("sglang"));
+        hash<string, auto> shapes = {
+            "hashdecl without the members": <EmbedderErrArgOther>{"other": "x"},
+            "hash without a status": {"other": "x"},
+            "plain object": new EmbedderErrArgObject(),
+            "string": "404",
+            "nothing": NOTHING,
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            probe.fail_arg = i.value;
+            try {
+                probe.encodeBatch(("a",));
+                assertTrue(False, "encodeBatch() should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+            }
+        }
+        foreach auto arg in (({"status_code": 404}, <EmbedderErrArgRest>{"status_code": 404, "body": NOTHING})) {
+            probe.fail_arg = arg;
+            assertEq(((1.0, 2.0),), probe.encodeBatch(("a",)), sprintf("%y", arg));
+        }
     }
 
     #! returns the exception that throwEmbedderModelConfigError() throws for the argument

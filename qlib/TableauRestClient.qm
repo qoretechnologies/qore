@@ -329,6 +329,9 @@ TableauRestClient tableau({
             },
         };
         hash<auto> sign_in_info;
+        # the sign-in request, with the token secret, does not follow redirects (see @ref restclient_token_redirects)
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         hash<auto> response = RestClient::doRequest("POST", "auth/signin", body,
             \sign_in_info, True);
         session_token = response.body.credentials.token;
@@ -737,7 +740,8 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
     }
 
     #! Signs in to Tableau with PAT credentials; must be called with the auth lock held
-    /** Uses RestClientIo::restDoRequest() to avoid recursion through the override in this class
+    /** Uses RestClientIo::restDoCredentialRequest() to avoid recursion through the override in this class; the request
+        does not follow redirects
 
         @throw REST-RESPONSE-ERROR signing in failed
         @throw TABLEAU-ERROR the sign-in response does not contain a session token and site ID
@@ -752,7 +756,8 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
                 },
             },
         };
-        hash<RestClient::RestResponseInfo> response = RestClientIo::restDoRequest("POST", "auth/signin", body);
+        # the sign-in request, with the token secret, does not follow redirects (see @ref restclient_token_redirects)
+        hash<RestClient::RestResponseInfo> response = restDoCredentialRequest("POST", "auth/signin", body);
         *string token = response.body.credentials.token;
         *string luid = response.body.credentials.site.id;
         if (!token.val() || !luid.val()) {

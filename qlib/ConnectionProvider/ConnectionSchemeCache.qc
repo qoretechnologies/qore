@@ -1370,11 +1370,14 @@ public class ConnectionSchemeCache {
                         try {
                             options{i.key} = date(i.value);
                         } catch (hash<ExceptionInfo> ex) {
-                            # the value of a sensitive option is never given
+                            # the value of a sensitive option is never given, nor that of a string that is not valid
+                            # in its encoding, which cannot be written as text (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
                                 sprintf("Connection %y (type %y) option %y was passed with %s, which is not a date",
                                     conn_name, scheme_info.display_name, i.key,
-                                    info.sensitive ? "a string" : sprintf("string %y", i.value));
+                                    info.sensitive
+                                        ? "a string"
+                                        : DataProvider::AbstractDataProvider::getErrorValueDesc("string", i.value));
                         }
                         continue;
                     }
@@ -1404,18 +1407,24 @@ public class ConnectionSchemeCache {
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
                     bool ok;
-                    foreach hash<AllowedValueInfo> v in (info.allowed_values) {
+                    # a string that is not valid in its encoding is no allowed value; comparing it would raise
+                    # ENCODING-CONVERSION-ERROR (qore#9006)
+                    foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                            ? () : info.allowed_values) {
                         if (v.value == i.value) {
                             ok = True;
                             break;
                         }
                     }
                     if (!ok) {
-                        # the value of a sensitive option is never given
+                        # the value of a sensitive option is never given, nor a string that is not valid in its
+                        # encoding (qore#9006)
                         throw "CONNECTION-OPTION-ERROR",
                             sprintf("Connection %y (type %y) option %y was passed with %s, but allowed values are: "
                                 "%y", conn_name, scheme_info.display_name, i.key,
-                                info.sensitive ? "a value that is not allowed" : sprintf("value %y", i.value),
+                                info.sensitive
+                                    ? "a value that is not allowed"
+                                    : DataProvider::AbstractDataProvider::getErrorValueDesc("value", i.value),
                                 (map $1.value, info.allowed_values));
                     }
                 }
@@ -1423,19 +1432,21 @@ public class ConnectionSchemeCache {
                 if (info.element_allowed_values && !info.element_allowed_values_creatable) {
                     foreach auto val in (i.value) {
                         bool ok;
-                        foreach hash<AllowedValueInfo> v in (info.element_allowed_values) {
+                        foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(val)
+                                ? () : info.element_allowed_values) {
                             if (v.value == val) {
                                 ok = True;
                                 break;
                             }
                         }
                         if (!ok) {
-                            # the value of a sensitive option is never given
+                            # the value of a sensitive option is never given, nor a string that is not valid in its
+                            # encoding (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
                                 sprintf("Connection %y (type %y) option %y was passed with %s, but allowed element "
                                     "values are: %y", conn_name, scheme_info.display_name, i.key,
                                     info.sensitive ? "an element value that is not allowed"
-                                        : sprintf("element value %y", val),
+                                        : DataProvider::AbstractDataProvider::getErrorValueDesc("element value", val),
                                     (map $1.value, info.element_allowed_values));
                         }
                     }

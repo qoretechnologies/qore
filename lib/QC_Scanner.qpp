@@ -349,7 +349,7 @@ int Scanner::peekAt(int char_offset) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 //! Advances by one codepoint.  Returns @ref True if advanced, @ref False if at end.
 /** Updates line and column counters (line increments on newline).
  */
-bool Scanner::advance() [flags=RET_VALUE_ONLY] {
+bool Scanner::advance() {
     return s->advance(xsink);
 }
 
@@ -357,7 +357,7 @@ bool Scanner::advance() [flags=RET_VALUE_ONLY] {
 /** Caller is responsible for not splitting a multi-byte codepoint.  Use
     only for ASCII-anchored advances after @ref peekByte() confirmed an
     ASCII byte.  Returns @ref False if at end. */
-bool Scanner::advanceByte() [flags=CONSTANT] {
+bool Scanner::advanceByte() {
     return s->advanceByte();
 }
 

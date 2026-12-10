@@ -1153,6 +1153,24 @@ public:
     //! Get the connection close error (if any)
     DLLLOCAL ngtcp2_ccerr getCloseError() const;
 
+    //! Describes the connection close error received from the peer, for the text of an error (qore#8896)
+    /** See describeCloseError(const ngtcp2_ccerr&); the reason phrase is read under the session's lock, as it is
+        kept by the connection
+    */
+    DLLLOCAL std::string describeCloseError() const;
+
+    //! Describes a connection close error, for the text of an error (qore#8896)
+    /** Gives the kind of the error (transport, application, or the ngtcp2 types of a close without a CONNECTION_CLOSE
+        frame: version negotiation, idle close, connection dropped, retry) and its code, with the name of a QUIC
+        transport or HTTP/3 error code, the TLS
+        alert of a QUIC \c CRYPTO_ERROR (such as \c certificate \c required when the server refuses the connection
+        without a client certificate), and the reason phrase of the peer, if any, quoted, with each character that is
+        not printable ASCII (and each quote and backslash) replaced by \c ?, and cut to 256 bytes
+
+        @param ccerr the close error
+    */
+    DLLLOCAL static std::string describeCloseError(const ngtcp2_ccerr& ccerr);
+
     //! Get the ngtcp2 connection handle
     /** @note Caller must hold the socket lock (priv->m) or be on the exclusive
         I/O path (e.g., during handshake or inside continuePoll).
@@ -1586,6 +1604,16 @@ public:
 
     //! Returns true if any application-visible request or response stream is active
     DLLLOCAL bool hasActiveApplicationStreams() const;
+
+    //! Returns true if a request stream of the peer is still open in the QUIC layer
+    /** A request stream stays open until ngtcp2 closes it (streamCloseCallback()): once the response sent on it,
+        with its FIN, has been acknowledged by the peer and the peer's side has ended.  The application is done with
+        the stream before that (cleanupStream() removes its record when the handler has submitted the response), so a
+        draining server keeps the session open while this returns true: a CONNECTION_CLOSE sent before then would
+        discard a response that has not been sent or acknowledged yet (see
+        SocketQuicServerPollOperation::drainSessions())
+    */
+    DLLLOCAL bool hasOpenRequestStreams() const;
 
     //! Clear the stored qore_socket_private pointer
     /** Called after session creation to avoid dangling pointer,

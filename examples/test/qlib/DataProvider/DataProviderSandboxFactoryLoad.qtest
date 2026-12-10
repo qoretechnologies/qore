@@ -46,16 +46,10 @@ class DataProviderSandboxFactoryLoadTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! returns the interpreter's --exec-mode option to forward to a child interpreter, or an empty string
     private static string detectExecModeFlag() {
-        for (int i = 1; i < QORE_ARGV.size(); ++i) {
-            if (QORE_ARGV[i] =~ /^--exec-mode=/) {
-                return QORE_ARGV[i];
-            }
-            if (QORE_ARGV[i] == "--exec-mode" && i + 1 < QORE_ARGV.size()) {
-                return "--exec-mode=" + QORE_ARGV[i + 1];
-            }
-        }
-        return "";
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        return exists mode ? "--exec-mode=" + shellQuote(mode) : "";
     }
 
     private static string shellQuote(string str) {

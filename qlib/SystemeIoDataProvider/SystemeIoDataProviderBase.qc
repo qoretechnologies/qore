@@ -411,8 +411,9 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         \"An error occurred\" while \c detail carries the specific reason.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         if (body.typeCode() != NT_HASH) {
             return desc;
         }

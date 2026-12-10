@@ -21,6 +21,7 @@ public class EdifactSchemaTest inherits QUnit::Test {
         addTestCase("Schema loader strict edge fixtures", \schemaLoaderStrictEdgeFixtureTest());
         addTestCase("Schema loader invalid fixtures", \schemaLoaderInvalidFixtureTest());
         addTestCase("Schema loader golden fixtures validation", \schemaLoaderGoldenFixturesValidationTest());
+        addTestCase("invalid message file path with user information", \invalidMessagePathUserInfoTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -618,6 +619,32 @@ public class EdifactSchemaTest inherits QUnit::Test {
         }
     }
 
+    #! the error for an invalid EDMD message file gives its path with any password masked
+    /** The shipped strict parser raises its own error for a message file that it cannot parse, so the error for a file
+        that gives no message is reached through a loader whose parser returns no message
+    */
+    invalidMessagePathUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        TmpDir tmp("qore-edifact-userinfo-");
+        string dir = tmp.path + DirSep + "usr:" + secret + "@hostx";
+        mkdir(dir);
+        {
+            File f();
+            f.open2(dir + DirSep + "BADMSG_D.10X", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("no message here\n");
+            f.close();
+        }
+        try {
+            NoMessageLoader::parseDir(dir);
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("EDIFACT-EDMD-ERROR", ex.err);
+            assertRegex("^invalid EDMD message file: \".*usr:<masked>@hostx/BADMSG_D\\.10X\"$", ex.desc);
+            assertEq(-1, ex.desc.find(secret), "the message gives no password: " + ex.desc);
+        }
+    }
+
     schemaLoaderInvalidFixtureTest() {
         string fixtures_root = getFixturesRoot();
         string invalid_root = fixtures_root + "invalid" + DirSep;
@@ -687,5 +714,24 @@ public class EdifactSchemaTest inherits QUnit::Test {
                 assertTrue(exists schema.message_defs{msg});
             }
         }
+    }
+}
+
+#! A loader whose EDMD parser returns no message, so that the strict loader raises its error for the file
+class NoMessageLoader inherits EdifactUtil::EdifactDirectoryLoader {
+    #! Parses the EDMD directory strictly
+    static parseDir(string dir) {
+        NoMessageLoader loader();
+        loader.parseStrict(dir);
+    }
+
+    #! Parses the EDMD directory strictly
+    parseStrict(string dir) {
+        parseMessagesFromEdmdDir(dir, "D10X", True);
+    }
+
+    #! Returns no message for any file
+    private *hash<EdifactMessageDef> parseMessageFromEdmd(string contents, bool strict = False) {
+        return NOTHING;
     }
 }

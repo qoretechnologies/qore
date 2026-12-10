@@ -1,8 +1,10 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 %modern
+%no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires reflection
 %exec-class StaticClassVarDeserializationTest
 
 #! A class with hash-valued and scalar static class variables
@@ -186,10 +188,12 @@ class StaticClassVarDeserializationTest inherits QUnit::Test {
         }
 
         # Positive controls: pure serializeToData() variants keep RET_VALUE_ONLY and still raise RETURN-VALUE-IGNORED.
+        # Note: inside a subclass, bare serializeToData() parses as SelfFunctionCallNode (normal/instance lookup first),
+        # whereas Serializable::serializeToData() parses as StaticMethodCallNode (static lookup first).
         list<hash<auto>> warn_cases = (
             {
                 "label": "instance serializeToData()",
-                "body": "class Sub inherits Serializable { test() { Serializable::serializeToData(); } }",
+                "body": "class Sub inherits Serializable { test() { serializeToData(); } }",
             },
             {
                 "label": "static serializeToData(auto)",
@@ -202,6 +206,25 @@ class StaticClassVarDeserializationTest inherits QUnit::Test {
             assertTrue(exists w, sprintf("%s: warning raised", c.label));
             assertEq("RETURN-VALUE-IGNORED", w.err, sprintf("%s: warning code", c.label));
             assertNothing(w.next, sprintf("%s: single warning", c.label));
+        }
+
+        # Verify Reflection flags directly on both serializeToData() variants and all deserialize* variants.
+        Reflection::Class cls = Reflection::Class::forName("Qore::Serializable");
+        foreach Reflection::NormalMethodVariant v in (cls.getNormalMethod("serializeToData").getVariants()) {
+            assertTrue(inlist("RET_VALUE_ONLY", v.getCodeFlagList()),
+                "Reflection: instance Serializable::serializeToData retains RET_VALUE_ONLY");
+        }
+        foreach Reflection::StaticMethodVariant v in (cls.getStaticMethod("serializeToData").getVariants()) {
+            assertTrue(inlist("RET_VALUE_ONLY", v.getCodeFlagList()),
+                "Reflection: static Serializable::serializeToData retains RET_VALUE_ONLY");
+        }
+        foreach string mname in (("deserialize", "deserializeToData", "deserializeTrusted")) {
+            foreach Reflection::StaticMethodVariant v in (cls.getStaticMethod(mname).getVariants()) {
+                assertFalse(inlist("RET_VALUE_ONLY", v.getCodeFlagList()),
+                    sprintf("Reflection: %s has no RET_VALUE_ONLY", v.toString()));
+                assertFalse(inlist("CONSTANT", v.getCodeFlagList()),
+                    sprintf("Reflection: %s has no CONSTANT", v.toString()));
+            }
         }
 
         # Verify a Program parsed with %enable-all-warnings restores static vars via discarded deserialize() cleanly.

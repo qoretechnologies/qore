@@ -244,8 +244,9 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns an enriched error description that includes the Katana API error message
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         if (body.typeCode() == NT_HASH) {
             *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(
                 body, ("message", "Message", "error", "Error"));

@@ -555,10 +555,15 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             to clear
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a
+        trailer section (it frames or routes the message, is specific to the connection, or is processed before the
+        content), also given as a variant of its name, or a value contains a control character other than horizontal tab
+        (see @ref httpclientio_request_headers); the trailers set before are kept
 
         @since %Qore 3.0
     */
     setTrailers(*hash<string, string> trailers) {
+        check_http_request_trailers(trailers);
         {
             AutoLock al(lock);
             if (!streaming) {

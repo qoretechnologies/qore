@@ -181,11 +181,14 @@ credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Coo
 `X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-ProxyUser-Ip`, `CF-Connecting-IP`,
 `Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Remote-*`, the path, scheme and proxy-control headers
 `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, `X-Envoy-*` (Envoy trusts them from internal callers, and
-some choose the upstream host), the identity family `Remote-User`, `Sudo`, `X-Middleware-Subrequest`,
-`Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`, `X-Authenticated-*`, the cloud identity proxy headers
+some choose the upstream host), the identity family `Remote-*` (Authelia's `Remote-User`, `-Groups`,
+`-Email`, `-Name`), `Sudo`, `X-Middleware-Subrequest`, `Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`,
+`X-Authenticated-*`, `GAP-Auth` (oauth2-proxy), the identity proxy headers `X-authentik-*`, `X-Pomerium-*`,
 `X-Amzn-OIDC-*`, `X-Goog-Authenticated-User-*`, `X-Goog-IAP-JWT-Assertion`, `X-MS-Client-Principal*`,
-`Cf-Access-*` (also the `CF-Access-Client-Id`/`-Secret` service-token credentials) and the mTLS
-client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`, `X-SSL-Cert`, `X-Client-Cert`,
+`Cf-Access-*` (also the `CF-Access-Client-Id`/`-Secret` service-token credentials), the Azure App Service
+token store `X-MS-TOKEN-*`, the Kong consumer headers `X-Consumer-*`, `X-Credential-Identifier`,
+`X-Anonymous-Consumer`, and the mTLS client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`,
+`X-SSL-Cert`, `X-Client-Cert`, `X-Client-Cert-*` (Google Cloud load balancers), `X-Amzn-Mtls-*` (AWS ALB),
 `X-ARR-ClientCert` (they ride on the connection's credentials, so they could change the identity a request
 acts as, not just swap in credentials the caller has), and names that are not HTTP tokens, checked before
 lower-casing as `lwr()` folds some

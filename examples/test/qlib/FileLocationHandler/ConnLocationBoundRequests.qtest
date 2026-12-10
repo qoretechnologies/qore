@@ -32,6 +32,7 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
             "host": hdr.host,
             "authorization": hdr.authorization,
             "x-custom": hdr."x-custom",
+            "hdr": hdr,
         };
         return makeResponse(200, "data", {"Content-Type": "text/plain"});
     }
@@ -126,6 +127,11 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         assertEq(sprintf("127.0.0.1:%d", port), req.host);
         assertEq("Basic " + make_base64_string("httpuser:httppass"), req.authorization);
         assertEq("2", req."x-custom");
+        # names that only start like a refused prefix without its final "-" are sent
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Client-Certificate-Note": "3",
+            "X-Consumers": "4", "Remoteness": "5"}}));
+        req = handler.getRequests().last();
+        assertEq(("3", "4", "5"), (req.hdr."x-client-certificate-note", req.hdr."x-consumers", req.hdr.remoteness));
     }
 
     #! Framing, hop-by-hop and method override headers are refused for bound REST and HTTP handlers, given in the
@@ -202,6 +208,29 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "X-Goog-IAP-JWT-Assertion": "zqvcloud3",
             "X-MS-Client-Principal-Name": "zqvcloud4",
             "Cf-Access-Jwt-Assertion": "zqvcloud5",
+            # Authelia, authentik and Pomerium
+            "Remote-Groups": "zqvproxy1",
+            "Remote-Email": "zqvproxy2",
+            "Remote-Name": "zqvproxy3",
+            "X-authentik-username": "zqvproxy4",
+            "X-authentik-jwt": "zqvproxy5",
+            "X-Pomerium-Jwt-Assertion": "zqvproxy6",
+            "X-Pomerium-Claim-Email": "zqvproxy7",
+            # the mTLS headers of AWS ALB and Google Cloud load balancers
+            "X-Amzn-Mtls-Clientcert": "zqvmtls1",
+            "X-Amzn-Mtls-Clientcert-Subject": "zqvmtls2",
+            "X-Client-Cert-Present": "zqvmtls3",
+            "X-Client-Cert-Hash": "zqvmtls4",
+            # the Azure App Service token store
+            "X-MS-TOKEN-AAD-ACCESS-TOKEN": "zqvtoken1",
+            "X-MS-TOKEN-AAD-ID-TOKEN": "zqvtoken2",
+            # Kong and oauth2-proxy (legacy)
+            "X-Consumer-ID": "zqvkong1",
+            "X-Consumer-Username": "zqvkong2",
+            "X-Credential-Identifier": "zqvkong3",
+            "X-Anonymous-Consumer": "zqvkong4",
+            "GAP-Auth": "zqvgap",
+            "X_Client_Cert_Chain_Verified": "zqvfold5",
             # every character other than a letter or a digit is taken as "-"
             "X.Forwarded.For": "zqvfold1",
             "X+Forwarded+For": "zqvfold2",

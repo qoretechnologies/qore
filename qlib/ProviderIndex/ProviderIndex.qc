@@ -705,7 +705,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         }
         discovery = NOTHING;
         hash<DataProviderDiscoveryReportInfo> qualification_report
-            = qualification.getReport();
+            = normalizeDiscoveryReport(qualification.getReport());
         index.failuremap = getFailureMap(qualification_report.unavailable, module_names);
         reportFailureMapDiagnostics(index.failuremap);
         # The scheme registry and data-provider catalog hold their registration locks across the O(1) revision
@@ -771,10 +771,9 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     #! The maximum number of characters of the description of a failure named in the log message of an index build
     const MaxLoggedDescriptionLength = 200;
 
-    private:internal {
-        #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
-        const MaxLoggedNameLength = 100;
-    }
+    #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
+    /** @since %ProviderIndex 1.5 */
+    const MaxLoggedNameLength = 100;
 
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
     const FailurePhaseOrder = {
@@ -845,8 +844,10 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         if (!module_context.val()) {
             return NOTHING;
         }
-        if (*string name = module_names{module_context}) {
-            return normalizeToUtf8(name);
+        if (module_context.encoding() == "UTF-8") {
+            if (*string name = module_names{module_context}) {
+                return normalizeToUtf8(name);
+            }
         }
         string ctx = normalizeToUtf8(module_context);
         if (*string name = module_names{ctx}) {
@@ -880,12 +881,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         };
     }
 
-    #! Replaces invalid UTF-8 bytes with U+FFFD while preserving valid ASCII and valid UTF-8 sequences
-    /** @param raw the raw bytes to scan according to RFC 3629 UTF-8 rules
+    #! Replaces invalid UTF-8 sequences with U+FFFD while preserving valid ASCII and valid UTF-8 sequences
+    /** @param raw the raw bytes to scan according to RFC 3629 / Unicode Table 3-7 UTF-8 rules
 
         @return a valid UTF-8 string keeping every valid ASCII and multi-byte UTF-8 sequence and replacing each
-        invalid byte (including lone continuations, truncated sequences, overlong encodings, UTF-16 surrogates, and
-        values above U+10FFFF) with \c U+FFFD
+        maximal subpart of an ill-formed subsequence (including lone continuations, truncated sequences, overlong
+        encodings, UTF-16 surrogates, and values above U+10FFFF) with a single \c U+FFFD
     */
     private:internal static string sanitizeInvalidUtf8Bytes(binary raw) {
         binary out = binary();
@@ -896,43 +897,43 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             if (b0 < 0x80) {
                 out += raw.substr(i, 1);
                 ++i;
-            } else if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < n
-                    && (raw[i + 1] & 0xc0) == 0x80) {
-                out += raw.substr(i, 2);
-                i += 2;
-            } else if (b0 == 0xe0 && i + 2 < n
-                    && raw[i + 1] >= 0xa0 && raw[i + 1] <= 0xbf
-                    && (raw[i + 2] & 0xc0) == 0x80) {
-                out += raw.substr(i, 3);
-                i += 3;
-            } else if (((b0 >= 0xe1 && b0 <= 0xec) || (b0 >= 0xee && b0 <= 0xef)) && i + 2 < n
-                    && (raw[i + 1] & 0xc0) == 0x80
-                    && (raw[i + 2] & 0xc0) == 0x80) {
-                out += raw.substr(i, 3);
-                i += 3;
-            } else if (b0 == 0xed && i + 2 < n
-                    && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f
-                    && (raw[i + 2] & 0xc0) == 0x80) {
-                out += raw.substr(i, 3);
-                i += 3;
-            } else if (b0 == 0xf0 && i + 3 < n
-                    && raw[i + 1] >= 0x90 && raw[i + 1] <= 0xbf
-                    && (raw[i + 2] & 0xc0) == 0x80
-                    && (raw[i + 3] & 0xc0) == 0x80) {
-                out += raw.substr(i, 4);
-                i += 4;
-            } else if (b0 >= 0xf1 && b0 <= 0xf3 && i + 3 < n
-                    && (raw[i + 1] & 0xc0) == 0x80
-                    && (raw[i + 2] & 0xc0) == 0x80
-                    && (raw[i + 3] & 0xc0) == 0x80) {
-                out += raw.substr(i, 4);
-                i += 4;
-            } else if (b0 == 0xf4 && i + 3 < n
-                    && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x8f
-                    && (raw[i + 2] & 0xc0) == 0x80
-                    && (raw[i + 3] & 0xc0) == 0x80) {
-                out += raw.substr(i, 4);
-                i += 4;
+            } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+                if (i + 1 < n && (raw[i + 1] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 2);
+                    i += 2;
+                } else {
+                    out += <efbfbd>;
+                    ++i;
+                }
+            } else if (b0 >= 0xe0 && b0 <= 0xef) {
+                bool b1_ok = i + 1 < n && (b0 == 0xe0
+                    ? (raw[i + 1] >= 0xa0 && raw[i + 1] <= 0xbf)
+                    : (b0 == 0xed
+                        ? (raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f)
+                        : ((raw[i + 1] & 0xc0) == 0x80)));
+                if (b1_ok && i + 2 < n && (raw[i + 2] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 3);
+                    i += 3;
+                } else {
+                    out += <efbfbd>;
+                    # Unicode maximal subpart: a valid 2-byte prefix of a truncated 3-byte sequence is one subpart
+                    i += b1_ok ? 2 : 1;
+                }
+            } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+                bool b1_ok = i + 1 < n && (b0 == 0xf0
+                    ? (raw[i + 1] >= 0x90 && raw[i + 1] <= 0xbf)
+                    : (b0 == 0xf4
+                        ? (raw[i + 1] >= 0x80 && raw[i + 1] <= 0x8f)
+                        : ((raw[i + 1] & 0xc0) == 0x80)));
+                bool b2_ok = b1_ok && i + 2 < n && (raw[i + 2] & 0xc0) == 0x80;
+                if (b2_ok && i + 3 < n && (raw[i + 3] & 0xc0) == 0x80) {
+                    out += raw.substr(i, 4);
+                    i += 4;
+                } else {
+                    out += <efbfbd>;
+                    # Unicode maximal subpart: a valid 2- or 3-byte prefix of a truncated 4-byte sequence is one subpart
+                    i += b2_ok ? 3 : (b1_ok ? 2 : 1);
+                }
             } else {
                 out += <efbfbd>;
                 ++i;
@@ -946,7 +947,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return a valid UTF-8 string: valid UTF-8 inputs are returned unchanged, valid strings in other encodings are
         converted to UTF-8, and strings with invalid byte sequences keep valid ASCII and valid UTF-8 sequences while
-        replacing each invalid byte with \c U+FFFD
+        replacing each maximal subpart of an ill-formed subsequence with \c U+FFFD
     */
     private:internal static string normalizeToUtf8(*string text) {
         if (!exists text || !text.size()) {
@@ -962,7 +963,103 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         }
     }
 
-    #! Sanitizes a value for single-line logging of an index build and optionally caps its character length
+    #! Normalizes hash keys to valid UTF-8 and transforms values without renaming keys that are already valid UTF-8
+    /** Keys that are already valid UTF-8 keep their exact names; keys that require UTF-8 conversion or sanitization
+        are added afterwards, and any collision with an existing key is disambiguated with a \c "#N" suffix using a
+        per-base next-suffix counter so repeated collisions stay amortized O(1) per key.
+
+        @param value the input hash
+        @param plain_data if @ref True, recursively transform values with toPlainData(); otherwise use
+        normalizeValueStrings()
+
+        @return a new hash with valid UTF-8 keys and transformed values
+    */
+    private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data) {
+        hash<auto> rv = {};
+        list<hash<auto>> deferred = ();
+        # First pass: keep keys that are already valid UTF-8 unchanged so they are never renamed by an invalid key
+        # appearing earlier in iteration order.
+        foreach hash<auto> pair in (value.pairIterator()) {
+            if (pair.key.encoding() == "UTF-8" && pair.key.isEncodingValid()) {
+                rv{pair.key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
+            } else {
+                push deferred, pair;
+            }
+        }
+        if (!deferred) {
+            return rv;
+        }
+        # Second pass: normalize non-UTF-8 / invalid-UTF-8 keys with a per-base counter to avoid quadratic probing.
+        hash<string, int> next_suffix = {};
+        foreach hash<auto> pair in (deferred) {
+            string base = normalizeToUtf8(pair.key);
+            string key = base;
+            if (rv.hasKey(key)) {
+                int suffix = next_suffix{base} ?? 1;
+                while (rv.hasKey(sprintf("%s#%d", base, suffix))) {
+                    ++suffix;
+                }
+                key = sprintf("%s#%d", base, suffix);
+                next_suffix{base} = suffix + 1;
+            }
+            rv{key} = plain_data ? toPlainData(pair.value) : normalizeValueStrings(pair.value);
+        }
+        return rv;
+    }
+
+    #! Normalizes strings and hash keys inside an arbitrary value to valid UTF-8 without replacing objects or call references
+    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N" suffix;
+        keys that are already valid UTF-8 keep their original names.
+    */
+    private:internal static auto normalizeValueStrings(auto value) {
+        switch (value.typeCode()) {
+            case NT_HASH:
+                return normalizeHashKeys(value, False);
+            case NT_LIST:
+                return map normalizeValueStrings($1), value;
+            case NT_STRING:
+                return normalizeToUtf8(value);
+        }
+        return value;
+    }
+
+    #! Normalizes all strings in a discovery failure record to valid UTF-8 while preserving its hashdecl type
+    private:internal static hash<DataProviderDiscoveryFailureInfo> normalizeDiscoveryFailure(
+            hash<DataProviderDiscoveryFailureInfo> failure) {
+        return <DataProviderDiscoveryFailureInfo>{
+            "generation": failure.generation,
+            "kind": failure.kind,
+            "phase": failure.phase,
+            "identity": normalizeToUtf8(failure.identity),
+            "app": exists failure.app ? normalizeToUtf8(failure.app) : NOTHING,
+            "action": exists failure.action ? normalizeToUtf8(failure.action) : NOTHING,
+            "error": normalizeToUtf8(failure.error),
+            "description": normalizeToUtf8(failure.description),
+            "argument": normalizeValueStrings(failure.argument),
+            "module_context": exists failure.module_context ? normalizeToUtf8(failure.module_context) : NOTHING,
+        };
+    }
+
+    #! Normalizes all strings in a discovery report to valid UTF-8 so single-process and worker summaries match
+    private:internal static hash<DataProviderDiscoveryReportInfo> normalizeDiscoveryReport(
+            hash<DataProviderDiscoveryReportInfo> report) {
+        return <DataProviderDiscoveryReportInfo>{
+            "generation": report.generation,
+            "start_revision": report.start_revision,
+            "sealed_revision": report.sealed_revision,
+            "complete": report.complete,
+            "expected": (map <DataProviderDiscoveryExpectedIdentityInfo>{
+                "app": normalizeToUtf8($1.app),
+                "action": exists $1.action ? normalizeToUtf8($1.action) : NOTHING,
+            }, report.expected) ?? (),
+            "apps": (map normalizeToUtf8($1), report.apps) ?? (),
+            "actions": (map normalizeToUtf8($1), report.actions) ?? (),
+            "failures": (map normalizeDiscoveryFailure($1), report.failures) ?? (),
+            "unavailable": (map normalizeDiscoveryFailure($1), report.unavailable) ?? (),
+        };
+    }
+
+    #! Sanitizes a value for single-line logging or CLI output of an index build and optionally caps its character length
     /** @param text the text to sanitize
         @param max_length optional maximum number of characters to keep before appending \c "..."
 
@@ -970,8 +1067,10 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         (\c Cf), line-separator (\c Zl), and paragraph-separator (\c Zp) characters replaced by a single space,
         trimmed, and shortened to its first @a max_length characters followed by \c "..." if @a max_length is given
         and the result is longer
+
+        @since %ProviderIndex 1.5
     */
-    private:internal static string formatLoggedText(*string text, *int max_length) {
+    public static string formatLoggedText(*string text, *int max_length) {
         string rv = normalizeToUtf8(text);
         if (!rv.size()) {
             return "";
@@ -981,6 +1080,26 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             rv = rv.substr(0, max_length) + "...";
         }
         return rv;
+    }
+
+    #! Formats a single unavailable app/action failure for single-line warning or CLI summary output
+    /** @param failure a failure hash containing \c app, optional \c action, \c error, and optional \c description
+
+        @return a valid UTF-8 single-line entry with sanitized, capped, and \c %y-quoted app, optional action, error
+        code, and non-empty description
+
+        @since %ProviderIndex 1.5
+    */
+    public static string formatFailureSummaryEntry(hash<auto> failure) {
+        string app = formatLoggedText(failure.app, MaxLoggedNameLength);
+        string target = exists failure.action
+            ? sprintf("%y/%y", app, formatLoggedText(failure.action, MaxLoggedNameLength))
+            : sprintf("%y", app);
+        string err = formatLoggedText(failure.error, MaxLoggedNameLength);
+        string desc = getLoggedDescription(failure.description);
+        return desc.val()
+            ? sprintf("%s (%y: %y)", target, err, desc)
+            : sprintf("%s (%y)", target, err);
     }
 
     #! Returns the description of a failure as named in the warning of an index build
@@ -996,10 +1115,11 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Logs the apps and actions recorded as unavailable in a published index
-    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and quoted
-        descriptions, with Unicode control, format/bidi, and line-separator characters replaced by spaces, names
-        capped to @ref MaxLoggedNameLength characters and descriptions capped to @ref MaxLoggedDescriptionLength
-        characters on one line, and each failure is logged in full (sanitized, without truncation) at debug level
+    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their quoted app/action names,
+        error codes, and descriptions, with Unicode control, format/bidi, and line-separator characters replaced by
+        spaces, names capped to @ref MaxLoggedNameLength characters and descriptions capped to
+        @ref MaxLoggedDescriptionLength characters on one line, and each failure is logged in full (sanitized and
+        quoted, without truncation) at debug level
 
         @param failuremap the failures recorded in the index
     */
@@ -1014,20 +1134,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             foreach hash<auto> failure in (failures) {
                 ++count;
                 if (names.size() < MaxLoggedFailures) {
-                    string app = formatLoggedText(failure.app, MaxLoggedNameLength);
-                    string action = exists failure.action
-                        ? "/" + formatLoggedText(failure.action, MaxLoggedNameLength)
-                        : "";
-                    string err = formatLoggedText(failure.error, MaxLoggedNameLength);
-                    string desc = getLoggedDescription(failure.description);
-                    names += desc.val()
-                        ? sprintf("%s%s (%s: %y)", app, action, err, desc)
-                        : sprintf("%s%s (%s)", app, action, err);
+                    names += formatFailureSummaryEntry(failure);
                 }
                 ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
-                    "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",
+                    "unavailable in the data provider index: [app %y]%s: %s phase %s: %y: %y",
                     formatLoggedText(failure.app),
-                    exists failure.action ? "/" + formatLoggedText(failure.action) : "",
+                    exists failure.action ? "/" + sprintf("%y", formatLoggedText(failure.action)) : "",
                     failure.kind, failure.phase,
                     formatLoggedText(failure.error),
                     formatLoggedText(failure.description));
@@ -1756,9 +1868,20 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             return indexWorkerBatch(batch);
         }, ProviderIndexUtil::MaxDiagnosticsLimit);
         if (*hash<ExceptionInfo> ex = inspection.exception) {
-            # the error is reported by the build; the details are written to the worker's standard error
-            result.error = normalizeToUtf8(sprintf("%s: %s", ex.err, ex.desc));
-            result.error_detail = normalizeToUtf8(get_exception_string(ex));
+            # the error is reported by the build; normalize exception strings before formatting so invalid non-UTF-8
+            # bytes never throw ENCODING-CONVERSION-ERROR before the worker writes its result
+            string err_str = ex.err.typeCode() == NT_STRING
+                ? normalizeToUtf8(ex.err)
+                : normalizeToUtf8(sprintf("%s", ex.err));
+            string desc_str = ex.desc.typeCode() == NT_STRING
+                ? normalizeToUtf8(ex.desc)
+                : normalizeToUtf8(sprintf("%s", ex.desc));
+            result.error = sprintf("%s: %s", err_str, desc_str);
+            try {
+                result.error_detail = normalizeToUtf8(get_exception_string(ex));
+            } catch (hash<ExceptionInfo> fex) {
+                result.error_detail = result.error;
+            }
             rc = 2;
         } else {
             result += inspection.result;
@@ -1966,10 +2089,13 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns the given value with all objects and call references replaced by descriptions and strings normalized to valid UTF-8
+    /** Distinct hash keys whose raw bytes normalize to the same UTF-8 string are disambiguated with a \c "#N"
+        suffix so no entry is silently dropped; keys that are already valid UTF-8 keep their original names.
+    */
     private:internal static auto toPlainData(auto value) {
         switch (value.typeCode()) {
             case NT_HASH:
-                return map {normalizeToUtf8($1.key): toPlainData($1.value)}, value.pairIterator();
+                return normalizeHashKeys(value, True);
             case NT_LIST:
                 return map toPlainData($1), value;
             case NT_OBJECT:
@@ -2337,6 +2463,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
                 failures.size()), report;
         }
 
+        report = normalizeDiscoveryReport(report);
         # write the index one app at a time from the worker fragments; every factory registered by a worker has its
         # info in the index, and seeded info takes precedence, like the seeded module of a factory
         hash<auto> maps = {

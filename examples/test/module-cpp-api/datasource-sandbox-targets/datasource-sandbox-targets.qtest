@@ -83,6 +83,7 @@ auto sub open_pool(string host) {
         addTestCase("the port is checked", \testPort());
         addTestCase("a UNIX socket is checked against the network and filesystem policy", \testSocket());
         addTestCase("destinations that cannot be checked are refused", \testUncheckable());
+        addTestCase("a host name with an invalid byte is shown escaped", \testInvalidByteHost());
         addTestCase("a driver that cannot report its destinations is refused", \testNoTargets());
         addTestCase("a local-only driver checks its files itself", \testLocalOnly());
         addTestCase("the policy is that of the code that chose the connection", \testChooser());
@@ -130,6 +131,16 @@ auto sub open_pool(string host) {
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }
+    }
+
+    #! returns the exception that a call in the Program raises
+    static hash<ExceptionInfo> callError(Program p, string func, ...) {
+        try {
+            p.callFunctionArgs(func, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-EXCEPTION", sprintf("%s() raised no exception", func);
     }
 
     testNoSandbox() {
@@ -238,6 +249,23 @@ auto sub open_pool(string host) {
         assertEq("NETWORK-ACCESS-DENIED", call(p, "open_select", "dbitargetprobe", "none"));
         # the driver refuses the connection itself
         assertEq("DBITARGETPROBE-REFUSED", call(p, "open_select", "dbitargetprobe", "raise"));
+    }
+
+    #! a host name with a byte that is not valid in the default encoding is given escaped in the description of a
+    #! denial, which is valid (qore#9064)
+    testInvalidByteHost() {
+        Program p = sandboxed(denyTestNet());
+        string host = binary_to_string(binary("qore-test-caf") + <e9> + binary(".invalid"), "UTF-8");
+        hash<ExceptionInfo> ex = callError(p, "open_select", "dbitargetprobe", host);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertTrue(ex.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.desc)));
+        assertEq("the host 'qore-test-caf\\xe9.invalid' of a dbitargetprobe connection cannot be resolved, so the "
+            "connection cannot be checked against the sandbox", ex.desc);
+        ex = callError(p, "open_select", "dbitargetprobe", host, 70000);
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertTrue(ex.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.desc)));
+        assertEq("the dbitargetprobe driver reported an invalid destination of a connection (host "
+            "'qore-test-caf\\xe9.invalid', port 70000), which cannot be checked against the sandbox", ex.desc);
     }
 
     testNoTargets() {

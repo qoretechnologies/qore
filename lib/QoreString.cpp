@@ -1574,33 +1574,185 @@ int qore_string_private::trimTrailing(ExceptionSink* xsink, const intvec_t& cvec
     if (isStateful()) {
         return statefulTrim(xsink, cvec, false);
     }
-    if (view_parent) {
-        materialize();
-    }
-    // get length of string in characters
-    size_t i = getLengthFrom(ownedBuffer(), 0, xsink);
-    if (*xsink)
-        return -1;
-    assert(i);
 
-    while (i) {
-        --i;
-        // get byte offset for the last character
-        size_t bpos = getByteLenFrom(ownedBuffer(), 0, i, xsink);
-        if (*xsink)
+    // Build an O(1) bitmask for ASCII code points (0..127); bit 0 is always set because embedded NUL
+    // characters (c == 0) are always trimmed by `c && !inVector(c, cvec)`.
+    uint64_t ascii_lo = 1;
+    uint64_t ascii_hi = 0;
+    bool ascii_only_cvec = true;
+    for (int ch : cvec) {
+        if (ch >= 0 && ch < 64) {
+            ascii_lo |= (uint64_t{1} << ch);
+        } else if (ch >= 64 && ch < 128) {
+            ascii_hi |= (uint64_t{1} << (ch - 64));
+        } else {
+            ascii_only_cvec = false;
+        }
+    }
+    auto is_trimmed_ascii = [ascii_lo, ascii_hi](unsigned char uc) -> bool {
+        assert(uc < 128);
+        return uc < 64 ? ((ascii_lo >> uc) & 1u) != 0 : ((ascii_hi >> (uc - 64)) & 1u) != 0;
+    };
+
+    const char* b = effective_buf();
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
+    size_t new_len = len;
+
+    if (getEncoding() == QCS_UTF8) {
+        size_t prefix = getAsciiPrefix(b, len);
+        if (prefix == len) {
+            // Pure-ASCII UTF-8: already validated; walk backwards O(trailing_run).
+            while (new_len > 0 && is_trimmed_ascii(static_cast<unsigned char>(b[new_len - 1]))) {
+                --new_len;
+            }
+        } else {
+            // Multi-byte UTF-8: walk backwards to find the start of the trailing run (validating each
+            // trimmed UTF-8 character), then validate [prefix, new_len) once using SWAR q_utf8_count_chars().
+            while (new_len > 0) {
+                unsigned char last = static_cast<unsigned char>(b[new_len - 1]);
+                if (last < 0x80) {
+                    if (!is_trimmed_ascii(last)) {
+                        break;
+                    }
+                    --new_len;
+                } else if (ascii_only_cvec) {
+                    // Non-ASCII byte cannot match any ASCII-only trim character; remaining bytes will be
+                    // validated by the single prefix pass below.
+                    break;
+                } else {
+                    size_t start = new_len - 1;
+                    while (start > 0 && (static_cast<unsigned char>(b[start]) & 0xc0) == 0x80
+                            && new_len - start < 4) {
+                        --start;
+                    }
+                    long bl = q_utf8_char_len(b + start, new_len - start);
+                    if (bl <= 0 || static_cast<size_t>(bl) != new_len - start) {
+                        raiseInvalidEncoding(xsink);
+                        return -1;
+                    }
+                    int c = static_cast<int>(q_utf8_decode_valid(b + start, static_cast<size_t>(bl)));
+                    if (!inVector(c, cvec)) {
+                        break;
+                    }
+                    new_len = start;
+                }
+            }
+            // Validate the unwalked non-ASCII span [prefix, new_len) in a single pass before any mutation.
+            QORE_DBG_STRING_SCAN(len - (new_len < prefix ? new_len : prefix));
+            if (new_len > prefix) {
+                if (q_utf8_count_chars(b + prefix, b + new_len) == Q_UTF8_INVALID_COUNT) {
+                    raiseInvalidEncoding(xsink);
+                    return -1;
+                }
+            }
+        }
+    } else if (!eff_enc->isMultiByte()) {
+        // Single-byte encoding: preserve strlen() character count semantics (stopping before embedded NUL)
+        // while staying bounded to [b, b + len), and walk backwards O(trailing_run).
+        const void* nul = memchr(b, '\0', len);
+        size_t start_pos = nul ? static_cast<size_t>(static_cast<const char*>(nul) - b) : len;
+        size_t pos = start_pos;
+        while (pos > 0) {
+            size_t char_start = pos - 1;
+            unsigned char uc = static_cast<unsigned char>(b[char_start]);
+            if (eff_enc->isAsciiCompat() && uc < 0x80) {
+                if (!is_trimmed_ascii(uc)) {
+                    break;
+                }
+            } else {
+                unsigned clen;
+                int c = eff_enc->getUnicode(b + char_start, b + len, clen, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+                if (c && !inVector(c, cvec)) {
+                    break;
+                }
+            }
+            pos = char_start;
+        }
+        if (pos < start_pos) {
+            new_len = pos;
+        }
+    } else if (eff_enc->getMinCharWidth() == static_cast<size_t>(eff_enc->getMaxCharWidth())) {
+        // Fixed-width multi-byte encoding (e.g., UTF-32/BE/LE, UCS-2/4): validate whole string once,
+        // then walk backwards by fixed character width.
+        getLengthFrom(b, 0, xsink);
+        if (*xsink) {
             return -1;
-        unsigned clen;
-        // get the unicode point for the last character in the string
-        int c = getUnicodePointFromBytePos(bpos, clen, xsink);
-        if (*xsink)
-            return -1;
-        // see if the character is in the character vector
-        if (c && !inVector(c, cvec))
-            break;
-        // the bytes before the new end do not change, so the ASCII prefix is only lowered
-        len = bpos;
-        ownedBuffer()[bpos] = '\0';
-        lowerOwnedAsciiPrefix(bpos);
+        }
+        size_t width = eff_enc->getMinCharWidth();
+        assert(width > 0 && (len % width) == 0);
+        while (new_len > 0) {
+            size_t char_start = new_len - width;
+            unsigned clen;
+            int c = eff_enc->getUnicode(b + char_start, b + len, clen, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            if (c && !inVector(c, cvec)) {
+                break;
+            }
+            new_len = char_start;
+        }
+    } else if (eff_enc == QCS_UTF16BE || eff_enc == QCS_UTF16LE) {
+        // UTF-16 (BE/LE, including generic UTF-16 resolved via getEffectiveEncoding()): single zero-allocation
+        // forward pass using built-in inline decoding (no iconv, unicode-complete).
+        const char* p = b;
+        const char* end = b + len;
+        size_t trim_pos = 0;
+        while (p < end) {
+            unsigned clen;
+            int c = eff_enc->getUnicode(p, end, clen, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            assert(clen > 0);
+            p += clen;
+            if (c && !inVector(c, cvec)) {
+                trim_pos = static_cast<size_t>(p - b);
+            }
+        }
+        new_len = trim_pos;
+    } else {
+        // Variable-width iconv-decoded multi-byte encoding (e.g., Shift-JIS, GBK, Big5, EUC-JP, GB18030,
+        // ISO-6937): one forward boundary pass (no iconv on prefix), then walk backwards decoding only
+        // the trailing run + stopping character via getUnicode() to preserve exact unmapped-byte semantics.
+        std::vector<size_t> char_starts;
+        const char* p = b;
+        const char* end = b + len;
+        while (p < end) {
+            char_starts.push_back(static_cast<size_t>(p - b));
+            size_t clen = eff_enc->getByteLen(p, end, 1, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            assert(clen > 0);
+            p += clen;
+        }
+        for (size_t idx = char_starts.size(); idx > 0; --idx) {
+            size_t char_start = char_starts[idx - 1];
+            unsigned clen;
+            int c = eff_enc->getUnicode(b + char_start, end, clen, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            if (c && !inVector(c, cvec)) {
+                break;
+            }
+            new_len = char_start;
+        }
+    }
+
+    // Truncate once only if trailing characters were removed.
+    if (new_len < len) {
+        if (view_parent) {
+            materialize();
+        }
+        // The bytes before the new end do not change, so the ASCII prefix is only lowered.
+        len = new_len;
+        ownedBuffer()[new_len] = '\0';
+        lowerOwnedAsciiPrefix(new_len);
     }
 
     return 0;
@@ -2607,7 +2759,7 @@ int QoreString::compare(const QoreString* str) const {
     if (str->priv->getEncoding() != priv->getEncoding())
         return 1;
 
-    if (priv->isStateful() || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
+    if (priv->isStateful() || priv->startsWithGenericBom() || str->priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, *str, nullptr);
         if (ch) {
             return ch.compare();
@@ -2710,7 +2862,7 @@ bool QoreString::equalSoft(const QoreString& str, ExceptionSink* xsink) const {
         return false;
 
     if (priv->isStateful() || str.priv->isStateful()
-            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str.priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && !ch.compare();
     }
@@ -2747,7 +2899,7 @@ bool QoreString::equalPartialSoft(const QoreString& str, ExceptionSink* xsink) c
         return false;
 
     if (priv->isStateful() || str.priv->isStateful()
-            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str.priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && ch.startsWith();
     }
@@ -3988,7 +4140,7 @@ int QoreString::compareSoft(const QoreString* str, ExceptionSink* xsink) const {
     }
 
     if (priv->isStateful() || str->priv->isStateful()
-            || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str->priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, *str, xsink);
         return ch ? ch.compare() : 1;
     }

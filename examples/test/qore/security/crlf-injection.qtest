@@ -166,6 +166,10 @@ class RecordingFtpServer {
 class CrLfInjectionTest inherits QUnit::Test {
     constructor() : Test("CrLfInjectionTest", "1.0") {
         addTestCase("HTTP messages sent with a Socket", \socketHttp());
+        addTestCase("HTTP/1.1 trailers sent with a Socket", \socketTrailers());
+        foreach string op_name in (ResponseOperations) {
+            addTestCase("HTTP/1.1 response header names: " + op_name, getResponseNamesCase(op_name));
+        }
         addTestCase("HTTPClient requests", \httpClient());
         addTestCase("FTP commands", \ftp());
         addTestCase("other protocol strings", \other());
@@ -208,10 +212,20 @@ class CrLfInjectionTest inherits QUnit::Test {
                 "control characters other than horizontal tab", ex.desc);
             assertEq(Err::EINVAL, ex.arg);
         }
-        assertThrows("SOCKET-SEND-ERROR", "HTTP header name \"X-A\\\\x0d\\\\x0aInjected\" contains a control "
-            "character", \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
+        # no character of a name is given, only its length and the offset of its first byte that is not allowed, as a
+        # value or a secret can be in it (a field given as "name: value"; qore#9020)
+        assertThrows("SOCKET-SEND-ERROR", "^an HTTP header field name contains a control character or a NEL "
+            "character \\(13 bytes, first byte that is not allowed at offset 3\\)",
+            \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-A\r\nInjected": "1"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-L' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-L": ("a", "b\nInjected: 1")}, ""));
+        # a value under a name that is empty or only a colon is labeled without an offset, which such a name does
+        # not have
+        assertThrows("SOCKET-SEND-ERROR", "^the value of an HTTP header with an empty name contains a control "
+            "character;", \client.sendHTTPMessage(), ("GET", "/", "1.1", {"": "a\r\nb"}, ""));
+        assertThrows("SOCKET-SEND-ERROR", "^the value of an HTTP header whose name is a colon with no name after it "
+            "\\(1 byte\\) contains a control character;", \client.sendHTTPMessage(),
+            ("GET", "/", "1.1", {":": "a\r\nb"}, ""));
         # another control character than horizontal tab
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-B' value contains a control character",
             \client.sendHTTPMessage(), ("GET", "/", "1.1", {"X-B": "a\x01b"}, ""));
@@ -230,7 +244,7 @@ class CrLfInjectionTest inherits QUnit::Test {
             \server.sendHTTPResponse(), (200, "OK\r\nInjected: 1", "1.1", {}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'Location' value contains a control character",
             \server.sendHTTPResponse(), (302, "Found", "1.1", {"Location": "/x\r\nSet-Cookie: a=b"}, ""));
-        assertThrows("SOCKET-SEND-ERROR", "HTTP header name .* contains a control character",
+        assertThrows("SOCKET-SEND-ERROR", "^an HTTP header field name contains a control character",
             \server.sendHTTPResponse(), (200, "OK", "1.1", {"X-A\r\nSet-Cookie": "a=b"}, ""));
         assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-H' value contains a control character",
             \server.sendHTTPResponseHeader(), (200, "OK", "1.1", {"X-H": "a\r\nb"}));
@@ -243,10 +257,148 @@ class CrLfInjectionTest inherits QUnit::Test {
 
         # trailers of a chunked message
         client.sendHTTPMessageWithCallback(sub () {}, "POST", "/chunked", "1.1", {});
-        assertThrows("SOCKET-SEND-ERROR", "HTTP header 'X-T' value contains a control character",
+        assertThrows("SOCKET-SEND-ERROR", "HTTP trailer field value contains a control character",
             \client.sendHTTPChunkedBodyTrailer(), {"X-T": "a\r\nInjected: 1"});
         string sent = readAvailable(server);
         assertFalse(sent =~ /Injected/, "no trailer was sent");
+    }
+
+    socketTrailers() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # a chunked request whose body is sent, and whose trailer section follows
+        client.send("POST /t HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+        # the trailer section is checked as over HTTP/2 and HTTP/3: a name that is not a token, or a field that
+        # frames or routes the message, is specific to the connection, or is processed before the content, is refused
+        # with no value and no character of a name that is not a token
+        foreach list<auto> row in ((
+                ({"X-T: SECRET": "1"}, "not an HTTP token"),
+                ({"X T": "SECRET"}, "not an HTTP token"),
+                ({"Content-Length": "SECRET"}, "'content-length'"),
+                ({"Content_Length": "SECRET"}, "'content-length'"),
+                ({"Transfer-Encoding": "SECRET"}, "'transfer-encoding'"),
+                ({"Host": "SECRET"}, "'host'"),
+                ({"Authorization": "SECRET"}, "'authorization'"),
+                ({"Content-Type": "SECRET"}, "'content-type'"),
+                ({"X-L": ("ok", "SECRET\r\nX: 1")}, "control character"),
+                # an empty name has no byte that is not allowed, so no offset is given
+                ({"": "SECRET"}, "^an HTTP trailer field name is empty \\(0 bytes\\); a name is an HTTP token$"),
+            )) {
+            string label = sprintf("%y", (keys row[0])[0].size());
+            try {
+                client.sendHTTPChunkedBodyTrailer(row[0]);
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-SEND-ERROR", ex.err, label);
+                assertRegex(row[1], ex.desc, label);
+                assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no value or name is given");
+            }
+        }
+        # end-to-end trailer fields, also with several values, are sent
+        client.sendHTTPChunkedBodyTrailer({"X-Checksum": "abc", "grpc-status": "0", "X-L": ("1", "2")});
+        hash<auto> req = server.readHTTPHeader(30s);
+        assertEq("/t", req.path);
+        hash<auto> body = server.readHTTPChunkedBody(30s);
+        assertEq("abc", body.body);
+        assertEq("abc", body.trailers."x-checksum");
+        assertEq("0", body.trailers."grpc-status");
+        # a list gives one field for each value
+        assertEq(("1", "2"), body.trailers."x-l");
+        assertNothing(body.trailers."content-length");
+    }
+
+    #! the 3.0 operations that send an HTTP/1.1 response, with the error code of each and a call for the given headers
+    private static list<list<auto>> getResponseOperations(Socket server, hash<auto> hdr) {
+        return (
+            ("startPollSendHttpResponse", "SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR",
+                sub () { server.startPollSendHttpResponse(200, "OK", "1.1", hdr, "x"); }),
+            ("startPollSendHttpResponseAndReadHeader", "SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR",
+                sub () { server.startPollSendHttpResponseAndReadHeader(200, "OK", "1.1", hdr, "x", 5s); }),
+            ("startPollSendHttpResponseWithStream", "SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR",
+                sub () { server.startPollSendHttpResponseWithStream(200, "OK", "1.1", hdr,
+                    new BinaryInputStream(binary("x")), 1); }),
+            ("startPollSendHttpResponseWithStreamAndReadHeader",
+                "SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR",
+                sub () { server.startPollSendHttpResponseWithStreamAndReadHeader(200, "OK", "1.1", hdr,
+                    new BinaryInputStream(binary("x")), 1, 5s); }),
+            ("startPollSendHttpChunkedResponseAndReadHeader",
+                "SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR",
+                sub () { server.startPollSendHttpChunkedResponseAndReadHeader(200, "OK", "1.1", hdr,
+                    new BinaryInputStream(binary("x")), 5s); }),
+            ("startPollSendHttpChunkedResponseWithStream", "SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR",
+                sub () { server.startPollSendHttpChunkedResponseWithStream(200, "OK", "1.1", hdr,
+                    new BinaryInputStream(binary("x"))); }),
+            ("sendHTTPResponseHeader", "SOCKET-SEND-ERROR",
+                sub () { server.sendHTTPResponseHeader(200, "OK", "1.1", hdr); }),
+        );
+    }
+
+    #! the names of the operations of getResponseOperations()
+    const ResponseOperations = (
+        "startPollSendHttpResponse", "startPollSendHttpResponseAndReadHeader", "startPollSendHttpResponseWithStream",
+        "startPollSendHttpResponseWithStreamAndReadHeader", "startPollSendHttpChunkedResponseAndReadHeader",
+        "startPollSendHttpChunkedResponseWithStream", "sendHTTPResponseHeader",
+    );
+
+    #! returns the test case of one 3.0 HTTP/1.1 response operation (a closure of its own argument)
+    private code getResponseNamesCase(string op_name) {
+        return sub () { socketPollResponseNames(op_name); };
+    }
+
+    #! checks that one 3.0 HTTP/1.1 response operation refuses header names that are not ASCII tokens
+    socketPollResponseNames(string op_name) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # the 3.0 operations that send an HTTP/1.1 response refuse a header name that is not an ASCII token, as
+        # requests and HTTP/2 and HTTP/3 do: "Host " or a name with ':' would be read as another field; no character of
+        # the name is given, and an empty name gives no offset
+        foreach hash<auto> hdr in ({"X S": "1"}, {"Host ": "x"}, {"X-SECRET: v": "1"}, {"X-\u00e9SECRET": "1"},
+                {":status": "200"}, {"": "SECRET"}) {
+            string label = sprintf("%s name of %d bytes", op_name, (keys hdr)[0].size());
+            list<auto> c = (map $1, getResponseOperations(server, hdr), $1[0] == op_name)[0];
+            try {
+                c[2]();
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(c[1], ex.err, label);
+                assertRegex("not an HTTP token|pseudo-header field|is empty", ex.desc, label);
+                assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no character of the name");
+                assertEq(-1, ex.desc.find("offset 0)"), label + ": no offset in an empty name");
+            }
+        }
+        assertEq("", readAvailable(client), op_name + ": nothing was sent");
+        if (op_name != "startPollSendHttpResponse") {
+            return;
+        }
+        # a response with token names is sent
+        AbstractPollOperation op = server.startPollSendHttpResponse(200, "OK", "1.1", {"X-Ok": "1"}, "x");
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 5s);
+            }
+        }
+        hash<auto> resp = client.readHTTPHeader(30s);
+        assertEq(200, resp.status_code);
+        assertEq("1", resp."x-ok");
     }
 
     httpClient() {
@@ -260,7 +412,7 @@ class CrLfInjectionTest inherits QUnit::Test {
 
         assertThrows("HTTP-CLIENT-HEADER-ERROR", "HTTP header 'X-A' value contains a control character",
             \hc.get(), ("/", {"X-A": "x\r\nInjected: 1"}));
-        assertThrows("HTTP-CLIENT-HEADER-ERROR", "HTTP header name .* contains a control character", \hc.get(),
+        assertThrows("HTTP-CLIENT-HEADER-ERROR", "^an HTTP header field name contains a control character", \hc.get(),
             ("/", {"X-A\r\nInjected": "1"}));
         # a method name with a CR or LF given as an additional method
         assertThrows("HTTP-CLIENT-METHOD-ERROR", "HTTP method .* contains a control character", \hc.send(),

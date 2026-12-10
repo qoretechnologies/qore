@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../EncodingCapability.qm
 
 %exec-class GetMaskedUrlTest
 
@@ -14,6 +15,11 @@
 class GetMaskedUrlTest inherits QUnit::Test {
     private {
         string secret = "qore-secret-" + get_random_string(12);
+
+        #! the fixed message for a URL with an ambiguous authority, which gives no text of the URL (qore#8827)
+        const AmbiguousMsg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
     }
 
     constructor() : QUnit::Test("get_masked_url", "1.0", \ARGV) {
@@ -26,7 +32,119 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("a raw '#' or '?' in the authority before a ':' and an '@'", \authorityDelimiterTest());
         addTestCase("ordinary URLs", \ordinaryUrlTest());
         addTestCase("a password of digits before a raw '/' or '?'", \digitPasswordTest());
+        addTestCase("URLs in other encodings", \encodingTest());
         set_return_value(main());
+    }
+
+    #! a URL is masked as text in any encoding, with the result in the encoding of the argument (qore#9022)
+    encodingTest() {
+        # encodings in which the delimiters of a URL are other bytes than in UTF-8 (EBCDIC, UTF-16, UTF-32, UTF-7), a
+        # stateful one, multi-byte ones whose trail bytes can be ASCII bytes, and single-byte ASCII-compatible ones
+        list<string> encs = ("IBM037", "IBM500", "CP1026", "IBM1047", "IBM273", "CP875", "UTF-16", "UTF-16LE",
+            "UTF-16BE", "UTF-32", "UTF-32LE", "UTF-32BE", "UTF-7", "ISO-2022-JP", "SHIFT_JIS", "GB18030", "BIG5",
+            "EUC-JP", "KOI8-R", "WINDOWS-1252", "ISO-8859-1");
+        list<string> urls = (
+            "http://usr:" + secret + "@hostx/f",
+            "usr:" + secret + "@hostx/nodir/f",
+            "file://usr:" + secret + "@hostx/nodir/f",
+            "/nodir/usr:" + secret + "@hostx/f",
+            # a URL in which the parser finds no password, masked by the fail-safe rule
+            "file:///c:" + secret + "#1/f@x",
+        );
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7, and cannot encode GB18030 or Big5)
+        hash<string, bool> skipped = {};
+        foreach string enc in (encs) {
+            *string reason = encoding_cannot_convert(enc, "file:///c:pw#1/f@x http://usr:pw@hostx/nodir/f https");
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
+            binary bsecret = binary(convert_encoding(secret, enc));
+            foreach string url in (urls) {
+                string label = sprintf("%s: %s", enc, get_masked_url(url));
+                string str = convert_encoding(url, enc);
+                string masked = get_masked_url(str);
+                assertEq(str.encoding(), masked.encoding(), label + ": encoding");
+                assertEq(get_masked_url(url), convert_encoding(masked, "UTF-8"), label);
+                assertEq(-1, binary(masked).find(bsecret), label + ": no password in the result");
+                assertEq(-1, binary(masked).find(binary(secret)), label + ": no password in UTF-8 in the result");
+            }
+            # a URL without a password is returned as given
+            foreach string url in ("http://hostx/f", "usr@hostx/f", "docs/report.txt", "") {
+                string str = convert_encoding(url, enc);
+                string rv = get_masked_url(str);
+                assertEq(str.encoding(), rv.encoding(), enc + ": " + url + ": encoding");
+                assertEq(binary(str), binary(rv), enc + ": " + url + ": unchanged");
+            }
+            # get_safe_url() reads the URL as text too
+            foreach string url in ("http://usr:" + secret + "@hostx/f", "file:///c:" + secret + "#1/f@x") {
+                string rv = get_safe_url(convert_encoding(url, enc));
+                assertEq(get_safe_url(url), convert_encoding(rv, "UTF-8"), enc + ": get_safe_url(): "
+                    + get_masked_url(url));
+                assertEq(-1, binary(rv).find(bsecret), enc + ": get_safe_url(): no password");
+                assertEq(-1, binary(rv).find(binary(secret)), enc + ": get_safe_url(): no password in UTF-8");
+            }
+            # get_masked_url_scheme() reads the scheme as text
+            string scheme = convert_encoding("https", enc);
+            assertEq(binary(scheme), binary(get_masked_url_scheme(scheme)), enc + ": scheme");
+            assertEq("<masked>", get_masked_url_scheme(convert_encoding("usr:" + secret, enc)), enc + ": no scheme");
+        }
+        # a password with a character whose trail byte is an ASCII delimiter in a multi-byte encoding (U+30A1 is
+        # 83 40, an '@' trail byte, in Shift_JIS, U+8868 is 95 5C in Shift_JIS, U+4E02 is 81 40 in GB18030): the URL
+        # is read as text, as its bytes would end the password at the trail byte
+        foreach list<string> c in (("SHIFT_JIS", "\u30a1"), ("CP932", "\u30a1"), ("SHIFT_JIS", "\u8868"),
+                ("GB18030", "\u4e02")) {
+            *string reason = encoding_cannot_convert(c[0], "http://usr:pw" + c[1] + "zz@hostx/f#?");
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
+            string pw = secret + c[1] + "zz" + get_random_string(6);
+            # a '#' in a URL in which the parser finds no password (masked by the fail-safe rule)
+            foreach string url in ("http://usr:" + pw + "@hostx/f", "usr:" + pw + "@hostx/nodir/f",
+                    "file:///c:" + pw + "#1/f@x") {
+                string str = convert_encoding(url, c[0]);
+                string masked = get_masked_url(str);
+                string label = sprintf("%s %s: %s", c[0], c[1], get_masked_url(url));
+                assertEq(str.encoding(), masked.encoding(), label + ": encoding");
+                assertEq(get_masked_url(url), convert_encoding(masked, "UTF-8"), label);
+                assertEq(-1, binary(masked).find(binary(convert_encoding(pw.substr(secret.length()), c[0]))),
+                    label + ": no part of the password after the character");
+                string safe = get_safe_url(str);
+                assertEq(get_safe_url(url), convert_encoding(safe, "UTF-8"), label + ": get_safe_url()");
+                assertEq(-1, binary(safe).find(binary(convert_encoding(pw.substr(secret.length()), c[0]))),
+                    label + ": get_safe_url(): no part of the password after the character");
+            }
+            # a raw '/', '?' or '#' after the password, before the '@', gives an ambiguous authority (qore#8827): read
+            # as text, the URL is refused in any encoding, so get_masked_url() returns "<masked>" in the encoding of
+            # the argument, and get_safe_url() raises PARSE-URL-ERROR with the fixed message, which gives no text of
+            # the URL, as documented
+            foreach string url in ("http://usr:" + pw + "/x@hostx/f", "http://usr:" + pw + "?x@hostx/f",
+                    "http://usr:" + pw + "#x@hostx/f", "usr:" + pw + "/x@hostx/f") {
+                string str = convert_encoding(url, c[0]);
+                string label = sprintf("%s %s: ambiguous case %d", c[0], c[1], $#);
+                string masked = get_masked_url(str);
+                assertEq(str.encoding(), masked.encoding(), label + ": encoding");
+                assertEq("<masked>", convert_encoding(masked, "UTF-8"), label);
+                assertEq("<masked>", get_masked_url(url), label + ": UTF-8");
+                foreach string u in (str, url) {
+                    *hash<ExceptionInfo> ex = getException(\get_safe_url(), (u,));
+                    assertEq("PARSE-URL-ERROR", ex.err, label + ": get_safe_url()");
+                    assertEq(AmbiguousMsg, ex.desc, label + ": get_safe_url()");
+                }
+            }
+        }
+        # a string that is not valid in its encoding cannot be read as a URL
+        foreach hash<auto> i in ({"UTF-16BE": <d800>, "UTF-16LE": <00d8>, "SHIFT_JIS": <81>}.pairIterator()) {
+            string str = binary_to_string(i.value, i.key);
+            string rv = get_masked_url(str);
+            assertEq("<masked>", convert_encoding(rv, "UTF-8"), i.key + ": invalid");
+            assertEq("<masked>", get_masked_url_scheme(str), i.key + ": invalid scheme");
+        }
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
     }
 
     # user information with a raw '#' or '?' in the user name, before the first ':': the '#' or '?' ends the host, so
@@ -223,9 +341,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         }
         # a raw '#' before the '@' in brackets ends the authority before a ']': the authority is checked before the
         # host, and the message says how to give the '#' (qore#8827)
-        string ambiguous = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
-            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
-            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+        string ambiguous = AmbiguousMsg;
         foreach string url in ("http://[#user:" + secret + "@proxy]", "http://[bad#user:" + secret + "@h]x") {
             *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
             assertEq("PARSE-URL-ERROR", ex.err, url);

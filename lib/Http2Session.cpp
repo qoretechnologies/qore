@@ -782,6 +782,10 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         const void* body, size_t body_len, ExceptionSink* xsink,
         bool streaming) {
     // Build headers outside the lock - no session state access needed here
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, true, xsink)) {
+        return -1;
+    }
     std::vector<nghttp2_nv> nva;
     nva.reserve(headers.size() + 5);
 
@@ -993,6 +997,10 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // is_server is set once at construction and never changes — safe to read without lock
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit response on client session");
@@ -1081,6 +1089,10 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // is_server is set once at construction and never changes — safe to read without lock
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit response on client session");
@@ -1158,6 +1170,10 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit push promise on client session");
@@ -4225,6 +4241,15 @@ int Http2Session::submitTrailers(int32_t stream_id,
     }
     printd(5, "submitTrailers() stream_id=%d trailer_count=%zu\n", stream_id, trailers.size());
 
+    // a trailer section with a field that cannot be in one is refused before anything is sent: an intermediary that
+    // writes it to an HTTP/1.1 message would write a CR or LF in a value, or a name that is not a token, as given
+    for (const auto& t : trailers) {
+        if (q_check_http_trailer_field(t.first.c_str(), t.first.size(), t.second.c_str(), t.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
+
     // Validate that the stream exists — the stream may have been moved to completed_streams
     // after markStreamComplete(), but the data provider should still be active for response
     // streaming.  Check both streams and pending_data_providers (same pattern as sendStreamData).
@@ -4341,6 +4366,10 @@ void Http2Session::setStreamType(int32_t stream_id, Http2StreamType type) {
 int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
+        return -1;
+    }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
