@@ -132,6 +132,11 @@ else()
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(arrow)
+    # the directory of Arrow's project is the cpp subdirectory of its source (SOURCE_SUBDIR); the Thrift that it
+    # fetches is a subdirectory of it: GCC reports the deprecated std::iterator in Thrift's headers, which Thrift's
+    # and Arrow's sources include, and, in a Release build, dangling pointers in Arrow's sources (qore#9102)
+    qore_third_party_disable_warnings("${arrow_SOURCE_DIR}/cpp" WARNINGS deprecated-declarations
+        GCC_WARNINGS dangling-pointer)
 
     # Restore cache variables
     if (DEFINED _SAVE_AR_BUILD_TESTING)
