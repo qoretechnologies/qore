@@ -373,6 +373,30 @@ class FetchTest(unittest.TestCase):
         rc, _ = self.run_fetch(api)
         self.assertEqual(1, rc)
 
+    def test_failed_build_without_log_is_reported_explicitly(self):
+        jobs = [
+            {"id": 1, "name": "build-ubuntu-amd64", "status": "success"},
+            {"id": 3, "name": "build-alpine-amd64", "status": "failed"},
+        ]
+        api = GitLab(jobs, {(1, "build/build.log"): "[100%] Built target qore\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("alpine-amd64-debug: no build.log in build-alpine-amd64 (job failed before producing the log)",
+                      out)
+        self.assertIn("missing build log(s) from failed build job(s): alpine-amd64-debug (build-alpine-amd64)", out)
+
+    def test_failed_macos_tests_still_reports_macos_warnings(self):
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}],
+                     {(6, "build/build.log"): CLANG_LOG})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        data = json.loads(report.with_suffix(".json").read_text())
+        self.assertEqual(["lib/QoreLib.cpp", "include/qore/intern/QoreLibIntern.h"],
+                         [w["file"] for w in data["macos-release"]])
+
 
 class CiConfigTest(unittest.TestCase):
     def test_builds_keep_their_logs(self):
@@ -473,6 +497,23 @@ class CiConfigTest(unittest.TestCase):
         # the pipeline passes with the warning: pipeline-passed does not need the job
         passed = re.search(r"^pipeline-passed:\n(?P<body>(?:[ \n].*\n)+)", text, re.M).group("body")
         self.assertNotIn("check-build-warnings", passed)
+
+    def test_job_runs_when_needed_job_fails_and_producers_keep_artifacts(self):
+        # qore#9148: check-build-warnings must run with when: always so a failed needed job (e.g. test-macos)
+        # does not skip the warnings report, and every producing job must upload its build log with when: always
+        text = CI.read_text()
+        body = re.search(r"^check-build-warnings:\n(?P<body>(?:[ \n].*\n)+)", text, re.M).group("body")
+        self.assertNotIn("extends: .not-nightly", body)
+        self.assertRegex(
+            body,
+            r"rules:\n\s+- if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"\n\s+when: never\n"
+            r"\s+- if: \$QORE_CI_NIGHTLY == \"security\"\n\s+when: never\n"
+            r"\s+- when: always\b",
+        )
+        for job, _ in cbw.BUILD_JOBS.values():
+            job_body = re.search(rf"^{re.escape(job)}:\n(?P<body>(?:(?: .*)?\n)+)", text, re.M).group("body")
+            self.assertRegex(job_body, r"(?m)^\s+artifacts:\n\s+when: always\b",
+                             f"{job} must set artifacts: when: always so build logs are uploaded on failure")
 
 
 if __name__ == "__main__":
