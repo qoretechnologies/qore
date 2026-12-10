@@ -27,6 +27,9 @@
 
 # requires the SqlUtil module
 %requires SqlUtil >= 3.10
+
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
 %requires json
 
 # don't use "$" signs for variables and class members, assume local variable scope
@@ -7309,7 +7312,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
         if (exists opt.method && (opt.method.typeCode() != NT_STRING || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the access method %y is not a name", iname, opt.method);
+            throw "INDEX-OPTION-ERROR", sprintf("index %y: the access method %s is not a name", iname,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
             if (!regex(i.key, PgsqlIndexOptionNameRegex)) {
@@ -7330,8 +7334,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
         foreach hash<auto> i in (opt.opclass.pairIterator()) {
             if (i.value.typeCode() != NT_STRING || !regex(i.value, PgsqlOpclassRegex)) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the operator class %y of %y is not an operator class "
-                    "name", iname, i.value, i.key);
+                throw "INDEX-OPTION-ERROR", sprintf("index %y: the operator class %s of %y is not an operator class "
+                    "name", iname, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key);
             }
         }
     }
