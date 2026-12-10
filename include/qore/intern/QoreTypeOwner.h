@@ -801,8 +801,12 @@ enum qore_retirement_alloc_point_e : int {
     //! QoreGenericCacheRegistry::evict(): the collection of the caches to evict, which leaves the eviction
     //! incomplete (only when a cache has an entry)
     QRAP_CACHE_EVICT = 7,
+    //! qore_free_retired_cycles(): phase 1 cycle search / snapshot container allocation (qore#8923)
+    QRAP_CYCLE_PHASE1 = 8,
+    //! qore_free_retired_cycles(): phase 2 cycle search / dead-type container allocation (qore#8923)
+    QRAP_CYCLE_PHASE2 = 9,
     //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
-    QRAP_COUNT = 8,
+    QRAP_COUNT = 10,
 };
 
 //! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one

@@ -18,7 +18,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
             "hashdecl Child inherits Node { int x = 1; }\n"
             "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n"
-            "auto sub makeEmpty() { return cast<hash<Node>>({}); }\n";
+            "auto sub makeEmpty() { return cast<hash<Node>>({}); }\n"
+            "auto sub makeChildOnly() { return cast<hash<Child>>({\"x\": 7}); }\n";
 
         const PairWithoutInherits =
             "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
@@ -28,13 +29,20 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         const PairWithListDerived =
             "hashdecl Node { *list<hash<Child>> children; }\n"
             "hashdecl Child inherits Node { int x = 1; }\n"
-            "auto sub make() { return cast<hash<Node>>({\"children\": (cast<hash<Child>>({\"x\": 3}),)}); }\n";
+            "auto sub make() { return cast<hash<Node>>({\"children\": (cast<hash<Child>>({\"x\": 3}),)}); }\n"
+            "auto sub makeEmptyList() { return cast<list<hash<Child>>>(()); }\n";
+
+        const PairNoDerivedWithImmortal =
+            "hashdecl A { hash<B> b; }\n"
+            "hashdecl B inherits A { int x = 1; }\n"
+            "list<hash<A>> sub mk() { list<hash<A>> l = (); return l; }\n";
 
         const ThreeDeclCycle =
             "hashdecl A { *hash<C> c; }\n"
             "hashdecl B inherits A { int b = 1; }\n"
             "hashdecl C inherits B { int c_val = 2; }\n"
-            "auto sub make() { return cast<hash<A>>({\"c\": cast<hash<C>>({\"c_val\": 4})}); }\n";
+            "auto sub make() { return cast<hash<A>>({\"c\": cast<hash<C>>({\"c_val\": 4})}); }\n"
+            "auto sub makeCOnly() { return cast<hash<C>>({\"c_val\": 9}); }\n";
 
         const SharedParentBody =
             "public hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
@@ -47,15 +55,34 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             "    return c;\n"
             "}\n";
 
+        const AnchoredGroupBody =
+            "hashdecl Anchor { int a = 1; }\n"
+            "hashdecl Node { *hash<Child> child; *hash<Anchor> anchor; string name = \"node\"; }\n"
+            "hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 42}); }\n"
+            "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n";
+
         const Generations = 5;
+        const WaitTimeoutMs = 15000;
+
+        # Matches enum qore_retirement_alloc_point_e in include/qore/intern/QoreTypeOwner.h
+        const QRAP_CACHE_EVICT = 7;
+        const QRAP_CYCLE_PHASE1 = 8;
+        const QRAP_CYCLE_PHASE2 = 9;
     }
 
     constructor() : QUnit::Test("TypeRetirementHashdeclCycleTest", "1.0", \ARGV) {
         addTestCase("single Program hashdecl pair cycle with inherits", \singleProgramCycle());
+        addTestCase("empty hash<Node> value still forms a hashdecl cycle", \emptyValueCycle());
         addTestCase("parent and child Program sharing hashdecl pair", \parentChildSharedPair());
-        addTestCase("controls: without inherits and empty value", \controls());
+        addTestCase("shared survivor group swept while live anchor remains", \sharedGroupWithLiveAnchor());
+        addTestCase("control: without inherits", \controls());
         addTestCase("three-hashdecl cycle and list derived-type member", \deeperAndDerivedCycles());
-        addTestCase("live value keeps cycle alive until released", \liveValueKeepsCycle());
+        addTestCase("live values keep cycle alive until released", \liveValueKeepsCycle());
+        addTestCase("single live child value propagates keep to parent in cycle", \partialLiveValuePropagation());
+        addTestCase("held epoch prevents freeing retired cycle without derived types", \epochHoldPreventsCycleFree());
+        addTestCase("concurrent cycle scan and derived-type release", \concurrentCycleScanAndRelease());
+        addTestCase("allocation failure in cycle collection recovers cleanly", \oomCycleCollection());
         set_return_value(main());
     }
 
@@ -118,12 +145,36 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             assertEq("node", h.name);
             assertEq(2, h.child.x);
             remove h;
-            total_freed += freeRetired();
+            int freed = freeRetired();
+            assertEq(2, freed, sprintf("single gen %d: freed both hashdecls", i));
+            total_freed += freed;
             assertFalse(call_function("dbg_is_live_program", pid),
                 sprintf("single gen %d: Program destroyed", i));
             assertBackToBaseline(base, sprintf("single gen %d", i));
         }
-        assertGe(Generations * 2, total_freed, "each generation freed at least 2 retired hashdecls");
+        assertEq(Generations * 2, total_freed, "freed exactly 2 retired hashdecls per generation");
+    }
+
+    emptyValueCycle() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Even when h.child is NOTHING, Node's member type *hash<Child> and Child inherits Node still form a cycle
+        hash<auto> base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "empty-val");
+                h = p.callFunction("makeEmpty");
+            }
+            assertEq("node", h.name);
+            assertNothing(h.child);
+            remove h;
+            int freed = freeRetired();
+            assertEq(2, freed, sprintf("empty value gen %d: freed both hashdecls", i));
+            assertBackToBaseline(base, sprintf("empty value gen %d", i));
+        }
     }
 
     parentChildSharedPair() {
@@ -151,7 +202,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             assertEq(5, h2.child.x);
             remove h1;
             remove h2;
-            freeRetired();
+            int freed = freeRetired();
+            assertEq(3, freed, sprintf("shared p-first gen %d: freed all 3 retired declarations", i));
             assertFalse(call_function("dbg_is_live_program", pid),
                 sprintf("shared p-first gen %d: parent destroyed", i));
             assertFalse(call_function("dbg_is_live_program", cid),
@@ -177,7 +229,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             }
             assertEq(5, h.child.x);
             remove h;
-            freeRetired();
+            int freed = freeRetired();
+            assertEq(3, freed, sprintf("shared c-first gen %d: freed all 3 retired declarations", i));
             assertFalse(call_function("dbg_is_live_program", pid),
                 sprintf("shared c-first gen %d: parent destroyed", i));
             assertFalse(call_function("dbg_is_live_program", cid),
@@ -186,11 +239,85 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         }
     }
 
+    sharedGroupWithLiveAnchor() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Anchor, Node, and Child belong to the same deleted Program's survivor group while Anchor remains live.
+        # Releasing Node and Child must trigger the group sweep in qore_type_owner_released() so they leave the
+        # group and are freed by cycle collection even while Anchor keeps the group alive (kills M1).
+        hash<auto> base = baseline();
+        {
+            hash<auto> anchor;
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + AnchoredGroupBody, "anchored");
+                anchor = p.callFunction("makeAnchor");
+                h = p.callFunction("make");
+            }
+            assertEq(42, anchor.a);
+            assertEq(2, h.child.x);
+            remove h;
+            int freed = freeRetired();
+            assertEq(2, freed, "Node and Child leave live survivor group and are freed while Anchor is alive");
+            assertEq(base.pending, retirementInfo()."pending declarations",
+                "no retired declarations pending while Anchor is alive");
+            assertEq(42, anchor.a);
+            remove anchor;
+        }
+        freeRetired();
+        assertBackToBaseline(base, "after releasing Anchor");
+
+        # Exercise amortized group sweep (S2) with a larger survivor group: 1 live Anchor + 20 cyclic pairs (41
+        # members total). Releasing all 20 pairs must cross the holds_since_sweep >= members.size()/2 threshold and
+        # free every retired cyclic pair while Anchor stays live.
+        base = baseline();
+        {
+            string src = "%modern\nhashdecl Anchor { int a = 1; }\n"
+                "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 99}); }\n";
+            int npairs = 20;
+            for (int i = 0; i < npairs; ++i) {
+                src += sprintf("hashdecl N%d { *hash<C%d> c; *hash<Anchor> a; }\nhashdecl C%d inherits N%d { int x = %d; }\n",
+                    i, i, i, i, i);
+            }
+            src += "list<auto> sub makeAll() { return (";
+            for (int i = 0; i < npairs; ++i) {
+                if (i > 0) {
+                    src += ", ";
+                }
+                src += sprintf("cast<hash<N%d>>({\"c\": cast<hash<C%d>>({\"x\": %d})})", i, i, i);
+            }
+            src += "); }\n";
+
+            hash<auto> anchor;
+            list<auto> vals;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse(src, "amortized-group");
+                anchor = p.callFunction("makeAnchor");
+                vals = p.callFunction("makeAll");
+            }
+            assertEq(99, anchor.a);
+            assertEq(npairs, vals.size());
+            remove vals;
+            int freed = freeRetired();
+            assertEq(npairs * 2, freed,
+                "amortized sweep freed all 40 cyclic hashdecls while Anchor remained live");
+            assertEq(base.pending, retirementInfo()."pending declarations",
+                "no pending declarations left after amortized group sweep");
+            assertEq(99, anchor.a);
+            remove anchor;
+        }
+        freeRetired();
+        assertBackToBaseline(base, "after releasing large-group Anchor");
+    }
+
     controls() {
         if (skipNoDebug()) {
             return;
         }
-        # Without inherits
+        # True control: without inherits there is no cycle (passes on base too)
         hash<auto> base = baseline();
         for (int i = 0; i < 3; ++i) {
             hash<auto> h;
@@ -203,22 +330,6 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             remove h;
             freeRetired();
             assertBackToBaseline(base, sprintf("without inherits gen %d", i));
-        }
-
-        # With inherits, empty hash<Node> value
-        base = baseline();
-        for (int i = 0; i < 3; ++i) {
-            hash<auto> h;
-            {
-                Program p(PO_NEW_STYLE);
-                p.parse("%modern\n" + PairWithInherits, "empty-val");
-                h = p.callFunction("makeEmpty");
-            }
-            assertEq("node", h.name);
-            assertNothing(h.child);
-            remove h;
-            freeRetired();
-            assertBackToBaseline(base, sprintf("empty value gen %d", i));
         }
     }
 
@@ -237,7 +348,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             }
             assertEq(4, h.c.c_val);
             remove h;
-            freeRetired();
+            int freed = freeRetired();
+            assertEq(3, freed, sprintf("3-hashdecl cycle gen %d: freed all 3 hashdecls", i));
             assertBackToBaseline(base, sprintf("3-hashdecl cycle gen %d", i));
         }
 
@@ -252,7 +364,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             }
             assertEq(3, h.children[0].x);
             remove h;
-            freeRetired();
+            int freed = freeRetired();
+            assertEq(2, freed, sprintf("list derived-type cycle gen %d: freed both hashdecls", i));
             assertBackToBaseline(base, sprintf("list derived-type cycle gen %d", i));
         }
     }
@@ -268,8 +381,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             p.parse("%modern\n" + PairWithInherits, "live-keep");
             h = p.callFunction("make");
         }
-        # While h is still live, neither Node nor Child can be freed
-        freeRetired();
+        # While h (hash<Node>) and h.child (hash<Child>) are live, both declarations are directly referenced
+        assertEq(0, freeRetired(), "live hash<Node> and hash<Child> values prevent freeing the cycle");
         assertEq("node", h.name);
         assertEq(2, h.child.x);
         assertEq("hash<Node>", h.fullType());
@@ -277,7 +390,253 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         # Once h is released, both retired hashdecls and their mortal derived type are freed
         remove h;
         int freed = freeRetired();
-        assertGe(2, freed, "releasing live value allows cycle collection to free both hashdecls");
-        assertBackToBaseline(base, "after releasing live value");
+        assertEq(2, freed, "releasing live values allows cycle collection to free both hashdecls");
+        assertBackToBaseline(base, "after releasing live values");
+    }
+
+    partialLiveValuePropagation() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Only a hash<Child> value survives (no hash<Node> value): Child is a root and Node is kept ONLY via
+        # propagation in type_owner_find_closed_retired_set() (kills M4).
+        hash<auto> base = baseline();
+        {
+            hash<auto> hc;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "child-only");
+                hc = p.callFunction("makeChildOnly");
+            }
+            assertEq(0, freeRetired(), "live hash<Child> alone must keep retired parent Node alive");
+            assertEq("node", hc.name);
+            assertEq(7, hc.x);
+            assertEq("hash<Child>", hc.fullType());
+            remove hc;
+        }
+        assertEq(2, freeRetired(), "releasing hash<Child> frees both Node and Child");
+        assertBackToBaseline(base, "after releasing child-only value");
+
+        # 3-hashdecl cycle: only hash<C> survives, so C keeps B and B keeps A (2-hop propagation, kills M4).
+        base = baseline();
+        {
+            hash<auto> hc;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + ThreeDeclCycle, "c-only");
+                hc = p.callFunction("makeCOnly");
+            }
+            assertEq(0, freeRetired(), "live hash<C> alone must keep B and A alive via 2-hop propagation");
+            assertEq(9, hc.c_val);
+            assertEq(1, hc.b);
+            assertEq("hash<C>", hc.fullType());
+            remove hc;
+        }
+        assertEq(3, freeRetired(), "releasing hash<C> frees A, B, and C");
+        assertBackToBaseline(base, "after releasing C-only value");
+    }
+
+    epochHoldPreventsCycleFree() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Background thread blocks in Mutex::lock() (does not enter a quiescent wait, so it holds an epoch older
+        # than the subsequently retired cycle). PairNoDerived has no mortal derived types (derived_head == nullptr),
+        # so ONLY the Phase-2 min_epoch < o->type_owner_retire_epoch check holds it back (kills M6).
+        hash<auto> base = baseline();
+        Mutex m();
+        Counter started(1);
+        bool locked = True;
+        bool joined = False;
+        m.lock();
+        int tid = background sub () {
+            started.dec();
+            m.lock();
+            m.unlock();
+        }();
+        on_exit {
+            if (locked) {
+                m.unlock();
+            }
+            if (!joined) {
+                thread_join(tid);
+            }
+        }
+        started.waitForZero();
+
+        auto imm;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairNoDerivedWithImmortal, "no-derived-epoch");
+            imm = p.callFunction("mk");
+            # Making list<hash<A>> immortal orphans it from A on retirement, leaving both A and B retired with
+            # type_owner_derived_head == nullptr so ONLY Phase-2 min_epoch < o->type_owner_retire_epoch holds them
+            call_function("dbg_make_type_immortal", imm);
+        }
+        # Repeated scans while the older epoch is held must not free the cycle (also exercises S1 negative cache)
+        assertEq(0, freeRetired(), "first scan must not free cycle while thread holds older epoch");
+        assertEq(0, freeRetired(), "second scan (negative cache hit) must not free cycle while epoch is held");
+        assertEq(base.pending + 2, retirementInfo()."pending declarations",
+            "both retired hashdecls remain pending while older epoch is held");
+
+        m.unlock();
+        locked = False;
+        thread_join(tid);
+        joined = True;
+        freeRetired();
+        hash<auto> after = retirementInfo();
+        assertEq(base.freed + 2, after."freed declarations",
+            "both cycle hashdecls are freed once the thread holding the older epoch exits");
+        assertEq(base.pending, after."pending declarations", "no retired declarations leaked after epoch release");
+        assertEq(base.groups, call_function("dbg_type_declaration_groups"), "no survivor groups leaked");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), "no cyclic declarations leaked");
+        remove imm;
+    }
+
+    concurrentCycleScanAndRelease() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Deterministic concurrency test for qore_free_retired_cycles() using qore_dbg_type_scan_hold_point and
+        # dbg_hold_derived_deref_in_code (modeled on mortal-derived-types.qtest::concurrentScanAndRelease).
+        hash<auto> base = baseline();
+        Queue vals();
+        Queue go();
+        Queue done();
+        Queue start();
+        int me = gettid();
+        int user = background TypeRetirementHashdeclCycleTest::concurrentUser(vals, go, done);
+        int scanner = background TypeRetirementHashdeclCycleTest::concurrentScanner(start);
+        bool scan_held = False;
+        bool deref_held = False;
+        bool scanner_joined = False;
+        bool user_joined = False;
+        on_exit {
+            if (scan_held) {
+                call_function("dbg_release_type_scan");
+            }
+            if (deref_held) {
+                call_function("dbg_release_derived_deref");
+            }
+            if (!scanner_joined) {
+                start.push(-1);
+                thread_join(scanner);
+            }
+            if (!user_joined) {
+                go.push(1);
+                thread_join(user);
+            }
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithListDerived, "cycle-user");
+            vals.push(p.callFunction("makeEmptyList"));
+            delete p;
+        }
+        int user_entry = done.get();
+        call_function("dbg_wait_bg_compile_idle");
+        Program own(PO_NEW_STYLE);
+        own.parse("%modern\n" + PairWithListDerived, "cycle-scanner");
+        scan_held = True;
+        start.push((own, ((me, call_function("dbg_type_wait_entries", me) + 1), (user, user_entry))));
+        remove own;
+        assertTrue(call_function("dbg_wait_type_scan_held", WaitTimeoutMs),
+            "cycle scan A paused at hold point after reading epochs");
+        assertEq(0, call_function("dbg_type_scan_held_min_epoch"),
+            "no thread was in Qore code when cycle scan A read epochs");
+
+        # User enters Qore code after scan A read epochs, drops last ref to list<hash<Child>>, and holds in code
+        call_function("dbg_hold_derived_deref_in_code", user);
+        deref_held = True;
+        go.push(1);
+        assertTrue(call_function("dbg_wait_derived_deref_held", WaitTimeoutMs),
+            "user dropped last ref to list<hash<Child>> and paused in Qore code");
+
+        # Scan B snapshots p's cycle with an epoch newer than scan A's scan_epoch and does not free it
+        freeRetired();
+        assertTrue(call_function("dbg_derived_deref_held_live"),
+            "scan B did not free list<hash<Child>> while user is in Qore code");
+
+        # Scan A resumes with min_epoch == 0: must free own's cycle (2 decls) but NOT p's cycle
+        call_function("dbg_release_type_scan");
+        scan_held = False;
+        assertEq(0, start.get(), "cycle scan A completed");
+        thread_join(scanner);
+        scanner_joined = True;
+        assertTrue(call_function("dbg_derived_deref_held_live"),
+            "cycle scan A did not free list<hash<Child>> whose snapshot is newer than scan A");
+
+        call_function("dbg_release_derived_deref");
+        deref_held = False;
+        done.get();
+        thread_join(user);
+        user_joined = True;
+
+        freeRetired();
+        assertEq(base.freed + 4, retirementInfo()."freed declarations",
+            "both own's and p's retired hashdecl cycles are freed once user exits Qore code");
+        assertBackToBaseline(base, "after concurrent cycle scan and release");
+    }
+
+    static concurrentUser(Queue vals, Queue go, Queue done) {
+        auto v = vals.get();
+        done.push(call_function("dbg_type_wait_entries", gettid()) + 1);
+        go.get();
+        remove v;
+        done.push(1);
+    }
+
+    static concurrentScanner(Queue start) {
+        auto msg = start.get();
+        if (msg == -1) {
+            return;
+        }
+        Program own = msg[0];
+        foreach list<int> w in (msg[1]) {
+            if (!call_function("dbg_type_wait_entered", w[0], w[1], WaitTimeoutMs)) {
+                throw "WAIT-ERROR", sprintf("thread %d did not enter its wait", w[0]);
+            }
+        }
+        delete own;
+        call_function("dbg_hold_type_scan", gettid());
+        call_function("dbg_type_retirement_free");
+        start.push(0);
+    }
+
+    oomCycleCollection() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Inject std::bad_alloc at Phase 1, Phase 2, and cache eviction in qore_free_retired_cycles():
+        # each must leave the cycle intact and allow a subsequent scan to free it cleanly with no leaks.
+        foreach hash<auto> tc in ((
+            {"name": "phase 1", "point": QRAP_CYCLE_PHASE1},
+            {"name": "phase 2", "point": QRAP_CYCLE_PHASE2},
+            {"name": "cache evict", "point": QRAP_CACHE_EVICT},
+        )) {
+            hash<auto> base = baseline();
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "oom-" + tc.name);
+            }
+            hash<auto> retired = retirementInfo();
+            assertEq(base.pending + 2, retired."pending declarations",
+                sprintf("OOM %s: both retired hashdecls are pending before scan", tc.name));
+            on_exit call_function("dbg_type_retirement_fail_alloc_at", tc.point, 0);
+            call_function("dbg_type_retirement_fail_alloc_at", tc.point, 1);
+            # dbg_type_retirement_free() runs two passes (in-wait and post-wait): the first hits the injected
+            # std::bad_alloc (returning 0 without leaking or corrupting state); the second may already recover.
+            freeRetired();
+            assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", tc.point, 0),
+                sprintf("OOM %s: injected allocation failure was hit", tc.name));
+            hash<auto> after_oom = retirementInfo();
+            assertEq(retired."pending declarations",
+                after_oom."pending declarations" + after_oom."freed declarations" - retired."freed declarations",
+                sprintf("OOM %s: no declaration is lost after failed allocation", tc.name));
+            freeRetired();
+            assertEq(base.freed + 2, retirementInfo()."freed declarations",
+                sprintf("OOM %s: both retired hashdecls are freed on recovery", tc.name));
+            assertBackToBaseline(base, "OOM " + tc.name);
+        }
     }
 }
