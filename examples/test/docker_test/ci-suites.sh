@@ -42,7 +42,8 @@ qore_ci_suite() {
     # the group is a subshell of the pipe: set -e of the calling script would end it at a failed command, before its
     # status is written, so it is turned off there
     { set +e; "$@" 2>&1; echo $? > "${qore_ci_suite_status}"; } | tee "${qore_ci_suite_log}"
-    qore_ci_suite_rc=$(cat "${qore_ci_suite_status}" 2>/dev/null)
+    # a missing status file must not end a script that runs with set -e, whose assignment would take cat's status
+    qore_ci_suite_rc=$(cat "${qore_ci_suite_status}" 2>/dev/null) || qore_ci_suite_rc=
     if [ -z "${qore_ci_suite_rc}" ]; then
         # the status could not be written: the suite did not end normally
         qore_ci_suite_rc=255
