@@ -36,7 +36,7 @@ public class ExtHolder {
 }
 ";
 
-        #! Shared declarations used by both the module tests and the standalone executable test (S5)
+        #! Shared declarations used by the module, standalone-executable, and debug-IR tests
         const SharedDecls = "
 public class Base {
     public {
@@ -48,7 +48,7 @@ public class C inherits Base {
     public {
         const Serializers = {\"a\": string sub (auto v) { return \"a:\" + v; }};
         const Plain = {\"k\": \"v\"};
-        # Closure inside a class constant initializer (S4)
+        # Closure inside a class constant initializer
         const ClassInitClosure = string sub (string ct, hash<string, code> h = Serializers) {
             return h{ct}(12);
         };
@@ -164,12 +164,12 @@ public namespace Ns {
     }
 }
 
-# Closure in a top-level constant initializer (S4)
+# Closure in a top-level constant initializer
 public const TopInitClosure = string sub (string ct, hash<string, code> h = C::Serializers) {
     return h{ct}(13);
 };
 
-# Top-level function returning a closure with a class constant default (S4)
+# Top-level function returning a closure with a class constant default
 public code sub mkTopLevelClosure() {
     return string sub (string ct, hash<string, code> h = C::Serializers) {
         return h{ct}(14);
@@ -257,6 +257,8 @@ ov=x:1
             addTestCase(mode + ": AOT module (--module --strip-source)", \aotModuleModeTest(), (mode,));
         }
         addTestCase("qcc -O3: standalone executable", \aotExecutableTest());
+        addTestCase("qcc -g (-O0/-O3): debug-IR closure defaults with DebugProgram attached",
+            \aotDebugIrClosureDefaultTest());
         set_return_value(main());
     }
 
@@ -345,5 +347,55 @@ ov=x:1
         assertEq(0, rres.rc, sprintf("standalone exe exit 0 (stderr=%y)", rres.stderr));
         assertEq("", rres.stderr, "standalone exe clean stderr");
         assertEq(ExpectedBody, rres.stdout, "standalone exe results match");
+    }
+
+    aotDebugIrClosureDefaultTest() {
+        TmpDir tmp("qore-aot-9021-dbgir-");
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultHelperMod.qm", HelperModuleSource);
+        string script_path = tmp.path + DirSep + "debug_ir_worker.qr";
+        string dbg_preamble = "%modern
+%allow-debugger
+%requires AOTClosureParamDefaultHelperMod
+class Attacher inherits DebugProgram {
+    public { int enters = 0; }
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugStep; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) { rs = DebugStep; }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { ++enters; rs = DebugStep; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+";
+        string dbg_driver = "
+Attacher dbg();
+ProgramControl pc = ProgramControl::getProgram();
+dbg.addProgram(pc);
+" + DriverBody + "
+dbg.removeProgram(pc);
+printf(\"dbg_attached=%y\\n\", dbg.enters > 0);
+";
+        writeFile(script_path, dbg_preamble + SharedDecls + dbg_driver);
+
+        hash<ExecModeHarness::ModeRunResult> ares = ExecModeHarness::run_command(
+            sprintf("%s %s -b --enable-debug --exec-mode=ast %s", envPrefix(tmp.path), qore_bin, script_path));
+        assertEq(0, ares.rc, sprintf("debug-ir AST baseline exit 0 (stderr=%y)", ares.stderr));
+        assertEq("", ares.stderr, "debug-ir AST baseline clean stderr");
+        assertEq(ExpectedBody + "dbg_attached=True\n", ares.stdout, "debug-ir AST baseline output matches");
+
+        foreach string opt in (("-O0", "-O3")) {
+            string exe_path = tmp.path + DirSep + "debug_ir_worker" + opt;
+            hash<ExecModeHarness::ModeRunResult> cres = ExecModeHarness::run_command(
+                sprintf("%s %s %s -g -o %s %s", envPrefix(tmp.path), qcc_bin, opt, exe_path, script_path));
+            assertEq(0, cres.rc, sprintf("qcc %s -g exit 0 (stderr=%y)", opt, cres.stderr));
+            assertTrue(is_file(exe_path), sprintf("compiled %s -g executable exists", opt));
+
+            hash<ExecModeHarness::ModeRunResult> rres = ExecModeHarness::run_command(
+                sprintf("%s %s -b --enable-debug", envPrefix(tmp.path), exe_path));
+            assertEq(0, rres.rc, sprintf("debug-ir %s -g exit 0 (stderr=%y)", opt, rres.stderr));
+            assertEq("", rres.stderr, sprintf("debug-ir %s -g clean stderr", opt));
+            assertEq(ExpectedBody + "dbg_attached=True\n", rres.stdout,
+                sprintf("debug-ir %s -g output matches AST baseline", opt));
+        }
     }
 }
