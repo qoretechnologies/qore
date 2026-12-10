@@ -119,6 +119,12 @@ bool fast_route_parse_parts(const char* what, QoreValue val, FastRouteResponsePa
             }
             ConstHashIterator hdr_i(v.get<const QoreHashNode>());
             while (hdr_i.next()) {
+                // the name is checked first, as the errors below name the header: no character of a name that is not
+                // allowed is given
+                if (q_check_http_field_name(hdr_i.getKey(), strlen(hdr_i.getKey()), false, "HTTP-FAST-ROUTE-ERROR",
+                        xsink)) {
+                    return false;
+                }
                 std::string value;
                 std::string what_hdr = std::string(what) + ": header \"" + hdr_i.getKey() + "\"";
                 if (!fast_route_get_string(what_hdr.c_str(), hdr_i.get(), value, xsink, false, true)) {
