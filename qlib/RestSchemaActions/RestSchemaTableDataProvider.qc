@@ -240,9 +240,11 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
             RestSchemaTableDataProvider::checkOption(table, list_flat, opt, "a search option");
         }
         hash<RestSchemaRecordPagingInfo> p = table.paging;
-        if (!exists RestSchemaRecordPagingModes{p.mode}) {
-            throw "REST-SCHEMA-RECORD-ERROR", sprintf("paging mode %y is unknown; known modes: %y", p.mode,
-                sort(keys RestSchemaRecordPagingModes));
+        # a mode that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(p.mode)
+                || !exists RestSchemaRecordPagingModes{p.mode}) {
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("paging mode %s is unknown; known modes: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(p.mode), sort(keys RestSchemaRecordPagingModes));
         }
         if (p.mode != RSRP_NONE) {
             if (!p.page_option.val()) {

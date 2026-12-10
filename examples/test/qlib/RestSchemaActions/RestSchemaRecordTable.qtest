@@ -1253,6 +1253,9 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
                         "regex": "invalid identity option a string that is not valid in its encoding for action"},
                     {"changes": {"write_field_map": {"status": str}},
                         "regex": "as option a string that is not valid in its encoding, which neither"},
+                    # the lookup of the mode raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+                    {"changes": {"paging": <RestSchemaRecordPagingInfo>{"mode": str}},
+                        "regex": "^paging mode a string that is not valid in its encoding is unknown; known modes: "},
                     )) {
                 try {
                     RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
@@ -1270,6 +1273,10 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         assertThrows("REST-SCHEMA-RECORD-ERROR", "invalid identity option \"zz\" for action", sub () {
             RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
                 + {"action_id_options": {"get-item": "zz"}}));
+        });
+        assertThrows("REST-SCHEMA-RECORD-ERROR", "paging mode \"zz\" is unknown; known modes: ", sub () {
+            RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
+                + {"paging": <RestSchemaRecordPagingInfo>{"mode": "zz"}}));
         });
     }
 
