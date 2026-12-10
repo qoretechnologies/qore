@@ -4809,6 +4809,13 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
                 endif()
                 QORE_QMOD_ADD_MODULE_DEPENDENCY(${_mod} ${_dep_name})
             endif()
+            # a variant of the module (compiled without an optional module) loads the same variant of each module
+            # that it requires, so the variants are ordered as the modules are: otherwise an incremental build can
+            # compile a variant against a stale variant of a dependency, which fails if the module requires a newer
+            # version of it
+            if (TARGET ${_mod}-qmod-variants AND TARGET ${_dep_name}-qmod-variants)
+                add_dependencies(${_mod}-qmod-variants ${_dep_name}-qmod-variants)
+            endif()
         endforeach()
     endforeach()
 endfunction()
