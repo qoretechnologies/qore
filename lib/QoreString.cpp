@@ -5639,6 +5639,10 @@ void qore_http_field_value_check(QoreStringNode* str) {
 
 // documented in qore_string_private.h
 bool qore_http_target_text_valid(const char* p, size_t len) {
+    // a request target has no fragment (RFC 9112 section 3.2): the normal path refuses a target with a '#' (qore#9161)
+    if (memchr(p, '#', len)) {
+        return false;
+    }
     // the common case: ASCII without percent encoding
     bool simple = true;
     for (size_t i = 0; i < len; ++i) {

@@ -499,7 +499,9 @@ log("started listener on %s", lh.desc);
 
     @section http1_7 HttpServer 1.7
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
-      that only the query of the request target follows a \c "?"
+      that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
+      \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
+      request target with a \c "#" is answered with 400, as a request target has no fragment
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
       handler once for each protocol upgrade (\c 101) or HTTP/2 or HTTP/3 extended \c CONNECT stream that it answered
@@ -12366,13 +12368,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         set and \c "/" is returned, so that the code before the request is answered does not process the path
         (qore#6554).  A percent-encoded \c "?" in the resource path stays encoded (as \c "%3F"): it is a character
         of the path, and the first \c "?" of the decoded path is the start of the query of the request target
-        (qore#9161)
+        (qore#9161).  A request target with a \c "#" is refused: a request target has no fragment (RFC 9112 section
+        3.2), and a \c "#" in the query would be read as data by parse_uri_query() (qore#9161)
     */
     private string decodeRequestPath(string path, reference<*string> err) {
         # the raw query is given to the handler, so the raw target must be valid text as well: a raw byte followed by a
         # percent-encoded one can decode to valid text that the raw target is not
         if (!path.isEncodingValid()) {
             err = sprintf("the request target of %d bytes is not valid text", path.size());
+            return "/";
+        }
+        # a request target has no fragment (RFC 9112 section 3.2): a "#" is not a character of a request target
+        if (path.find("#") != -1) {
+            err = "the request target has a \"#\" character, which a request target cannot have";
             return "/";
         }
         try {
@@ -12398,22 +12406,21 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     #! URL-decodes a resource path except for a percent-encoded \c "?", which stays encoded (qore#9161)
     /** A decoded \c "?" would be read as the start of a query by the code that splits the path (parse_uri_query(),
-        the request filter, the routing of the handlers): a query that the request target does not have.  The path is
-        cut only before an escape sequence, so no character that is encoded in more than one byte is cut
+        the request filter, the routing of the handlers): a query that the request target does not have.  The work is
+        linear in the size of the path
+
+        @param path the resource path of a request target, without its query
+
+        @return the path URL-decoded, with each percent-encoded \c "?" as \c "%3F"
+
+        @throw URL-ENCODING-ERROR the path cannot be decoded
+
+        @since HttpServer 1.7
     */
-    private static string decodeResourcePath(string path) {
-        string rv = "";
-        int start = 0;
-        while (True) {
-            int upper = path.find("%3F", start);
-            int lower = path.find("%3f", start);
-            int i = upper == -1 ? lower : (lower == -1 ? upper : min(upper, lower));
-            if (i == -1) {
-                return rv + decode_url(path.substr(start));
-            }
-            rv += decode_url(path.substr(start, i - start)) + "%3F";
-            start = i + 3;
-        }
+    static string decodeResourcePath(string path) {
+        # an encoded "?" is encoded once more, so that decoding it gives "%3F": every step is one pass over the path
+        # (qore#9161); a "%3F" in the path is always an escape sequence, as each "%" starts one
+        return decode_url(replace(replace(path, "%3F", "%253F"), "%3f", "%253F"));
     }
 
     #! Returns a header value with each string that is not valid UTF-8 given in ISO-8859-1 (RFC 9110 obs-text; qore#6554)
@@ -17455,6 +17462,10 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
             if (hdr{key}.typeCode() == NT_STRING && !hdr{key}.isEncodingValid()) {
                 return False;
             }
+        }
+        # a request target has no fragment (see HttpListener::decodeRequestPath(); qore#9161)
+        if (hdr.path.typeCode() == NT_STRING && hdr.path.find("#") != -1) {
+            return False;
         }
         # the path and the query must decode to valid text
         if (hdr.path.typeCode() == NT_STRING && hdr.path.find("%") != -1) {

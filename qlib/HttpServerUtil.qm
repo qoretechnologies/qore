@@ -280,8 +280,12 @@ list<string> types = http_split_list(accept);
       it, with the tokenizer that it uses (parse_uri_query_params(): \c "&" and \c ";" separate the parameters, and
       a name is the text before the first \c "=", URL-decoded), and it starts where the raw request target has its
       first \c "?" (the server keeps a percent-encoded \c "?" of the path encoded in the decoded paths); a query
-      that cannot be decoded is removed as a whole.  The parameters that a trusted handler parses from the query
-      (such as the arguments and the \c body of a REST class, the parameters of an RPC method or of a GraphQL
+      that cannot be decoded is removed as a whole, and a \c "#" is data (a request target has no fragment; the
+      server refuses one with a \c "#").  \c masked_path, which is decoded as a whole, is not parsed: if parameters
+      are removed, its query is made again from the filtered raw query, with its values masked as by default.  The
+      parameters that a trusted handler parses from the query or the body
+      (such as the arguments and the \c body of a REST class, the named parameters of an RPC method (also from the
+      message body), the parameters of a GraphQL
       operation of a \c GET request, the query parameters of a template or of a ONE Record authorizer) are given to
       the code of a restricted %Program without them as well, and an MCP server never reads one as its session
       (@ref HttpServer::AbstractHttpRequestHandler::withholdQueryArguments() "withholdQueryArguments()",
@@ -4480,6 +4484,69 @@ public hashdecl HttpFilteredRequestInfo {
     list<string> withheld = ();
 }
 
+# the query parameters that the request filter removes (qore#9161): the paths of a request end with the same raw query,
+# so the result for each query is kept, and each query is tokenized once for a request
+class HttpQueryParamFilter {
+    private:internal {
+        # the lower-case names of the query parameters to remove
+        hash<string, bool> names;
+        # the results by query: the query with its "?" ("rv") and the keys of what was withheld ("withheld")
+        hash<string, hash<auto>> cache;
+    }
+
+    constructor(hash<string, bool> names) {
+        self.names = names;
+    }
+
+    #! removes the given parameters from a query string (without its "?"): returns the query with its "?", if any
+    /** The parameters are those of parse_uri_query_params(), the one tokenizer of query strings of Qore: separated
+        by \c "&" and \c ";", with URL-decoded names, which are compared without regard to case.  The separators of
+        the parameters that are kept are kept; a query that cannot be decoded is removed as a whole, as its names
+        cannot be compared (fails closed).  A \c "#" is data, as for parse_uri_query(): a request target has no
+        fragment (the server refuses a request target with a \c "#"; qore#9161)
+    */
+    string removeQueryParams(string query, reference<hash<string, bool>> withheld) {
+        # a query in UTF-8 is a key of the cache as it is (a key is UTF-8)
+        bool cacheable = query.encoding() == "UTF-8";
+        if (cacheable && cache{query}) {
+            map withheld{$1} = True, cache{query}.withheld;
+            return cache{query}.rv;
+        }
+        hash<string, bool> w = {};
+        string rv = removeQueryParamsIntern(query, \w);
+        withheld += w;
+        if (cacheable) {
+            cache{query} = {"rv": rv, "withheld": keys w};
+        }
+        return rv;
+    }
+
+    private:internal string removeQueryParamsIntern(string query, reference<hash<string, bool>> withheld) {
+        list<hash<UriQueryParamInfo>> params;
+        try {
+            params = parse_uri_query_params(query);
+        } catch (hash<ExceptionInfo> ex) {
+            withheld."query" = True;
+            return "";
+        }
+        bool removed;
+        string kept = "";
+        foreach hash<UriQueryParamInfo> param in (params) {
+            string name = param.name.lwr();
+            if (names{name}) {
+                withheld{"query:" + name} = True;
+                removed = True;
+                continue;
+            }
+            kept += (kept.val() ? param.separator : "") + param.raw;
+        }
+        if (!removed) {
+            return "?" + query;
+        }
+        return kept.val() ? "?" + kept : "";
+    }
+}
+
 #! abstract class for streaming HTTP chunked requests/responses
 /** This class is the base class for handling HTTP stream requests; i.e. with chunked data
 
@@ -4810,9 +4877,11 @@ public class AbstractStreamRequest {
                 }
             }
         }
-        hash<string, bool> query_params;
+        # the query parameters removed; the paths of the request end with the same raw query, which the filter
+        # tokenizes once (qore#9161)
+        *HttpQueryParamFilter query_params;
         if (opts.platform_query_params) {
-            query_params = map {$1.lwr(): True}, opts.platform_query_params;
+            query_params = new HttpQueryParamFilter(map {$1.lwr(): True}, opts.platform_query_params);
         }
 
         hash<string, bool> withheld = {};
@@ -4871,11 +4940,15 @@ public class AbstractStreamRequest {
         if (rv.trailers.typeCode() == NT_HASH) {
             rv.trailers = AbstractStreamRequest::removeHeaders(rv.trailers, withheld_headers, \withheld);
         }
-        foreach string key in ("masked_path", "orig_path", "raw_path") {
+        foreach string key in ("orig_path", "raw_path") {
             if (rv{key}.typeCode() == NT_STRING) {
                 rv{key} = AbstractStreamRequest::removeUriCredentials(rv{key}, query_params, \withheld,
                     raw_target);
             }
+        }
+        if (rv.masked_path.typeCode() == NT_STRING) {
+            rv.masked_path = AbstractStreamRequest::removeMaskedPathCredentials(rv.masked_path, query_params,
+                \withheld, raw_target);
         }
         if (rv.url.typeCode() == NT_HASH) {
             hash<auto> url = rv.url;
@@ -5018,7 +5091,7 @@ public class AbstractStreamRequest {
     #! removes the withheld fields from the header fields and their "headers" hash, and the user information and the
     #! platform's query parameters from their paths
     private:internal static hash<auto> removeHeaderCredentials(hash<auto> hdr, hash<string, bool> names,
-            *hash<string, bool> query_params, reference<hash<string, bool>> withheld, *string raw_target) {
+            *HttpQueryParamFilter query_params, reference<hash<string, bool>> withheld, *string raw_target) {
         hdr = AbstractStreamRequest::removeHeaders(hdr, names, \withheld, query_params);
         if (hdr.headers.typeCode() == NT_HASH) {
             hdr.headers = AbstractStreamRequest::removeHeaders(hdr.headers, names, \withheld, query_params);
@@ -5035,7 +5108,7 @@ public class AbstractStreamRequest {
     #! removes the header fields with the given lower-case names, compared without regard to case, and the given
     #! query parameters from the fields of @ref UriHeaders
     private:internal static hash<auto> removeHeaders(hash<auto> hdr, hash<string, bool> names,
-            reference<hash<string, bool>> withheld, *hash<string, bool> query_params) {
+            reference<hash<string, bool>> withheld, *HttpQueryParamFilter query_params) {
         foreach string key in (keys hdr) {
             string lkey = key.lwr();
             if (names{lkey}) {
@@ -5076,7 +5149,7 @@ public class AbstractStreamRequest {
     */
     static string removeQueryParameters(string uri, *softlist<string> names, *string raw_target) {
         hash<string, bool> withheld = {};
-        *hash<string, bool> query_params = names ? map {$1.lwr(): True}, names : NOTHING;
+        *HttpQueryParamFilter query_params = names ? new HttpQueryParamFilter(map {$1.lwr(): True}, names) : NOTHING;
         return AbstractStreamRequest::removeUriCredentials(uri, query_params, \withheld, raw_target);
     }
 
@@ -5084,7 +5157,7 @@ public class AbstractStreamRequest {
     /** @param uri the URI or path: raw (as the request target), or with its path part decoded (\c hdr.path,
         \c orig_path, \c url.path, whose query is the raw query of the request target), or decoded as a whole
         (\c masked_path)
-        @param query_params the lower-case names of the query parameters to remove
+        @param query_params the query parameters to remove
         @param withheld what was withheld
         @param raw_target the raw request target (\c cx.raw_path), if known: a decoded path can have a \c "?" that a
         percent-encoded \c "?" of its path part decoded to, so the query is found where the raw target has it
@@ -5093,7 +5166,7 @@ public class AbstractStreamRequest {
         whose path part is decoded ends with the raw query; a path decoded as a whole starts with the decoded path
         part); without a raw target, the query starts at the first \c "?" (qore#9161)
     */
-    private:internal static string removeUriCredentials(string uri, *hash<string, bool> query_params,
+    private:internal static string removeUriCredentials(string uri, *HttpQueryParamFilter query_params,
             reference<hash<string, bool>> withheld, *string raw_target) {
         # the user information of an absolute URI: scheme://userinfo@host
         *list<*string> m = (uri =~ x/^([A-Za-z][-A-Za-z0-9+.]*:\/\/)([^\/?#@]*)@(.*)$/s);
@@ -5108,10 +5181,53 @@ public class AbstractStreamRequest {
         # that is a character of the path (qore#9161)
         int q = raw_target ? AbstractStreamRequest::getRawQueryBoundary(uri, raw_target) : uri.find("?");
         if (q >= 0) {
-            uri = uri.substr(0, q) + AbstractStreamRequest::removeQueryParams(uri.substr(q + 1), query_params,
-                \withheld);
+            uri = uri.substr(0, q) + query_params.removeQueryParams(uri.substr(q + 1), \withheld);
         }
         return uri;
+    }
+
+    #! removes the user information and the given query parameters from \c masked_path, which is decoded as a whole
+    /** A path decoded as a whole is not parsed: a percent-encoded separator or \c "#" of a value that is kept is a
+        character of the decoded query.  If parameters are removed from the query of the raw target, the query of
+        the path is made again from the filtered raw query, with its values masked as by default
+        (@ref HttpQueryLogMasking::NameMasked) and decoded as a whole; otherwise the path is kept as the server made
+        it (qore#9161)
+    */
+    private:internal static string removeMaskedPathCredentials(string masked, *HttpQueryParamFilter query_params,
+            reference<hash<string, bool>> withheld, *string raw_target) {
+        int rq = raw_target ? raw_target.find("?") : -1;
+        if (!query_params || rq < 0) {
+            # no parameter to remove, or no query in the target: only the user information of an absolute URI
+            return AbstractStreamRequest::removeUriCredentials(masked, query_params, \withheld, raw_target);
+        }
+        string raw_query = raw_target.substr(rq + 1);
+        string query = query_params.removeQueryParams(raw_query, \withheld);
+        int q = AbstractStreamRequest::getRawQueryBoundary(masked, raw_target);
+        if (query == "?" + raw_query && q >= 0) {
+            # nothing is removed
+            return AbstractStreamRequest::removeUriCredentials(masked, NOTHING, \withheld);
+        }
+        string path;
+        if (q >= 0) {
+            path = masked.substr(0, q);
+        } else {
+            # the mask code of the server changed the query boundary: the path part is made from the raw target, so
+            # nothing that the mask code left is given
+            try {
+                path = decode_url(raw_target.substr(0, rq));
+            } catch () {
+                path = raw_target.substr(0, rq);
+            }
+        }
+        if (query.val()) {
+            query = mask_sensitive_url_query_values(query);
+            try {
+                query = decode_url(query);
+            } catch () {
+                # kept encoded, as the server keeps a masked path that it cannot decode
+            }
+        }
+        return AbstractStreamRequest::removeUriCredentials(path, NOTHING, \withheld) + query;
     }
 
     #! returns the offset of the "?" before the query in a URI or path where the raw request target has it, or -1
@@ -5151,47 +5267,9 @@ public class AbstractStreamRequest {
         return uri.find("?");
     }
 
-    #! removes the given parameters from a query string (without its "?"): returns the query with its "?", if any
-    /** The parameters are those of parse_uri_query_params(), the one tokenizer of query strings of Qore: separated
-        by \c "&" and \c ";", with URL-decoded names, which are compared without regard to case.  The separators of
-        the parameters that are kept are kept; a query that cannot be decoded is removed as a whole, as its names
-        cannot be compared (fails closed)
-    */
-    private:internal static string removeQueryParams(string query, hash<string, bool> query_params,
-            reference<hash<string, bool>> withheld) {
-        string frag = "";
-        int f = query.find("#");
-        if (f >= 0) {
-            frag = query.substr(f);
-            query = query.substr(0, f);
-        }
-        list<hash<UriQueryParamInfo>> params;
-        try {
-            params = parse_uri_query_params(query);
-        } catch (hash<ExceptionInfo> ex) {
-            withheld."query" = True;
-            return frag;
-        }
-        bool removed;
-        string kept = "";
-        foreach hash<UriQueryParamInfo> param in (params) {
-            string name = param.name.lwr();
-            if (query_params{name}) {
-                withheld{"query:" + name} = True;
-                removed = True;
-                continue;
-            }
-            kept += (kept.val() ? param.separator : "") + param.raw;
-        }
-        if (!removed) {
-            return "?" + query + frag;
-        }
-        return (kept.val() ? "?" + kept : "") + frag;
-    }
-
     #! removes the given query parameters from the request target of a request line (\c "GET /path?query HTTP/1.1"),
     #! or from the value as a URI if it is not a request line
-    private:internal static string removeRequestLineCredentials(string line, *hash<string, bool> query_params,
+    private:internal static string removeRequestLineCredentials(string line, *HttpQueryParamFilter query_params,
             reference<hash<string, bool>> withheld) {
         *list<*string> m = (line =~ x/^([^ ]+ )([^ ]+)( HTTP\/[^ ]+)$/s);
         if (!m) {
@@ -8279,8 +8357,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         without the arguments whose names are those of the query parameters that the trusted authenticators of the
         handler declared
         (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
-        compared without regard to case, as the request filter removes them from the paths of the request.  An
-        argument of the same name that came from elsewhere (the message body or the path) is not given either.
+        compared without regard to case, as the request filter removes them from the paths of the request.  The
+        names are removed from the hash given, whatever its values came from: a handler that merges the fields of the
+        message body or the path into the arguments withholds those of the declared names as well (as RestHandler
+        does for its arguments and for a body that is a hash).
 
         @param args the arguments parsed from the request
 

@@ -502,16 +502,16 @@ public namespace YamlRpcHandler {
             return info;
         }
 
-        #! Returns the parameters of the call for code: for the code of a restricted %Program, the parameters of a
-        #! \c GET request are parsed from the path without the query parameters that carry the credentials of the
-        #! platform (qore#9161)
+        #! Returns the parameters of the call for code: for the code of a restricted %Program, named parameters
+        #! without those with the names of the query parameters that carry the credentials of the platform, whatever
+        #! they came from (the query of a \c GET request or the message body; qore#9161)
         private:internal auto getParamsForCode(code c, hash<auto> cx, auto params) {
-            if (cx.hdr.method != "GET" || cx.hdr.path.typeCode() != NT_STRING
-                    || !AbstractHttpRequestHandler::codeIsRestricted(c)) {
+            if (params.typeCode() != NT_HASH || !AbstractHttpRequestHandler::codeIsRestricted(c)) {
                 return params;
             }
-            string path = withholdQueryCredentials(cx, cx.hdr.path);
-            return parse_uri_query(substr(path, index(path, "/") + 1)).params;
+            # the names are withheld whatever the parameters came from (the query or the message body), so nothing
+            # depends on the request context
+            return withholdQueryArguments(params);
         }
 
         final private hash<auto> callMethod(hash cx, auto params) {

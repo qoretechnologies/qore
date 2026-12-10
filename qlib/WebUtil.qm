@@ -242,6 +242,10 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       with status 404 when the file is compressed on the fly or a range of it is requested; it answered with 500
     - a template that is compiled again gets at least the restrictions of the @ref Qore::Program "Program" that it
       replaces (see @ref webutil_template_trust)
+    - @ref WebUtil::FileHandler "FileHandler" takes the name of the resource from the raw request target
+      (@ref WebUtil::FileHandler::getResourceName() "FileHandler::getResourceName()"): a percent-encoded \c "?" is a
+      character of the name (\c "/a%3Fb" names \c "a?b", \c "/a%253Fb" names \c "a%3Fb"); it served \c "a" for
+      \c "/a%3Fb" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
     - template code that is restricted gets the request context without the credentials of the request (see
@@ -2389,8 +2393,14 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     */
     *hash<HttpResponseInfo> preprocessRequest(HttpServer::HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
-        # get local request path and "localize" it and strip off any query args
-        string path = getRelativePath(hdr.path);
+        # get local request path and "localize" it and strip off any query args; a percent-encoded "?" of the path is
+        # a character of the name of the resource (qore#9161)
+        string path = FileHandler::getResourceName(hdr.path, cx.raw_path);
+        if (url_root && path.equalPartialPath(url_root)) {
+            path = path.substr(url_root.length() + 1);
+        }
+        # combine multiple forward slashes
+        path =~ s/\/+/\//g;
 
         # add URI query parameters to hdr if possible
         hdr.params = parse_uri_query(hdr.path).params;
@@ -2402,6 +2412,35 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             "isregex": False,
             "hdr": hdr,
         };
+    }
+
+    #! Returns the path of the resource that a request names, without the query
+    /** The server keeps a percent-encoded \c "?" of the path encoded in \c hdr.path (as \c "%3F"), so that it is
+        not read as the start of a query, and a \c "%253F" of the request target decodes to \c "%3F" as well; the name
+        of the resource is decoded from the path part of the raw request target (\c cx.raw_path), so that a
+        \c "%3F" names a resource with a \c "?" in its name and a \c "%253F" one with \c "%3F" (qore#9161)
+
+        @param hdr_path the path of the request (\c hdr.path)
+        @param raw_path the raw request target (\c cx.raw_path), if known
+
+        @return the path of the resource, decoded, without the query of the request
+
+        @since WebUtil 1.9
+    */
+    static string getResourceName(string hdr_path, *string raw_path) {
+        if (raw_path) {
+            int q = raw_path.find("?");
+            string raw = q >= 0 ? raw_path.substr(0, q) : raw_path;
+            if (raw =~ /%3f/i) {
+                try {
+                    return decode_url(raw);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a target that the server refused; the path of the request is used
+                }
+            }
+        }
+        int q = hdr_path.find("?");
+        return q >= 0 ? hdr_path.substr(0, q) : hdr_path;
     }
 
     #! Handles the request and serves a file from the file system or a rendered template if possible

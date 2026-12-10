@@ -44,6 +44,7 @@
 %requires RestHandler
 %requires JsonRpcHandler
 %requires YamlRpcHandler
+%requires RestSchemaValidator
 %requires json
 
 %exec-class HttpServerPlatformQueryParamsTest
@@ -61,6 +62,7 @@ const Headers = {"X-App-Token": "SECRETH", "Cookie": "c=SECRETC"};
 const Tenant = "%requires HttpServerUtil
 %requires WebSocketHandler
 %requires RestHandler
+%requires RestSchemaValidator
 %requires json
 
 # the number of the calls of the tenant's code that got a request, and the reports of the code that has no response
@@ -79,6 +81,11 @@ int sub calls() {
 # returns the next report of the code that has no response of its own
 string sub take(timeout t) {
     return Calls::q.get(t);
+}
+
+# returns the number of the reports not taken
+int sub pending() {
+    return Calls::q.size();
 }
 
 # returns the markers of the secrets that the value has, in its keys or its strings, at any depth (objects and code
@@ -227,6 +234,42 @@ class TenantRestClass inherits AbstractRestClass {
 
 AbstractRestClass sub rest_class() {
     return new TenantRestClass();
+}
+
+# a REST class of the tenant with a POST method: reports its context, its arguments and its body
+class TenantPostRestClass inherits AbstractRestClass {
+    string name() {
+        return 'probe';
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        Calls::q.push(make_json({
+            'seen': sort(uniq(scan(cx.body) + scan(ah))),
+            'args': sort(keys ah),
+            'body': cx.body.typeCode() == NT_HASH ? sort(keys cx.body) : (),
+        }));
+        return RestHandler::makeResponse(200, 'ok');
+    }
+}
+
+AbstractRestClass sub post_rest_class() {
+    return new TenantPostRestClass();
+}
+
+# a schema validator of the tenant: reports what it gets
+class TenantValidator inherits NullRestSchemaValidator {
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        Calls::q.push('validator ' + make_json({
+            'seen': sort(uniq(scan(path) + scan(headers))),
+            'path': path,
+        }));
+        return NullRestSchemaValidator::parseRequestImpl(method, path, http_body, \\headers);
+    }
+}
+
+AbstractRestSchemaValidator sub validator() {
+    return new TenantValidator();
 }
 
 # the function of an RPC method of the tenant: reports its parameters
@@ -485,6 +528,15 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a trusted YAML-RPC handler and code of the tenant", \rpcTest(), "yaml");
         addTestCase("an authenticator of the tenant in a trusted handler", \restrictedAuthInTrustedTest());
         addTestCase("WebSocket over HTTP/2 and HTTP/3", \multiplexedWebSocketTest());
+        addTestCase("a request target with a number sign", \numberSignTest());
+        addTestCase("the work of the filter is linear", \linearFilterTest());
+        addTestCase("a schema validator of the tenant in a trusted REST handler", \restValidatorTest());
+        addTestCase("the body of a request for a REST class of the tenant", \restBodyTest());
+        addTestCase("a percent-encoded number sign in a value that is kept", \encodedNumberSignTest());
+        addTestCase("a REST subclass of the tenant", \restSubClassTest());
+        addTestCase("a URI header field with a query that cannot be decoded", \undecodableUriFieldTest());
+        addTestCase("the parameters of an RPC call in the message body", \rpcBodyTest(), "json");
+        addTestCase("the parameters of a YAML-RPC call in the message body", \rpcBodyTest(), "yaml");
         set_return_value(main());
     }
 
@@ -506,7 +558,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         available
     */
     private *hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<auto> extra_headers,
-            string query = Query, *string target) {
+            string query = Query, *string target, string method = "GET", *string req_body, bool chunked = False) {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setHandler("probe", "^probe", NOTHING, h);
@@ -519,9 +571,16 @@ l50Xb2GWQesIt9k5jF5IOw==
             Socket s();
             s.connect("127.0.0.1:" + port, HangGuard);
             on_exit s.close();
-            string req = sprintf("GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n", path);
+            string req = sprintf("%s %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n", method, path);
             map req += sprintf("%s: %s\r\n", $1.key, $1.value), headers.pairIterator();
-            s.send(req + "\r\n");
+            if (!exists req_body) {
+                s.send(req + "\r\n");
+            } else if (chunked) {
+                s.send(req + "Transfer-Encoding: chunked\r\n\r\n" + sprintf("%x\r\n%s\r\n0\r\n\r\n",
+                    req_body.size(), req_body));
+            } else {
+                s.send(req + sprintf("Content-Length: %d\r\n\r\n", req_body.size()) + req_body);
+            }
             hash<auto> resp = s.readHTTPHeader(HangGuard);
             string body = resp."transfer-encoding" == "chunked"
                 ? s.readHTTPChunkedBody(HangGuard).body
@@ -563,7 +622,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         });
         on_exit delete mgr;
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
-        hash<auto> resp = stream.request("GET", path, headers, NOTHING, HangGuard);
+        hash<auto> resp = stream.request(method, path, headers, req_body, HangGuard);
         int code = resp.status_code;
         if (code != 200) {
             return {"code": code};
@@ -623,7 +682,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     #! sends a WebSocket upgrade request over HTTP/1.1; returns the status code of the response
-    private int wsCall(AbstractHttpRequestHandler h) {
+    private int wsCall(AbstractHttpRequestHandler h, string query = Query) {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setHandler("probe", "^probe", NOTHING, h);
@@ -633,7 +692,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         s.connect("127.0.0.1:" + port, HangGuard);
         on_exit s.close();
         string req = sprintf("GET /probe?%s HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n", Query);
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n", query);
         map req += sprintf("%s: %s\r\n", $1.key, $1.value), Headers.pairIterator();
         s.send(req + "\r\n");
         int code = s.readHTTPHeader(HangGuard).status_code;
@@ -1018,5 +1077,331 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq(0, msg.find("connection "), proto);
             assertEq(Withheld, parse_json(msg.substr(11)) - "request-uri", proto + ": connection");
         }
+    }
+
+    numberSignTest() {
+        Program t = tenantProgram();
+        # a request target has no fragment (RFC 9112 section 3.2): a "#" is answered with 400 before any code of the
+        # handler or of its authenticator runs, so no parameter after it is read by parse_uri_query() and given
+        list<string> targets = (
+            "/probe?keep=1#&token=SECRETQA",
+            "/probe?#&token=SECRETQA",
+            "/probe?keep=1#x;token=SECRETQA",
+            "/probe#x?token=SECRETQA",
+        );
+        foreach string target in (targets) {
+            foreach string proto in (Protocols) {
+                int before = t.callFunction("calls");
+                ParsingAuth pa();
+                *hash<auto> rv = call(t.callFunction("handler", pa), proto, NOTHING, NOTHING, target);
+                if (!rv) {
+                    continue;
+                }
+                assertEq(400, rv.code, sprintf("handler: %s: %s", target, proto));
+                assertFalse(exists pa.seen_path, sprintf("authenticator: %s: %s", target, proto));
+                assertEq(before, t.callFunction("calls"), sprintf("tenant: %s: %s", target, proto));
+                # a REST class and an RPC method of the tenant
+                RestHandler rh(platformAuth());
+                rh.addClass(t.callFunction("rest_class"));
+                assertEq(400, call(rh, proto, {"Accept": MimeTypeJson}, NOTHING, target).code,
+                    sprintf("REST: %s: %s", target, proto));
+                list<auto> methods = ({
+                    "name": "^m$",
+                    "function": t.callFunction("rpc_method_code"),
+                    "text": "m",
+                    "help": "the method of the tenant",
+                },);
+                assertEq(400, call(new JsonRpcHandler(platformAuth(), methods, t.callFunction("rpc_log_code")), proto,
+                    NOTHING, NOTHING, replace(target, "/probe", "/probe/m")).code,
+                    sprintf("JSON-RPC: %s: %s", target, proto));
+            }
+        }
+        # nothing was reported by the REST class or the RPC code
+        assertEq(0, t.callFunction("pending"));
+        # an encoded "#" is data: in the query it is a character of a value
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto, NOTHING,
+                "keep=1%23&token=SECRETQA");
+            if (rv) {
+                assertEq({"seen": (), "path": "probe?keep=1%23"}, rv.body - "request-uri", "encoded: " + proto);
+            }
+        }
+    }
+
+    #! the work of the filter is linear in the size of the query (qore#9161): a query 4 times larger, with characters
+    #! that are encoded in more than one byte, takes less than 8 times as long (linear: about 4 times; quadratic:
+    #! about 16 times); each time is the least of several runs
+    linearFilterTest() {
+        foreach string unit in ("k=v&", "kä=vää;", "ääääää&token=x;") {
+            string small = "/probe?" + strmul(unit, 2000);
+            string large = "/probe?" + strmul(unit, 8000);
+            assertEq(-1, AbstractStreamRequest::removeQueryParameters(small, "token", small).find("token="), unit);
+            float ratio = leastTime(small, large);
+            assertTrue(ratio < 8.0, sprintf("%y: ratio %.2f", unit, ratio));
+        }
+        # the decoding of the resource path, which keeps "%3F"
+        assertEq("a%3Fb%3Fä", HttpListener::decodeResourcePath("a%3fb%3F%C3%A4"));
+        foreach string unit in ("p%3F/", "%C3%A4/%3f", "ää/") {
+            string small = strmul(unit, 4000);
+            string large = strmul(unit, 16000);
+            list<float> times = ();
+            foreach string path in (small, large) {
+                int least = MAXINT;
+                for (int i = 0; i < 5; ++i) {
+                    int start = clock_getmicros();
+                    HttpListener::decodeResourcePath(path);
+                    least = min(least, clock_getmicros() - start);
+                }
+                times += max(least, 1).toFloat();
+            }
+            assertTrue(times[1] / times[0] < 8.0, sprintf("decodeResourcePath() %y: ratio %.2f", unit,
+                times[1] / times[0]));
+        }
+        # a "#" is data for the filter as for parse_uri_query() (the server refuses a request target with one)
+        assertEq("/p?keep=1#", AbstractStreamRequest::removeQueryParameters("/p?keep=1#&token=S", "token"));
+        assertEq("/p?keep=1", AbstractStreamRequest::removeQueryParameters("/p?keep=1;#token=S", "#token"));
+    }
+
+    #! returns the ratio of the least times of 5 runs of the filter for the large and the small path
+    static float leastTime(string small, string large) {
+        list<float> rv = ();
+        foreach string path in (small, large) {
+            int least = MAXINT;
+            for (int i = 0; i < 5; ++i) {
+                int start = clock_getmicros();
+                AbstractStreamRequest::removeQueryParameters(path, "token", path);
+                least = min(least, clock_getmicros() - start);
+            }
+            rv += max(least, 1).toFloat();
+        }
+        return rv[1] / rv[0];
+    }
+
+    restValidatorTest() {
+        Program t = tenantProgram();
+        # the schema validator of the tenant is hosted code: it parses the request without its credentials (the
+        # declared query parameter and header field, and the cookies), as the REST class does
+        foreach string proto in (Protocols) {
+            RestHandler rh(platformAuth(), t.callFunction("validator"));
+            rh.addClass(t.callFunction("rest_class"));
+            *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson});
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            hash<string, auto> got;
+            foreach string msg in ((t.callFunction("take", HangGuard), t.callFunction("take", HangGuard))) {
+                if (msg.find("validator ") == 0) {
+                    got.validator = parse_json(msg.substr(10));
+                } else {
+                    got."class" = parse_json(msg);
+                }
+            }
+            assertEq({"seen": (), "path": "probe?keep=1"}, got.validator, "validator: " + proto);
+            assertEq({"seen": (), "args": ("keep",)}, got."class", "REST class: " + proto);
+        }
+        # a trusted validator gets the request as received
+        RestHandler rh(platformAuth(), new RecordingValidator());
+        rh.addClass(t.callFunction("rest_class"));
+        assertEq(200, call(rh, "h1", {"Accept": MimeTypeJson}).code);
+        assertEq("probe?" + Query, RecordingValidator::last_path);
+        t.callFunction("take", HangGuard);
+        # the validator of the tenant is hosted code also with trusted REST classes only, and a trusted one is not
+        RestHandler tv(platformAuth(), t.callFunction("validator"));
+        assertTrue(tv.hostsSandboxedCode(), "a validator of the tenant");
+        RestHandler hv(platformAuth(), new RecordingValidator());
+        assertFalse(hv.hostsSandboxedCode(), "a trusted validator");
+    }
+
+    encodedNumberSignTest() {
+        Program t = tenantProgram();
+        # a "%23" in a value that is kept is a "#" in the masked path, which is decoded as a whole: the declared
+        # parameter is removed from it too (its name is not one that the log masking of the server masks)
+        code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("zq",)); };
+        foreach string query in ("q=C%23&zq=SECRETQZ", "keep=a%23b;zq=SECRETQZ", "q=%23&zq=SECRETQZ&r=%26") {
+            string kept = (map $1, query.split(query.find(";") != -1 ? ";" : "&"), $1 !~ /^zq=/).join(
+                query.find(";") != -1 ? ";" : "&");
+            foreach string proto in (Protocols) {
+                foreach string kind in ("handler", "stream_handler") {
+                    *hash<auto> rv = call(t.callFunction(kind, zq()), proto, NOTHING, query);
+                    if (!rv) {
+                        continue;
+                    }
+                    assertEq(200, rv.code, sprintf("%s: %s: %s", kind, query, proto));
+                    assertEq((), rv.body.seen, sprintf("%s: %s: %s", kind, query, proto));
+                    assertEq("probe?" + kept, rv.body.path, sprintf("%s: %s: %s", kind, query, proto));
+                }
+                RestHandler rh(zq());
+                rh.addClass(t.callFunction("rest_class"));
+                *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, query);
+                if (rv) {
+                    assertEq(200, rv.code, sprintf("REST: %s: %s", query, proto));
+                    assertEq((), parse_json(t.callFunction("take", HangGuard)).seen,
+                        sprintf("REST: %s: %s", query, proto));
+                }
+            }
+            # the WebSocket upgrade and the connection
+            Queue q();
+            assertEq(101, wsCall(t.callFunction("ws_handler", q, zq()), query), "WebSocket: " + query);
+            list<string> got = (q.get(HangGuard), q.get(HangGuard));
+            foreach string kind in ("upgrade", "connection") {
+                *string msg = (select got, $1.find(kind + " ") == 0)[0];
+                assertTrue(exists msg, kind);
+                assertEq((), parse_json(msg.substr(kind.size() + 1)).seen, sprintf("WebSocket: %s: %s", kind, query));
+            }
+        }
+        # the masked path that the filter gives: the kept values are masked as by default and decoded; without a
+        # parameter removed, the masked path is the server's
+        hash<auto> cx = {
+            "raw_path": "/probe?q=C%23&zq=S&token=T",
+            "masked_path": "/probe?q=C#&zq=S&token=<masked>",
+        };
+        hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{"platform_query_params": "zq"};
+        assertEq("/probe?q=C#&token=<masked>", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path);
+        opts.platform_query_params = "other";
+        assertEq(cx.masked_path, AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path);
+        # a masked path whose query boundary the mask code changed: the path part is made from the raw target
+        cx.masked_path = "<masked by the server>";
+        opts.platform_query_params = "zq";
+        assertEq("/probe?q=C#&token=<masked>", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path);
+    }
+
+    restSubClassTest() {
+        Program t = tenantProgram();
+        # a trusted REST class whose subclass is a class of the tenant: the subclass gets the arguments without the
+        # declared names, as the classes of the handler do
+        foreach string proto in (Protocols) {
+            SocketViewRestHandler rh(platformAuth());
+            rh.addClass(new ParentRestClass(t.callFunction("rest_class")));
+            *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, NOTHING, "/probe/sub?" + Query);
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            assertEq({"seen": (), "args": ("keep",)}, parse_json(t.callFunction("take", HangGuard)), proto);
+        }
+    }
+
+    undecodableUriFieldTest() {
+        Program t = tenantProgram();
+        # the server refuses a request target that cannot be decoded, but not a header field with a URI: the query of
+        # such a value is removed as a whole, as its names cannot be compared (fails closed)
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto,
+                {"Referer": "https://h/p?x=%ff&token=SECRETQF"});
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            assertEq((), rv.body.seen, proto);
+        }
+        hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{"platform_query_params": "token"};
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest({},
+            {"referer": "https://h/p?x=%ff&token=S"}, opts);
+        assertEq("https://h/p", f.hdr.referer);
+        assertTrue(inlist("query", f.withheld));
+    }
+
+    rpcBodyTest(string kind) {
+        Program t = tenantProgram();
+        list<auto> methods = ({
+            "name": "^m$",
+            "function": t.callFunction("rpc_method_code"),
+            "text": "m",
+            "help": "the method of the tenant",
+        },);
+        # the named parameters of a call in the message body: the code of the tenant gets them without the declared
+        # names, as for a call with the GET method
+        hash<auto> call_body = {"method": "m", "params": {"keep": 1, "token": "SECRETQB", "TOKEN": "SECRETQC"}};
+        string body = kind == "json"
+            ? make_json(call_body + {"jsonrpc": "2.0", "id": 1})
+            : "method: m\nparams:\n  keep: 1\n  token: SECRETQB\n  TOKEN: SECRETQC\n";
+        hash<auto> hdrs = {"Content-Type": kind == "json" ? MimeTypeJsonRpc : MimeTypeYamlRpc};
+        foreach string proto in (Protocols) {
+            AbstractHttpRequestHandler h = kind == "json"
+                ? new JsonRpcHandler(platformAuth(), methods, t.callFunction("rpc_log_code"))
+                : new YamlRpcHandler(platformAuth(), methods, t.callFunction("rpc_log_code"));
+            *hash<auto> rv = call(h, proto, hdrs, NOTHING, "/probe", "POST", body);
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            list<string> got = (t.callFunction("take", HangGuard), t.callFunction("take", HangGuard));
+            foreach string what in ("log", "method") {
+                *string msg = (select got, $1.find(what + " ") == 0)[0];
+                assertTrue(exists msg, sprintf("%s: %s: %s", kind, proto, what));
+                assertEq((), parse_json(msg.substr(what.size() + 1)).seen, sprintf("%s: %s: %s", kind, proto, what));
+            }
+        }
+    }
+
+    restBodyTest() {
+        Program t = tenantProgram();
+        # one rule: a REST class of the tenant gets no argument and no body field with a declared name, whatever it
+        # came from (the query or the message body), also from a body read after the dispatch (chunked)
+        string body = make_json({"token": "SECRETQB", "Token": "SECRETQC", "keep": 1});
+        foreach bool chunked in (False, True) {
+            foreach string proto in (Protocols) {
+                if (chunked && proto != "h1") {
+                    continue;
+                }
+                RestHandler rh(platformAuth());
+                rh.addClass(t.callFunction("post_rest_class"));
+                *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, Query,
+                    NOTHING, "POST", body, chunked);
+                if (!rv) {
+                    continue;
+                }
+                assertEq(200, rv.code, sprintf("%s: chunked %y", proto, chunked));
+                assertEq({"seen": (), "args": ("keep",), "body": ("keep",)},
+                    parse_json(t.callFunction("take", HangGuard)), sprintf("%s: chunked %y", proto, chunked));
+            }
+        }
+        # without a declaration, the body is given as received
+        RestHandler open();
+        open.addClass(t.callFunction("post_rest_class"));
+        assertEq(200, call(open, "h1", {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "keep=1", NOTHING,
+            "POST", body).code);
+        assertEq(("SECRETQB", "SECRETQC"), parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
+    }
+}
+
+#! a trusted REST handler that hands its requests to code that is not trusted only when it dispatches them (a
+#! subclass of the tenant): its requests have a view of the socket (qore#7305)
+class SocketViewRestHandler inherits RestHandler {
+    constructor(AbstractAuthenticator auth) : RestHandler(auth) {
+        setHandlerSocketView();
+    }
+}
+
+#! a trusted REST class with a subclass of the tenant
+class ParentRestClass inherits AbstractRestClass {
+    private {
+        AbstractRestClass sub_class;
+    }
+
+    constructor(AbstractRestClass sub_class) {
+        self.sub_class = sub_class;
+    }
+
+    string name() {
+        return "probe";
+    }
+
+    *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
+        return name == "sub" ? sub_class : NOTHING;
+    }
+}
+
+#! a trusted schema validator that records the path that it gets
+class RecordingValidator inherits NullRestSchemaValidator {
+    public {
+        static *string last_path;
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        last_path = path;
+        return NullRestSchemaValidator::parseRequestImpl(method, path, http_body, \headers);
     }
 }

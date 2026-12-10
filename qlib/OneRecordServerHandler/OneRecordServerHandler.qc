@@ -246,15 +246,18 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     # ========================================================================
 
     #! returns the parameters of a query string as handleRequest() gives them in \c cx.url.params
+    /** The parameters are those of @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of
+        the request filter (qore#9161): a parameter without a value is @ref True, of a parameter given more than
+        once the last value is given, and a parameter whose name has a NUL character, which cannot be a key, is not
+        given
+    */
     private:internal static *hash<auto> parseQueryParams(string query_string) {
         *hash<auto> query_params;
-        foreach string part in (query_string.split("&")) {
-            int epos = part.find("=");
-            if (epos >= 0) {
-                query_params{substr(part, 0, epos)} = substr(part, epos + 1);
-            } else {
-                query_params{part} = True;
+        foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(query_string)) {
+            if (param.name.contains(chr(0))) {
+                continue;
             }
+            query_params{param.name} = param.value ?? True;
         }
         return query_params;
     }

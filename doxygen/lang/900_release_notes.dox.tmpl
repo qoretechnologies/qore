@@ -196,8 +196,14 @@
     value \c "a=b" (2.x: \c a); see @ref Util::parse_uri_query_params() "parse_uri_query_params()" (issue 9161).
 
     @par HttpServer Keeps a Percent-Encoded "?" in the Decoded Resource Path
-    The resource path of a request (\c hdr.path, \c cx.url.path) keeps a percent-encoded \c "?" as \c "%3F", so
-    that only the request target's own query follows a \c "?"; 2.x decoded it (\c "/a%3Fb" gave \c "a?b")
+    The resource path (\c hdr.path, \c cx.url.path) keeps a percent-encoded \c "?" as \c "%3F" (2.x: \c "/a%3Fb"
+    gave \c "a?b"); @ref WebUtil::FileHandler "FileHandler" names a file from the raw target, so \c "/a%3Fb" serves
+    \c "a?b" and \c "/a%253Fb" serves \c "a%3Fb" (2.x served \c "a" for \c "/a%3Fb")
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par HttpServer Answers a Request Target With a "#" With 400
+    A request target cannot have a fragment (RFC 9112 section 3.2): @ref HttpServer::HttpServer "HttpServer" answers
+    one with a \c "#" with 400 on HTTP/1.x, HTTP/2 and HTTP/3; 2.x gave the handler the path with the \c "#"
     (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415

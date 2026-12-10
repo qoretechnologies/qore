@@ -1912,43 +1912,41 @@ list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c");
       as \c "%26", \c "%3B" and \c "%3D" are data
     - the name is the text before the first \c "=" and the value the text after it, so \c "=a=b" has an empty name
       and the value \c "a=b" (the WHATWG URL Standard); a parameter without \c "=" has a name and no value
+    - a \c "#" character is data: a query string has no fragment (a request target cannot have one: RFC 9112
+      section 3.2), and the HTTP server refuses a request target with a \c "#"
+    - the work is linear in the size of the query string
     - a name or a value that cannot be decoded raises the error of decode_url()
 
     @since Util 3.0
 */
 public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
     list<hash<UriQueryParamInfo>> rv = cast<list<hash<UriQueryParamInfo>>>(());
-    string separator = "";
-    int start = 0;
-    int size = query.length();
-    while (start <= size) {
-        # the next separator: "&" or ";", whichever comes first
-        int amp = query.find("&", start);
-        int semi = query.find(";", start);
-        int end = amp == -1 ? semi : (semi == -1 ? amp : min(amp, semi));
-        if (end == -1) {
-            end = size;
+    *list<*string> tokens = uri_query_tokens(query);
+    for (int i = 1; i < tokens.size(); i += 2) {
+        *string raw = tokens[i];
+        if (!raw.val()) {
+            continue;
         }
-        string raw = query.substr(start, end - start);
-        if (raw.val()) {
-            # the name is the text before the first "=", also when it is empty (as in "=a=b": the name is empty and
-            # the value is "a=b"), and the value the text after it (the WHATWG URL Standard,
-            # application/x-www-form-urlencoded parsing)
-            int eq = raw.find("=");
-            rv += <UriQueryParamInfo>{
-                "raw": raw,
-                "separator": separator,
-                "name": decode_url(eq == -1 ? raw : raw.substr(0, eq)),
-                "value": eq == -1 ? NOTHING : decode_url(raw.substr(eq + 1)),
-            };
-        }
-        if (end == size) {
-            break;
-        }
-        separator = query[end];
-        start = end + 1;
+        # the name is the text before the first "=", also when it is empty (as in "=a=b": the name is empty and the
+        # value is "a=b"), and the value the text after it (the WHATWG URL Standard,
+        # application/x-www-form-urlencoded parsing)
+        (*string name, *string value) = (raw =~ x/^([^=]*)(?:=(.*))?$/s);
+        rv += <UriQueryParamInfo>{
+            "raw": raw,
+            "separator": tokens[i - 1] ?? "",
+            "name": decode_url(name ?? ""),
+            "value": raw.find("=") == -1 ? NOTHING : decode_url(value ?? ""),
+        };
     }
     return rv;
+}
+
+# returns the parameters of a query string with their separators: (separator, parameter, separator, parameter, ...);
+# the one tokenizer of query strings of parse_uri_query() and parse_uri_query_params() (qore#9161): one match of a
+# regular expression over the query, linear in its size; the separator of a parameter is the character before it
+# ("&" or ";"), or empty for the first one
+*list<*string> sub uri_query_tokens(string query) {
+    return query =~ x/([&;]?)([^&;]*)/g;
 }
 
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
@@ -1983,16 +1981,23 @@ public hash<UriQueryInfo> sub parse_uri_query(string path) {
     # remove method and "?" char; leave only args in path
     splice path, 0, i + 1;
 
-    # iterate through args, split with the one tokenizer of query strings (parse_uri_query_params())
-    foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(path)) {
-        string name = param.name;
+    # iterate through args, split with the one tokenizer of query strings (as parse_uri_query_params() splits them)
+    *list<*string> tokens = uri_query_tokens(path);
+    for (int t = 1; t < tokens.size(); t += 2) {
+        *string raw = tokens[t];
+        if (!raw.val()) {
+            continue;
+        }
+        # the name is the text before the first "=" (see parse_uri_query_params())
+        (*string key, *string value) = (raw =~ x/^([^=]*)(?:=(.*))?$/s);
+        string name = decode_url(key ?? "");
         # a parameter name is a key, which cannot contain a NUL character
         if (name.contains(chr(0))) {
             throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
                 replace(name, chr(0), "\\x00"));
         }
-        if (exists param.value) {
-            string value = param.value;
+        if (raw.find("=") != -1) {
+            value = decode_url(value ?? "");
             reference kv = \h.params{name};
             if (exists kv) {
                 if (kv.typeCode() != NT_LIST) {
