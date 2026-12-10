@@ -208,12 +208,15 @@ class LazyReleaseProbe inherits ReleaseProbe {
     }
 
     destructor() {
+        # getLazyWorkers() exists only in debug builds
+%ifdef QoreDebug
         try {
             DataProviderActionCatalog::getLazyWorkers();
             Slot::lazy_read{lazy_name} = "OK";
         } catch (hash<ExceptionInfo> ex) {
             Slot::lazy_read{lazy_name} = ex.err;
         }
+%endif
     }
 }
 
@@ -1137,8 +1140,10 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertTrue(exists id, "the premise: the module registered a value");
         assertThrows("DATA-PROVIDER-LAZY-VALUE-ERROR", "no lazy value is registered",
             \DataProviderActionCatalog::getLazyValue(), id);
+%ifdef QoreDebug
         assertEq("OK", Slot::lazy_read{"lazy-rollback"},
             "the destructor runs without the lock of the lazy values: it can read the catalog workers");
+%endif
         assertEq((), Slot::rel_saw{"lazy-rollback"}, "the probe is released");
         assertEq("OK", Slot::rel_reg{"lazy-rollback"}, "the destructor can register");
         assertEq(("lazy-rollback-d",), registered(b_app));
