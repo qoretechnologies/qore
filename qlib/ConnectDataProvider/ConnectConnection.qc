@@ -117,9 +117,9 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": "bool",
-                "desc": "Accept all server TLS certificates without validation (for testing only; "
-                    "default: True)",
-                "default_value": True,
+                "desc": "Accept all server TLS certificates without validation (for testing only; by default "
+                    "the server is verified)",
+                "default_value": False,
             },
             "use_discovery": <ConnectionOptionInfo>{
                 "display_name": "Use discovery",
@@ -155,7 +155,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
             "codec": src.opts.codec ?? "yaml",
             "encoding": src.opts.encoding,
             "timeout_ms": src.opts.timeout_ms,
-            "accept_all_certs": src.opts.accept_all_certs ?? True,
+            "accept_all_certs": src.opts.accept_all_certs ?? False,
             "protocol": src.opts.protocol,
             "use_discovery": src.opts.use_discovery,
         });
@@ -174,7 +174,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
     private Connect::ConnectClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new Connect::ConnectClient(getHttpUrl(), NOTHING,
             <Connect::ConnectClientOptions>{
-                "accept_all_certs": opts.accept_all_certs ?? True,
+                "accept_all_certs": opts.accept_all_certs ?? False,
                 "protocol": opts.protocol,
             });
     }
@@ -187,10 +187,10 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # for restricted code that was lent the connection, the client is created from a private copy with its
         # creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
-        # the ping verifies the server as the connection's client does: accept_all_certs (default True) turns
-        # verification off; otherwise the process-wide TLS verification mode applies (qore#8721)
+        # the ping verifies the server as the connection's client does: accept_all_certs (default False, qore#9131)
+        # turns verification off; otherwise the process-wide TLS verification mode applies (qore#8721)
         hash<auto> client_opts = {"url": src.getHttpUrl(), "timeout": 5s};
-        if (src.opts.accept_all_certs ?? True) {
+        if (src.opts.accept_all_certs ?? False) {
             client_opts.ssl_verify_cert = False;
         }
         HTTPClient client(client_opts);

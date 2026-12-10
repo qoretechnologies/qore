@@ -4,8 +4,8 @@
 
 # #9124 fu1: the sites that take TLS options of their caller today and drop them, in the order of their fixes
 
-# qore#9131: the Connect connection and data providers (accept_all_certs defaults to True; the ssl option is not
-# passed on)
+# the Connect connection and data providers, which verify the server by default (qore#9131) but take no TLS options
+# to pass on as the ssl option of their client (new options of each)
 qlib/ConnectDataProvider/ConnectConnection.qc:getImpl
 qlib/ConnectDataProvider/ConnectConnection.qc:pingImpl
 qlib/ConnectDataProvider/ConnectDataProviderBase.qc:createClient

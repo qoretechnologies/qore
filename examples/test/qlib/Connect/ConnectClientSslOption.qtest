@@ -71,26 +71,35 @@ class ConnectClientSslOptionTest inherits QUnit::Test {
         m.run();
     }
 
-    #! the ssl option overrides the default of accept_all_certs (True) when it asks for verification
+    #! the server is verified by default (accept_all_certs False, qore#9131); the explicit opt-out is honored
     acceptAllDefault() {
         checkPki();
-        # the default is kept without the ssl option, and with one that asks for no verification (qore#9131)
-        echo(s.url);
-        echo(s.url, {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key});
-        # verification on with a server whose certificate is not trusted: refused
+        # the default verifies the server, whose certificate is not trusted (the test CA is not in the process-wide
+        # trust), with and without the ssl option: refused
+        refused(s.url, NOTHING, "the default");
+        refused(s.url, {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key}, "a client certificate only");
         refused(s.url, {"ssl_verify_cert": True}, "ssl_verify_cert");
         refused(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER}, "ssl_verify_mode");
         refused(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT},
             "ssl_verify_mode with SSL_VERIFY_PEER and another flag");
-        # a mode without SSL_VERIFY_PEER does not verify the server: the default is kept
-        echo(s.url, {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT});
+        # the explicit opt-out of the client: accepted
+        echo(s.url, NOTHING, True);
+        echo(s.url, {"ssl_verify_cert": True}, True);
+        # an ssl option that turns verification off itself: accepted
+        echo(s.url, {"ssl_verify_cert": False});
+        echo(s.url, {"ssl_verify_mode": SSL_VERIFY_NONE});
+        # a mode with another flag but without SSL_VERIFY_PEER leaves the verification to the process-wide mode
+        # (TlsVerifyMode::Strict by default): refused
+        refused(s.url, {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT}, "ssl_verify_mode without SSL_VERIFY_PEER");
         # a wrong pin: refused
         refused(s.url, {"ssl_pinned_cert": s.pki.other_cert}, "wrong pin");
         # trust: accepted
         echo(s.url, {"ssl_pinned_cert": s.pki.localhost_cert});
         echo(s.url, {"ssl_ca_file": s.pki.ca_file});
-        # an explicit accept_all_certs is honored
+        echo(s.url, {"ssl_trust_store": s.pki.trustStore()});
+        # an explicit accept_all_certs False is honored
         echo(s.url, {"ssl_trust_store": s.pki.trustStore()}, False);
+        refused(s.url, NOTHING, "accept_all_certs False", False);
         refused(s.url, {"ssl_verify_cert": True}, "ssl_verify_cert with accept_all_certs False", False);
         # the accept_all_certs option of the ssl option decides the default; the client's own option wins over it
         refused(s.url, {"accept_all_certs": False}, "ssl accept_all_certs False");
@@ -101,6 +110,14 @@ class ConnectClientSslOptionTest inherits QUnit::Test {
         # not over a pin, which is checked however the server's certificate is verified
         echo(s.url, {"accept_all_certs": True, "ssl_verify_cert": True});
         refused(s.url, {"accept_all_certs": True, "ssl_pinned_cert": s.pki.other_cert}, "wrong pin with accept_all");
+        # a URL with an upper-case scheme or without a scheme, which the manager requests over https (qore#9007), is
+        # verified by default and takes the opt-out
+        foreach string url in (s.url.substr(8), "HTTPS://" + s.url.substr(8)) {
+            refused(url, NOTHING, url + ": the default");
+            echo(url, NOTHING, True);
+            echo(url, {"accept_all_certs": True});
+            echo(url, {"ssl_ca_file": s.pki.ca_file}, False);
+        }
     }
 
     #! the client certificate and key as objects, by the names of the connection manager
@@ -112,7 +129,7 @@ class ConnectClientSslOptionTest inherits QUnit::Test {
             "client_pk": new SSLPrivateKey(s.client_key)});
     }
 
-    private refused(string url, hash<auto> ssl, string what, *bool accept_all_certs) {
+    private refused(string url, *hash<auto> ssl, string what, *bool accept_all_certs) {
         bool reached = False;
         try {
             echo(url, ssl, accept_all_certs);

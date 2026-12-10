@@ -30,10 +30,8 @@ public hashdecl ConnectClientOptions {
     /** The TLS client options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", by the names of
         @ref Qore::HTTPClient "HTTPClient" (such as \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_ca_file,
         \c ssl_trust_store, \c ssl_cert_path and \c ssl_key_path), and \c client_cert and \c client_pk
-        (@ref Qore::SSLCertificate "SSLCertificate" and @ref Qore::SSLPrivateKey "SSLPrivateKey" objects); a pinned
-        certificate, CA certificates, a trust store or a verification mode that verifies the server turn the
-        default of \c accept_all_certs off, and its \c accept_all_certs option is used if the \c accept_all_certs
-        option of the client is not given (qore#9124);
+        (@ref Qore::SSLCertificate "SSLCertificate" and @ref Qore::SSLPrivateKey "SSLPrivateKey" objects); its
+        \c accept_all_certs option is used if the \c accept_all_certs option of the client is not given (qore#9124);
         an opt-out in it (\c ssl_verify_cert @ref False "False", or an \c ssl_verify_mode without
         \c SSL_VERIFY_PEER) with the \c accept_all_certs option of the client set to @ref False "False", which asks
         for the verification of the server, is refused with \c CONNECT-ERROR for a URL that is requested with TLS
@@ -43,7 +41,7 @@ public hashdecl ConnectClientOptions {
     *hash<auto> ssl;
     #! Maximum message size in bytes (0 = no limit)
     *int max_message_size;
-    #! Accept all server certificates without verifying them; default @ref True "True"
+    #! Accept all server certificates without verifying them; default @ref False "False" (qore#9131)
     /** see @ref Connect::ConnectClient "ConnectClient" for the verification of the server
     */
     *bool accept_all_certs;
@@ -63,24 +61,31 @@ public namespace Connect {
     and bidirectional streaming.
 
     @par TLS Verification of the Server
-    A client of an \c https URL does not verify the server's TLS certificate by default: the
-    @ref Connect::ConnectClientOptions "accept_all_certs" option is @ref True "True" unless it is given, and it turns
-    verification off explicitly, also under the default process-wide TLS verification mode,
-    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (see set_global_tls_verify_mode()).  This default is kept for
-    compatibility with existing Connect clients and connections, which rely on it to reach the self-signed
-    certificates of development and internal Connect servers.  To verify the server, give \c accept_all_certs
-    @ref False "False": the server's certificate chain and host name are then verified according to the process-wide
-    mode (with the default @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", with the system's CA certificates), or
-    always when the \c ssl option is given, unless it turns verification off itself (with \c ssl_verify_cert
-    @ref False "False", for example).  The default does not apply when the \c ssl option gives a pinned
-    certificate, CA certificates or a trust store, or turns verification on (with \c ssl_verify_cert
-    @ref True "True", or an \c ssl_verify_mode with @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; see
-    @ref Connect::ConnectClientOptions "ConnectClientOptions").  The ping of a Connect connection (the \c connect
-    scheme of the ConnectDataProvider module) verifies the server as its client does.
+    A client of an \c https URL (or of a URL without a scheme, which is requested over \c https) verifies the
+    server's TLS certificate by default: the server's certificate chain and
+    host name are verified according to the process-wide TLS verification mode (with the default
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", with the system's CA certificates; see
+    set_global_tls_verify_mode()), or always when the \c ssl option is given, unless it turns verification off itself
+    (with \c ssl_verify_cert @ref False "False", for example).  The \c ssl option gives the CA certificates, a trust
+    store or a pinned certificate of a server whose certificate a public CA did not issue (see
+    @ref Connect::ConnectClientOptions "ConnectClientOptions").  The
+    @ref Connect::ConnectClientOptions "accept_all_certs" option @ref True "True" (of the client, or else of the
+    \c ssl option) turns verification off, for the self-signed certificates of development servers; a pinned
+    certificate is still checked.  The ping of a Connect connection (the \c connect scheme of the ConnectDataProvider
+    module) verifies the server as its client does.  Before qore#9131 the default of \c accept_all_certs was
+    @ref True "True", and a client verified the server only when it was given \c accept_all_certs
+    @ref False "False" or an \c ssl option that asked for verification.
 
-    @par Example (a client that verifies the server):
+    @par Example (a client of a server with a certificate of a private CA):
     @code{.py}
-ConnectClient client("https://connect.example.com", NOTHING, <ConnectClientOptions>{"accept_all_certs": False});
+ConnectClient client("https://connect.example.com", NOTHING, <ConnectClientOptions>{
+    "ssl": {"ssl_ca_file": "/etc/connect/ca.pem"},
+});
+    @endcode
+
+    @par Example (a client of a development server with a self-signed certificate, which is not verified):
+    @code{.py}
+ConnectClient client("https://localhost:8443", NOTHING, <ConnectClientOptions>{"accept_all_certs": True});
     @endcode
 
     @par Example (unary call):
@@ -155,15 +160,13 @@ public class ConnectClient {
                 "server, but option \"ssl\" turns the verification off with \"ssl_verify_cert\" or "
                 "\"ssl_verify_mode\"; give only one of them";
         }
-        if (url =~ /^https:/) {
-            # the accept_all_certs option, else the one of the ssl option, else the default (True), which does not
-            # apply when the ssl option asks for the verification of the server: with a pinned certificate, CA
-            # certificates or a trust store, or with ssl_verify_cert or an ssl_verify_mode with SSL_VERIFY_PEER
-            # turning verification on (qore#9124)
+        if (tls) {
+            # the accept_all_certs option, else the one of the ssl option, else the default (False: the server is
+            # verified, qore#9131)
             *bool ssl_accept_all = exists opts.ssl.accept_all_certs
                 ? HttpClientIo::http_client_bool_option("accept_all_certs", opts.ssl.accept_all_certs)
                 : NOTHING;
-            if (opts.accept_all_certs ?? ssl_accept_all ?? !ConnectClient::sslAsksForVerification(ssl_mgr_opts)) {
+            if (opts.accept_all_certs ?? ssl_accept_all ?? False) {
                 mgr_opts.accept_all_certs = True;
             } else if (opts.ssl && !exists ssl_mgr_opts.ssl_verify_mode) {
                 mgr_opts.ssl_verify_mode = SSL_VERIFY_PEER;
@@ -226,14 +229,6 @@ public class ConnectClient {
         }
         rv += m.call(ssl - ("client_cert", "client_pk"));
         return rv;
-    }
-
-    #! Returns @ref True "True" if the options of the connection manager of the \c ssl option ask for the
-    #! verification of the server
-    private static bool sslAsksForVerification(hash<auto> ssl_mgr_opts) {
-        return exists ssl_mgr_opts.ssl_pinned_cert || ssl_mgr_opts.ssl_ca_file || ssl_mgr_opts.ssl_ca_path
-            || ssl_mgr_opts.ssl_trust_store
-            || (exists ssl_mgr_opts.ssl_verify_mode && (ssl_mgr_opts.ssl_verify_mode & SSL_VERIFY_PEER) != 0);
     }
 
     #! Unary RPC: single request, single response

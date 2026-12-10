@@ -317,7 +317,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testListServices() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         auto response = client.call("qore.connect.reflection", "ListServices", {});
@@ -339,7 +339,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testGetServiceDescriptor() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         auto response = client.call("qore.connect.reflection",
@@ -367,7 +367,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testGetMethodDescriptor() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         auto response = client.call("qore.connect.reflection",
@@ -384,7 +384,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testExtendedRegistration() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         # Check server-streaming method with types
@@ -422,7 +422,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testClientListServices() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         Connect::ConnectReflectionClient refl(client);
@@ -437,7 +437,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testClientDiscoverAll() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         Connect::ConnectReflectionClient refl(client);
@@ -461,6 +461,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         ConnectDataProvider provider(<ConnectDataProviderOptions>{
             "url": url,
             "protocol": "h2",
+            "accept_all_certs": True,
         });
 
         # Root should list discovered services
@@ -519,6 +520,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             "url": url,
             "protocol": "h2",
             "use_discovery": False,
+            "accept_all_certs": True,
         });
 
         # Should have no discovered children
@@ -538,7 +540,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testReflectionNegative() {
         Connect::ConnectClient client(url, NOTHING,
-            <Connect::ConnectClientOptions>{"protocol": "h2"});
+            <Connect::ConnectClientOptions>{"protocol": "h2", "accept_all_certs": True});
         on_exit client.shutdown();
 
         # Nonexistent service
@@ -570,7 +572,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         ConnectConnection conn("test-conn", "test connection",
             sprintf("connects://localhost:%d", port),
             {},
-            {"protocol": "h2"});
+            {"protocol": "h2", "accept_all_certs": True});
 
         AbstractDataProvider provider = conn.getDataProvider();
         *list<string> services = provider.getChildProviderNames();
@@ -580,7 +582,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         ConnectConnection conn2("test-conn2", "test connection 2",
             sprintf("connects://localhost:%d", port),
             {},
-            {"protocol": "h2", "use_discovery": False});
+            {"protocol": "h2", "use_discovery": False, "accept_all_certs": True});
 
         AbstractDataProvider provider2 = conn2.getDataProvider();
         *list<string> services2 = provider2.getChildProviderNames();
