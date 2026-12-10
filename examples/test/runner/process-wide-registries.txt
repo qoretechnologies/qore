@@ -724,7 +724,7 @@ entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::re
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
-entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuild rest-schema-types
+entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/Schema/SchemaAccessCheck.qc SchemaAccessCheck::effectiveAccessLevel  # the access level of a schema operation for restricted callers (qore#9216)
