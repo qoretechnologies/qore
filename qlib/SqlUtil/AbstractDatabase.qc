@@ -1215,13 +1215,8 @@ AbstractTable table = db.makeTable("table", th);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        # the SQL source of a description of code whose sandbox refuses SQL text (qore#9135)
-        if (!SandboxManager::isCallerRawSqlAllowed()) {
-            *string what = sqlutil_description_sql_text(desc);
-            if (what) {
-                sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
-            }
-        }
+        # the SQL source of the description of code whose sandbox refuses SQL text is refused by setupTable(), which
+        # this method calls for the same caller (qore#9135)
         # issue #4396: convert letters to lower case if necessary
         if (!opts.native_case) {
             name = name.lwr();

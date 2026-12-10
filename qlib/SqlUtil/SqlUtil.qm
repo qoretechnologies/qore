@@ -530,7 +530,8 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
       @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()": the methods of
       @ref sqlutil_sandbox_connection_sql_text that run SQL text or take the source of stored code (\c tryExec*(),
       \c doDrop(), \c addTrigger(), \c addCheckConstraint(), \c addCustomCopOperator(), \c makeFunction(),
-      \c makeProcedure() and their \c getAdd*Sql() and \c getAlign*Sql() variants), also through the
+      \c makeProcedure() and their \c getAdd*Sql() and \c getAlign*Sql() variants, and the methods of the drivers
+      in DriverSqlTextMethods, such as \c addTriggerFunction() of PostgreSQL tables), also through the
       @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers, \c DbExecSqlDataProvider requests,
       the \c "sql" search option of @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators,
       and index expressions
@@ -9979,10 +9980,12 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         return SandboxManager::isCallerRawSqlAllowed();
     }
 
-    #! Returns what SQL text a call of a method of a table or database object gives, if any (for the library)
+    #! Returns what SQL text a call of a method of a driver's table or database object gives, if any (for the library)
     /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers call it in their
-        \c methodGate() for code whose sandbox refuses SQL text: a method of SqlTextMethods, and a description with SQL
-        source given to \c setupTable(), \c makeTable() or \c getAlignSql() (see sqlutil_description_sql_text())
+        \c methodGate() for code whose sandbox refuses SQL text: a method of DriverSqlTextMethods, which a driver
+        defines and which sees the wrapper as its caller.  The methods that %SqlUtil defines refuse the caller of the
+        wrapper themselves, as calls within a module are not frames of
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"
 
         @param meth the name of the method
         @param argv the arguments of the call
@@ -9992,16 +9995,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.11.0
     */
     public *string sub sqlutil_method_sql_text(string meth, *list<auto> argv) {
-        if (SqlTextMethods{meth}) {
+        if (DriverSqlTextMethods{meth}) {
             return sprintf("SQL text through %s()", meth);
-        }
-        switch (meth) {
-            case "setupTable":
-                return argv[0].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[0]) : NOTHING;
-            case "makeTable":
-                return argv[1].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[1]) : NOTHING;
-            case "getAlignSql":
-                return argv[0].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[0], True) : NOTHING;
         }
     }
 
@@ -10077,28 +10072,15 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
-    #! The methods of the library's table and database objects that take SQL text from their caller
+    #! The methods of the drivers' table and database objects that take SQL text from their caller and that %SqlUtil does not define
     /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers refuse them in their
-        \c methodGate() to code whose sandbox refuses SQL text, as the methods refuse their own callers (see
-        sqlutil_check_caller_sql_text()); the structured operations are not in the list
+        \c methodGate() to code whose sandbox refuses SQL text (see sqlutil_method_sql_text()): the method of a
+        driver sees the wrapper, the code of another library module, as its caller
 
         @since %SqlUtil 3.11.0
     */
-    public const SqlTextMethods = {
-        "addCheckConstraint": True,
-        "addCustomCopOperator": True,
-        "addTrigger": True,
+    public const DriverSqlTextMethods = {
         "addTriggerFunction": True,
-        "doDrop": True,
-        "getAddCheckConstraintSql": True,
-        "getAddTriggerSql": True,
-        "getAlignFunctionSql": True,
-        "getAlignProcedureSql": True,
-        "makeFunction": True,
-        "makeProcedure": True,
-        "tryExec": True,
-        "tryExecArgs": True,
-        "tryExecRaw": True,
     };
 
     # a datasource that the host lent with sqlutil_lend_datasource() (qore#8977); not public

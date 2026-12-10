@@ -106,6 +106,33 @@ string sub dpb_check() {
     return e(sub () { DbDataProviderBase::checkRawSqlAllowed(\"SQL text\"); });
 }
 
+# migrations whose second step gives SQL text: the result of the call, and whether their first step, a structured
+# one, was applied (the migrations are refused before any step runs)
+string sub migrations_atomic(AbstractDatasource ds, string suffix) {
+    on_exit ds.rollback();
+    string col = \"x_\" + suffix;
+    string rv = e(sub () {
+        (new MigrationExecutor(ds)).executeMigrations(({\"version\": \"1.1\", \"pre_align\": (
+            {\"id\": \"s1\", \"action\": \"add_column\", \"table\": \"t_data\", \"column\": col, \"type\": {\"type\": \"int\"}},
+            {\"id\": \"s2\", \"action\": \"sql\", \"statements\": (Sql,), \"depends_on\": (\"s1\",)},
+        )},), \"1.0\", \"1.1\", \"pre_align\");
+    });
+    return rv + \":\" + ((new Table(ds, \"t_data\")).getTable().describe().hasKey(col) ? \"applied\" : \"none\");
+}
+
+# a schema with a table and a function, aligned in the caller's transaction: the result of the call, and whether
+# the table was created (the schema is refused before the alignment starts)
+string sub align_atomic(AbstractDatasource ds, string suffix) {
+    on_exit ds.rollback();
+    string rv = e(sub () {
+        (new DataSchema(ds, DataSchemaLoader::loadHash(schema_def(suffix) + {
+            \"functions\": {\"f_aa_\" + suffix: \"select 1\"},
+        }))).alignWithInfoInTransaction(False, -1, False);
+    });
+    return rv + \":\" + (inlist(\"rs_t_\" + suffix, AbstractDatabase::getDatabase(ds).listTables()) ? \"applied\"
+        : \"none\");
+}
+
 # opens a datasource of the code's own on a database that the host prepared
 Datasource sub open(string connstr) {
     return new Datasource(connstr);
@@ -120,7 +147,7 @@ string sub exec_text(AbstractDatasource ds, string sql) {
 # datasource, for a pool and a subclass of the code's own
 hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string suffix) {
     on_exit ds.rollback();
-    return {
+    hash<string, string> rv = {
         # the core
         \"Datasource::exec()\": r(auto sub () { return ds.exec(Sql).id; }),
         \"Datasource::vexec()\": r(auto sub () { return ds.vexec(Sql).id; }),
@@ -204,6 +231,13 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
             return (new Table(ds, \"t_data\")).getTable().tryExecRaw(Sql).id; }),
         \"Table wrapper tryExecRaw()\": r(auto sub () { return (new Table(ds, \"t_data\")).tryExecRaw(Sql).id; }),
         \"Database wrapper tryExecRaw()\": r(auto sub () { return (new Database(ds)).tryExecRaw(Sql).id; }),
+        # SQL text through a call reference of the code that the library calls: the immediate caller of the method is
+        # the library, as restricted code that the callback makes it
+        \"library callback to AbstractDatabase::tryExecRaw()\": e(auto sub () {
+            AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+            AbstractDatabase::doCallback({\"sql_callback\": \\db.tryExecRaw()}, Sql, AbstractDatabase::AC_Create,
+                \"table\", \"t_cb\");
+        }),
         \"AbstractDatabase::doDrop()\": e(auto sub () {
             AbstractDatabase db = AbstractDatabase::getDatabase(ds);
             db.doDrop(\"delete from t_data where id = 99\", \"table\", \"t_none\");
@@ -232,6 +266,9 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
         \"AbstractDatabase::getAlignProcedureSql()\": e(auto sub () {
             AbstractDatabase db = AbstractDatabase::getDatabase(ds);
             db.getAlignProcedureSql(new OwnFunction(\"p_ap_\" + suffix, \"procedure\", \"select 1\"));
+        }),
+        \"Table wrapper addTriggerFunction()\": e(auto sub () {
+            (new Table(ds, \"t_data\")).addTriggerFunction(\"f_tw_\" + suffix, \"begin return new; end;\", \"t_data_tw\");
         }),
         \"Table wrapper getAddTriggerSql()\": e(auto sub () {
             (new Table(ds, \"t_data\")).getAddTriggerSql(\"t_data_tr\", \"select 1\");
@@ -302,6 +339,13 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
         \"getDatasource() then select()\": r(auto sub () {
             return (new Table(ds, \"t_data\")).getTable().getDatasource().select(Sql).id; }),
     };
+    if (ds.getDriverName() == \"pgsql\") {
+        rv.\"AbstractTable::addTriggerFunction()\" = e(auto sub () {
+            auto t = (new Table(ds, \"t_data\")).getTable();
+            t.addTriggerFunction(\"f_ta_\" + suffix, \"begin return new; end;\", \"t_data_ta\");
+        });
+    }
+    return rv;
 }
 
 # a table description with SQL source under \\a key
@@ -383,7 +427,17 @@ hash<string, string> sub structured(AbstractDatasource ds, string tname) {
         # a forced alignment runs the SQL that the library writes through AbstractDatabase::tryExecRaw(), whose
         # immediate caller is the library
         \"DataSchema::align() tables, forced\": e(auto sub () {
-            (new DataSchema(ds, DataSchemaLoader::loadHash(schema_def(tname)))).align(True, -1, False);
+            (new DataSchema(ds, DataSchemaLoader::loadHash(schema_def(tname + \"f\")))).align(True, -1, False);
+        }),
+        # a forced drop runs the SQL that the library writes through AbstractDatabase::tryExecRaw(), whose immediate
+        # caller is the library
+        \"DataSchema::drop() forced\": e(auto sub () {
+            DataSchema sch(ds, DataSchemaLoader::loadHash(schema_def(tname + \"d\")));
+            sch.align(False, -1, False);
+            sch.drop(True, -1, False);
+            if (inlist(\"rs_t_\" + tname + \"d\", AbstractDatabase::getDatabase(ds).listTables())) {
+                throw \"DROP-ERROR\", \"the forced drop left the table\";
+            }
         }),
         \"execute_migration_action() add_column\": e(auto sub () {
             execute_migration_action(ds, {\"action\": \"add_column\", \"table\": \"rs_t_\" + tname,
@@ -420,6 +474,7 @@ hash<string, string> sub lent(hash<auto> o) {
         const DriverDependentUses = (
             "AbstractTable::getAddCheckConstraintSql()", "AbstractTable::getAddTriggerSql()",
             "Table wrapper getAddTriggerSql()", "AbstractDatabase::makeFunction()",
+            "Table wrapper addTriggerFunction()", "AbstractTable::addTriggerFunction()",
             "AbstractTable::addCheckConstraint()", "AbstractTable::addTrigger()",
             "AbstractDatabase::getAlignFunctionSql()", "AbstractDatabase::getAlignProcedureSql()",
             "AbstractDatabase::getAlignSql() views", "DataSchema::alignWithInfo() functions",
@@ -582,7 +637,8 @@ hash<string, string> sub lent(hash<auto> o) {
     #! checks the results of sql_text(): every path refuses SQL text when the sandbox refuses it, and none does when
     #! it allows it (a driver may not support the SQL of some)
     private checkSqlText(hash<string, string> h, bool raw_sql, string label) {
-        assertEq(58, h.size(), label + ": the paths");
+        # a method of the PostgreSQL driver only is one of the paths there
+        assertEq(h.hasKey("AbstractTable::addTriggerFunction()") ? 61 : 60, h.size(), label + ": the paths");
         foreach hash<auto> i in (h.pairIterator()) {
             if (!raw_sql) {
                 assertEq("DB-SANDBOX-ERROR", i.value, label + ": " + i.key);
@@ -616,6 +672,13 @@ hash<string, string> sub lent(hash<auto> o) {
                 assertEq(k.raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("dpb_check"),
                     k.label + ": DbDataProviderBase::checkRawSqlAllowed()");
             }
+            # migrations and an alignment in the caller's transaction are refused before any of their steps runs
+            if (!k.raw_sql) {
+                assertEq("DB-SANDBOX-ERROR:none", p.callFunction("migrations_atomic", tds, sprintf("m%d", ++seq)),
+                    k.label + ": MigrationExecutor::executeMigrations() refused before its first step");
+                assertEq("DB-SANDBOX-ERROR:none", p.callFunction("align_atomic", tds, sprintf("a%d", ++seq)),
+                    k.label + ": DataSchema::alignWithInfoInTransaction() refused before it starts");
+            }
             # a refused statement left no transaction open
             if (!k.raw_sql) {
                 assertEq("DB-SANDBOX-ERROR", p.callFunction("exec_text", own, "delete from t_data where id = 99"));
@@ -634,7 +697,7 @@ hash<string, string> sub lent(hash<auto> o) {
             on_exit tds.rollback();
             SandboxManager::transferObjectToProgram(tds, p);
             hash<string, string> h = p.callFunction("structured", tds, sprintf("t_new_%d", ++seq));
-            assertEq(17, h.size(), k.label + ": the operations");
+            assertEq(18, h.size(), k.label + ": the operations");
             foreach hash<auto> i in (h.pairIterator()) {
                 if (inlist(i.key, MapperUses)) {
                     assertNeq("DB-SANDBOX-ERROR", i.value, k.label + ": " + i.key);

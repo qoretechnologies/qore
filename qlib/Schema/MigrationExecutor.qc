@@ -140,10 +140,8 @@ public *hash<auto> sub execute_migration_action(
         string access_level = AL_TRUSTED, int verbose = 0,
         *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
             ddl_callback = NOTHING) {
-    # the SQL text of a step of code whose sandbox refuses SQL text (qore#9135)
-    if (!SandboxManager::isCallerRawSqlAllowed()) {
-        schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), step);
-    }
+    # the SQL text of a step of code whose sandbox refuses SQL text is refused by MigrationExecutor::executeStep(),
+    # which this function calls for the same caller (qore#9135)
     MigrationExecutor executor(ds, access_level, verbose, NOTHING,
         ddl_callback);
     return executor.executeStep(step, NOTHING);
