@@ -1517,8 +1517,8 @@
 
     @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
     An option given a string that is not valid in its encoding, or a list or a hash that holds one, raises the option
-    error, which describes it without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc()
-    "getErrorValueDesc()"); an option key or a connection name that is not is described without its bytes (see
+    error without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "getErrorValueDesc()"),
+    and a name that is not valid in its encoding is described without its bytes (see
     @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
