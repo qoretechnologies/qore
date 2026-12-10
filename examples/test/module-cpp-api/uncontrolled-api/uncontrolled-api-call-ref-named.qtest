@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolled-api/uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires uncontrolledprobe
+%requires QUnit
+
+%exec-class UncontrolledApiCallRefNamedTest
+
+#! a function of the host that declares the external-process domain, which the restricted Program may not call itself
+int sub host_ep(int x) [dom=EXTERNAL_PROCESS] {
+    return x;
+}
+
+#! Tests that a call through a call reference with named arguments checks the restriction classes of an uncontrolled
+#! API against the context that created the reference, as a call with positional arguments does (qore#7832)
+/** A Program restricted with \c PO_NO_EXTERNAL_PROCESS creates a reference to the uncontrolled API function
+    \c UncontrolledProbe::callNamed(SideEffect s) of the \c uncontrolledprobe module, which can be called with named
+    arguments and whose runtime enforces no restriction class; the unrestricted host calls it with named and
+    positional arguments, in every execution mode of the restricted Program, and the restricted Program calls a
+    reference that the host created, which runs with the host's permissions: one to the uncontrolled API and one to a
+    user function of the host that declares the external-process domain.  The search of a call with named
+    arguments is a search of its own (CodeEvaluationHelper::findVariantNamed()), which must pass the options of the
+    reference's creator to the domain check as the search of a call with positional arguments does.
+*/
+class UncontrolledApiCallRefNamedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : QUnit::Test("UncontrolledApiCallRefNamedTest", "1.0", \ARGV) {
+        addTestCase("named arguments of a call reference", \namedTest());
+        set_return_value(main());
+    }
+
+    namedTest() {
+        code h = \UncontrolledProbe::callNamed();
+        code hu = \host_ep();
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            string mode = i.key;
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+            p.setExecMode(i.value);
+            p.parse("%modern
+%requires uncontrolledprobe
+code sub ref() { return \\UncontrolledProbe::callNamed(); }
+auto sub call_named(code c) { return c(s: new UncontrolledProbe::SideEffect()); }
+auto sub call_positional(code c) { return c(new UncontrolledProbe::SideEffect()); }
+auto sub call_user_named(code c) { return c(x: 5); }
+auto sub call_user_positional(code c) { return c(5); }
+", "uncontrolled-api-call-ref-named");
+            code r = p.callFunction("ref");
+            # the reference's creator is restricted: refused, with named arguments as with positional ones
+            checkRefused(auto sub () { return r(s: new UncontrolledProbe::SideEffect()); }, mode + ": named");
+            checkRefused(auto sub () { return r(new UncontrolledProbe::SideEffect()); }, mode + ": positional");
+            # the restricted creator's own call with named arguments
+            checkRefused(auto sub () { return p.callFunction("call_named", r); }, mode + ": creator, named");
+            # a reference that the unrestricted host created runs with the host's permissions, also when the
+            # restricted Program calls it, with named arguments as with positional ones
+            assertEq(3, p.callFunction("call_named", h), mode + ": host reference called by the restricted Program, "
+                "named");
+            assertEq(3, p.callFunction("call_positional", h), mode + ": host reference called by the restricted "
+                "Program, positional");
+            # the domain that a user function declares is checked against the options of the reference's creator
+            # (the host), not against those of the restricted Program that calls it
+            assertEq(5, p.callFunction("call_user_named", hu), mode + ": host reference to a user function that "
+                "declares a domain, called by the restricted Program, named");
+            assertEq(5, p.callFunction("call_user_positional", hu), mode + ": host reference to a user function that "
+                "declares a domain, called by the restricted Program, positional");
+        }
+        # the control: the host's own reference is called with named arguments
+        assertEq(3, h(s: new UncontrolledProbe::SideEffect()), "host reference, named");
+        assertEq(3, h(new UncontrolledProbe::SideEffect()), "host reference, positional");
+    }
+
+    private checkRefused(code c, string label) {
+        try {
+            auto v = c();
+            fail(sprintf("%s: expected INVALID-FUNCTION-ACCESS, got %y", label, v));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-FUNCTION-ACCESS", ex.err, label + ": err");
+            assertRegex("EXTERNAL_PROCESS", ex.desc, label + ": the restriction class is named");
+        }
+    }
+}

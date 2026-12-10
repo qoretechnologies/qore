@@ -7465,6 +7465,93 @@ static void ut_module_trust_fixed_call_entered_uses_decided_code(UnitTestCounter
     }
 }
 
+// the restriction classes of an uncontrolled API are checked with the library relief of the Program of the code as
+// decided (qore_get_variant_denied_domains_intern(): user_dom_code, or for a call through a call reference, which has
+// none, the calling code), never with that of the current Program: code decided without a Program (code of another
+// Program that runs in a library module's Program, qore#8634) and code of another Program have no relief, also when
+// the current Program is a library module's Program trusted with uncontrolled APIs whose own code it would relieve
+// (qore#7832)
+static void ut_uncontrolled_api_relief_uses_decided_code(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const QoreParseOptions fs(PO_NO_FILESYSTEM);
+    // a builtin function of the uncontrolled-API domain whose runtime enforces no restriction class
+    std::unique_ptr<QoreNamespace> ns(new QoreNamespace("DbgUncontrolledReliefNs"));
+    ns->addBuiltinVariant("dbg_uncontrolled_relief", f_dbg_rt_func, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
+        bigIntTypeInfo);
+    const FunctionEntry* fe = qore_ns_private::runtimeFindFunctionEntry(*ns, "dbg_uncontrolled_relief");
+    const AbstractQoreFunctionVariant* v = fe ? fe->getFunction()->first() : nullptr;
+    UT_ASSERT(c, v && !v->isUser() && (v->getFunctionality() & QDOM_UNCONTROLLED_API)
+        && (qore_variant_uncontrolled_api_implied_domain(v) & QDOM_FILESYSTEM), "uncontrolled relief: a builtin "
+        "uncontrolled API that does not enforce the filesystem class");
+    if (!v) {
+        return;
+    }
+    const int64 vflags = v->getFunctionality();
+
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    QoreProgram* lib = nullptr;
+    {
+        ProgramThreadCountContextHelper tch(&xsink, host, true);
+        const bool host_entered = !xsink;
+        UT_ASSERT(c, host_entered, "uncontrolled relief: the host Program is entered");
+        xsink.clear();
+
+        // a library module's Program, restricted from the filesystem (by the code that loaded it first), whose
+        // module is trusted with uncontrolled APIs
+        lib = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE) | fs);
+        qore_program_private::get(*lib)->module_program.store(true, std::memory_order_release);
+        qore_program_private::get(*lib)->library_module = true;
+        qore_program_private::setModuleOwnDomains(*lib, QDOM_UNCONTROLLED_API, true);
+
+        ProgramThreadCountContextHelper lib_ctx(&xsink, lib, true);
+        const bool lib_entered = !xsink;
+        UT_ASSERT(c, lib_entered, "uncontrolled relief: the library's Program is entered");
+        xsink.clear();
+        if (host_entered && lib_entered) {
+            // the library's own code in its Program is relieved of the class that its Program has
+            UT_ASSERT(c, qore_program_trusts_uncontrolled_apis(lib)
+                && (qore_uncontrolled_api_library_relief(lib) & QDOM_FILESYSTEM), "uncontrolled relief: the "
+                "library's own code is relieved in its Program");
+
+            auto denied = [&](const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code) -> bool {
+                return qore_get_variant_denied_domains_intern(v, vflags, fs, &fs, user_dom_code, caller_code, lib)
+                    & QDOM_FILESYSTEM;
+            };
+            QoreCallerCode own;
+            own.pgm = lib;
+            own.dom = qore_program_private::getModuleTrustedDomains(*lib);
+            const QoreCallerCode none;
+            QoreCallerCode other;
+            other.pgm = host;
+            other.dom = 0;
+
+            // a call made by the library's own code, and a call through a call reference (no user_dom_code) that it
+            // makes: relieved
+            UT_ASSERT(c, !denied(&own, &own), "uncontrolled relief: a call of the library's own code is relieved");
+            UT_ASSERT(c, !denied(nullptr, &own), "uncontrolled relief: a call through a call reference that the "
+                "library's own code makes is relieved");
+            // code decided without a Program: no relief, though the current Program would relieve its own code
+            UT_ASSERT(c, denied(&none, &none), "uncontrolled relief: a call of code decided without a Program is "
+                "refused in the library's Program");
+            UT_ASSERT(c, denied(nullptr, &none), "uncontrolled relief: a call through a call reference made by code "
+                "decided without a Program is refused in the library's Program");
+            // code of another Program: no relief
+            UT_ASSERT(c, denied(&other, &other), "uncontrolled relief: a call of another Program's code is refused");
+            UT_ASSERT(c, denied(nullptr, &other), "uncontrolled relief: a call through a call reference made by "
+                "another Program's code is refused");
+        }
+    }
+    UT_ASSERT(c, !xsink, "uncontrolled relief: no exception");
+    xsink.clear();
+    for (QoreProgram* p : {lib, host}) {
+        if (p) {
+            p->waitForTerminationAndDeref(&xsink);
+            UT_ASSERT(c, !xsink, "uncontrolled relief: a Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
+}
+
 //! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
 static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
 //! the Program whose decisions the hook of ut_module_trust_relief_uses_decided_domains() counts
@@ -43105,6 +43192,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_module_trust_keeps_locked_restrictions(c);
     ut_module_trust_relieves_own_code_only(c);
     ut_module_trust_fixed_call_entered_uses_decided_code(c);
+    ut_uncontrolled_api_relief_uses_decided_code(c);
     ut_module_trust_relief_uses_decided_domains(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);

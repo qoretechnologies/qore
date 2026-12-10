@@ -14,6 +14,8 @@
       <tt>withDefault(SideEffect s = new SideEffect())</tt> (returns 1), the static
       <tt>staticWithDefault(SideEffect s = new SideEffect())</tt> (returns 2), and a destructor
     - the function <tt>call(SideEffect s = new SideEffect())</tt> of the uncontrolled-API domain (returns 3)
+    - the function <tt>callNamed(SideEffect s)</tt> of the uncontrolled-API domain (returns 3), which can be called
+      with named arguments (QCF_NAMED_ARGS)
     - the classes \c FieldProbe, of the uncontrolled-API domain, \c FsFieldProbe, of the filesystem domain, and
       \c InfoFieldProbe, of the external-information domain, whose builtin code serves member accesses, as the
       fields of the Java classes of the jni module are (qore#8026): the declared member \c field (int) held in
@@ -778,6 +780,9 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     QoreSimpleValue call_default(QoreValue(side_effect->getNewObjectExpression()));
     ns->addBuiltinVariant(nullptr, "call", f_call, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
         side_effect->getTypeInfo(), call_default, "s");
+    // the same function for calls with named arguments, which a variant opts in to (qore#7832)
+    ns->addBuiltinVariant(nullptr, "callNamed", f_call, QCF_NAMED_ARGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
+        side_effect->getTypeInfo(), QORE_PARAM_NO_ARG, "s");
 
     ns->addBuiltinVariant(nullptr, "judge", f_judge, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
         objectTypeInfo, QORE_PARAM_NO_ARG, "p");
