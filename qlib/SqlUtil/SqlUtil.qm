@@ -761,8 +761,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - SQL text that a tenant gives through the library follows the owner rule of the connection: added
       @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()",
       @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()",
-      @ref SqlUtil::AbstractSqlUtilBase::callerMayGiveSql() "AbstractSqlUtilBase::callerMayGiveSql()" and
-      @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()" (see
+      @ref SqlUtil::AbstractSqlUtilBase::callerMayGiveSql() "AbstractSqlUtilBase::callerMayGiveSql()",
+      @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()" and
+      @ref SqlUtil::AbstractSqlUtilBase::checkCallerSqlMayUseConnection()
+      "AbstractSqlUtilBase::checkCallerSqlMayUseConnection()" (see
       @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
@@ -9871,13 +9873,29 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.11.0
     */
     public bool sub sqlutil_caller_may_give_sql(*int owner, *Qore::SQL::AbstractDatasource ds) {
+        *bool owns;
+        return sqlutil_caller_may_give_sql_intern(owner, ds, \owns);
+    }
+
+    # the rule of sqlutil_caller_may_give_sql(); owns: the owner test of the connection
+    # (sqlutil_caller_owns_object_connection()) if it was made, which it sets if it makes it, so that a caller that
+    # also decides whether the calling code may use the connection makes it once
+    bool sub sqlutil_caller_may_give_sql_intern(*int owner, *Qore::SQL::AbstractDatasource ds, reference<*bool> owns) {
+        # code that no sandbox governs: no sandbox refuses it SQL text, it is not the code of a tenant, and no sandbox
+        # restricts it (the cost of the library's SQL text paths for the host)
+        if (!SandboxManager::isSandboxed()) {
+            return True;
+        }
         # code whose sandbox refuses SQL text gives none, also on a connection that it owns (qore#9135)
         if (!SandboxManager::isCallerRawSqlAllowed()) {
             return False;
         }
         # the code of a tenant: where it may use the connection (qore#8977, qore#9135)
         if (sqlutil_caller_is_tenant_code()) {
-            return sqlutil_caller_owns_object_connection(owner, ds);
+            if (!exists owns) {
+                owns = sqlutil_caller_owns_object_connection(owner, ds);
+            }
+            return owns;
         }
         # other code: unless a sandbox restricts it (qore#6578)
         return !SandboxManager::isRestricted();
@@ -9911,18 +9929,23 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     */
     public nothing sub sqlutil_check_caller_sql(*int owner, *Qore::SQL::AbstractDatasource ds, string what) {
         if (!sqlutil_caller_may_give_sql(owner, ds)) {
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot give %s: it is SQL text, "
-                    "which the database runs as it is (SandboxManager::setRawSqlAllowed())", what);
-            }
-            if (sqlutil_caller_is_tenant_code()) {
-                throw "DB-SANDBOX-ERROR", sprintf("code of a tenant cannot give %s through an object that it was only "
-                    "lent: it is SQL text, which the database runs as it is, on a connection that the tenant may not "
-                    "use", what);
-            }
-            throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which the "
-                "database runs as it is", what);
+            sqlutil_throw_caller_sql(what);
         }
+    }
+
+    # throws the DB-SANDBOX-ERROR of SQL text that sqlutil_caller_may_give_sql() refuses the calling code
+    nothing sub sqlutil_throw_caller_sql(string what) {
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot give %s: it is SQL text, "
+                "which the database runs as it is (SandboxManager::setRawSqlAllowed())", what);
+        }
+        if (sqlutil_caller_is_tenant_code()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code of a tenant cannot give %s through an object that it was only "
+                "lent: it is SQL text, which the database runs as it is, on a connection that the tenant may not use",
+                what);
+        }
+        throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which the "
+            "database runs as it is", what);
     }
 
     #! Throws \c DB-SANDBOX-ERROR if a method of the library that takes SQL text may not take it from its caller (for the library)

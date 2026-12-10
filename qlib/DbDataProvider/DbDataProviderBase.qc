@@ -270,9 +270,8 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             sqlutil_check_caller_sql(NOTHING, NOTHING, what);
             return;
         }
-        # the owner rule of the connection (qore#8977, qore#9135)
-        d.checkCallerSql(what);
-        if (!d.callerMayUseConnection()) {
+        # the owner rule of the connection (qore#8977, qore#9135), with one owner test for both checks
+        if (!d.checkCallerSqlMayUseConnection(what)) {
             throw "PERMISSION-DENIED", sprintf("code that was only lent the database object of %y cannot give %s: it "
                 "is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
         }
