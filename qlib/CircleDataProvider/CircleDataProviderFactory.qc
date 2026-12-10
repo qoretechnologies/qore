@@ -52,7 +52,7 @@ public class CircleDataProviderFactory inherits DataProvider::AbstractDataProvid
     }
 
     #! Creates the object
-    constructor() : AbstractDataProviderFactory(FactoryInfo) {
+    constructor() {
     }
 
     #! Returns a data provider with the given options

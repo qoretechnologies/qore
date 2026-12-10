@@ -92,8 +92,8 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Duplicate and Invalid Base Class Constructor Argument Lists
     Duplicate ancestor constructor lists now keep the most-derived list and skip later ones instead of 2.x release
-    builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
-    constructor-less base are now parse errors (see @ref base_class_constructor_args "base class constructor arguments";
+    builds overwriting it, and same-constructor duplicates or arguments to a constructor-less base are now parse
+    errors — drop such arguments (see @ref base_class_constructor_args "constructor argument lists";
     <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8

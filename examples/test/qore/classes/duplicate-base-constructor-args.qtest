@@ -441,6 +441,13 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
             class Q { constructor(int x = 0) {} }
             class X inherits Q { constructor() : Q(1), ::Q(2) {} }
         ", "duplicate base class Q in constructor base-class argument list of X", "Q(1), ::Q(2)");
+
+        # Non-adjacent duplicate (3-entry list; kills previous-entry-only duplicate-check mutant N5b)
+        assertParseError("
+            class P { constructor() {} }
+            class Q { constructor(int x = 0) {} }
+            class X inherits P, Q { constructor() : P(), Q(1), P() {} }
+        ", "duplicate base class P in constructor base-class argument list of X", "P(), Q(1), P()");
     }
 
     noCtorBaseArgsParseErrorTest() {
