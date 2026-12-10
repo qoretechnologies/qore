@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of a reconnect to a resume gateway URL of another origin, with the verification opt-outs and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A verification opt-out of a Discord gateway client applies only to the origin of the gateway URL that it was
+    given: the resume gateway URL, which the gateway chooses, of another origin is verified (qore#9124).  The resume
+    server here has a certificate of a CA of its own, which the process does not trust, and answers no WebSocket
+    upgrade: a connect that verifies it fails in the TLS handshake, and one that reaches it fails in the upgrade.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServer
+%requires WebSocketClient
+%requires DiscordWebSocketClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class DiscordResumeOriginTlsTest
+
+#! Answers every request with 404: no WebSocket upgrade
+class NotFoundHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(404, "no gateway here", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A client whose READY message and reconnect preamble the test drives
+class ResumeOriginClient inherits DiscordWebSocketClient {
+    constructor(hash<auto> opts) : DiscordWebSocketClient(opts) {
+    }
+
+    #! processes a READY message with the given resume gateway URL
+    ready(string resume_url) {
+        handleReadyMessage({"session_id": "s", "resume_gateway_url": resume_url});
+    }
+
+    #! runs the preamble of a reconnect, which switches to the resume gateway URL
+    preamble() {
+        reconnectPreamble();
+    }
+}
+
+class DiscordResumeOriginTlsTest inherits QUnit::Test {
+    private {
+        #! the resume server, with a certificate of a CA of its own
+        *TlsClientOptionsServer resume;
+        #! the WebSocket URL of the resume server
+        string resume_url;
+    }
+
+    constructor() : QUnit::Test("Discord resume origin TLS", "1.0") {
+        addTestCase("a resume gateway URL of another origin is verified", \otherOrigin());
+        addTestCase("the trust options of the client verify the resume server", \trusted());
+        addTestCase("a resume gateway URL on the client's origin keeps the opt-out", \sameOrigin());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            resume = new TlsClientOptionsServer(new NotFoundHandler());
+            resume_url = "wss" + resume.url.substr(5) + "/";
+        }
+    }
+
+    globalTearDown() {
+        delete resume;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the verification opt-outs
+    private list<hash<auto>> optOuts() {
+        return (
+            {"ssl_verify_cert": False},
+            {"accept_all_certs": True},
+            {"ssl_verify_mode": SSL_VERIFY_NONE},
+        );
+    }
+
+    #! returns the error of a connect of the client, which must fail
+    private hash<ExceptionInfo> connectError(ResumeOriginClient c, string what) {
+        bool connected = False;
+        try {
+            c.connect();
+            connected = True;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertFalse(connected, what + ": the connect to a server without a gateway succeeded");
+        return <ExceptionInfo>{"err": "TEST-ERROR", "desc": "connected"};
+    }
+
+    #! returns the text of an error and of the errors that it gives in its argument
+    private string errorText(hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+    }
+
+    otherOrigin() {
+        checkPki();
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            # the client's origin is another one (nothing listens there: it is never connected to)
+            ResumeOriginClient c({"url": "wss://127.0.0.2:1/", "token": "t", "connect_timeout": 10s} + optout);
+            on_exit c.disconnect();
+            c.ready(resume_url);
+            c.preamble();
+            string err = errorText(connectError(c, what));
+            assertRegex("certificate verify failed", err, what + ": the resume server is verified");
+        }
+        # a pinned certificate is that of the client's origin, and is not given to another origin either
+        ResumeOriginClient c({"url": "wss://127.0.0.2:1/", "token": "t", "connect_timeout": 10s,
+            "ssl_pinned_cert": resume.pki.localhost_cert});
+        on_exit c.disconnect();
+        c.ready(resume_url);
+        c.preamble();
+        assertRegex("certificate verify failed", errorText(connectError(c, "pin")), "pin");
+    }
+
+    trusted() {
+        checkPki();
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            ResumeOriginClient c({"url": "wss://127.0.0.2:1/", "token": "t", "connect_timeout": 10s,
+                "ssl_ca_file": resume.pki.ca_file} + optout);
+            on_exit c.disconnect();
+            c.ready(resume_url);
+            c.preamble();
+            # the TLS handshake succeeds: the upgrade fails
+            string err = errorText(connectError(c, what));
+            assertFalse(err =~ /certificate verify failed/, what + ": the resume server is verified with the CA");
+            assertRegex("404", err, what + ": the resume server was reached");
+        }
+    }
+
+    sameOrigin() {
+        checkPki();
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            # the client was given the origin of the resume server: the opt-out applies to it
+            ResumeOriginClient c({"url": resume_url + "gw", "token": "t", "connect_timeout": 10s} + optout);
+            on_exit c.disconnect();
+            c.ready(resume_url);
+            c.preamble();
+            string err = errorText(connectError(c, what));
+            assertFalse(err =~ /certificate verify failed/, what + ": the opt-out applies to the client's origin");
+            assertRegex("404", err, what + ": the resume server was reached");
+        }
+    }
+}

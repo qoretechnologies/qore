@@ -42,6 +42,7 @@
 %requires(reexport) ConnectionProvider >= 1.4
 %requires AsyncSocketIo
 %requires HttpClientIo
+%requires HttpUtil
 %requires Util
 
 %requires json
@@ -96,6 +97,11 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - a verification opt-out of the client (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or an
+      \c ssl_verify_mode without \c SSL_VERIFY_PEER) and its pinned certificate apply only to the origin of the
+      gateway URL that the client was given: a reconnect to a resume gateway URL of another origin, which the gateway
+      chooses, verifies the server's TLS certificate with the trust options of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the log of a reconnect gives the gateway URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a host can close a client and know when its gateway connection is closed and its heartbeat has ended: the client
@@ -617,6 +623,9 @@ public class DiscordWebSocketClient inherits WebSocketClientWithSerialization {
 
         #! Resume gateway URL
         string resume_gateway_url;
+
+        #! The gateway URL that the client was given, whose origin its TLS options are given for (qore#9124)
+        string config_url;
 
         #! The heartbeat of the client's connection, if any; protected by @ref heartbeat_lock
         /** @since DiscordWebSocketClient 1.2
@@ -1336,11 +1345,47 @@ hash<auto> h = ws.getInfo();
             } else {
                 logInfo("Reconnect to %y", get_masked_url(resume_gateway_url));
                 url = setupUrl(resume_gateway_url);
+                # the gateway chooses the URL: a server of another origin is verified (qore#9124)
+                verifyOtherOrigin(url);
                 string http_url = url;
                 http_url =~ s/^ws/http/;
                 http_opts.url = http_url;
             }
         });
+    }
+
+    #! Verifies the server of a gateway URL of another origin than the one that the client was given (qore#9124)
+    /** A verification opt-out of the client (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or an
+        \c ssl_verify_mode without \c SSL_VERIFY_PEER) and its pinned certificate apply only to the origin of the
+        gateway URL that the client was given: for a URL of another origin, such as a resume gateway URL, which the
+        gateway chooses, they are removed from the options of the connections, which then verify the server's TLS
+        certificate with the trust options of the client (as @ref RestClient::rest_tls_options_for_url()
+        "rest_tls_options_for_url()" gives another origin), and they stay removed for the later connections
+
+        @param new_url the gateway URL that the client connects to next
+    */
+    private verifyOtherOrigin(string new_url) {
+        bool same;
+        try {
+            same = HttpRedirectFollower::isSameOrigin(config_url, new_url);
+        } catch (hash<ExceptionInfo> ex) {
+            # a URL that cannot be compared is another origin
+        }
+        if (same) {
+            return;
+        }
+        bool opt_out = (http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN && !http_opts.ssl_verify_cert)
+            || (http_opts.accept_all_certs.typeCode() == NT_BOOLEAN && http_opts.accept_all_certs)
+            || (exists http_opts.ssl_verify_mode && !(http_opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER));
+        if (!opt_out && !exists http_opts.ssl_pinned_cert) {
+            return;
+        }
+        remove http_opts{"accept_all_certs", "ssl_pinned_cert"};
+        if (exists http_opts.ssl_verify_mode) {
+            http_opts.ssl_verify_mode = http_opts.ssl_verify_mode.toInt() | SSL_VERIFY_PEER;
+        }
+        http_opts.ssl_verify_cert = True;
+        logInfo("the gateway URL is on another origin than the client's: its server's TLS certificate is verified");
     }
 
     #! Connects to the server when reconnecting
@@ -1687,6 +1732,8 @@ hash<auto> h = ws.getInfo();
         remove opts.api;
 
         opts.url = setupUrl(opts.url);
+        # the origin that the TLS options of the client are given for (qore#9124)
+        config_url = opts.url;
 
         WebSocketClientWithSerialization::constructorInit(opts);
     }
