@@ -110,6 +110,21 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    # The file that a plain child of this run loads DataProvider from, (what the helpers must load too): the loader
+    # decides it (the module path of the run, which run_tests.sh starts with the AOT modules of the build; a link of the
+    # source qlib directory to the qmod of another build, which the loader replaces with this build's module or skips;
+    # QORE_TEST_SOURCE_MODULES=1; a direct run with no module path of its own), so it is not worked out here.  A helper
+    # that changed the module path of its own (a %prepend-module-path of the source qlib) loads another file.
+    static string getReferenceModuleFile() {
+        string helper = get_script_dir() + "profiler-encoding" + DirSep + "module-file.q";
+        int rc;
+        string output = backquote(sprintf("%s %s 2>/dev/null", TestInterpreter::qore_interpreter(), helper), \rc);
+        if (rc) {
+            throw "REFERENCE-ERROR", sprintf("the reference child failed with exit code %d: %s", rc, output);
+        }
+        return (select output.split("\n"), $1 =~ /^file: /)[0] ?? "";
+    }
+
     profileTest(string charset) {
         string helper = get_script_dir() + "profiler-encoding" + DirSep + "profile-in-encoding.q";
         int rc;
@@ -122,7 +137,12 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
         # an AOT module that cannot initialize falls back to its source with a warning
         assertNRegex("BINARY-MODULE-SOURCE-FALLBACK.*DataProvider|ENCODING-CONVERSION-ERROR", output);
         list<string> lines = select output.split("\n"), $1 =~ /^(module:|markers |type |default )/;
-        assertRegex("^module: (qmod|source)$", lines[0] ?? "", output);
+        # the child must load the module that a plain child of the run loads: the AOT module of the build when the run
+        # provides one
+        string file = (select output.split("\n"), $1 =~ /^file: /)[0] ?? "";
+        string ref = getReferenceModuleFile();
+        assertEq(ref, file, output);
+        assertEq("module: " + (ref =~ /\.qmod$/ ? "qmod" : "source"), lines[0] ?? "", output);
         assertEq(Expected, lines[1..8], charset);
         assertEq("default " + charset, lines[9], "the helper's default encoding");
     }
