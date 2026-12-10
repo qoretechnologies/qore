@@ -2233,9 +2233,14 @@ authenticate();
     (see @ref sandbox_lent_connections), except where a method explicitly enforces connection ownership:
     @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" (and its subclass
     overrides) and @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-    "AbstractRestConnection::processOAuth2TokenResponse()" refuse restricted and tenant callers that do not own the
-    connection (\c PERMISSION-DENIED,
-    <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>).  Code that may not receive the host's secrets (sandboxed code, and code restricted
+    "AbstractRestConnection::processOAuth2TokenResponse()" refuse sandboxed and tenant callers that do not own the
+    connection (\c PERMISSION-DENIED; trusted library code is allowed;
+    <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>; parse-option-restricted callers
+    without a sandbox are covered by
+    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>, and direct access to
+    \c real_opts, \c getConnectionOptions(), \c getRealOptions(), and \c get(False) by
+    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Code that may not receive the
+    host's secrets (sandboxed code, and code restricted
     from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
     only from modules that resolve names for the calling code (see @ref connectionprovider_caller_scoped "Connection
     Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them

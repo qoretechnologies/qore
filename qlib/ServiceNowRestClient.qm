@@ -95,6 +95,10 @@ printf("%Y\n", ans.body);
     @section ServiceNowrestclientrelnotes Release Notes
 
     @subsection ServiceNowrestclientv1_3 ServiceNowRestClient v1.3
+    - @ref ServiceNowRestClient::ServiceNowRestConnection::getOAuth2Options()
+      "ServiceNowRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
+      do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" supports the \c api, \c apikey, and
       \c apikey_header options and raises the ServiceNow errors of error responses, as
       @ref ServiceNowRestClient::ServiceNowRestClient "ServiceNowRestClient" does
@@ -533,7 +537,8 @@ public class ServiceNowRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant and does not own the connection
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
 
         @since %ServiceNowRestClient 1.2
     */
