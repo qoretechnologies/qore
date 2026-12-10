@@ -15,7 +15,7 @@
 
 %exec-class BulkUpsertOperationInvalidEncodingTest
 
-#! The error of an upsert strategy that is not valid in its encoding (qore#9006)
+#! The errors of an upsert strategy and a bulk_load option that are not valid in their encodings (qore#9006)
 /** The value was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
     ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
 */
@@ -27,6 +27,7 @@ class BulkUpsertOperationInvalidEncodingTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("BulkUpsertOperationInvalidEncoding", "1.0") {
         addTestCase("upsert strategy", \upsertStrategy());
+        addTestCase("bulk_load option", \bulkLoad());
         set_return_value(main());
     }
 
@@ -57,6 +58,24 @@ class BulkUpsertOperationInvalidEncodingTest inherits QUnit::Test {
         checkException("BULK-UPSERT-ERROR", "strategy valid", getError(sub () {
             new BulkUpsertOperation(t, {"upsert_strategy": "zz"});
         }), "^invalid upsert strategy code \"zz\", expecting one of: ");
+    }
+
+    bulkLoad() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        foreach string str in (invalidStrings()) {
+            checkException("BULK-SQL-OPERATION-ERROR", "bulk_load " + str.encoding(), getError(sub () {
+                new BulkUpsertOperation(t, {"bulk_load": str});
+            }), "^invalid bulk_load option a string that is not valid in its encoding; expected False, True, or "
+                "\"auto\"$");
+        }
+        checkException("BULK-SQL-OPERATION-ERROR", "bulk_load valid", getError(sub () {
+            new BulkUpsertOperation(t, {"bulk_load": "zz"});
+        }), "^invalid bulk_load option \"zz\"; expected False, True, or \"auto\"$");
+        # a valid value is accepted as before
+        assertEq("BulkUpsertOperation", new BulkUpsertOperation(t, {"bulk_load": "auto"}).className());
     }
 
     #! checks an error: its code and its message, which is valid in its encoding

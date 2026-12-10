@@ -441,8 +441,8 @@ on_error ds.rollback();
                         break;
                     case NT_STRING:
                         if (opts.bulk_load != "auto") {
-                            throw "BULK-SQL-OPERATION-ERROR", sprintf("invalid bulk_load option %y; expected False, "
-                                "True, or \"auto\"", opts.bulk_load);
+                            throw "BULK-SQL-OPERATION-ERROR", sprintf("invalid bulk_load option %s; expected False, "
+                                "True, or \"auto\"", DataProvider::AbstractDataProvider::getErrorValue(opts.bulk_load));
                         }
                         bulk_load_mode = "auto";
                         break;
