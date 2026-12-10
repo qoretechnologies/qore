@@ -52,7 +52,7 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "3.14";
+    version = "3.15";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1869,6 +1869,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_15 DataProvider v3.15
+    - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
+      host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
+      (@ref DataProvider::DataProvider::registerKnownFactories() "registerKnownFactories()" and the others) raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
+      raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy

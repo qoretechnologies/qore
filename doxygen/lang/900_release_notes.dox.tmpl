@@ -145,6 +145,12 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
+    @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
+    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
+    where a module would have been loaded; the host loads the modules that its sandboxes use (see
+    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+    9062</a>).
+
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
     path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
@@ -3079,7 +3085,10 @@
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
-      - see @ref connectionprovider_3_1 for all changes
+      - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
+        another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3118,7 +3127,11 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
       - a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes the records of an
         iterator instead of hanging (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
-      - see @ref dataprovider_v3_12 for all changes
+      - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
+        (see @ref dataprovider_v3_15;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12
+        for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3460,7 +3473,10 @@
         errors of an inspection as bounded structured records with closed reason codes and without error descriptions,
         paths or URLs (see @ref providerindexutil_diagnostics;
         <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
-      - see @ref providerindexutil_v1_3 for all changes
+      - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
+        code that a sandbox governs (see @ref providerindexutil_v1_4;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client

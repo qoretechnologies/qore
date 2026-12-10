@@ -1,0 +1,38 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! orders the steps of scheme-init-deadlock.q (qore#9062)
+%modern
+
+module SchemeInitDeadlockSync {
+    version = "1.0";
+    desc = "orders the steps of the pending scheme initialization deadlock test";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace SchemeInitDeadlockSync {
+public class SchemeInitDeadlockSync {
+    public {
+        #! reaches zero when the initialization of SchemeInitDeadlockY or SchemeInitDeadlockW runs, holding the lock
+        #! of the module loader
+        static Counter in_y(1);
+        #! reaches zero when the host's pending initialization runs
+        static Counter gate(1);
+        #! whether the lookup of SchemeInitDeadlockW resolved the scheme
+        static *bool lookup;
+    }
+
+    #! signals that the initialization of SchemeInitDeadlockY or SchemeInitDeadlockW runs (for the modules, whose
+    #! own code may not use the thread classes)
+    static signalInit() {
+        in_y.dec();
+    }
+
+    #! waits until the host's pending initialization runs
+    static waitGate() {
+        gate.waitForZero();
+    }
+}
+}
