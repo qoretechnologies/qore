@@ -417,6 +417,45 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     return err;
 }
 
+//! Returns true if a value that a pure call returned can replace the call in a constant initializer
+/** A scalar value, or a list or hash of such values: not an object (ex: the iterator that pairIterator() returns),
+    whose state the readers of the constant would share, nor any other node
+*/
+static bool q_is_plain_folded_value(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+        case NT_BOOLEAN:
+        case NT_STRING:
+        case NT_BINARY:
+        case NT_DATE:
+            return true;
+        case NT_LIST: {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                if (!q_is_plain_folded_value(i.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case NT_HASH: {
+            ConstHashIterator i(v.get<const QoreHashNode>());
+            while (i.next()) {
+                if (!q_is_plain_folded_value(i.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext& parse_context) {
     if (!left.isValue() || !m->isPseudo()) {
         return;
@@ -437,18 +476,21 @@ void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext
             }
         }
     }
-    // the node is released when it is replaced with the value
-    SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
     ExceptionSink xsink;
-    ValueEvalOptimizedRefHolder v(this, &xsink);
-    if (xsink) {
-        // not folded: the call raises its exception when the constant is initialized at run time
-        xsink.clear();
-        del.release();
-        return;
+    {
+        ValueEvalOptimizedRefHolder v(this, &xsink);
+        // only a plain value replaces the call; otherwise (an exception, which the call raises when the constant is
+        // initialized at run time, or an object) the call is kept, and the value released here
+        if (!xsink && q_is_plain_folded_value(*v)) {
+            // the node is released when it is replaced with the value
+            SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+            val = v.takeReferencedValue();
+            parse_context.typeInfo = val.getTypeInfo();
+            return;
+        }
     }
-    val = v.takeReferencedValue();
-    parse_context.typeInfo = val.getTypeInfo();
+    // an exception of the call, or of the release of a value that is not folded
+    xsink.clear();
 }
 
 int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& parse_context) {
