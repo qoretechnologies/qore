@@ -161,6 +161,7 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
         \"Datasource::selectTyped()\": r(auto sub () { return ds.selectTyped(Sql).id.toList(); }),
         \"Datasource::selectRowsTyped()\": r(auto sub () { return map $1.id, ds.selectRowsTyped(Sql); }),
         \"Datasource::selectColumnar()\": r(auto sub () { return ds.selectColumnar(Sql).toColumnHash().id; }),
+        \"Datasource::describe()\": e(auto sub () { ds.describe(Sql); }),
         \"call_object_method()\": r(auto sub () { return call_object_method(ds, \"select\", Sql).id; }),
         \"SQLStatement::prepare()\": r(auto sub () {
             SQLStatement st(ds);
@@ -186,6 +187,11 @@ hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string 
             DatasourcePool pool(connstr);
             on_exit pool.rollback();
             return pool.select(Sql).id;
+        }),
+        \"DatasourcePool::selectRows()\": r(auto sub () {
+            DatasourcePool pool(connstr);
+            on_exit pool.rollback();
+            return map $1.id, pool.selectRows(Sql);
         }),
         \"DatasourcePool::exec()\": r(auto sub () {
             DatasourcePool pool(connstr);
@@ -479,7 +485,7 @@ hash<string, string> sub lent(hash<auto> o) {
             "AbstractDatabase::getAlignFunctionSql()", "AbstractDatabase::getAlignProcedureSql()",
             "AbstractDatabase::getAlignSql() views", "DataSchema::alignWithInfo() functions",
             "DataSchema::alignWithInfoInTransaction() functions", "MigrationExecutor::executeMigrations() sql",
-            "AbstractDatabase::makeProcedure()", "Datasource::selectColumnar()", "Datasource::selectTyped()",
+            "AbstractDatabase::makeProcedure()", "Datasource::describe()", "Datasource::selectColumnar()", "Datasource::selectTyped()",
             "Datasource::selectRowsTyped()", "Datasource::vexec()", "Datasource::exec()", "DatasourcePool::exec()",
             "AbstractDatabase::tryExec()", "AbstractTable::tryExec()", "AbstractTable::setupTable() triggers",
             "Table::constructor() check constraints", "AbstractDatabase::makeTable() triggers",
@@ -638,7 +644,7 @@ hash<string, string> sub lent(hash<auto> o) {
     #! it allows it (a driver may not support the SQL of some)
     private checkSqlText(hash<string, string> h, bool raw_sql, string label) {
         # a method of the PostgreSQL driver only is one of the paths there
-        assertEq(h.hasKey("AbstractTable::addTriggerFunction()") ? 61 : 60, h.size(), label + ": the paths");
+        assertEq(h.hasKey("AbstractTable::addTriggerFunction()") ? 63 : 62, h.size(), label + ": the paths");
         foreach hash<auto> i in (h.pairIterator()) {
             if (!raw_sql) {
                 assertEq("DB-SANDBOX-ERROR", i.value, label + ": " + i.key);
