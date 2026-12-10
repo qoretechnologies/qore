@@ -451,9 +451,6 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The program id of the code that created the connection, for owner checks (qore#9213)
         transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
-        #! Per-thread depth of internal ping() -> handlePingSuccess()/handlePingFailed() calls (qore#9213)
-        transient hash<string, int> internal_ping_tids;
-
         #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
         */
@@ -974,21 +971,6 @@ class MyDataProvider inherits AbstractDataProvider {
         date start = now_us();
         last_check = start;
 
-        # Mark the current thread as inside ping() so handlePingSuccess()/handlePingFailed() called by ping() or
-        # pingIntern() (including subclass overrides such as ServerSentEventConnection and WebSocketConnection)
-        # succeed even when ping() was initiated by a restricted or tenant borrower (qore#9213)
-        string tid = string(gettid());
-        {
-            AutoLock al(state_lock);
-            internal_ping_tids{tid} = (internal_ping_tids{tid} ?? 0) + 1;
-        }
-        on_exit {
-            AutoLock al(state_lock);
-            if (--internal_ping_tids{tid} <= 0) {
-                remove internal_ping_tids{tid};
-            }
-        }
-
         try {
             return pingIntern(rv);
         } catch (hash<ExceptionInfo> ex) {
@@ -996,7 +978,7 @@ class MyDataProvider inherits AbstractDataProvider {
             date delta = now_us() - start;
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
-            handlePingFailed(delta, ex);
+            handlePingFailedIntern(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
                 rethrow;
             }
@@ -1036,7 +1018,7 @@ class MyDataProvider inherits AbstractDataProvider {
         date start = now_us();
         pingImpl();
         date delta = now_us() - start;
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,
@@ -2497,12 +2479,8 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        if (!isInternalPingCall()) {
-            if (AbstractConnection::checkCallerMayReceiveConnection(creator_program_id, "connection state")) {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            }
-        }
-        setState(True, "OK", False);
+        checkPingStateOwner();
+        handlePingSuccessIntern(delta);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2515,12 +2493,8 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        if (!isInternalPingCall()) {
-            if (AbstractConnection::checkCallerMayReceiveConnection(creator_program_id, "connection state")) {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            }
-        }
-        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+        checkPingStateOwner();
+        handlePingFailedIntern(delta, ex);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2533,11 +2507,22 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
-        if (!isInternalPingCall()) {
-            if (AbstractConnection::checkCallerMayReceiveConnection(creator_program_id, "connection state")) {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            }
-        }
+        checkPingStateOwner();
+        handlePingFailedIntern(delta, err);
+    }
+
+    #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
+    private:hierarchy handlePingSuccessIntern(date delta) {
+        setState(True, "OK", False);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
+        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    private:hierarchy handlePingFailedIntern(date delta, string err) {
         setState(False, err, True);
     }
 
@@ -3018,7 +3003,6 @@ class MyDataProvider inherits AbstractDataProvider {
         }
         # the copy keeps the forms of the sensitive values that it copied with its options, under a lock of its own
         redaction_cache_lock = new Mutex();
-        internal_ping_tids = {};
     }
 
     #! Returns a private copy of the connection with the file path options that its creator set
@@ -3198,10 +3182,27 @@ class MyDataProvider inherits AbstractDataProvider {
         }
     }
 
-    #! Returns @ref True if the current thread is inside an internal ping() -> handlePingSuccess()/handlePingFailed() call (qore#9213)
-    private:internal bool isInternalPingCall() {
-        AutoLock al(state_lock);
-        return internal_ping_tids{string(gettid())} > 0;
+    #! Enforces that restricted or tenant callers cannot directly change the state of a connection they do not own (qore#9213)
+    private:internal checkPingStateOwner() {
+        if (!SandboxManager::isRestricted()
+            && (!SandboxManager::callerMayReceiveHostSecrets()
+                || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists creator_program_id || !exists caller || caller != creator_program_id) {
+                throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
+                    "not own";
+            }
+            return;
+        }
+        try {
+            SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PERMISSION-DENIED") {
+                throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection that "
+                    "it does not own";
+            }
+            rethrow;
+        }
     }
 
     #! Sets the state of the connection atomically
@@ -3684,7 +3685,6 @@ scheme://user:pass@hostname:port/path
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
             {"proxy": members.opts.proxy});
         creator_program_id = SandboxManager::getCallerProgramId();
-        internal_ping_tids = {};
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
@@ -3699,7 +3699,7 @@ scheme://user:pass@hostname:port/path
 
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
-        "creator_proof", "creator_program_id", "internal_ping_tids", "creator_target", "creator_may_load_classes",
+        "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
         "creator_lent_restrictions");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
