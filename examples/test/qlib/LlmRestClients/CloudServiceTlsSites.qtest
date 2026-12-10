@@ -369,11 +369,12 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         hash<auto> opts = su.iam().getConstructorOptions();
         assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca.pem", opts.ssl_ca_file);
-        # ... which the provider takes from its restclient_options (the trust options only, not an opt-out)
+        # ... which the provider takes from its restclient_options (the trust options only, not an opt-out, which
+        # applies only to the client's own origin: the IAM client verifies its server, qore#9124)
         SignedUrlProbe su2({"gcp_project_id": "p", "restclient_options": {"ssl_ca_path": "/test/ca",
             "ssl_verify_cert": False}});
         opts = su2.iam().getConstructorOptions();
-        assertEq(NOTHING, opts.ssl_verify_cert);
+        assertEq(True, opts.ssl_verify_cert);
         assertEq("/test/ca", opts.ssl_ca_path);
         # the storage client itself verifies by default
         assertEq(NOTHING, gcs.getConstructorOptions().ssl_verify_cert);

@@ -30,6 +30,7 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
     constructor() : QUnit::Test("RestClientIoRedirectTlsOptOut", "1.0") {
         addTestCase("the requests verify the target of a redirect to another origin", \requests());
         addTestCase("the SSE requests verify the target of a redirect to another origin", \sse());
+        addTestCase("the pin and the client certificate apply only to the origin of the client", \originBound());
         set_return_value(main());
     }
 
@@ -55,7 +56,9 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
     }
 
     #! Checks that a call fails in the TLS handshake with the server of origin B (the verification of its certificate)
+    #! and that nothing was sent to B
     private refused(code call, string what) {
+        int b_requests = s.b_requests.getCount();
         # the failure is checked outside the try block, whose regular expression could match its message
         bool reached = False;
         try {
@@ -67,6 +70,7 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
             assertNeq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, msg);
         }
         assertFalse(reached, what + ": the unverified server of the redirect target was accepted");
+        assertEq(b_requests, s.b_requests.getCount(), what + ": nothing was sent to B");
     }
 
     requests() {
@@ -100,6 +104,42 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
             refused(sub () { rest.restGet("x"); }, proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT: restGet()");
             refused(sub () { rest.restGetAsync("x").get(60s); },
                 proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT: restGetAsync()");
+        }
+    }
+
+    #! the pinned certificate and the client certificate of the client apply only to its own origin: the target of a
+    #! redirect to another origin is verified with the trust options of the client, without the pin, and no client
+    #! certificate is presented to it (qore#9124)
+    originBound() {
+        checkServers();
+        hash<auto> client_cert = {"ssl_cert_data": s.pki_a.other_cert, "ssl_key_data": s.pki_a.other_key};
+        foreach string proto in (Protocols) {
+            {
+                RestClientIo rest = newClient(proto, {"ssl_pinned_cert": s.pki_a.localhost_cert},
+                    {"ssl_ca_file": s.pki_b.ca_file});
+                on_exit rest.close();
+                assertEq("A-OK", rest.restGet("same").body, proto + ": the pin applies to A");
+                assertEq("B-OK", rest.restGet("x").body, proto + ": the pin of A is not applied to B");
+                assertEq("B-OK", rest.restGetAsync("x").get(60s).body, proto + ": async");
+            }
+            {
+                RestClientIo rest = newClient(proto, {"ssl_pinned_cert": s.pki_a.localhost_cert});
+                on_exit rest.close();
+                refused(sub () { rest.restGet("x"); }, proto + ": the pin of A without trust");
+                refused(sub () { rest.restGetAsync("x").get(60s); }, proto + ": async: the pin of A without trust");
+            }
+            {
+                # premise: B sees the client certificate of a client of B
+                RestClientIo direct({"url": s.b_cert_url, "data": "text", "protocol": proto,
+                    "ssl_ca_file": s.pki_b.ca_file} + client_cert);
+                on_exit direct.close();
+                assertEq("B-CERT", direct.restGet("cert").body, proto + ": direct");
+                RestClientIo rest = newClient(proto, {"accept_all_certs": True},
+                    {"ssl_ca_file": s.pki_b.ca_file} + client_cert);
+                on_exit rest.close();
+                assertEq("B-NO-CERT", rest.restGet("cert").body, proto + ": redirect");
+                assertEq("B-NO-CERT", rest.restGetAsync("cert").get(60s).body, proto + ": async redirect");
+            }
         }
     }
 

@@ -32,6 +32,7 @@ class HttpClientRedirectTlsOptOutTest inherits QUnit::Test {
         addTestCase("an unverified connection is not reused for a redirect", \reuse());
         addTestCase("the poll operation and the response stream verify the target", \pollAndStream());
         addTestCase("the target is verified in the tolerant process-wide mode", \tolerantMode());
+        addTestCase("the pin and the client certificate apply only to the origin of the request", \originBound());
         set_return_value(main());
     }
 
@@ -59,7 +60,9 @@ class HttpClientRedirectTlsOptOutTest inherits QUnit::Test {
     }
 
     #! Checks that a call fails in the TLS handshake with the server of origin B (the verification of its certificate)
+    #! and that nothing was sent to B
     private refused(code call, string what) {
+        int b_requests = s.b_requests.getCount();
         # the failure is checked outside the try block, whose regular expression could match its message
         bool reached = False;
         try {
@@ -71,6 +74,7 @@ class HttpClientRedirectTlsOptOutTest inherits QUnit::Test {
             assertNeq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, msg);
         }
         assertFalse(reached, what + ": the unverified server of the redirect target was accepted");
+        assertEq(b_requests, s.b_requests.getCount(), what + ": nothing was sent to B");
     }
 
     crossOrigin() {
@@ -200,6 +204,49 @@ class HttpClientRedirectTlsOptOutTest inherits QUnit::Test {
                 on_exit mgr.closeAll();
                 refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, what);
                 refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); }, what + ": async");
+            }
+        }
+    }
+
+    #! the pinned certificate and the client certificate of the manager apply only to the origin of the request: the
+    #! target of a redirect to another origin is verified with the trust options of the manager, without the pin, and
+    #! no client certificate is presented to it (qore#9124)
+    originBound() {
+        checkServers();
+        SSLCertificate client_cert(s.pki_a.other_cert);
+        SSLPrivateKey client_pk(s.pki_a.other_key);
+        foreach string proto in (Protocols) {
+            # the pin of A: B is verified with the CA of B, not with the pin
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto,
+                    "ssl_pinned_cert": s.pki_a.localhost_cert, "ssl_ca_file": s.pki_b.ca_file});
+                on_exit mgr.closeAll();
+                assertTrue(mgr.hasOriginBoundTlsOptions(), proto);
+                assertFalse(mgr.hasTlsVerificationOptOut(), proto);
+                assertEq("A-OK", mgr.request(s.a_url, "GET", "/same").body, proto + ": the pin applies to A");
+                hash<auto> resp = mgr.request(s.a_url, "GET", "/x");
+                assertEq("B-OK", resp.body, proto + ": the pin of A is not applied to B");
+                assertEq("B-OK", mgr.requestAsync(s.a_url, "GET", "/x").get(60s).body, proto + ": async");
+            }
+            # the pin of A without the CA of B: B cannot be verified, and nothing is sent to it
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto,
+                    "ssl_pinned_cert": s.pki_a.localhost_cert});
+                on_exit mgr.closeAll();
+                refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, proto + ": the pin of A without trust");
+                refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); },
+                    proto + ": async: the pin of A without trust");
+            }
+            # the client certificate is presented to the origin of the request only
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto, "accept_all_certs": True,
+                    "ssl_ca_file": s.pki_b.ca_file, "client_cert": client_cert, "client_pk": client_pk});
+                on_exit mgr.closeAll();
+                # premise: B sees the client certificate of a request to B
+                assertEq("B-CERT", mgr.request(s.b_cert_url, "GET", "/cert").body, proto + ": direct");
+                assertEq("B-NO-CERT", mgr.request(s.a_url, "GET", "/cert").body, proto + ": redirect");
+                assertEq("B-NO-CERT", mgr.requestAsync(s.a_url, "GET", "/cert").get(60s).body,
+                    proto + ": async redirect");
             }
         }
     }

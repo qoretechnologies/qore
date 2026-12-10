@@ -319,8 +319,9 @@ if (state == HttpClientConnectionState::Draining) {
       options of a client (@ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions") and names an invalid one
       without its value, so that the clients that create a connection manager keep all of them
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - a verification opt-out of a connection manager applies only to the origin of the original request of a redirect
-      chain: the server of a redirect target of another origin is verified
+    - a verification opt-out, a pinned certificate and a client certificate of a connection manager apply only to
+      the origin of the original request of a redirect chain: the server of a redirect target of another origin is
+      verified with the trust options of the manager, and no client certificate is presented to it
       (@ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()";
       <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */

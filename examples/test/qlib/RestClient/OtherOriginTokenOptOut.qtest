@@ -66,6 +66,7 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
         addTestCase("RestClientIo: the non-blocking token request", \restClientIoPoll());
         addTestCase("RestClientIo: a shared manager bound to TLS credentials", \restClientIoBound());
         addTestCase("a token endpoint on the origin of the client keeps the opt-out", \sameOrigin());
+        addTestCase("the client certificate is not presented to a token endpoint of another origin", \clientCert());
         set_return_value(main());
     }
 
@@ -104,6 +105,12 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
     #! the verification opt-outs of RestClient (HTTPClient takes only ssl_verify_cert)
     private list<hash<auto>> restClientOptOuts() {
         return ({"ssl_verify_cert": False}, {"ssl_verify_cert": "no"});
+    }
+
+    #! the TLS options of a client that apply only to its own origin: its opt-outs and the pin of its server, which
+    #! does not verify the token endpoint, which is verified with the trust options of the client (qore#9124)
+    private list<hash<auto>> originBound(list<hash<auto>> optouts) {
+        return optouts + ({"ssl_pinned_cert": api.pki.localhost_cert},);
     }
 
     #! the verification opt-outs of RestClientIo
@@ -147,7 +154,7 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientBlocking() {
         checkPki();
-        foreach hash<auto> optout in (restClientOptOuts()) {
+        foreach hash<auto> optout in (originBound(restClientOptOuts())) {
             string what = sprintf("%y", optout);
             {
                 RestClient rc(oauth2Options() + optout, True);
@@ -167,7 +174,7 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientPoll() {
         checkPki();
-        foreach hash<auto> optout in (restClientOptOuts()) {
+        foreach hash<auto> optout in (originBound(restClientOptOuts())) {
             string what = sprintf("%y", optout);
             {
                 RestClient rc(oauth2Options() + optout, True);
@@ -183,7 +190,7 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientIoBlocking() {
         checkPki();
-        foreach hash<auto> optout in (restClientIoOptOuts()) {
+        foreach hash<auto> optout in (originBound(restClientIoOptOuts())) {
             string what = sprintf("%y", optout);
             {
                 RestClientIo rcio(oauth2Options() + optout + {"skip_login": True});
@@ -199,7 +206,7 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientIoPoll() {
         checkPki();
-        foreach hash<auto> optout in (restClientIoOptOuts()) {
+        foreach hash<auto> optout in (originBound(restClientIoOptOuts())) {
             string what = sprintf("%y", optout);
             code poll = auto sub (RestClientIo rcio) {
                 hash<auto> h = rcio.startOAuth2PollRefreshToken();
@@ -221,7 +228,8 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientIoBound() {
         checkPki();
-        foreach hash<auto> optout in (({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE})) {
+        foreach hash<auto> optout in (({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE},
+                {"ssl_pinned_cert": api.pki.localhost_cert})) {
             string what = sprintf("%y", optout);
             HttpClientConnectionManager bound(cast<hash<HttpClientConnectionManagerOptions>>({
                 "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
@@ -263,5 +271,51 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
             on_exit rcio.close();
             accepted(sub () { rcio.restGet("/api"); }, sprintf("RestClientIo %y", optout));
         }
+    }
+    #! the client certificate of a client is presented to its own origin only: a token endpoint of another origin that
+    #! requires a client certificate refuses the token request, which does not reach it (qore#9124)
+    clientCert() {
+        checkPki();
+        string token_url = tok.mtls_url + "/token";
+        hash<auto> trust = {"ssl_ca_file": tok.pki.ca_file};
+        list<hash<auto>> certs = (
+            {"ssl_cert_data": tok.client_cert, "ssl_key_data": tok.client_key},
+            {"ssl_cert_path": tok.client_cert_file, "ssl_key_path": tok.client_key_file},
+        );
+        foreach hash<auto> cert in (certs) {
+            string what = sprintf("%y", cert.firstKey());
+            # premise: the token endpoint is reached with the client certificate by a client of its origin
+            {
+                RestClient rc(oauth2Options(token_url) + trust + cert + {"url": tok.mtls_url}, True);
+                accepted(\rc.getNewToken(), "RestClient: own origin: " + what);
+                RestClientIo rcio(oauth2Options(token_url) + trust + cert + {"url": tok.mtls_url,
+                    "skip_login": True});
+                on_exit rcio.close();
+                accepted(sub () { rcio.restGet("/api"); }, "RestClientIo: own origin: " + what);
+            }
+            {
+                RestClient rc(oauth2Options(token_url) + trust + cert, True);
+                notReached(\rc.getNewToken(), "RestClient: " + what);
+                notReached(sub () { runPoll(rc.startOAuth2PollSendRecv()); }, "RestClient: non-blocking: " + what);
+            }
+            {
+                RestClientIo rcio(oauth2Options(token_url) + trust + cert + {"skip_login": True});
+                on_exit rcio.close();
+                notReached(sub () { rcio.restGet("/api"); }, "RestClientIo: " + what);
+            }
+        }
+    }
+
+    #! Checks that the token request fails and does not reach the token endpoint
+    private notReached(code call, string what) {
+        int hits = token_handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertFalse(reached, what + ": the token request was made with the client certificate");
+        assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");
     }
 }

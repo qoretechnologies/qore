@@ -2506,7 +2506,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                         evictDeadConnections(url);
                         # h2c failure on plain HTTP → fall back to h1 for this host
-                        handleProtocolFallback(url, ex.err, ex.arg);
+                        handleProtocolFallback(url, ex.err, ex.arg, stream);
                     } else {
                         log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)",
                             ex.err, retries, max_retries);
@@ -4419,7 +4419,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private:internal hash<auto> parseAcquisitionUrl(string url, *bool verify_tls) {
         hash<UrlInfo> url_info = parseRequestUrl(url);
-        if (verify_tls && url_info.protocol == "https" && hasTlsVerificationOptOut()) {
+        if (verify_tls && url_info.protocol == "https" && hasOriginBoundTlsOptions()) {
             return url_info + {"verify_tls": True};
         }
         return url_info;
@@ -4438,16 +4438,33 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.accept_all_certs || (exists opts.ssl_verify_mode && !(opts.ssl_verify_mode & SSL_VERIFY_PEER));
     }
 
+    #! Returns @ref True if this manager has TLS options that apply only to the origin that they are given for
+    /** These are a verification opt-out (see @ref hasTlsVerificationOptOut()), a pinned certificate
+        (\c ssl_pinned_cert) and a client certificate or key (\c client_cert, \c client_pk) of the options of the
+        manager (not the credentials bound to origins with \c origin_tls_credentials, which govern the origins
+        themselves)
+
+        @return @ref True if this manager has TLS options that apply only to the origin that they are given for
+
+        @since HttpClientIo 1.0 (qore#9124)
+    */
+    bool hasOriginBoundTlsOptions() {
+        return hasTlsVerificationOptOut() || exists opts.ssl_pinned_cert || exists opts.client_cert
+            || exists opts.client_pk;
+    }
+
     #! Returns @ref True if the server of the current target of a redirect chain is verified whatever the opt-out of
     #! this manager
-    /** The verification opt-out of this manager (see @ref hasTlsVerificationOptOut()) applies to the origin of the
-        original request of a redirect chain only: the connection to a target of another origin (scheme, host and
-        port), to which the server of the original request redirected the request, verifies the server's TLS
-        certificate with the trust options of this manager (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and
-        \c ssl_pinned_cert, or the system's CA certificates), and a server that cannot be verified fails the request
-        with the error of its TLS handshake (qore#9124).  Such a connection is not shared with the connections that
-        the opt-out applies to (see @ref getPoolKey()); a request whose original target is of that origin keeps the
-        opt-out, as does a redirect to the origin of the original request
+    /** The verification opt-out, the pinned certificate and the client certificate of this manager (see
+        @ref hasOriginBoundTlsOptions()) apply to the origin of the original request of a redirect chain only: the
+        connection to a target of another origin (scheme, host and port), to which the server of the original request
+        redirected the request, verifies the server's TLS certificate with the trust options of this manager
+        (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store, or the system's CA certificates), without the pin,
+        and presents no client certificate of the options of the manager (the credentials bound to origins with
+        \c origin_tls_credentials govern the origins themselves); a server that cannot be verified fails the request
+        with the error of its TLS handshake, before anything is sent to it (qore#9124).  Such a connection is not
+        shared with the connections that these options apply to (see @ref getPoolKey()); a request whose original
+        target is of that origin keeps them, as does a redirect to the origin of the original request
 
         @param rf the redirect state of the request
 
@@ -4457,7 +4474,7 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0 (qore#9124)
     */
     bool verifiesRedirectTarget(HttpRedirectFollower rf) {
-        return !rf.isOriginalOrigin() && hasTlsVerificationOptOut();
+        return !rf.isOriginalOrigin() && hasOriginBoundTlsOptions();
     }
 
     #! Returns the TLS verification mode of a new connection to a parsed URL
@@ -4467,6 +4484,26 @@ printf("%d connection(s) migrated\n", migrated);
             return (opts.ssl_verify_mode ?? 0) | SSL_VERIFY_PEER;
         }
         return opts.ssl_verify_mode;
+    }
+
+    #! Returns the pinned certificate of a new connection to a parsed URL
+    private:internal *SSLCertificate getConnectionPinnedCert(hash<auto> url_info) {
+        # the pin applies only to the origins of the requests that the options apply to (qore#9124)
+        return HttpClientConnectionManager::verifiesTls(url_info) ? NOTHING : opts.ssl_pinned_cert;
+    }
+
+    #! Returns the client certificate of a new connection to a parsed URL
+    private:internal *SSLCertificate getConnectionClientCert(hash<auto> url_info) {
+        # the client certificate of the options is not presented to the target of a redirect to another origin
+        # (qore#9124)
+        return origin_tls_credentials.cert
+            ?? (HttpClientConnectionManager::verifiesTls(url_info) ? NOTHING : opts.client_cert);
+    }
+
+    #! Returns the client key of a new connection to a parsed URL
+    private:internal *SSLPrivateKey getConnectionClientKey(hash<auto> url_info) {
+        return origin_tls_credentials.key
+            ?? (HttpClientConnectionManager::verifiesTls(url_info) ? NOTHING : opts.client_pk);
     }
 
     #! Returns the accept_all_certs setting of a new connection to a parsed URL
@@ -5081,9 +5118,9 @@ printf("%d connection(s) migrated\n", migrated);
         hash<auto> target = getTlsTarget(url_info);
         HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
         return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, getConnectionVerifyMode(url_info),
-            getConnectionAcceptAll(url_info), proxy_info, origin_tls_credentials.cert ?? opts.client_cert,
-            origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
-            opts.ssl_pinned_cert);
+            getConnectionAcceptAll(url_info), proxy_info, getConnectionClientCert(url_info),
+            getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
+            getConnectionPinnedCert(url_info));
     }
 
     #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
@@ -5096,8 +5133,8 @@ printf("%d connection(s) migrated\n", migrated);
         return new Http2ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
             proxy_info,
-            origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, opts.ssl_pinned_cert);
+            getConnectionClientCert(url_info), getConnectionClientKey(url_info),
+            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, getConnectionPinnedCert(url_info));
     }
 
     #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
@@ -5108,8 +5145,8 @@ printf("%d connection(s) migrated\n", migrated);
         HttpClientCallerExemption exemption = getExemption(url_info);
         return new Http3ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
-            origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families, opts.ssl_pinned_cert);
+            getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path,
+            opts.ssl_trust_store, NOTHING, avoid_families, getConnectionPinnedCert(url_info));
     }
 
     #! Internal: creates a connection for an explicitly selected or cached protocol
@@ -8080,7 +8117,7 @@ printf("%d connection(s) migrated\n", migrated);
                     state.retries, max_retries);
                 evictDeadConnections(url);
                 # h2c failure on plain HTTP → fall back to h1 for this host
-                handleProtocolFallback(url, ex.err, ex.arg);
+                handleProtocolFallback(url, ex.err, ex.arg, stream);
             } else {
                 log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)", ex.err, state.retries, max_retries);
             }
@@ -8471,13 +8508,23 @@ printf("%d connection(s) migrated\n", migrated);
         error can have any type (ex: the \c errno of a request refused before
         it was sent), and it is then not used
     */
-    private handleProtocolFallback(string url, string err, auto err_arg) {
+    private handleProtocolFallback(string url, string err, auto err_arg, *HttpClientStreamHandle stream) {
         # Skip during shutdown — see evictDeadConnections() for rationale.
         if (shutdown) {
             return;
         }
         hash<UrlInfo> url_info = parseRequestUrl(url);
-        string key = getPoolKey(url_info);
+        # the protocol is cached for the pool of the failed connection: a connection that verifies the server whatever
+        # the opt-out of the manager is in a pool of its own (qore#9124)
+        *string key;
+        if (stream) {
+            try {
+                key = stream.getConnection().getPoolKey();
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection of a manager that restricted code does not own: the key of the URL
+            }
+        }
+        key = key ?? getPoolKey(url_info);
 
         if (url_info.protocol != "https" && isH2cIncompatible(err)) {
             # Plain HTTP: h2c failed → server doesn't support HTTP/2 prior knowledge

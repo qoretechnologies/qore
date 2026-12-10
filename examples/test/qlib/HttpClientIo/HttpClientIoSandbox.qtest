@@ -218,8 +218,9 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
             "enable_http3": True,
             "accept_all_certs": True,
             # the server of the target of a redirect to another origin is verified whatever the opt-out of the manager,
-            # with its trust options (qore#9124): the servers' certificate is pinned
-            "ssl_pinned_cert": TestCertificates::CertPem,
+            # with its trust options (qore#9124): a trust store with the servers' certificate (a pin would apply only
+            # to the origin of the request)
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
             "connect_timeout": 30s,
             "request_timeout": 60s,
             "max_request_retries": retries,

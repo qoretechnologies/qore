@@ -224,14 +224,15 @@ resp = rc.restGet("/api/data");
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release
-    - a verification opt-out of the client applies only to the origin of the original request of a redirect chain:
-      the server of a redirect target of another origin is verified, in every request API
+    - a verification opt-out, a pinned certificate and a client certificate of the client apply only to the origin
+      of the original request of a redirect chain: the server of a redirect target of another origin is verified with
+      the trust options of the client, in every request API
       (@ref restclientio_redirects; <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the blocking OAuth2 token request to a token endpoint of another origin is made as the non-blocking one, with
       a client whose TLS options are those that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
       gives that origin, and a token request to another origin through a shared connection manager that is bound to
-      TLS credentials and turns off TLS verification is refused with \c OAUTH2-ERROR: the client secret is never sent
-      to a server that is not verified (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+      TLS credentials and has TLS options of the client's origin only is refused with \c OAUTH2-ERROR: the client
+      secret is never sent to a server that is not verified (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Main namespace for the RestClientIo module
@@ -791,10 +792,11 @@ hash<RestResponseInfo> resp = f.get(30s);
         and signing); a redirect repeats it as prepared, sending the \c Host header, the headers that carry
         credentials and the headers declared sensitive only to the origin of the original request.  A verification
         opt-out of the client (\c ssl_verify_cert @ref False "False", an \c ssl_verify_mode without
-        \c SSL_VERIFY_PEER, \c accept_all_certs) applies only to the origin of the original request: the server of a
-        redirect target of another origin is verified with the trust options of the client (\c ssl_ca_file,
-        \c ssl_ca_path, \c ssl_trust_store, \c ssl_pinned_cert), and a server that cannot be verified fails the
-        request with the error of its TLS handshake (see
+        \c SSL_VERIFY_PEER, \c accept_all_certs), its pinned certificate and its client certificate apply only to the
+        origin of the original request: the server of a redirect target of another origin is verified with the trust
+        options of the client (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA certificates),
+        no client certificate is presented to it, and a server that cannot be verified fails the request with the
+        error of its TLS handshake, before anything is sent to it (see
         @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()").  The
         response hash gives the final URL in \c effective_url and the redirects followed in \c redirects; a redirect
         that cannot be followed raises \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
@@ -3833,13 +3835,22 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @return a hash with the \c future and \c stream keys
 
-            @note this method acquires the stream for the origin with the options of this client; use
-            submitRedirectFollowerAttemptWithNotifier() to follow a redirect, so that the server of a target of another
-            origin is verified whatever the opt-out of this client (qore#9124)
+            @note this method acquires the stream for the origin with the options of this client; a redirect is
+            followed with it, so that a subclass can override it, unless the server of the target is verified whatever
+            the opt-out, the pin and the client certificate of this client (see verifiesRedirectTarget()): such a
+            target is reached with submitRedirectFollowerAttemptWithNotifier() (qore#9124)
         */
         hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path,
                 *hash<auto> hdr, *data body, EventNotifier notifier) {
             return submitRedirectAttemptIntern(origin, method, path, hdr, body, notifier);
+        }
+
+        #! Returns True if the server of the current target of a redirect follower is verified whatever the opt-out
+        #! of this client
+        /** See @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() (qore#9124)
+        */
+        bool verifiesRedirectTarget(HttpRedirectFollower rf) {
+            return mgr.verifiesRedirectTarget(rf);
         }
 
         #! Submits the current request of a redirect follower for RestClientIoAsyncRequestOperation
@@ -4334,19 +4345,21 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the connection manager of this client is bound to TLS
             credentials and the token endpoint is on an origin that they are not bound to
             @throw OAUTH2-ERROR the connection manager of this client is bound to TLS credentials and turns off the
-            verification of the server's TLS certificate, and the token endpoint is on another origin than this client
+            verification of the server's TLS certificate or has a pinned certificate or a client certificate, and the
+            token endpoint is on another origin than this client
         */
         private:internal RestClientIo getOAuth2TokenClient(string base_url_str, *string signer_header) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
             if (mgr.hasBoundTlsCredentials()) {
                 mgr.checkTlsCredentialOrigin(base_url_str);
-                # the verification opt-out of the manager applies only to the origin of this client: the client secret
-                # is not sent to a server of another origin that is not verified (qore#9124)
-                if (mgr.hasTlsVerificationOptOut() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
+                # the verification opt-out and the pin of the manager apply only to the origin of this client: the
+                # client secret is not sent to a server of another origin that is not verified (qore#9124)
+                if (mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
                     throw "OAUTH2-ERROR", "the OAuth2 token endpoint is on another origin than the client, and the "
-                        "connection manager of the client, which is bound to TLS credentials, turns off the "
-                        "verification of the server's TLS certificate (accept_all_certs, or an ssl_verify_mode without "
-                        "SSL_VERIFY_PEER): the token request is not made to an unverified server";
+                        "connection manager of the client, which is bound to TLS credentials, has TLS options that "
+                        "apply only to the origin of the client (accept_all_certs, an ssl_verify_mode without "
+                        "SSL_VERIFY_PEER, ssl_pinned_cert, client_cert or client_pk): the token request is not made to "
+                        "an unverified server";
                 }
                 token_mgr = mgr;
             }
@@ -4364,6 +4377,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # verified, also whatever the process-wide mode when the client has a pin or a verification setting
                 # (qore#8723, qore#9124)
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
+                # the proxy and the timeouts of this client (qore#9124)
+                foreach string opt in (("proxy", "connect_timeout", "timeout")) {
+                    if (exists saved_opts{opt}) {
+                        token_opts{opt} = saved_opts{opt};
+                    }
+                }
                 # defence in depth: the client's own manager does not follow redirects either, as it is public
                 # (getConnectionManager()) and its own requests (request(), requestAsync(), poll operations) do not
                 # take the client's request limit; the manager's limit caps a limit that such a request asks for, also
@@ -6147,7 +6166,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
             req_opts.max_redirects = 0;
             hash<auto> raw;
-            if (HttpRedirectFollower::isSameOrigin(url, base_url)) {
+            if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, base_url)) {
                 raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
             } else {
                 # a token endpoint on another origin is reached as by the non-blocking token request, with a client
@@ -7940,7 +7959,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         state = SPS_IO_WAITING;
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
-            hash<auto> result = rcio.submitRedirectFollowerAttemptWithNotifier(rf, io_notifier);
+            # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124);
+            # otherwise the request goes through submitRedirectAttemptWithNotifier(), which a subclass can override
+            hash<auto> result = rcio.verifiesRedirectTarget(rf)
+                ? rcio.submitRedirectFollowerAttemptWithNotifier(rf, io_notifier)
+                : rcio.submitRedirectAttemptWithNotifier(rf.getOrigin(), rf.getMethod(), rf.getPath(),
+                    rf.getHeaders(), rf.getBody(), io_notifier);
             connector.submitted();
             setPendingRequest(result.future, result.stream);
             sent = clock_get_monotonic_us();

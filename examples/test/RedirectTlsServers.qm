@@ -1,5 +1,5 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# @file RedirectTlsServers.qm TLS servers of two origins, the first redirecting to the second, for the tests of the TLS verification of redirect targets
+# @file RedirectTlsServers.qm TLS servers of two origins for the tests of the TLS verification of redirect targets
 
 /*  RedirectTlsServers.qm Copyright 2026 Qore Technologies, s.r.o.
 
@@ -45,10 +45,12 @@ module RedirectTlsServers {
     - \c /same: 302 to \c /final of origin A
     - \c /final: 200 with the body \c "A-OK"
     - \c /sse: 302 to \c /sse of origin B
+    - \c /cert: 302 to \c /cert of the listener of B that requests a client certificate (@ref b_cert_url)
     - any other path: 302 to \c /b of origin B
 
-    Origin B answers \c /sse with an event stream of one event (\c landed), and any other path with 200 and the
-    body \c "B-OK".  Both offer HTTP/1.1, HTTP/2 and HTTP/3.
+    Origin B answers \c /sse with an event stream of one event (\c landed), \c /cert with 200 and the body
+    \c "B-CERT" if the client presented a certificate or \c "B-NO-CERT" if it did not, and any other path with 200
+    and the body \c "B-OK".  Both offer HTTP/1.1, HTTP/2 and HTTP/3.
 */
 public class RedirectTlsServers {
     public {
@@ -60,6 +62,10 @@ public class RedirectTlsServers {
         string a_url;
         #! The URL of origin B, without a path
         string b_url;
+        #! The number of the requests that B received
+        Counter b_requests();
+        #! The URL of another listener of B, which requests a client certificate (and accepts any), without a path
+        string b_cert_url;
     }
 
     private {
@@ -81,11 +87,19 @@ public class RedirectTlsServers {
         pki_a = new ServiceTlsPki(tmp.path + "/a");
         pki_b = new ServiceTlsPki(tmp.path + "/b");
 
-        b = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("redirect-tls-b", LoggerLevel::getLevelError())});
-        b.setDefaultHandler("b", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path) {
+        b = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("redirect-tls-b", LoggerLevel::getLevelError()),
+        });
+        Counter b_requests = self.b_requests;
+        b.setDefaultHandler("b", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path, hash<auto> cx) {
+            b_requests.inc();
             if (path =~ /^\/?sse/) {
                 return <HttpResponseInfo>{"code": 200, "body": "event: landed\ndata: {\"x\": 1}\n\n",
                     "hdr": {"Content-Type": "text/event-stream"}};
+            }
+            if (path =~ /^\/?cert/) {
+                return <HttpResponseInfo>{"code": 200, "body": cx."client-cert" ? "B-CERT" : "B-NO-CERT",
+                    "hdr": {"Content-Type": "text/plain"}};
             }
             return <HttpResponseInfo>{"code": 200, "body": "B-OK", "hdr": {"Content-Type": "text/plain"}};
         }));
@@ -93,16 +107,27 @@ public class RedirectTlsServers {
             "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki_b.localhost_cert),
             "key": new SSLPrivateKey(pki_b.localhost_key),
         }).port);
+        b_cert_url = sprintf("https://127.0.0.1:%d", b.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki_b.localhost_cert),
+            "key": new SSLPrivateKey(pki_b.localhost_key), "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER, "ssl_accept_all_certs": True,
+        }).port);
 
-        a = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("redirect-tls-a", LoggerLevel::getLevelError())});
+        a = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("redirect-tls-a", LoggerLevel::getLevelError()),
+        });
         string b_target = b_url + "/b";
         string b_sse = b_url + "/sse";
-        a.setDefaultHandler("a", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path) {
+        string b_cert = b_cert_url + "/cert";
+        a.setDefaultHandler("a", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path, hash<auto> cx) {
             if (path =~ /^\/?same/) {
                 return <HttpResponseInfo>{"code": 302, "hdr": {"Location": "/final"}, "body": ""};
             }
             if (path =~ /^\/?sse/) {
                 return <HttpResponseInfo>{"code": 302, "hdr": {"Location": b_sse}, "body": ""};
+            }
+            if (path =~ /^\/?cert/) {
+                return <HttpResponseInfo>{"code": 302, "hdr": {"Location": b_cert}, "body": ""};
             }
             if (path =~ /^\/?final/) {
                 return <HttpResponseInfo>{"code": 200, "body": "A-OK", "hdr": {"Content-Type": "text/plain"}};
@@ -137,6 +162,6 @@ class RedirectTlsHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
-        return answer(hdr.path ?? "");
+        return answer(hdr.path ?? "", cx);
     }
 }
