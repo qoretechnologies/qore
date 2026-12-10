@@ -4006,7 +4006,7 @@ public:
 // base constructor evaluated argument node; created locally at run time
 class BCEANode {
 public:
-   const QoreProgramLocation* loc;
+   const QoreProgramLocation* loc = nullptr;
    QoreListNode* args = nullptr;
    const AbstractQoreFunctionVariant* variant = nullptr;
    bool execed = false;

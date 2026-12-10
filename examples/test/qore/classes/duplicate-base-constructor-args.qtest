@@ -78,6 +78,21 @@ class DC inherits DA {
     }
 }
 
+class DBNoCtor inherits DA {
+}
+
+class DNoCtorLeft inherits DBNoCtor, DC {
+    constructor() {
+        Log::log += "DNoCtorLeft()";
+    }
+}
+
+class DNoCtorRight inherits DC, DBNoCtor {
+    constructor() {
+        Log::log += "DNoCtorRight()";
+    }
+}
+
 class DDerivedWins inherits DB, DC, DA {
     constructor() : DB(), DC(), DA(100) {
         Log::log += "DDerivedWins()";
@@ -188,9 +203,21 @@ class WalkBranch2 inherits MidNoCtor {
     }
 }
 
+class WalkBranch3 inherits MidNoCtor {
+    constructor() : MidNoCtor() {
+        Log::log += "WalkBranch3()";
+    }
+}
+
 class XWalkThenInit inherits WalkBranch1, WalkBranch2, Q {
     constructor() : Q(77) {
         Log::log += "XWalkThenInit()";
+    }
+}
+
+class XWalkDup inherits WalkBranch1, WalkBranch2, WalkBranch3, Q {
+    constructor() : Q(88) {
+        Log::log += "XWalkDup()";
     }
 }
 
@@ -244,11 +271,8 @@ class XIgnoredThrows inherits PThrows, Q {
     }
 }
 
-# --- 8. Duplicate base in the same constructor's argument list ---
-class XSameCtorDup inherits Q {
-    constructor() : Q(rec("first", 11)), Q(rec("second", 22)) {
-    }
-}
+# --- 8. Duplicate base in the same constructor's argument list & constructor-less base with args ---
+# (tested via dynamic Program::parse() because both are parse errors)
 
 class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
     constructor() : Test("DuplicateBaseConstructorArgsTest", "1.0") {
@@ -259,7 +283,10 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
         addTestCase("intermediate class without constructor", \noCtorIntermediateTest());
         addTestCase("ignored argument expressions are not evaluated (side effects)", \sideEffectsTest());
         addTestCase("exceptions in winning vs ignored argument expressions", \exceptionsTest());
-        addTestCase("duplicate base class in same constructor argument list", \sameCtorDuplicateTest());
+        addTestCase("duplicate base class in same constructor argument list is a parse error",
+            \sameCtorDuplicateTest());
+        addTestCase("arguments to constructor-less base class are a parse error",
+            \noCtorBaseArgsParseErrorTest());
         set_return_value(main());
     }
 
@@ -290,6 +317,18 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
         DLeftNoArgs d3();
         assertEq(0, d3.val);
         assertEq(("DA(0)", "DBNoArgs()", "DC()", "DLeftNoArgs()"), Log::log);
+
+        # B2: B has no constructor, C : A(20); D inherits B, C constructs A once on B's branch with 0,
+        # ignoring C's later list; D2 inherits C, B constructs A on C's branch with 20
+        resetLogs();
+        DNoCtorLeft d4();
+        assertEq(0, d4.val);
+        assertEq(("DA(0)", "DC()", "DNoCtorLeft()"), Log::log);
+
+        resetLogs();
+        DNoCtorRight d5();
+        assertEq(20, d5.val);
+        assertEq(("DA(20)", "DC()", "DNoCtorRight()"), Log::log);
     }
 
     threeLevelTest() {
@@ -329,6 +368,13 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
         XWalkThenInit c();
         assertEq(77, c.val);
         assertEq(("Q(77)", "WalkBranch1()", "WalkBranch2()", "XWalkThenInit()"), Log::log);
+
+        # S1 (M3): constructor-less MidNoCtor walked first via WalkBranch1, then listed by both
+        # WalkBranch2 and WalkBranch3
+        resetLogs();
+        XWalkDup d();
+        assertEq(88, d.val);
+        assertEq(("Q(88)", "WalkBranch1()", "WalkBranch2()", "WalkBranch3()", "XWalkDup()"), Log::log);
     }
 
     sideEffectsTest() {
@@ -350,7 +396,15 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
 
     exceptionsTest() {
         resetLogs();
-        assertThrows("WIN-ERR", "arg eval error", sub () { new XWinThrows(); });
+        bool threw = False;
+        try {
+            new XWinThrows();
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("WIN-ERR", ex.err);
+            assertRegex("arg eval error", ex.desc);
+        }
+        assertTrue(threw, "expected XWinThrows to throw WIN-ERR");
         assertEq(("boom:WIN-ERR",), Log::eval_log);
 
         resetLogs();
@@ -359,10 +413,56 @@ class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
         assertEq((), Log::eval_log);
     }
 
+    private assertParseError(string code, string expected_desc_regex, string label) {
+        bool threw = False;
+        try {
+            Program p(PO_NEW_STYLE);
+            p.parse(code, label);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("PARSE-EXCEPTION", ex.err, label);
+            assertRegex(expected_desc_regex, ex.desc, label);
+        }
+        assertTrue(threw, sprintf("expected PARSE-EXCEPTION for %s", label));
+    }
+
     sameCtorDuplicateTest() {
-        resetLogs();
-        XSameCtorDup dup();
-        assertEq(11, dup.val);
-        assertEq(("first",), Log::eval_log);
+        assertParseError("
+            class Q { constructor(int x = 0) {} }
+            class X inherits Q { constructor() : Q(1), Q(2) {} }
+        ", "duplicate base class Q in constructor base-class argument list of X", "Q(1), Q(2)");
+
+        assertParseError("
+            class Q { constructor(int x = 0) {} }
+            class X inherits Q { constructor() : Q(), Q(1) {} }
+        ", "duplicate base class Q in constructor base-class argument list of X", "Q(), Q(1)");
+
+        assertParseError("
+            class Q { constructor(int x = 0) {} }
+            class X inherits Q { constructor() : Q(1), ::Q(2) {} }
+        ", "duplicate base class Q in constructor base-class argument list of X", "Q(1), ::Q(2)");
+    }
+
+    noCtorBaseArgsParseErrorTest() {
+        assertParseError("
+            class Q { constructor(int x = 0) {} }
+            class M inherits Q {}
+            class D inherits M { constructor() : M(1) {} }
+        ", "base class M of D has no constructor and cannot be passed constructor arguments", "M(1) with parent Q");
+
+        assertParseError("
+            class M {}
+            class D inherits M { constructor() : M(1, 2) {} }
+        ", "base class M of D has no constructor and cannot be passed constructor arguments", "M(1, 2) standalone");
+
+        # Control: empty argument list M() invokes the implicit default constructor and is accepted
+        Program p(PO_NEW_STYLE);
+        p.parse("
+            class Q { public { int val; } constructor(int x = 5) { val = x; } }
+            class M inherits Q {}
+            class D inherits M { constructor() : M() {} }
+            int sub run() { D d(); return d.val; }
+        ", "empty-list-no-ctor-base");
+        assertEq(5, p.callFunction("run"));
     }
 }

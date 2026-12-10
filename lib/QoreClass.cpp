@@ -5229,7 +5229,9 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* BCEAList::findArgsImpl(LexicalSemanticPo
     bceamap_t::iterator i = lower_bound(classid);
     // not found
     if (i == end() || i->first != classid) {
-        insert(i, bceamap_t::value_type(classid, new BCEANode));
+        auto node = std::make_unique<BCEANode>();
+        insert(i, bceamap_t::value_type(classid, node.get()));
+        node.release();
         *aexeced = false;
         variant = nullptr;
         return nullptr;
@@ -5254,9 +5256,10 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* BCEAList::findArgsImpl(LexicalSemanticPo
 bool BCEAList::visitNoConstructorClass(qore_classid_t classid) {
     bceamap_t::iterator i = lower_bound(classid);
     if (i == end() || i->first != classid) {
-        BCEANode* n = new BCEANode(false);
+        auto n = std::make_unique<BCEANode>(false);
         n->walked = true;
-        insert(i, bceamap_t::value_type(classid, n));
+        insert(i, bceamap_t::value_type(classid, n.get()));
+        n.release();
         return false;
     }
     if (i->second->walked) {
@@ -5286,12 +5289,18 @@ QORE_INTERN_ALWAYS_INLINE int BCEAList::addImpl(LexicalSemanticPolicy policy, qo
 
     // save arguments for evaluation in the constructor
     if (n) {
-        BCEANode* node = new BCEANode(loc, arg ? arg->listRefSelf() : nullptr, variant);
+        auto node = std::make_unique<BCEANode>(loc, nullptr, variant);
         if constexpr (Lexical) {
             node->semantic_policy = policy;
         }
-        insert(i, bceamap_t::value_type(classid, node));
+        // insert before taking the list reference so a bad_alloc in insert() cannot leak either (qore#9076)
+        bceamap_t::iterator inserted = insert(i, bceamap_t::value_type(classid, node.get()));
+        node.release();
+        if (arg) {
+            inserted->second->args = arg->listRefSelf();
+        }
     } else {
+        assert(!i->second->loc);
         assert(!i->second->args);
         assert(!i->second->variant);
         assert(!i->second->execed);
@@ -5378,9 +5387,9 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
                 }
             } else {
                 if (parse_args) {
-                    type_vec_t argTypeInfo;
-                    err = parse_args->initArgs(parse_context, argTypeInfo, args);
-                    parse_args = nullptr;
+                    parse_error(*loc, "base class %s of %s has no constructor and cannot be passed constructor "
+                        "arguments", sclass->getName(), classname);
+                    err = -1;
                 }
             }
             if (parse_context.lvids) {

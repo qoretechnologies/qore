@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Duplicate and Invalid Base Class Constructor Argument Lists
+    Duplicate ancestor constructor lists now keep the most-derived list and skip later ones instead of 2.x release
+    builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
+    constructor-less base are now parse errors (see @ref base_class_constructor_args "base class constructor arguments";
+    <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
@@ -3980,11 +3986,6 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
-
-    - duplicate base class constructor argument lists for the same ancestor no longer leak the first list or abort
-      debug builds; the first-recorded (most-derived) list now wins—including an explicit empty list—and later lists
-      are ignored without evaluation (see @ref base_class_constructor_args "base class constructor arguments")
-      (<a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>)
 
     - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
       @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
