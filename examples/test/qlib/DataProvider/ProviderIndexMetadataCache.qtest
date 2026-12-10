@@ -41,7 +41,8 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         addTestCase("an interrupted publication leaves the previous index readable", \interruptedPublishTest());
         addTestCase("corrupt compact files are reported without reading a canonical index file",
             \integrityTest());
-        addTestCase("a canonical index file over the size limit is not read", \canonicalSizeLimitTest());
+        addTestCase("the size limit of the canonical index file is read when the module is loaded",
+            \canonicalSizeLimitTest());
         addTestCase("an index published by an earlier version is read", \earlierVersionTest());
         addTestCase("a published index is written as YAML on demand", \dumpTest());
         addTestCase("connection alternatives are read from the routing index", \connectionAlternativeTest());
@@ -523,12 +524,13 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         assertEq("orders", ProviderIndexUtil::tryGetAppInfo("QoreTestOrders").desc);
         assertNothing(ProviderIndexUtil::getIndexReadError());
 
-        # the environment variable requests the file too
+        # the environment variable is read when the module is loaded (see
+        # ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest): setting it later requests no file
         unlink(canonical);
         on_exit unsetenv(ProviderIndexCanonicalYamlEnvVar);
         setenv(ProviderIndexCanonicalYamlEnvVar, "1");
         writeTestIndex();
-        assertEq(data, ReadOnlyFile::readBinaryFile(canonical), "the environment variable requests the file");
+        assertFalse(is_file(canonical), "the environment variable set after the module was loaded");
     }
 
     staleCanonicalRemovedTest() {
@@ -724,22 +726,15 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         int size = hstat(dir + DirSep + "qore-data-index.yaml").size;
         assertEq(DefaultMaxCanonicalIndexSize, ProviderIndexUtil::getMaxCanonicalIndexSize());
 
+        # the environment variable is read when the module is loaded, so its limits are checked in processes started
+        # with it (ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest): setting it later changes nothing
         on_exit unsetenv(ProviderIndexMaxCanonicalSizeEnvVar);
         setenv(ProviderIndexMaxCanonicalSizeEnvVar, string(size - 1));
-        assertEq(size - 1, ProviderIndexUtil::getMaxCanonicalIndexSize());
-        resetIndexState();
-        assertNothing(ProviderIndexUtil::tryGetAppInfo("QoreTestOrders"), "a file over the limit is not read");
-        assertRegex("^PROVIDER-INDEX-TOO-LARGE: ", ProviderIndexUtil::getIndexReadError());
-        assertNothing(ProviderIndexUtil::readDataProviderIndex());
-
-        setenv(ProviderIndexMaxCanonicalSizeEnvVar, string(size));
+        assertEq(DefaultMaxCanonicalIndexSize, ProviderIndexUtil::getMaxCanonicalIndexSize(),
+            "the environment variable set after the module was loaded");
         resetIndexState();
         assertEq("orders", ProviderIndexUtil::tryGetAppInfo("QoreTestOrders").desc, "a file within the limit is read");
         assertNothing(ProviderIndexUtil::getIndexReadError());
-
-        # an invalid limit is ignored
-        setenv(ProviderIndexMaxCanonicalSizeEnvVar, "none");
-        assertEq(DefaultMaxCanonicalIndexSize, ProviderIndexUtil::getMaxCanonicalIndexSize());
     }
 
     earlierVersionTest() {

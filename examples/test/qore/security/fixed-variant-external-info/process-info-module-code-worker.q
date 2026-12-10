@@ -42,6 +42,8 @@ hash<string, string> sub run(bool grants) {
         \"env-remove-key\": auto sub () { return ProcessInfoReader::env_remove_key(); },
         \"argv-remove-var\": auto sub () { return ProcessInfoReader::argv_remove_var(); },
         \"env-reference\": auto sub () { return ProcessInfoReader::env_reference(); },
+        \"env-untyped-reference\": auto sub () { return ProcessInfoReader::env_untyped_reference(); },
+        \"env-reference-write\": auto sub () { return ProcessInfoReader::env_reference_write(); },
         \"declared-env\": auto sub () { return ProcessInfoDeclared::env_read(Name); },
         \"declared-env-write\": auto sub () { return ProcessInfoDeclared::env_write(); },
         \"worker-env\": auto sub () { return FixedVariantReader::read_env_var_worker(Name); },
@@ -73,6 +75,9 @@ const Refused = {
     "env-remove-key": "SANDBOX-ACCESS-ERROR",
     "argv-remove-var": "SANDBOX-ACCESS-ERROR",
     "env-reference": "SANDBOX-ACCESS-ERROR",
+    # read through an untyped reference as directly; written through it as directly
+    "env-untyped-reference": "empty",
+    "env-reference-write": "SANDBOX-ACCESS-ERROR",
     # the module declares the domain for its own code
     "declared-env": "read",
     "declared-env-write": "written",
@@ -98,6 +103,8 @@ const Allowed = {
     "env-remove-key": "removed",
     "argv-remove-var": "removed",
     "env-reference": "set",
+    "env-untyped-reference": "set",
+    "env-reference-write": "written",
     "declared-env": "read",
     "declared-env-write": "written",
     "worker-env": "read",

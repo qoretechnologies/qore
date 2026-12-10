@@ -41,7 +41,7 @@ public const ProviderIndexBuildEnvVar = "QORE_PROVIDER_INDEX_BUILD";
     (\c qore-data-index.yaml), as if
     @ref ProviderIndexUtil::ProviderIndexUtil::writeDataProviderIndex() "ProviderIndexUtil::writeDataProviderIndex()"
     had been called with \c write_canonical_yaml set; it is only a diagnostic and transition aid, since no reader
-    needs the file
+    needs the file.  It is read when the module is loaded.
 
     @since ProviderIndexUtil 1.2
 */
@@ -49,7 +49,8 @@ public const ProviderIndexCanonicalYamlEnvVar = "QORE_PROVIDER_INDEX_CANONICAL_Y
 
 #! The environment variable that sets the largest canonical index file that is read
 /** The value is a size in bytes; if unset or not a positive integer,
-    @ref ProviderIndexUtil::DefaultMaxCanonicalIndexSize "DefaultMaxCanonicalIndexSize" is used
+    @ref ProviderIndexUtil::DefaultMaxCanonicalIndexSize "DefaultMaxCanonicalIndexSize" is used.  It is read when the
+    module is loaded, as the index is read for code that may not read the environment.
 
     @since ProviderIndexUtil 1.2
 */
@@ -560,6 +561,8 @@ hashdecl CompactIndexInfo {
 hashdecl RawMetadataIndexResult {
     *hash<DataProviderIndexInfo> index;
     bool complete;
+    #! the metadata could not all be read: the result is degraded
+    bool failed = False;
 }
 
 #! The result of reloading the published data provider index
@@ -1212,6 +1215,24 @@ public class ProviderIndexUtil {
         */
         static *string configured_index_dir = ENV{ProviderIndexEnvVar};
 
+        #! The value of @ref ProviderIndexMaxCanonicalSizeEnvVar when the module was loaded; see
+        #! getMaxCanonicalIndexSize()
+        /** Read when the module is loaded, as the index is read for callers that may not read the environment
+            (qore#9153)
+        */
+        static *string max_canonical_size_setting = ENV{ProviderIndexMaxCanonicalSizeEnvVar};
+
+        #! The value of @ref ProviderIndexCanonicalYamlEnvVar when the module was loaded; see
+        #! writeDataProviderIndexByApp()
+        static *string canonical_yaml_setting = ENV{ProviderIndexCanonicalYamlEnvVar};
+
+        #! The number of failed reads of the published index; see keepsRead()
+        static int read_failures = 0;
+
+        #! Set when the error reported by getIndexReadError() is that of a read that was not kept for the process;
+        #! see keepsRead()
+        static bool unkept_read_error;
+
 %ifdef QoreDebug
         #! For tests (debug builds only): called by the capability with the path of an index file after it was
         #! checked and before it is opened; see setIndexFileOpenTestHook()
@@ -1603,6 +1624,7 @@ map removeTools($1), info.removed;
         if (*string err = reload_read_error) {
             # the process keeps using its index
             index_read_error = err;
+            unkept_read_error = False;
             return <ProviderIndexReloadInfo>{
                 "sha256": index_sha256,
                 "previous_sha256": index_sha256,
@@ -1638,6 +1660,7 @@ map removeTools($1), info.removed;
         waitForIndexReaders("reload the data provider index");
         installIndexState(state);
         remove index_read_error;
+        unkept_read_error = False;
         logDiagnostic(LoggerLevel::LevelInfo, "Reloaded the data provider index %y (previous index %y): %d app(s) added, %d "
             "removed, %d changed", rv.sha256, rv.previous_sha256, rv.added.size(), rv.removed.size(),
             rv.changed.size());
@@ -1933,12 +1956,13 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
         m.lock();
         on_exit m.unlock();
         if (!factory_info_checked) {
+            int failures = read_failures;
             # an index read from its canonical index file has its factory info already; an index read from its
             # routing index has it in its metadata cache
             if (metadata_cache_sha256 && !exists index.factoryinfomap) {
                 index.factoryinfomap = readProcessFactoryInfo();
             }
-            factory_info_checked = True;
+            factory_info_checked = keepsRead(!exists index.factoryinfomap && read_failures != failures);
         }
         return index.factoryinfomap;
     }
@@ -2072,11 +2096,12 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
         m.lock();
         on_exit m.unlock();
         if (!failure_info_checked) {
+            int failures = read_failures;
             # the failures are only recorded in the metadata cache; the canonical index file does not hold them
             if (metadata_cache_sha256 && !exists index.failuremap) {
                 index.failuremap = readProcessFailureInfo();
             }
-            failure_info_checked = True;
+            failure_info_checked = keepsRead(!exists index.failuremap && read_failures != failures);
         }
         return index.failuremap;
     }
@@ -2732,7 +2757,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         # an index that code that a sandbox governs could not read is not kept for the process: its sandbox may have
         # refused it the files, as when the module has no capability to read them for it (see
         # initIndexFileReader()); the next reader reads the index again
-        if (!build && index_read_error && !SandboxManager::isProcessWideRegistrationAllowed()) {
+        if (!build && index_read_error && !keepsRead(True)) {
             initializing = False;
             remove initializing_tid;
             init_cond.broadcast();
@@ -2804,7 +2829,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             raw_actioninfomap += map {$1.key: $1.value}, result.index.actioninfomap.pairIterator(),
                 !raw_metadata_app_loaded{$1.key} && !action_metadata_initialized{$1.key};
         }
-        if (result.complete) {
+        if (!keepsRead(result.failed)) {
+            # the metadata that could not be read is read again by the next reader (see keepsRead())
+        } else if (result.complete) {
             raw_metadata_deferred = False;
         } else if (app) {
             raw_metadata_app_loaded{app} = True;
@@ -2814,6 +2841,12 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         raw_metadata_loading = False;
         remove raw_metadata_loading_tid;
         metadata_init_cond.broadcast();
+    }
+
+    #! Returns @ref True if the serialized metadata of the given app has been read for the process, so that an app
+    #! without any is known to have none; must be called with the lock held
+    static private:internal bool rawMetadataSettled(string app) {
+        return !raw_metadata_deferred || raw_metadata_app_loaded{app};
     }
 
     #! Ensures that the shared metadata deserialization context has been initialized
@@ -2886,7 +2919,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 return;
             }
             if (!exists raw_appinfomap{app}) {
-                app_metadata_initialized{app} = True;
+                if (rawMetadataSettled(app)) {
+                    app_metadata_initialized{app} = True;
+                }
                 return;
             }
             app_metadata_initializing{app} = gettid();
@@ -2937,7 +2972,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 return;
             }
             if (!exists raw_actioninfomap{app}) {
-                action_metadata_initialized{app} = True;
+                if (rawMetadataSettled(app)) {
+                    action_metadata_initialized{app} = True;
+                }
                 return;
             }
             action_metadata_initializing{app} = gettid();
@@ -3031,7 +3068,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 return;
             }
             if (!exists raw_actioninfomap{app}) {
-                action_metadata_initialized{app} = True;
+                if (rawMetadataSettled(app)) {
+                    action_metadata_initialized{app} = True;
+                }
                 return;
             }
             if (!exists raw_actioninfomap{app}{action} || action_restored{app}{action}) {
@@ -3207,6 +3246,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         }
 
         *hash<string, hash<string, hash<auto>>> summaries;
+        int failures = read_failures;
         if (from_cache) {
             try {
                 summaries = readCachedActionSummaries();
@@ -3225,9 +3265,10 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             remove raw_metadata_loading_tid;
             metadata_init_cond.broadcast();
             if (exists summaries) {
+                # summaries that could not all be read are read again by the next reader (see keepsRead())
                 if (gen == index_generation) {
                     action_summaries = summaries;
-                    action_summaries_loaded = True;
+                    action_summaries_loaded = keepsRead(read_failures != failures);
                 }
                 return;
             }
@@ -3237,12 +3278,15 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         # and restored actions in memory, which are read from the canonical index file, if there is one
         checkRawMetadataIndex();
         hash<string, hash<string, hash<auto>>> serialized = {};
+        # the serialized metadata could not all be read
+        bool raw_failed;
         {
             m.lock();
             on_exit m.unlock();
             if (gen != index_generation || action_summaries_loaded) {
                 return;
             }
+            raw_failed = raw_metadata_deferred;
             foreach hash<auto> app in (raw_actioninfomap.pairIterator()) {
                 serialized{app.key} = map {$1.key: getSerializedActionSummary($1.value)}, app.value.pairIterator();
             }
@@ -3257,7 +3301,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         on_exit m.unlock();
         if (gen == index_generation && !action_summaries_loaded) {
             action_summaries = summaries;
-            action_summaries_loaded = True;
+            action_summaries_loaded = keepsRead(raw_failed);
         }
     }
 
@@ -3613,7 +3657,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         # verify that the target directory can be written to before writing anything
         tryGetIndexDirIntern(True, True);
 
-        bool canonical = write_canonical_yaml || parse_boolean(getenv(ProviderIndexCanonicalYamlEnvVar));
+        bool canonical = write_canonical_yaml || parse_boolean(canonical_yaml_setting);
 %ifdef NoMsgPack
         # the metadata cache is written with MessagePack, so without it the canonical index file is the only index
         canonical = True;
@@ -4767,7 +4811,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
     #! Returns the size in bytes of the largest canonical index file that is read
     /** @return the value of the @ref ProviderIndexMaxCanonicalSizeEnvVar "QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES"
-        environment variable if it is a positive integer, otherwise
+        environment variable when the module was loaded if it is a positive integer, otherwise
         @ref DefaultMaxCanonicalIndexSize "DefaultMaxCanonicalIndexSize"
 
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information (see
@@ -4782,7 +4826,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
     #! Returns the size in bytes of the largest canonical index file that is read, for the module's own use
     static private:internal int getMaxCanonicalIndexSizeIntern() {
-        *string value = getenv(ProviderIndexMaxCanonicalSizeEnvVar);
+        *string value = max_canonical_size_setting;
         if (value =~ /^[0-9]+$/ && value.toInt() > 0) {
             return value.toInt();
         }
@@ -4896,6 +4940,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @param err the error, as \c "<code>: <description>"
     */
     static private:internal recordIndexReadError(string err) {
+        ++read_failures;
         if (reload_tid == gettid()) {
             reload_read_error = err;
         } else {
@@ -4909,6 +4954,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             remove reload_read_error;
         } else {
             remove index_read_error;
+            unkept_read_error = False;
         }
     }
 
@@ -5027,7 +5073,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             };
         }
 
-        if (*hash<DataProviderIndexInfo> canonical = readCanonicalDataProviderIndex()) {
+        bool canonical_failed;
+        if (*hash<DataProviderIndexInfo> canonical = readCanonicalDataProviderIndex(\canonical_failed)) {
             return <RawMetadataIndexResult>{
                 "index": canonical,
                 "complete": True,
@@ -5037,19 +5084,26 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         return <RawMetadataIndexResult>{
             "index": cache,
             "complete": !cache || (!app && actions),
+            "failed": failed || canonical_failed,
         };
     }
 
     #! Reads the canonical index file, if there is one
-    /** @return the index, or @ref nothing if there is no canonical index file, or if it cannot be read, in which
+    /** @param failed set to @ref True if there is a canonical index file that cannot be read
+
+        @return the index, or @ref nothing if there is no canonical index file, or if it cannot be read, in which
         case the error is reported by @ref getIndexReadError(); a file larger than @ref getMaxCanonicalIndexSize()
         is not read
     */
-    static private:internal *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex() {
+    static private:internal *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex(*reference<bool> failed) {
         # a missing canonical index file is the normal state of an index published without one; it must not clear
         # an error reading the metadata cache
         if (!hasConfiguredIndexDir()) {
             return;
+        }
+        int failures = read_failures;
+        on_exit if (read_failures != failures) {
+            failed = True;
         }
         try {
             if (!statIndexFile(getIndexPathIntern("data"))) {
@@ -5064,9 +5118,36 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return cast<*hash<DataProviderIndexInfo>>(index);
         } catch (hash<ExceptionInfo> ex) {
+            ++read_failures;
             addDiagnostic(ProviderIndexDiagnosticReason::IndexReadFailed);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
+    }
+
+    #! Returns @ref True if a read of the published index may settle the state of the process
+    /** @param failed @ref True if the result of the read is degraded: what it was to read could not all be read
+
+        A read that failed for code that may not change process-wide state (see
+        @ref Qore::SandboxManager::isProcessWideRegistrationAllowed() "SandboxManager::isProcessWideRegistrationAllowed()")
+        is not kept for the process, as its failure may come from that code's own restrictions: the next reader reads
+        the index again, and the error of that read is reported by @ref getIndexReadError() until a read that is kept;
+        what it could read is still given to that code
+    */
+    static private:internal bool keepsRead(bool failed) {
+        if (!failed) {
+            # the error of a read that was not kept is not that of the index of the process
+            if (unkept_read_error && reload_tid != gettid()) {
+                remove index_read_error;
+                unkept_read_error = False;
+            }
+            return True;
+        }
+        if (SandboxManager::isProcessWideRegistrationAllowed()) {
+            unkept_read_error = False;
+            return True;
+        }
+        unkept_read_error = True;
+        return False;
     }
 
     #! Reads and validates app-specific chunks from the MessagePack metadata cache of the process's index
@@ -5131,12 +5212,18 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         if (metadata_cache_manifest_checked) {
             return metadata_cache_manifest;
         }
-        metadata_cache_manifest_checked = True;
         if (!metadata_cache_sha256) {
+            metadata_cache_manifest_checked = True;
             return;
         }
-        return metadata_cache_manifest = readMetadataCacheManifestFile(metadata_cache_sha256,
+        int failures = read_failures;
+        *hash<DataProviderMetadataCacheManifest> manifest = readMetadataCacheManifestFile(metadata_cache_sha256,
             metadata_cache_version ?? MetadataCacheVersion);
+        if (keepsRead(!manifest && read_failures != failures)) {
+            metadata_cache_manifest = manifest;
+            metadata_cache_manifest_checked = True;
+        }
+        return manifest;
     }
 
     #! Reads and validates a metadata cache manifest in the configured directory

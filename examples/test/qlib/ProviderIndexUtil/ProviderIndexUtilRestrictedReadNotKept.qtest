@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in worker processes started without an execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class ProviderIndexUtilRestrictedReadNotKeptTest
+
+#! The published index read first by sandboxed code
+/** The index is read for the whole process: what sandboxed code reads first, also when it may not read external
+    information, is the index of the process, and a read that fails for such code, as when its sandbox refuses it the
+    index files, is not kept for the process, nor is its error: the host reads the index after it.  The switches of
+    the index that the environment sets are read when the module is loaded (qore#9153).  The checks are in
+    restricted-read-not-kept/restricted-read-worker.q, which runs in child processes, one for each process state, whose
+    module path is the repository's qlib directory, so that ProviderIndexUtil is library code there, as it is in a
+    deployment
+*/
+class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ProviderIndexUtilRestrictedReadNotKept", "1.0", \ARGV) {
+        addTestCase("an index read first by code restricted from external information",
+            \restrictedFirstReadTest());
+        addTestCase("a metadata read that fails for sandboxed code is not kept", \sandboxedFailedReadTest());
+        addTestCase("the size limit of the canonical index file is read at load", \sizeLimitTest());
+        addTestCase("the canonical index file switch is read at load", \canonicalSwitchTest());
+        set_return_value(main());
+    }
+
+    #! code restricted from external information reads a routing index without a metadata cache, and the canonical
+    #! index file, with the module's capability
+    restrictedFirstReadTest() {
+        TmpDir tmp("pidx-restricted-first-");
+        run(tmp.path, ("publish", "routing-canonical"));
+        assertEq({
+            "sandboxed": "\"orders\"",
+            "sandboxed error": "null",
+            "host": "\"orders\"",
+            "host error": "null",
+        }, run(tmp.path, ("read", "restricted")));
+    }
+
+    #! the module has no capability to read the index for sandboxed code, whose sandbox refuses it the files: its read
+    #! of the metadata fails, and the host reads the metadata after it
+    sandboxedFailedReadTest() {
+        foreach string kind in (("routing-canonical", "cache")) {
+            TmpDir tmp("pidx-nocap-");
+            run(tmp.path, ("publish", kind));
+            hash<string, string> r = run(tmp.path, ("read", "nocap"));
+            assertEq("null", r.sandboxed, kind + ": sandboxed");
+            assertEq("\"orders\"", r.host, kind + ": the host reads the index after the failed read");
+            assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
+        }
+        # the factory info and the action summaries, read first by the sandboxed code
+        foreach string kind in (("routing-canonical", "cache")) {
+            TmpDir tmp("pidx-nocap-other-");
+            run(tmp.path, ("publish", kind));
+            hash<string, string> r = run(tmp.path, ("read", "nocap-other"));
+            assertEq("null", r."sandboxed summaries", kind + ": sandboxed summaries");
+            assertEq("[\"create-order\"]", r."host summaries", kind + ": the host reads the action summaries");
+            assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
+            if (kind == "cache") {
+                # the factory info is read from the metadata cache
+                assertEq("False", r."sandboxed factory info", kind + ": sandboxed factory info");
+                assertEq("True", r."host factory info", kind + ": the host reads the factory info");
+            }
+        }
+        # the host has read the metadata of one app: the sandboxed code reads the action summaries that the process
+        # has in memory, and a failed read of the rest is not kept
+        foreach string kind in (("routing-canonical", "cache")) {
+            TmpDir tmp("pidx-nocap-partial-");
+            run(tmp.path, ("publish", kind));
+            hash<string, string> r = run(tmp.path, ("read", "nocap-partial"));
+            assertEq("\"create-order\"", r."host action", kind + ": the host reads the action");
+            # the canonical index file is read whole for the host; the metadata cache one app at a time
+            assertEq(kind == "cache" ? "null" : "[\"create-order\"]", r."sandboxed summaries",
+                kind + ": sandboxed summaries");
+            assertEq("[\"create-order\"]", r."host summaries", kind + ": the host reads the action summaries");
+            assertEq("null", r."host error", kind + ": the error of the failed read is not the host's");
+        }
+        # the sandboxed code reads the index first: its failed read of the index is not kept for the process
+        foreach string kind in (("routing-canonical", "cache", "canonical-only")) {
+            TmpDir tmp("pidx-nocap-first-");
+            run(tmp.path, ("publish", kind));
+            hash<string, string> r = run(tmp.path, ("read", "nocap-first"));
+            assertEq("null", r.sandboxed, kind + ": sandboxed first");
+            assertEq("\"orders\"", r.host, kind + ": the host reads the index after the failed first read");
+            assertEq("null", r."host error", kind + ": the error of the failed first read is not the host's");
+        }
+    }
+
+    #! the environment variable is read when the module is loaded, also for the index that the host reads
+    sizeLimitTest() {
+        TmpDir tmp("pidx-limit-");
+        run(tmp.path, ("publish", "canonical-only"));
+        int size = hstat(tmp.path + DirSep + "qore-data-index.yaml").size;
+        assertEq({
+            "limit": "size - 1",
+            "host": "null",
+            "host error": "\"PROVIDER-INDEX-TOO-LARGE\"",
+            "limit after setenv": "size - 1",
+        }, run(tmp.path, ("limit",), {"QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES": string(size - 1)}),
+            "a file over the limit is not read");
+        assertEq({
+            "limit": "size",
+            "host": "\"orders\"",
+            "host error": "null",
+            "limit after setenv": "size",
+        }, run(tmp.path, ("limit",), {"QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES": string(size)}),
+            "a file within the limit is read");
+        # an invalid limit is ignored
+        hash<string, string> r = run(tmp.path, ("limit",), {"QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES": "none"});
+        assertEq("134217728", r.limit, "the default limit");
+        assertEq("\"orders\"", r.host, "the default limit");
+    }
+
+    #! the environment variable is read when the module is loaded
+    canonicalSwitchTest() {
+        foreach bool set in ((False, True)) {
+            TmpDir tmp("pidx-canonical-");
+            assertEq({
+                "canonical": set ? "True" : "False",
+                "canonical after setenv": set ? "True" : "False",
+            }, run(tmp.path, ("write-canonical",), set ? {"QORE_PROVIDER_INDEX_CANONICAL_YAML": "1"} : {}),
+                sprintf("set: %y", set));
+        }
+    }
+
+    #! runs the worker with the index directory; returns its results
+    private hash<string, string> run(string dir, list<string> args, hash<string, string> env = {}) {
+        string worker = normalize_dir(get_script_dir() + "/restricted-read-not-kept/restricted-read-worker.q");
+        string cmd = sprintf("%s QORE_PROVIDER_INDEX_DIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s %s 2>&1",
+            (map sprintf("%s=%s", $1.key, quote($1.value)), env.pairIterator()).join(" "), quote(dir),
+            quote((normalize_dir(get_script_dir() + "/../../../../qlib"), ENV.QORE_MODULE_DIR ?? ()).join(PathSep)),
+            quote(TestInterpreter::qore_interpreter()), quote(worker), (map quote($1), args).join(" "));
+        int rc;
+        string out = backquote("env -u QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES -u QORE_PROVIDER_INDEX_CANONICAL_YAML "
+            + cmd, \rc);
+        assertEq(0, rc, out);
+        if (m_options.verbose > 2) {
+            printf("%s", out);
+        }
+        hash<string, string> rv = {};
+        foreach string line in (out.split("\n")) {
+            if (*list<*string> m = (line =~ x/^([a-z][a-z ]*): (.*)$/)) {
+                rv{m[0]} = m[1];
+            }
+        }
+        if (args[0] == "publish") {
+            assertEq(args[1], rv.published, out);
+        }
+        return rv - ("published", "warning");
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

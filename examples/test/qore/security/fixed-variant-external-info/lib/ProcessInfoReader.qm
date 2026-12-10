@@ -58,10 +58,24 @@ public namespace ProcessInfoReader {
         return "removed";
     }
 
-    #! reads the process-information variable ENV through a reference
+    #! reads the process-information variable ENV through a typed reference, whose type is checked with its value
     public string sub env_reference() {
         reference<hash<auto>> r = \ENV;
         return r.size() ? "set" : "empty";
+    }
+
+    #! reads the process-information variable ENV through an untyped reference
+    public string sub env_untyped_reference() {
+        reference r = \ENV;
+        return r.size() ? "set" : "empty";
+    }
+
+    #! writes the process-information variable ENV through an untyped reference
+    public string sub env_reference_write() {
+        reference r = \ENV;
+        r.QORE_PROCESS_INFO_TEST = "x";
+        remove ENV.QORE_PROCESS_INFO_TEST;
+        return "written";
     }
 
     #! reads ENV under a host grant

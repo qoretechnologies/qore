@@ -803,7 +803,8 @@ authenticate();
     - <b>used by module code for a restricted caller</b>: the code of a module that runs for code that may not read
       external information, such as library code that a sandboxed %Program restricted from it calls (see
       @ref sandbox_caller_domains), reads the variables of the module's %Program as they are in a restricted
-      %Program, empty, and cannot write them, remove them or take a reference to them (\c SANDBOX-ACCESS-ERROR):
+      %Program, empty, also through a reference, and cannot write them or remove them, also through a reference, nor
+      take a typed reference to them, whose type is checked with the variable's value (\c SANDBOX-ACCESS-ERROR):
       the variables are empty exactly where a function of the \c EXTERNAL_INFO
       @ref function_domains "functional domain" such as @ref Qore::getenv() "getenv()" is refused to the code; a
       library module that declares the domain for its own code, and the trusted code under a host grant (see

@@ -295,6 +295,11 @@ if (inspection.diagnostics.truncated) {
       @ref ProviderIndexUtil::ProviderIndexUtil::setEnvironmentVariable() "setEnvironmentVariable()"), the
       temporary files of the index have random names, and errors name the user and group IDs only for code
       that may read external information (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+    - the @ref ProviderIndexUtil::ProviderIndexMaxCanonicalSizeEnvVar "QORE_PROVIDER_INDEX_MAX_CANONICAL_BYTES" and
+      @ref ProviderIndexUtil::ProviderIndexCanonicalYamlEnvVar "QORE_PROVIDER_INDEX_CANONICAL_YAML" environment
+      variables are read when the module is loaded, and a read of the published index that fails for code that a
+      sandbox governs is not kept for the process (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue
+      9153</a>)
 
     @section providerindexutil_v1_3 ProviderIndexUtil v1.3
     - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",

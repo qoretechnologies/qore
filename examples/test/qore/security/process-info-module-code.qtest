@@ -27,7 +27,7 @@
 class ProcessInfoModuleCodeTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 54;
+        const Checks = 62;
     }
 
     private {

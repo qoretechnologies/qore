@@ -338,6 +338,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started without an execution mode, whose module path makes HttpServer library code
         # - SealedOAuth2RestrictedTrustStore (#9153): its checks run in child processes of the qore interpreter
         #   started without an execution mode, whose module path makes RestClient library code
+        # - ProviderIndexUtilRestrictedReadNotKept (#9153): its checks run in child processes of the qore interpreter
+        #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -488,7 +490,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
                                  "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
-                                 "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest"]),
+                                 "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",
+                                 "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):
