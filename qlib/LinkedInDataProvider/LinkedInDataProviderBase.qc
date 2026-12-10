@@ -131,7 +131,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             },
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        }, rest.getConnectionManager());
+        # the TLS options of this provider's client for its own origin: its trust and the pin of the shared
+        # connection manager, which checks the connections (qore#9124)
+        } + rest.getTlsOptionsForUrl(rest.getUrl()), rest.getConnectionManager());
     }
 
     #! Returns the authenticated member's person URN
@@ -248,7 +250,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Returns a client bound to the given origin for uploading media bytes
     /** The connection manager is shared with this provider's own client, so the upload host's
-        connections are pooled alongside the API host's rather than opened and discarded.
+        connections are pooled alongside the API host's rather than opened and discarded.  The client takes the
+        TLS options of this provider's client for the origin (see RestClientIo::getTlsOptionsForUrl()).
 
         @param origin the \c "scheme://host[:port]" to bind the client to
 
@@ -262,7 +265,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             "allow_any_response": True,
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        }, rest.getConnectionManager());
+        # the TLS options of this provider's client for the upload origin: its trust, and the pin only for its own
+        # origin (qore#9124)
+        } + rest.getTlsOptionsForUrl(origin), rest.getConnectionManager());
     }
 
     #! Uploads bytes to a LinkedIn media upload URL and returns the response

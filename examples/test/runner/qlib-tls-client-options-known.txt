@@ -14,9 +14,6 @@ qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
 qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
 
 # the second clients of a provider, for another base URL of the same service
-qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getRestClientForGenericCallImpl
-qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getUploadClient
-qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProviderBase.qc:getRestClientForGenericCallImpl
 qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
 
 # the data providers of the SSE and WebSocket connections, which take no TLS options (new constructor options of
