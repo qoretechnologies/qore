@@ -185,6 +185,21 @@
     @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
     before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
 
+    @par Socket::readHTTPHeader() Gives the Request Line in request-uri
+    The \c request-uri key of the information hash of @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()"
+    and the data event of a request header give the whole request line (ex: \c "GET /x?a=1 HTTP/1.1"), as
+    @ref Qore::HTTPClient "HTTPClient" does; 2.x gave only the method (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par parse_uri_query() Splits a Query on Both Separators and Names a Parameter by Its First "="
+    @ref Util::parse_uri_query() "parse_uri_query()" splits a query on both \c "&" and \c ";" (\c "a=1;b&c=2" gives
+    \c a, \c b and \c c; 2.x split only on \c ";" if the query had one), and \c "=a=b" has an empty name and the
+    value \c "a=b" (2.x: \c a); see @ref Util::parse_uri_query_params() "parse_uri_query_params()" (issue 9161).
+
+    @par HttpServer Keeps a Percent-Encoded "?" in the Decoded Resource Path
+    The resource path of a request (\c hdr.path, \c cx.url.path) keeps a percent-encoded \c "?" as \c "%3F", so
+    that only the request target's own query follows a \c "?"; 2.x decoded it (\c "/a%3Fb" gave \c "a?b")
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
     request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names

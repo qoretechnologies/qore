@@ -115,6 +115,11 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of query strings that
+      @ref Util::parse_uri_query() "parse_uri_query()" and the request filter of the HTTP server use; a query string
+      is now split on both \c "&" and \c ";", also when it has both: before, only on \c ";" if it had one, else
+      on \c "&"; the name of a parameter is the text before its first \c "=", also when it is empty: before,
+      \c "=a=b" gave the name \c "a" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
       as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
       does not have raises \c INVALID-MEMBER and the error that is handled is lost
@@ -420,9 +425,10 @@ public hashdecl UriQueryInfo {
         separated by ";" characters
         (according to a w3c recommendation:
         http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), however this function supports
-        both \c ";" and \c "&" as argument separators; if the arguments are not key=value, then each element without a
-        value is assigned @ref True "True".  Separators are detected and applied before URL-decoding keys and values,
-        so encoded separators such as \c "%26", \c "%3D", and \c "%3B" are treated as data.
+        both \c ";" and \c "&" as argument separators, also mixed in one query (see parse_uri_query_params()); if the
+        arguments are not key=value, then each element without a value is assigned @ref True "True".  Separators are
+        detected and applied before URL-decoding keys and values, so encoded separators such as \c "%26", \c "%3D", and
+        \c "%3B" are treated as data.
 
         @note Only present if a "?" character is present in the input)
     */
@@ -432,6 +438,23 @@ public hashdecl UriQueryInfo {
     /** @since Util 1.9
     */
     *hash<auto> path_params;
+}
+
+#! One parameter of a URI query string, as parse_uri_query_params() gives it
+/** @since Util 3.0
+*/
+public hashdecl UriQueryParamInfo {
+    #! the parameter as it is in the query string, without its separator
+    string raw;
+
+    #! the separator before the parameter in the query string: \c "&" or \c ";", or an empty string for the first
+    string separator;
+
+    #! the URL-decoded name of the parameter: the text before the first \c "=" character, or the whole parameter
+    string name;
+
+    #! the URL-decoded value of the parameter, or no value if the parameter has no \c "=" character
+    *string value;
 }
 
 #! Returns @ref True "True" if the IP address is a private IP address
@@ -1866,6 +1889,68 @@ bool sub serialize_needs_quotes(string str, bool key) {
     }
 }
 
+#! Splits a URI query string into its parameters
+/** @par Example:
+    @code{.py}
+list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c");
+    @endcode
+
+    The one tokenizer of query strings of the Qore library: parse_uri_query() and the request filter of the HTTP
+    server (which removes the query parameters that carry credentials of the platform from the request that the code
+    of a restricted %Program gets) both use it, so that a parameter that one of them finds is the parameter that the
+    other finds.
+
+    @param query the query string, without the \c "?" character before it
+
+    @return the parameters in the order of the query string; empty parameters (as between two separators) are
+    skipped
+
+    @note
+    - the parameters are separated by \c "&" and by \c ";" (a w3c recommendation:
+      http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), also mixed in one query string
+    - the query string is split into parameters before URL-decoding each name and value, so encoded separators such
+      as \c "%26", \c "%3B" and \c "%3D" are data
+    - the name is the text before the first \c "=" and the value the text after it, so \c "=a=b" has an empty name
+      and the value \c "a=b" (the WHATWG URL Standard); a parameter without \c "=" has a name and no value
+    - a name or a value that cannot be decoded raises the error of decode_url()
+
+    @since Util 3.0
+*/
+public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
+    list<hash<UriQueryParamInfo>> rv = cast<list<hash<UriQueryParamInfo>>>(());
+    string separator = "";
+    int start = 0;
+    int size = query.length();
+    while (start <= size) {
+        # the next separator: "&" or ";", whichever comes first
+        int amp = query.find("&", start);
+        int semi = query.find(";", start);
+        int end = amp == -1 ? semi : (semi == -1 ? amp : min(amp, semi));
+        if (end == -1) {
+            end = size;
+        }
+        string raw = query.substr(start, end - start);
+        if (raw.val()) {
+            # the name is the text before the first "=", also when it is empty (as in "=a=b": the name is empty and
+            # the value is "a=b"), and the value the text after it (the WHATWG URL Standard,
+            # application/x-www-form-urlencoded parsing)
+            int eq = raw.find("=");
+            rv += <UriQueryParamInfo>{
+                "raw": raw,
+                "separator": separator,
+                "name": decode_url(eq == -1 ? raw : raw.substr(0, eq)),
+                "value": eq == -1 ? NOTHING : decode_url(raw.substr(eq + 1)),
+            };
+        }
+        if (end == size) {
+            break;
+        }
+        separator = query[end];
+        start = end + 1;
+    }
+    return rv;
+}
+
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
 /** @param path the URI path to parse
 
@@ -1898,35 +1983,28 @@ public hash<UriQueryInfo> sub parse_uri_query(string path) {
     # remove method and "?" char; leave only args in path
     splice path, 0, i + 1;
 
-    # iterate through args
-    # w3c recommends ";" instead of "&" to separate arguments
-    # http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2
-    # however we support both
-    string sep = path.find(";") == -1 ? "&" : ";";
-    foreach string arg in (split(sep, path)) {
-        if (arg.val()) {
-            (*string key, *string value) = (arg =~ x/([^=]+)=(.*)$/ms);
-            # a parameter name is a key, which cannot contain a NUL character
-            string name = decode_url(key ?? arg);
-            if (name.contains(chr(0))) {
-                throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
-                    replace(name, chr(0), "\\x00"));
-            }
-            if (exists key) {
-                value = decode_url(value);
-                reference kv = \h.params{name};
-                if (exists kv) {
-                    if (kv.typeCode() != NT_LIST) {
-                        kv = (kv, value);
-                    } else {
-                        kv += value;
-                    }
+    # iterate through args, split with the one tokenizer of query strings (parse_uri_query_params())
+    foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(path)) {
+        string name = param.name;
+        # a parameter name is a key, which cannot contain a NUL character
+        if (name.contains(chr(0))) {
+            throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
+                replace(name, chr(0), "\\x00"));
+        }
+        if (exists param.value) {
+            string value = param.value;
+            reference kv = \h.params{name};
+            if (exists kv) {
+                if (kv.typeCode() != NT_LIST) {
+                    kv = (kv, value);
                 } else {
-                    kv = value;
+                    kv += value;
                 }
             } else {
-                h.params{name} = True;
+                kv = value;
             }
+        } else {
+            h.params{name} = True;
         }
     }
     return h;

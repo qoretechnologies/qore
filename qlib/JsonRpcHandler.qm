@@ -540,6 +540,22 @@ private *list<string> getRpcContextKeys() {
         return JsonRpcHandlerContextKeys + (getRpcContextKeys() ?? ());
     }
 
+    #! Returns the parameters of the call for code: for the code of a restricted %Program, the parameters of a
+    #! \c GET request are parsed from the path without the query parameters that carry the credentials of the
+    #! platform (qore#9161)
+    /** @param c the code that gets the parameters
+        @param cx the request context, with the request header fields in \c hdr
+        @param params the parameters of the call
+    */
+    private:internal auto getParamsForCode(code c, hash<auto> cx, auto params) {
+        if (cx.hdr.method != "GET" || cx.hdr.path.typeCode() != NT_STRING
+                || !AbstractHttpRequestHandler::codeIsRestricted(c)) {
+            return params;
+        }
+        string path = withholdQueryCredentials(cx, cx.hdr.path);
+        return parse_uri_query(substr(path, index(path, "/") + 1)).params;
+    }
+
     #! Returns the request context without its credentials, with the handler's own keys
     /** @param cx the request context
         @param own_function True if the code that gets the context is the method's function (\c cx.function)
@@ -585,10 +601,19 @@ private *list<string> getRpcContextKeys() {
         cx.cmark = found.cmark;
         cx.function = found.function;
 
-        *string msg = exists getLogMessage
-            ? call_function(getLogMessage, getContextForCode(getLogMessage, cx),
-                getMethodInfoForCode(getLogMessage, found), \params)
-            : NOTHING;
+        *string msg;
+        if (exists getLogMessage) {
+            if (AbstractHttpRequestHandler::codeIsRestricted(getLogMessage)) {
+                # the code of a restricted Program gets the parameters of a GET request without the query
+                # parameters that carry the credentials of the platform, in a copy (qore#9161)
+                auto lparams = getParamsForCode(getLogMessage, cx, params);
+                msg = call_function(getLogMessage, getContextForCode(getLogMessage, cx),
+                    getMethodInfoForCode(getLogMessage, found), \lparams);
+            } else {
+                msg = call_function(getLogMessage, getContextForCode(getLogMessage, cx),
+                    getMethodInfoForCode(getLogMessage, found), \params);
+            }
+        }
         if (exists msg)
             log(cx, msg);
 
@@ -601,9 +626,11 @@ private *list<string> getRpcContextKeys() {
             # a method that is not code (an internal method, which takes no context) gets it filtered as well
             args = (found.function.typeCode() == NT_STRING
                 ? getFilteredContext(cx)
-                : getCodeContext(found.function, cx, True),) + params;
+                : getCodeContext(found.function, cx, True),) + (found.function.typeCode() == NT_STRING
+                    ? params
+                    : getParamsForCode(found.function, cx, params));
         } else {
-            args = params;
+            args = found.function.typeCode() == NT_STRING ? params : getParamsForCode(found.function, cx, params);
         }
 
         auto rv;

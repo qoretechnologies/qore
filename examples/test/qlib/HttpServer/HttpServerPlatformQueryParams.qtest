@@ -40,6 +40,10 @@
 %requires HttpClientIo
 %requires WebSocketUtil
 %requires WebSocketHandler
+%requires WebSocketClient
+%requires RestHandler
+%requires JsonRpcHandler
+%requires YamlRpcHandler
 %requires json
 
 %exec-class HttpServerPlatformQueryParamsTest
@@ -56,17 +60,25 @@ const Headers = {"X-App-Token": "SECRETH", "Cookie": "c=SECRETC"};
 #! the code of the tenant: a restricted Program
 const Tenant = "%requires HttpServerUtil
 %requires WebSocketHandler
+%requires RestHandler
 %requires json
 
-# the number of the calls of the tenant's code that got a request
+# the number of the calls of the tenant's code that got a request, and the reports of the code that has no response
+# of its own
 class Calls {
     public {
         static Counter calls();
+        static Queue q();
     }
 }
 
 int sub calls() {
     return Calls::calls.getCount();
+}
+
+# returns the next report of the code that has no response of its own
+string sub take(timeout t) {
+    return Calls::q.get(t);
 }
 
 # returns the markers of the secrets that the value has, in its keys or its strings, at any depth (objects and code
@@ -197,6 +209,68 @@ AbstractHttpRequestHandler sub ws_handler(Queue to_host, *AbstractAuthenticator 
 AbstractAuthenticator sub tenant_auth() {
     return new TenantPlatformAuth();
 }
+
+# a REST class of the tenant: reports its context and its arguments
+class TenantRestClass inherits AbstractRestClass {
+    string name() {
+        return 'probe';
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        Calls::q.push(make_json({
+            'seen': sort(uniq(scan(cx) + scan(ah))),
+            'args': sort(keys ah),
+        }));
+        return RestHandler::makeResponse(200, 'ok');
+    }
+}
+
+AbstractRestClass sub rest_class() {
+    return new TenantRestClass();
+}
+
+# the function of an RPC method of the tenant: reports its parameters
+bool sub rpc_method(auto params) {
+    Calls::q.push('method ' + make_json({'seen': sort(uniq(scan(params)))}));
+    return True;
+}
+
+# the log message callback of an RPC handler of the tenant: reports its context and the parameters
+*string sub rpc_log(hash<auto> cx, hash<auto> method, reference<auto> params) {
+    Calls::q.push('log ' + make_json({'seen': sort(uniq(scan(cx) + scan(params)))}));
+}
+
+code sub rpc_method_code() {
+    return \\rpc_method();
+}
+
+code sub rpc_log_code() {
+    return \\rpc_log();
+}
+
+# an authenticator of the tenant that restricted code puts into a handler: reports what it gets, and accepts
+class TenantRecordingAuth inherits AbstractAuthenticator {
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        Calls::q.push('auth ' + make_json({
+            'seen': sort(uniq(scan(cx) + scan(hdr))),
+            'path': hdr.path,
+        }));
+    }
+}
+
+AbstractAuthenticator sub recording_auth() {
+    return new TenantRecordingAuth();
+}
+
+# the code of the tenant assigns the authenticator of a handler (the member is public)
+sub set_auth(AbstractHttpRequestHandler h, *AbstractAuthenticator auth) {
+    h.auth = auth;
+}
 ";
 
 #! the trusted authenticator of the platform, which declares the header field and the query parameter that it reads
@@ -248,6 +322,37 @@ class PlatformAuth inherits AbstractAuthenticator {
         }
         seen_path = hdr.path;
         if (hdr."x-app-token" == "SECRETH" && hdr.path =~ /token=SECRETQA/) {
+            cx.user = "platform-user";
+            return;
+        }
+        return <HttpResponseInfo>{"code": 401, "body": "not authenticated"};
+    }
+}
+
+#! a trusted authenticator that reads the declared query parameter as the platform's parser reads it
+class ParsingAuth inherits AbstractAuthenticator {
+    public {
+        *string seen_path;
+        *string token;
+    }
+
+    *list<string> getPlatformCredentialHeaders() {
+        return ("X-App-Token",);
+    }
+
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("token",);
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        seen_path = hdr.path;
+        token = parse_uri_query(hdr.path).params.token;
+        if (hdr."x-app-token" == "SECRETH" && token =~ /^SECRETQ/) {
             cx.user = "platform-user";
             return;
         }
@@ -369,6 +474,17 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a declaration that fails refuses the request", \failClosedTest());
         addTestCase("the credential header fields and the handler's own credentials", \credentialHeadersTest());
         addTestCase("the declaration stays recorded", \recordedTest());
+        addTestCase("the declarations of two trusted authenticators", \twoAuthenticatorsTest());
+        addTestCase("the separators of the query", \separatorTest());
+        addTestCase("a percent-encoded question mark in the path", \encodedQuestionMarkTest());
+        addTestCase("an authenticator that parses the query", \parsingAuthenticatorTest());
+        addTestCase("the header fields whose value is a URI", \refererTest());
+        addTestCase("the request line in the header information", \requestUriTest());
+        addTestCase("a trusted REST handler and a REST class of the tenant", \restTest());
+        addTestCase("a trusted JSON-RPC handler and code of the tenant", \rpcTest(), "json");
+        addTestCase("a trusted YAML-RPC handler and code of the tenant", \rpcTest(), "yaml");
+        addTestCase("an authenticator of the tenant in a trusted handler", \restrictedAuthInTrustedTest());
+        addTestCase("WebSocket over HTTP/2 and HTTP/3", \multiplexedWebSocketTest());
         set_return_value(main());
     }
 
@@ -390,12 +506,12 @@ l50Xb2GWQesIt9k5jF5IOw==
         available
     */
     private *hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<auto> extra_headers,
-            string query = Query) {
+            string query = Query, *string target) {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setHandler("probe", "^probe", NOTHING, h);
         hash<auto> headers = Headers + extra_headers;
-        string path = "/probe?" + query;
+        string path = target ?? ("/probe?" + query);
 
         if (proto == "h1") {
             int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
@@ -410,7 +526,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             string body = resp."transfer-encoding" == "chunked"
                 ? s.readHTTPChunkedBody(HangGuard).body
                 : (resp."content-length" ? s.recv(resp."content-length".toInt(), HangGuard) : "");
-            return {"code": resp.status_code} + (resp.status_code == 200 ? {"body": parse_json(body)} : {});
+            return {"code": resp.status_code} + (resp.status_code == 200 ? {"body": parseBody(body)} : {});
         }
 
         string url;
@@ -453,7 +569,17 @@ l50Xb2GWQesIt9k5jF5IOw==
             return {"code": code};
         }
         string body = resp.body.typeCode() == NT_BINARY ? binary_to_string(resp.body) : resp.body;
-        return {"code": code, "body": parse_json(body)};
+        return {"code": code, "body": parseBody(body)};
+    }
+
+    #! returns the body of a response: parsed if it is JSON (the response of an RPC handler of another format is
+    #! not examined)
+    static auto parseBody(string body) {
+        try {
+            return parse_json(body);
+        } catch (hash<ExceptionInfo> ex) {
+            return body;
+        }
     }
 
     #! checks what a handler got with each protocol
@@ -626,7 +752,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         Program t = tenantProgram();
         # the code of the tenant removes the authenticator of the handler: the declaration stays recorded
         AbstractHttpRequestHandler h = t.callFunction("handler", platformAuth());
-        h.auth = NOTHING;
+        t.callFunction("set_auth", h, NOTHING);
+        assertFalse(exists h.auth, "the tenant removed the authenticator");
         foreach string proto in (Protocols) {
             *hash<auto> rv = call(h, proto);
             if (rv) {
@@ -636,9 +763,260 @@ l50Xb2GWQesIt9k5jF5IOw==
         # a declaration that could not be read when the authenticator was given is owed: refused until it can be
         PlatformAuth failing = platformAuth(True);
         AbstractHttpRequestHandler f = t.callFunction("handler", failing);
-        f.auth = NOTHING;
+        t.callFunction("set_auth", f, NOTHING);
         assertEq(501, call(f, "h1").code, "owed");
         failing.setRaise(False);
         assertEq(Withheld, call(f, "h1").body - "request-uri", "the owed declaration was read");
+    }
+
+    twoAuthenticatorsTest() {
+        Program t = tenantProgram();
+        # a second trusted authenticator declares another parameter: the names of both are withheld
+        AbstractHttpRequestHandler h = t.callFunction("handler", platformAuth());
+        h.setAuthenticator(new PlatformAuth(NOTHING, ("KEEP",)));
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(h, proto);
+            if (rv) {
+                assertEq({"seen": (), "path": "probe"}, rv.body - "request-uri", "two declarations: " + proto);
+            }
+        }
+    }
+
+    separatorTest() {
+        Program t = tenantProgram();
+        # ";" separates parameters as "&" does, also mixed in one query (parse_uri_query_params())
+        hash<string, string> cases = {
+            "keep=1;token=SECRETQA": "probe?keep=1",
+            "token=SECRETQA;keep=1": "probe?keep=1",
+            "keep=1&token=SECRETQA;x=2;TOKEN=SECRETQB": "probe?keep=1;x=2",
+            "keep=1;x=2&%74oken=SECRETQC": "probe?keep=1;x=2",
+            "token=SECRETQA;token=SECRETQB": "probe",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string proto in (Protocols) {
+                *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto, NOTHING, i.key);
+                if (rv) {
+                    assertEq({"seen": (), "path": i.value},
+                        rv.body - "request-uri", sprintf("%s: %s", i.key, proto));
+                }
+            }
+        }
+    }
+
+    parsingAuthenticatorTest() {
+        Program t = tenantProgram();
+        # an authenticator that reads the parameter with parse_uri_query(): the parameter that it reads is the one
+        # that is removed; a parameter that it does not read is not the credential
+        hash<string, int> cases = {
+            "keep=1&token=SECRETQA": 200,
+            "keep=1;token=SECRETQA": 200,
+            "x=1;keep=1&token=SECRETQA": 200,
+            "=token=SECRETQE&keep=1": 401,
+            "keep=1&tok%65n=SECRETQA": 200,
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string proto in (Protocols) {
+                ParsingAuth pa();
+                *hash<auto> rv = call(t.callFunction("handler", pa), proto, NOTHING, i.key);
+                if (!rv) {
+                    continue;
+                }
+                assertEq(i.value, rv.code, sprintf("%s: %s", i.key, proto));
+                if (rv.code == 200) {
+                    assertEq((), rv.body.seen, sprintf("%s: %s", i.key, proto));
+                } else {
+                    # the parameter that the authenticator did not read is not withheld: it is not the credential
+                    assertFalse(exists pa.token, sprintf("%s: %s", i.key, proto));
+                }
+            }
+        }
+    }
+
+    refererTest() {
+        Program t = tenantProgram();
+        # the query parameters are removed from the query of the header fields whose value is a URI
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto, {
+                "Referer": "https://host/page?token=SECRETQR&keep=1",
+                "Content-Location": "/x?a=1;TOKEN=SECRETQL",
+                "Destination": "https://host/y?%74oken=SECRETQD",
+            });
+            if (rv) {
+                assertEq(Withheld, rv.body - "request-uri", proto);
+            }
+        }
+        # without a declaration, they are given
+        *hash<auto> rv = call(t.callFunction("handler", new PlatformAuth(("X-App-Token",))), "h1",
+            {"Referer": "https://host/page?token=SECRETQR"});
+        assertTrue(inlist("SECRETQR", rv.body.seen), "no declaration");
+    }
+
+    encodedQuestionMarkTest() {
+        Program t = tenantProgram();
+        # a percent-encoded "?" in the path is a character of the path, which the server keeps encoded in the decoded
+        # path: the query starts where the raw request target has it
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto, NOTHING, NOTHING,
+                "/probe%3Fz?token=SECRETQA&keep=1");
+            if (rv) {
+                assertEq({"seen": (), "path": "probe%3Fz?keep=1"}, rv.body - "request-uri", "handler: " + proto);
+            }
+            rv = call(t.callFunction("stream_handler", platformAuth()), proto, NOTHING, NOTHING,
+                "/probe%3fz?token=SECRETQA;keep=1");
+            if (rv) {
+                assertEq({"seen": (), "path": "probe%3Fz?keep=1"}, rv.body - "request-uri", "stream request: " + proto);
+            }
+            # a parameter that the log masking of the server does not mask: also removed from the masked path, which
+            # is decoded as a whole (a "%3F" of the path is a "?" in it)
+            rv = call(t.callFunction("handler", new PlatformAuth(("X-App-Token",), ("zq",))), proto, NOTHING, NOTHING,
+                "/probe%3Fz?zq=SECRETQZ&keep=1");
+            if (rv) {
+                assertEq({"seen": (), "path": "probe%3Fz?keep=1"}, rv.body - "request-uri", "masked path: " + proto);
+            }
+            # a request target without a raw "?" has no query: the authenticator that parses the path finds no
+            # parameter in it, and nothing is removed from it
+            ParsingAuth pa();
+            rv = call(t.callFunction("handler", pa), proto, NOTHING, NOTHING, "/probe%3Ftoken=SECRETQP");
+            if (rv) {
+                assertEq(401, rv.code, "no raw query: " + proto);
+                assertEq("probe%3Ftoken=SECRETQP", pa.seen_path, "no raw query: " + proto);
+            }
+        }
+    }
+
+    requestUriTest() {
+        Program t = tenantProgram();
+        # HTTP/1.1: the header information has the request line, without the declared parameters for the tenant
+        *hash<auto> rv = call(t.callFunction("handler", platformAuth()), "h1");
+        assertEq("GET /probe?keep=1 HTTP/1.1", rv.body."request-uri", "restricted handler");
+        rv = call(t.callFunction("handler", platformAuth()), "h1", NOTHING, NOTHING,
+            "/probe%3Fz?token=SECRETQA;keep=1");
+        assertEq("GET /probe%3Fz?keep=1 HTTP/1.1", rv.body."request-uri", "restricted handler, encoded \"?\"");
+        rv = call(new TrustedHandler(t, platformAuth()), "h1");
+        assertEq("GET /probe?" + Query + " HTTP/1.1", rv.body."request-uri", "trusted handler");
+    }
+
+    restTest() {
+        Program t = tenantProgram();
+        foreach string query in (Query, "keep=1;token=SECRETQA", "keep=1&TOKEN=SECRETQB;%74oken=SECRETQC") {
+            foreach string proto in (Protocols) {
+                RestHandler rh(platformAuth());
+                rh.addClass(t.callFunction("rest_class"));
+                *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, query);
+                if (!rv) {
+                    continue;
+                }
+                assertEq(200, rv.code, sprintf("%s: %s: status", query, proto));
+                hash<auto> got = parse_json(t.callFunction("take", HangGuard));
+                assertEq({"seen": (), "args": ("keep",)}, got, sprintf("%s: %s", query, proto));
+            }
+        }
+        # without a declaration, the REST class gets the parameters
+        RestHandler open();
+        open.addClass(t.callFunction("rest_class"));
+        assertEq(200, call(open, "h1", {"Accept": MimeTypeJson}).code);
+        assertEq(("SECRETH", "SECRETQA", "SECRETQB", "SECRETQC"),
+            parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
+    }
+
+    rpcTest(string kind) {
+        Program t = tenantProgram();
+        code method = t.callFunction("rpc_method_code");
+        code log = t.callFunction("rpc_log_code");
+        list<auto> methods = ({
+            "name": "^m$",
+            "function": method,
+            "text": "m",
+            "help": "the method of the tenant",
+        },);
+        foreach string target in ("/probe/m?" + Query, "/probe/m?keep=1;token=SECRETQA", "/probe/m?x=1&TOKEN=SECRETQA;y") {
+            foreach string proto in (Protocols) {
+                AbstractHttpRequestHandler h = kind == "json"
+                    ? new JsonRpcHandler(platformAuth(), methods, log)
+                    : new YamlRpcHandler(platformAuth(), methods, log);
+                *hash<auto> rv = call(h, proto, NOTHING, NOTHING, target);
+                if (!rv) {
+                    continue;
+                }
+                list<string> got = (t.callFunction("take", HangGuard), t.callFunction("take", HangGuard));
+                foreach string what in ("log", "method") {
+                    *string msg = (select got, $1.find(what + " ") == 0)[0];
+                    assertTrue(exists msg, sprintf("%s: %s: %s: %s", kind, target, proto, what));
+                    assertEq((), parse_json(msg.substr(what.size() + 1)).seen,
+                        sprintf("%s: %s: %s: %s", kind, target, proto, what));
+                }
+            }
+        }
+        # without a declaration, the code of the tenant gets the parameters
+        AbstractHttpRequestHandler h = kind == "json"
+            ? new JsonRpcHandler(new PermissiveAuthenticator(), methods, log)
+            : new YamlRpcHandler(new PermissiveAuthenticator(), methods, log);
+        call(h, "h1", NOTHING, NOTHING, "/probe/m?" + Query);
+        list<string> got = (t.callFunction("take", HangGuard), t.callFunction("take", HangGuard));
+        *string msg = (select got, $1.find("method ") == 0)[0];
+        assertEq(("SECRETQA", "SECRETQB", "SECRETQC"), parse_json(msg.substr(7)).seen, kind + ": no declaration");
+    }
+
+    restrictedAuthInTrustedTest() {
+        Program t = tenantProgram();
+        # the code of the tenant replaces the trusted authenticator of a trusted handler with its own: its
+        # authenticator does not get the declared credentials, and neither does the code that the handler calls
+        foreach string proto in (Protocols) {
+            DispatchingHandler d(t, platformAuth());
+            t.callFunction("set_auth", d, t.callFunction("recording_auth"));
+            *hash<auto> rv = call(d, proto);
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            assertEq(Withheld, rv.body - "request-uri", "dispatched code: " + proto);
+            string msg = t.callFunction("take", HangGuard);
+            assertEq(0, msg.find("auth "), proto);
+            assertEq(Withheld, parse_json(msg.substr(5)), "the authenticator of the tenant: " + proto);
+        }
+    }
+
+    multiplexedWebSocketTest() {
+        Program t = tenantProgram();
+        foreach string proto in ("h2", "h3") {
+            Queue q();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setHandler("probe", "^probe", NOTHING, t.callFunction("ws_handler", q, platformAuth()));
+            int port;
+            try {
+                port = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": proto == "h3",
+                }).port;
+            } catch (hash<ExceptionInfo> ex) {
+                if (m_options.verbose) {
+                    printf("%s listener not available: %s: %s\n", proto, ex.err, ex.desc);
+                }
+                continue;
+            }
+            server.waitForAsyncIo();
+            WebSocketClient wsc(sub (*data msg) {}, {
+                "url": sprintf("wss://127.0.0.1:%d/probe?%s", port, Query),
+                "http_version": proto == "h2" ? "2.0" : "3.0",
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+                "headers": Headers,
+            });
+            wsc.connect();
+            on_exit wsc.disconnect();
+            # the reports of the upgrade request (if the handler gets one) and of the connection
+            string msg = q.get(HangGuard);
+            if (msg.find("upgrade ") == 0) {
+                assertEq(Withheld, parse_json(msg.substr(8)) - "request-uri", proto + ": upgrade");
+                msg = q.get(HangGuard);
+            }
+            assertEq(0, msg.find("connection "), proto);
+            assertEq(Withheld, parse_json(msg.substr(11)) - "request-uri", proto + ": connection");
+        }
     }
 }

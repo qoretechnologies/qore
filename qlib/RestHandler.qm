@@ -1259,8 +1259,9 @@ public namespace RestHandler {
                         && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
                     return rest_refuse_connection_socket(cls);
                 }
-                return cls.handleRequest(listener, rh, s, cl, mn,
-                    rh.filtersRequestsFor(cls) ? rh.getRestClassContext(cx) : cx, args);
+                bool filtered = rh.filtersRequestsFor(cls);
+                return cls.handleRequest(listener, rh, s, cl, mn, filtered ? rh.getRestClassContext(cx) : cx,
+                    filtered ? rh.getRestClassArgs(args) : args);
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
@@ -1864,8 +1865,9 @@ public namespace RestHandler {
             # socket object needed for call; will not be used
             Socket s();
 
+            bool filtered = filtersRequestsFor(rcls);
             hash<HttpHandlerResponseInfo> rv = rcls.handleRequest(listener, self, s, cl, mn,
-                filtersRequestsFor(rcls) ? getRestClassContext(rcx) : rcx, args);
+                filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(args) : args);
             if (rv.code < 200 || rv.code >= 300)
                 throw "REST-ERROR", rv.body, rv.code;
             return rv.body;
@@ -2234,7 +2236,32 @@ public namespace RestHandler {
                 }
             }
             rcx.hdr = filtered.hdr;
+            # a request without a message body has its arguments as its body: without the query parameters that
+            # carry the credentials of the platform, as the arguments (see getRestClassArgs(); qore#9161)
+            if (!exists cx."orig-request-body" && rcx.body.typeCode() == NT_HASH) {
+                rcx.body = getRestClassArgs(rcx.body);
+            }
             return rcx;
+        }
+
+        #! Returns the arguments that a REST class gets when the request is filtered for its code
+        /** Without the arguments whose names are those of the query parameters that the trusted authenticators of the
+            handler declared as credentials of the platform
+            (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
+            compared without regard to case, as the request filter removes them from the paths of the request; an
+            argument of the same name from the message body or the path is not given either (see
+            @ref rest_request_credentials)
+
+            @param args the arguments of the REST call
+
+            @return the arguments that the REST class gets
+
+            @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read
+
+            @since RestHandler 1.6.8
+        */
+        final *hash<auto> getRestClassArgs(*hash<auto> args) {
+            return withholdQueryArguments(args);
         }
 
         #! Sets more keys of the request context that the REST classes get
@@ -2309,8 +2336,9 @@ public namespace RestHandler {
                     && !HttpServer::AbstractHttpRequestHandler::isRequestSocket(s) && s.isOpen()) {
                 return rest_refuse_connection_socket(rcls);
             }
+            bool filtered = filtersRequestsFor(rcls);
             return rcls.handleRequest(listener, self, s, class_list, method_name,
-                filtersRequestsFor(rcls) ? getRestClassContext(cx) : cx, args);
+                filtered ? getRestClassContext(cx) : cx, filtered ? getRestClassArgs(args) : args);
         }
 
         #! method that determines how exceptions handling REST requests are returned

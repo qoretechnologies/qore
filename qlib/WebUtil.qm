@@ -3235,7 +3235,13 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     /** See @ref webutil_template_credentials
     */
     private hash<auto> getContextForRestrictedTemplate(hash<auto> ctx) {
-        return filterRequestForCode(ctx, ctx.hdr ?? {}).cx;
+        hash<auto> rv = filterRequestForCode(ctx, ctx.hdr ?? {}).cx;
+        # the query parameters that preprocessRequest() parsed are parsed again from the filtered path, without the
+        # query parameters that carry the credentials of the platform (qore#9161)
+        if (rv.hdr.hasKey("params") && rv.hdr.path.typeCode() == NT_STRING) {
+            rv.hdr.params = parse_uri_query(rv.hdr.path).params;
+        }
+        return rv;
     }
 
     #! Returns the keys of the request context that the handler adds for templates: \c resource_path, \c url_root,

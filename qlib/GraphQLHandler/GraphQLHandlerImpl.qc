@@ -501,6 +501,11 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
         if (!exists orig) {
             return {};
         }
+        # the executor of a restricted Program gets the parameters without the query parameters that carry the
+        # credentials of the platform (qore#9161)
+        if (executorIsRestricted()) {
+            orig = withholdQueryCredentials(cx, orig);
+        }
         # parse_uri_query() returns a UriQueryInfo hash; the decoded query parameters are in "params"
         return parse_uri_query(orig).params ?? {};
     }
