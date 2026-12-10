@@ -590,6 +590,15 @@ public:
     DLLLOCAL static qore_type_result_e runtimeAcceptsCallArg(const QoreTypeInfo* ti, const QoreValue& n,
             int& quality, bool& content_dependent, LexicalSemanticPolicy policy);
 
+    //! Parse-time call argument matching for overload resolution (qore#8993).
+    /** Computes the tie-break quality for typed container arguments (hashdecl, complex hash, complex list, complex
+        buffer) matching runtimeAcceptsCallArg(), without altering primary parseAccepts() scores. Sets \a container_rank
+        to true when the parameter is a container type ranked by container quality against \a arg.
+    */
+    DLLLOCAL static qore_type_result_e parseAcceptsCallArg(const QoreTypeInfo* param, const QoreTypeInfo* arg,
+            bool& may_not_match, bool& may_need_filter, qore_type_result_e& max_result, int& quality,
+            bool& container_rank, bool known_initial_assignment = false);
+
     DLLLOCAL static qore_type_result_e runtimeAcceptsValue(const QoreTypeInfo* ti, const QoreValue& n,
             LexicalSemanticPolicy policy, bool fold = false);
 

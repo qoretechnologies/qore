@@ -1,0 +1,1250 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Overload resolution must prefer optional typed container parameters (*hash<Foo>, *hash<string, T>, *list<T>,
+# *buffer<T>) over generic/plain container parameters (*hash<auto>, hash<auto>, *hash, hash, *list<auto>, list<auto>,
+# *list, list, *buffer, buffer) at both parse time and runtime, without lowering generic/plain container primary
+# scores (so varargs competitors like HttpServerUtil::makeResponse() stay intact) (qore#8993).
+
+%modern
+%enable-all-warnings
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class OptionalContainerOverloadTest
+
+hashdecl Foo {
+    int a = 1;
+}
+
+hashdecl SubFoo inherits Foo {
+    string b = "x";
+}
+
+hashdecl Bar {
+    string c = "y";
+}
+
+class ElemBase {}
+class ElemDerived inherits ElemBase {}
+
+auto sub id(auto x) { return x; }
+hash<Foo> sub get_foo_const() { return <Foo>{"a": 7}; }
+const FooC = get_foo_const();
+
+# --- *hash<Foo> vs *hash<auto> (both orders) ---
+string sub hd_opt_first(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_opt_first(*hash<auto> h) { return "opt-auto"; }
+
+string sub hd_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub hd_auto_first(*hash<Foo> h) { return "opt-foo"; }
+
+# --- *hash<Foo> vs *hash (both orders) ---
+string sub hd_plain_opt_first(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_plain_opt_first(*hash h) { return "opt-plain"; }
+
+string sub hd_plain_first(*hash h) { return "opt-plain"; }
+string sub hd_plain_first(*hash<Foo> h) { return "opt-foo"; }
+
+# --- *hash<Foo> vs non-optional hash<auto> and hash (both orders) ---
+string sub hd_req_auto_first(hash<auto> h) { return "req-auto"; }
+string sub hd_req_auto_first(*hash<Foo> h) { return "opt-foo"; }
+
+string sub hd_opt_vs_req_auto(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_opt_vs_req_auto(hash<auto> h) { return "req-auto"; }
+
+string sub hd_req_plain_first(hash h) { return "req-plain"; }
+string sub hd_req_plain_first(*hash<Foo> h) { return "opt-foo"; }
+
+# --- hash<Foo> vs *hash<Foo> vs *hash<auto> (both orders) ---
+string sub hd_three_a(*hash<auto> h) { return "opt-auto"; }
+string sub hd_three_a(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_three_a(hash<Foo> h) { return "req-foo"; }
+
+string sub hd_three_b(hash<Foo> h) { return "req-foo"; }
+string sub hd_three_b(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_three_b(*hash<auto> h) { return "opt-auto"; }
+
+# --- hashdecl inheritance ---
+string sub hd_inh_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub hd_inh_auto_first(hash<Foo> h) { return "req-foo"; }
+
+string sub hd_inh_plain_first(hash h) { return "req-plain"; }
+string sub hd_inh_plain_first(hash<Foo> h) { return "req-foo"; }
+
+string sub hd_inh_opt_only(*hash<auto> h) { return "opt-auto"; }
+string sub hd_inh_opt_only(*hash<Foo> h) { return "opt-foo"; }
+
+string sub hd_inh_opt_plain(*hash h) { return "opt-plain"; }
+string sub hd_inh_opt_plain(*hash<Foo> h) { return "opt-foo"; }
+
+string sub hd_inh_opt_sub(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_inh_opt_sub(*hash<SubFoo> h) { return "opt-subfoo"; }
+
+string sub hd_inh_opt_sub_rev(*hash<SubFoo> h) { return "opt-subfoo"; }
+string sub hd_inh_opt_sub_rev(*hash<Foo> h) { return "opt-foo"; }
+
+string sub hd_inh_req_vs_opt(*hash<Foo> h) { return "opt-foo"; }
+string sub hd_inh_req_vs_opt(hash<Foo> h) { return "req-foo"; }
+
+# --- parse/runtime multi-param deferral edge cases ---
+string sub mp_opt_list_hd(*hash<Foo> a, softlist<int> b) { return "A"; }
+string sub mp_opt_list_hd(hash<SubFoo> a, softlist<auto> b) { return "B"; }
+
+string sub mp_softlist_buf(*softlist<int> a, *buffer<int64> b) { return "A"; }
+string sub mp_softlist_buf(int a, auto b) { return "B"; }
+
+string sub mp_buf_softlist(buffer a, *softlist<int> b) { return "A"; }
+string sub mp_buf_softlist(auto a, int b) { return "B"; }
+
+string sub mp_buf_num(*buffer<int64> a, number b) { return "A"; }
+string sub mp_buf_num(softlist a, softlist<int> b) { return "B"; }
+
+# --- HttpServerUtil::makeResponse() regression guard (varargs vs *hash<auto>) ---
+string sub mr_like(int code, string fmt, ...) { return "fmt"; }
+string sub mr_like(int code, *data body, *hash<auto> hdr) { return "body+hdr"; }
+
+# --- parse-time and runtime agreement on multi-parameter ties (nperfect tie-break) ---
+string sub mp_agree(number x, *hash<Foo> y) { return "A"; }
+string sub mp_agree(int x, auto y) { return "B"; }
+
+string sub mp_agree_rev(int x, auto y) { return "B"; }
+string sub mp_agree_rev(number x, *hash<Foo> y) { return "A"; }
+
+string sub mp_two_hd(auto x, *hash<Foo> y, *hash<Foo> z) { return "A"; }
+string sub mp_two_hd(int x, auto y, auto z) { return "B"; }
+
+# --- plain vs generic container ranking ---
+string sub plain_vs_gen_hash(*hash<auto> h) { return "auto"; }
+string sub plain_vs_gen_hash(*hash h) { return "plain"; }
+
+string sub plain_vs_gen_list(*list<auto> l) { return "auto"; }
+string sub plain_vs_gen_list(*list l) { return "plain"; }
+
+# --- parameterized hashdecl ---
+hashdecl Box<T> {
+    T val;
+}
+hashdecl SubBox<T> inherits Box<T> {
+    string tag = "t";
+}
+string sub param_hd_auto(*hash<auto> h) { return "auto"; }
+string sub param_hd_auto(*hash<Box<int>> h) { return "box-int"; }
+
+string sub param_hd_derived(*hash<auto> h) { return "auto"; }
+string sub param_hd_derived(*hash<Box<int>> h) { return "box-int"; }
+
+# --- softlist<Container> vs optional container & union<softlist<T>, U> ---
+string sub sl_hd_wrap(*hash<Foo> h) { return "opt-foo"; }
+string sub sl_hd_wrap(softlist<hash<Foo>> h) { return "softlist-foo"; }
+
+string sub sl_ch_wrap(softlist<hash<string, int>> h) { return "softlist-ch"; }
+string sub sl_ch_wrap(*hash<string, int> h) { return "opt-ch"; }
+
+string sub sl_buf_wrap(*buffer<int64> b) { return "opt-buf"; }
+string sub sl_buf_wrap(softlist<buffer<int64>> b) { return "softlist-buf"; }
+
+string sub union_sl_int(union<softlist<string>, int> x, union<softlist<string>, int> y, number z) { return "union"; }
+string sub union_sl_int(number x, number y, int z) { return "num-int"; }
+
+# --- union container arguments (multi-member return_vec) ---
+string sub uarg_hd(*hash<Foo> a, *hash<Foo> b, *hash<Foo> c, number d) { return "A"; }
+string sub uarg_hd(softlist a, softlist b, softlist c, int d) { return "B"; }
+
+string sub uarg_ch(*hash<string, number> a, *hash<string, number> b, number c) { return "A"; }
+string sub uarg_ch(softlist a, softlist b, int c) { return "B"; }
+
+string sub uarg_buf(*buffer<*int64> a, *buffer<*int64> b, *buffer<*int64> c, number d) { return "A"; }
+string sub uarg_buf(softlist a, softlist b, softlist c, int d) { return "B"; }
+
+# --- union container parameters with non-matching earlier container member ---
+string sub uparam_buf(*buffer<*int64> b) { return "opt-ni64"; }
+string sub uparam_buf(union<buffer<int32>, buffer> b) { return "union-plain"; }
+
+string sub uparam_ch(hash h) { return "plain"; }
+string sub uparam_ch(union<hash<string, string>, hash<auto>> h) { return "union-auto"; }
+
+string sub uparam_list(list l) { return "plain"; }
+string sub uparam_list(union<list<string>, list<auto>> l) { return "union-auto"; }
+
+# --- generic class receiver type inference ---
+class GenericInferA<T> {
+    public { string which; }
+    constructor(softlist a, list<T> x) { which = "softlist"; }
+    constructor(*hash<auto> a, T x) { which = "hash-auto"; }
+}
+
+class GenericInferB<T> {
+    public { string which; }
+    constructor(*hash<auto> a, T x) { which = "hash-auto"; }
+    constructor(softlist a, list<T> x) { which = "softlist"; }
+}
+
+class GenericInferN<T> {
+    public { string which; }
+    constructor(number x, *hash<Foo> h, T y) { which = "foo"; }
+    constructor(number x, *hash<auto> h, list<T> y) { which = "auto"; }
+}
+
+class GenericInferM<T> {
+    public { string which; }
+    constructor(number x, *hash<Foo> h, T y, *int opt) { which = "foo-4"; }
+    constructor(number x, *hash<auto> h, list<T> y) { which = "auto-3"; }
+}
+
+# --- freed container weakref/delete checks ---
+string sub freed_hsi(*string s) { return "opt-str"; }
+string sub freed_hsi(*hash<string, int> h) { return "opt-hsi"; }
+
+string sub freed_li(*string s) { return "opt-str"; }
+string sub freed_li(*list<int> l) { return "opt-li"; }
+
+# --- union widened complex containers (exact beats widened in union) ---
+string sub uwid_list(union<list<number>, int> x) { return "union-num"; }
+string sub uwid_list(list<int> x) { return "req-int"; }
+
+string sub uwid_hash(union<int, hash<string, number>> x) { return "union-num"; }
+string sub uwid_hash(*hash<string, int> x) { return "opt-int"; }
+
+# --- union fallthrough after rejected element validation ---
+string sub ufall_fold(list x) { return "plain"; }
+string sub ufall_fold(union<list<hash<Foo>>, list<auto>> x) { return "union-auto"; }
+
+string sub ufall_mnm(list x) { return "plain"; }
+string sub ufall_mnm(union<list<int>, list<auto>> x) { return "union-auto"; }
+
+# --- direct container beats softlist<Container> wrapping ---
+string sub direct_vs_sl_h(hash h) { return "hash"; }
+string sub direct_vs_sl_h(softlist<hash<auto>> h) { return "softlist"; }
+
+string sub direct_vs_sl_ha(*hash<auto> h) { return "hash-auto"; }
+string sub direct_vs_sl_ha(softlist<hash<auto>> h) { return "softlist"; }
+
+string sub direct_vs_sl_buf(buffer b) { return "buffer"; }
+string sub direct_vs_sl_buf(softlist<buffer> b) { return "softlist"; }
+
+string sub sl_vs_sl_hd(softlist<hash<auto>> h) { return "sl-auto"; }
+string sub sl_vs_sl_hd(softlist<hash<Foo>> h) { return "sl-foo"; }
+
+string sub ch_wid_vs_sl(hash<string, number> h) { return "ch-num"; }
+string sub ch_wid_vs_sl(softlist<hash<string, int>> h) { return "sl-ch"; }
+
+# --- union with broader container spec before exact container spec ---
+string sub uorder_hd(*hash<Foo> h) { return "opt-foo"; }
+string sub uorder_hd(union<hash<auto>, hash<Foo>> h) { return "union"; }
+
+string sub uorder_sub(*hash<SubFoo> h) { return "opt-sub"; }
+string sub uorder_sub(union<hash<Foo>, hash<SubFoo>> h) { return "union"; }
+
+string sub uorder_list(*list<int> l) { return "opt-int"; }
+string sub uorder_list(union<list<auto>, list<int>> l) { return "union"; }
+
+string sub uorder_buf(*buffer<int64> b) { return "opt-i64"; }
+string sub uorder_buf(union<buffer<*int64>, buffer<int64>> b) { return "union"; }
+
+string sub uorder_ch(hash h) { return "plain"; }
+string sub uorder_ch(union<hash<auto>, hash<string, int>> h) { return "union"; }
+
+# --- 3-variant max_boost_score guard ---
+string sub three_boost(list<auto> a, hash<auto> b) { return "V1-auto"; }
+string sub three_boost(list<number> a, *hash<Foo> b) { return "V2-num-foo"; }
+string sub three_boost(list a, hash b) { return "V3-plain"; }
+
+# --- softlist<*Container> runtime QTI_AMBIGUOUS vs *Container QTI_NEAR ---
+string sub sl_opt_hd(softlist<*hash<Foo>> a, *hash<SubFoo> b, *hash<SubFoo> c) { return "V1-sl"; }
+string sub sl_opt_hd(*hash<Foo> a, *hash<Foo> b, *hash<Foo> c) { return "V2-base"; }
+
+string sub sl_opt_buf(softlist<*buffer<int64>> a, *buffer<int64> b, *buffer<int64> c) { return "V1-sl"; }
+string sub sl_opt_buf(*buffer<*int64> a, *buffer<*int64> b, *buffer<*int64> c) { return "V2-ni64"; }
+
+# --- softlist<list<T>> wrapping list<T> must not beat *list<auto> ---
+string sub sl_list_wrap(*list<auto> x) { return "opt-auto"; }
+string sub sl_list_wrap(softlist<list<int>> x) { return "sl-lli"; }
+string sub sl_list_wrap_rev(softlist<list<int>> x) { return "sl-lli"; }
+string sub sl_list_wrap_rev(*list<auto> x) { return "opt-auto"; }
+string sub sl_incompat_list(list<auto> x) { return "list-auto"; }
+string sub sl_incompat_list(softlist<string> x) { return "sl-str"; }
+string sub sl_incompat_list_rev(softlist<string> x) { return "sl-str"; }
+string sub sl_incompat_list_rev(list<auto> x) { return "list-auto"; }
+string sub sl_hash_wrap(*hash<auto> x) { return "opt-auto"; }
+string sub sl_hash_wrap(softlist<hash<Foo>> x) { return "sl-hf"; }
+string sub sl_hash_wrap_rev(softlist<hash<Foo>> x) { return "sl-hf"; }
+string sub sl_hash_wrap_rev(*hash<auto> x) { return "opt-auto"; }
+string sub u_sl_opt_hd(union<*hash<Foo>, softlist<hash<Foo>>> x) { return "union-opt-foo"; }
+string sub u_sl_opt_hd(*hash<auto> x) { return "opt-auto"; }
+string sub u_sl_opt_hd_rev(*hash<auto> x) { return "opt-auto"; }
+string sub u_sl_opt_hd_rev(union<*hash<Foo>, softlist<hash<Foo>>> x) { return "union-opt-foo"; }
+string sub u_sl_auto_hd(union<hash<auto>, softlist<hash<Foo>>> x) { return "union"; }
+string sub u_sl_auto_hd(*hash<auto> x) { return "opt-auto"; }
+string sub u_sl_opt_buf(*buffer b) { return "opt-buf"; }
+string sub u_sl_opt_buf(union<*buffer<int64>, softlist<buffer<int64>>> b) { return "union-opt-i64"; }
+string sub u_sl_num(number x) { return "number"; }
+string sub u_sl_num(union<number, softlist<int>> x) { return "union"; }
+string sub sl_nested_wrap(softlist<softlist<hash<auto>>> a, softlist<softlist<hash<auto>>> b, number c) { return "nest"; }
+string sub sl_nested_wrap(auto a, auto b, int c) { return "auto-int"; }
+class GenericInferWidened<T> {
+    public { string which; T val; }
+    constructor(list<number> a, number b, T x) { which = "num-num"; val = x; }
+    constructor(list<auto> a, softlist<int> b, list<T> x) { which = "auto-sl"; val = x[0]; }
+}
+string sub sl_ret_a(softlist<int> a, softlist<int> b, number c) { return "A"; }
+string sub sl_ret_a(list<auto> a, list<auto> b, int c) { return "B"; }
+string sub sl_ret_b(*list<int> a, *list<int> b, number c) { return "A"; }
+string sub sl_ret_b(auto a, auto b, int c) { return "B"; }
+string sub sl_ret_c(union<list<number>, number> a, union<list<number>, number> b, number c) { return "A"; }
+string sub sl_ret_c(softlist a, softlist b, int c) { return "B"; }
+string sub u_sl_first_num(number x) { return "V1-num"; }
+string sub u_sl_first_num(union<softlist<number>, int> x) { return "V2-union"; }
+string sub u_sl_first_hd(union<softlist<*hash<Foo>>, hash<Foo>> a, *hash<SubFoo> b, *hash<SubFoo> c,
+        *hash<SubFoo> d) { return "V1-union"; }
+string sub u_sl_first_hd(*hash<Foo> a, *hash<Foo> b, *hash<Foo> c, *hash<Foo> d) { return "V2-base"; }
+string sub u_sl_first_hd_rev(*hash<Foo> a, *hash<Foo> b, *hash<Foo> c, *hash<Foo> d) { return "V2-base"; }
+string sub u_sl_first_hd_rev(union<softlist<*hash<Foo>>, hash<Foo>> a, *hash<SubFoo> b, *hash<SubFoo> c,
+        *hash<SubFoo> d) { return "V1-union"; }
+class GenericInferUnionSoftlist<T> {
+    public { string which; T val; }
+    constructor(*hash<auto> a, list<T> x) { which = "hash-auto"; val = x[0]; }
+    constructor(union<softlist, hash<Foo>> a, T x) { which = "union-sl"; val = x; }
+}
+class GenericInferUnionOptHd<T> {
+    public { string which; T val; }
+    constructor(*hash<Foo> a, list<T> x) { which = "opt-foo"; val = x[0]; }
+    constructor(*union<hash<auto>, hash<Foo>> a, T x) { which = "union"; val = x; }
+}
+string sub uninit_multi(*hash<SubFoo> a, *hash<SubFoo> b, *hash<Foo> c) { return "V1"; }
+string sub uninit_multi(*hash<Foo> a, *hash<Foo> b, *hash<SubFoo> c) { return "V2"; }
+string sub sl_catchall_multi(softlist<string> a, *hash<Foo> b) { return "V1-sl-foo"; }
+string sub sl_catchall_multi(list<auto> a, *hash<auto> b) { return "V2-auto-auto"; }
+string sub three_nonexact_boost(list<auto> a, hash<Foo> b) { return "V1-auto"; }
+string sub three_nonexact_boost(list<number> a, *hash<Foo> b) { return "V2-num-foo"; }
+string sub three_nonexact_boost(list a, hash<Foo> b) { return "V3-plain"; }
+string sub gen_bound_hd(*hash<Foo> a, *hash<Foo> b, number c) { return "V1-foo"; }
+string sub gen_bound_hd(auto a, auto b, int c) { return "V2-auto"; }
+string sub gen_bound_hd_call<T: hash<Foo>>(T a, T b, int c) { return gen_bound_hd(a, b, c); }
+string sub u_sl_plain_hd(union<softlist, hash<Foo>> a, union<softlist, hash<Foo>> b,
+        union<softlist, hash<Foo>> c, number d) { return "V1-union"; }
+string sub u_sl_plain_hd(auto a, auto b, auto c, int d) { return "V2-auto"; }
+string sub untyped_elem_list_a(list<list<number>> l) { return "typed-num"; }
+string sub untyped_elem_list_a(list<list> l) { return "plain-list"; }
+string sub untyped_elem_list_b(list<list> l) { return "plain-list"; }
+string sub untyped_elem_list_b(list<list<number>> l) { return "typed-num"; }
+string sub untyped_elem_hd_a(list<*hash<Foo>> l) { return "opt-base"; }
+string sub untyped_elem_hd_a(list<hash<SubFoo>> l) { return "req-sub"; }
+string sub untyped_elem_hd_b(list<hash<SubFoo>> l) { return "req-sub"; }
+string sub untyped_elem_hd_b(list<*hash<Foo>> l) { return "opt-base"; }
+string sub uninit_sl_hd(softlist<hash<Foo>> h) { return "V1-softlist"; }
+string sub uninit_sl_hd(*hash<Foo> h) { return "V2-opt-foo"; }
+string sub uninit_sl_ch(softlist<hash<string, int>> h) { return "V1-softlist"; }
+string sub uninit_sl_ch(*hash<string, int> h) { return "V2-opt-ch"; }
+string sub uninit_sl_buf(softlist<buffer<int64>> b) { return "V1-softlist"; }
+string sub uninit_sl_buf(*buffer<int64> b) { return "V2-opt-buf"; }
+string sub uninit_union_nothing(*hash<Foo> h) { return "V1-opt-foo"; }
+string sub uninit_union_nothing(union<hash<auto>, nothing> h) { return "V2-union-nothing"; }
+string sub sl_int_vs_sl_auto(softlist<int> a, softlist<int> b, number c) { return "V1-sl-int"; }
+string sub sl_int_vs_sl_auto(softlist<auto> a, softlist<auto> b, int c) { return "V2-sl-auto"; }
+string sub u_sl_auto_vs_sl_auto(union<softlist<auto>, hash<Foo>> a) { return "V1-union"; }
+string sub u_sl_auto_vs_sl_auto(softlist<auto> a) { return "V2-sl-auto"; }
+class GenericInferSlAutoVsPlain<T> {
+    public { string which; T val; }
+    constructor(softlist<auto> a, T x) { which = "sl-auto"; val = x; }
+    constructor(softlist a, list<T> x) { which = "softlist"; val = x[0]; }
+}
+string sub named_omit_quality(number x, hash<string, int> y, *int z) { return "V1-req"; }
+string sub named_omit_quality(number x, *hash<string, int> y, softlist z) { return "V2-opt"; }
+string sub uninit_sl_auto_1(softlist<auto> a) { return "V1-sl-auto"; }
+string sub uninit_sl_auto_1(*list<int> a) { return "V2-opt-list"; }
+string sub uninit_sl_auto_2(softlist<auto> a, hash<string, int> b) { return "V1-sl-req"; }
+string sub uninit_sl_auto_2(*list<auto> a, *hash<string, int> b) { return "V2-list-opt"; }
+string sub sl_auto_vs_nest(softlist<auto> a) { return "V1-sl-auto"; }
+string sub sl_auto_vs_nest(softlist<softlist<auto>> a) { return "V2-nest-sla"; }
+string sub u_nest_sl_auto(auto a, auto b, auto c, int d) { return "V2-auto"; }
+string sub u_nest_sl_auto(union<softlist<softlist<auto>>, hash<Foo>> a,
+        union<softlist<softlist<auto>>, hash<Foo>> b,
+        union<softlist<softlist<auto>>, hash<Foo>> c, number d) { return "V1-union"; }
+string sub untyped_nested_list(list<list<number>> l) { return "num"; }
+string sub untyped_nested_list(list<list<int>> l) { return "int"; }
+string sub untyped_nested_ch(list<hash<string, number>> l) { return "num"; }
+string sub untyped_nested_ch(list<hash<string, int>> l) { return "int"; }
+string sub ch_union_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub ch_union_auto_first(union<*hash<string, int>, int> h) { return "union-ch"; }
+class GenericInferSoftlistFallback<T> {
+    public { string which; T val; }
+    constructor(softlist<string> a, *hash<Foo> b, list<T> x) { which = "sl-foo"; val = x[0]; }
+    constructor(list<auto> a, *hash<auto> b, T x) { which = "auto-auto"; val = x; }
+}
+
+# --- uninitialized hash<Foo> (NOTHING at runtime) with lower-arity / non-default later variant ---
+string sub uninit_arity(*hash<Foo> h, *int extra) { return "V1-foo-2"; }
+string sub uninit_arity(*hash<auto> h) { return "V2-auto-1"; }
+
+string sub uninit_def(*hash<Foo> h = <Foo>{}) { return "V1-foo-def"; }
+string sub uninit_def(*hash<auto> h) { return "V2-auto-nodef"; }
+
+# --- generic class receiver inference with 2x *hash<Foo> vs (int, auto, auto) ---
+class GenericInferTwoHd<T> {
+    public { string which; }
+    constructor(int x, auto h1, auto h2, T y) { which = "int-auto"; }
+    constructor(number x, *hash<Foo> h1, *hash<Foo> h2, list<T> y) { which = "num-foo"; }
+}
+
+# --- 1-arg (*hash<auto>) vs 2-arg (hash<auto>, *hash<auto>) arity tie-break ---
+class CtorArityLike {
+    public {
+        string selected;
+    }
+    constructor(*hash<auto> options) {
+        selected = "1-arg";
+    }
+    constructor(hash<auto> template_options, *hash<auto> options) {
+        selected = "2-arg";
+    }
+}
+
+# --- multi-parameter method overloads (AbstractDataProvider shape) ---
+class ProviderLike {
+    string update(hash<auto> set, *hash<Foo> where_cond, *hash<auto> opts) { return "expr"; }
+    string update(hash<auto> set, *hash<auto> where_cond, *hash<auto> opts) { return "hash"; }
+
+    string updateRev(hash<auto> set, *hash<auto> where_cond, *hash<auto> opts) { return "hash"; }
+    string updateRev(hash<auto> set, *hash<Foo> where_cond, *hash<auto> opts) { return "expr"; }
+
+    string del(*hash<Foo> where_cond, *hash<auto> opts) { return "expr"; }
+    string del(*hash<auto> where_cond, *hash<auto> opts) { return "hash"; }
+
+    string delRev(*hash<auto> where_cond, *hash<auto> opts) { return "hash"; }
+    string delRev(*hash<Foo> where_cond, *hash<auto> opts) { return "expr"; }
+}
+
+# --- *hash<string, int> vs hash<string, int> vs *hash<string, number> vs *hash / *hash<auto> ---
+string sub ch_opt_first(*hash<string, int> h) { return "opt-ch"; }
+string sub ch_opt_first(hash<string, int> h) { return "req-ch"; }
+
+string sub ch_req_first(hash<string, int> h) { return "req-ch"; }
+string sub ch_req_first(*hash<string, int> h) { return "opt-ch"; }
+
+string sub ch_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub ch_auto_first(*hash<string, int> h) { return "opt-ch"; }
+
+string sub ch_req_auto_first(hash<auto> h) { return "req-auto"; }
+string sub ch_req_auto_first(*hash<string, int> h) { return "opt-ch"; }
+
+string sub ch_plain_first(*hash h) { return "opt-plain"; }
+string sub ch_plain_first(*hash<string, int> h) { return "opt-ch"; }
+
+string sub ch_widened_opt(*hash<string, number> h) { return "opt-num"; }
+string sub ch_widened_opt(*hash<string, int> h) { return "opt-int"; }
+
+string sub ch_class_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub ch_class_auto_first(*hash<string, ElemBase> h) { return "opt-base"; }
+
+# --- *list<int> vs list<int> vs *softlist<int> vs *list<auto> / list<auto> / *list / list ---
+string sub list_auto_first(*list<auto> l) { return "opt-auto"; }
+string sub list_auto_first(*list<int> l) { return "opt-int"; }
+
+string sub list_opt_first(*list<int> l) { return "opt-int"; }
+string sub list_opt_first(*list<auto> l) { return "opt-auto"; }
+
+string sub list_plain_first(*list l) { return "opt-plain"; }
+string sub list_plain_first(*list<int> l) { return "opt-int"; }
+
+string sub list_req_auto_first(list<auto> l) { return "req-auto"; }
+string sub list_req_auto_first(*list<int> l) { return "opt-int"; }
+
+string sub list_three(*list<auto> l) { return "opt-auto"; }
+string sub list_three(*list<int> l) { return "opt-int"; }
+string sub list_three(list<int> l) { return "req-int"; }
+
+string sub list_vs_softlist_a(*softlist<int> l) { return "opt-soft-int"; }
+string sub list_vs_softlist_a(*list<int> l) { return "opt-int"; }
+
+string sub list_vs_softlist_b(*list<int> l) { return "opt-int"; }
+string sub list_vs_softlist_b(*softlist<int> l) { return "opt-soft-int"; }
+
+string sub softlist_auto_first(*softlist<auto> l) { return "opt-soft-auto"; }
+string sub softlist_auto_first(*softlist<int> l) { return "opt-soft-int"; }
+
+string sub softlist_req_vs_opt(*softlist<int> l) { return "opt-soft-int"; }
+string sub softlist_req_vs_opt(softlist<int> l) { return "req-soft-int"; }
+
+string sub list_class_auto_first(*list<auto> l) { return "opt-auto"; }
+string sub list_class_auto_first(*list<ElemBase> l) { return "opt-base"; }
+
+# --- *buffer<int64> vs buffer<int64> vs buffer<*int64> vs *buffer / buffer ---
+string sub buf_plain_first(*buffer b) { return "opt-plain"; }
+string sub buf_plain_first(*buffer<int64> b) { return "opt-i64"; }
+
+string sub buf_req_plain_first(buffer b) { return "req-plain"; }
+string sub buf_req_plain_first(*buffer<int64> b) { return "opt-i64"; }
+
+string sub buf_nullable_first(buffer<*int64> b) { return "req-ni64"; }
+string sub buf_nullable_first(*buffer<int64> b) { return "opt-i64"; }
+
+string sub buf_nullable_req_vs_opt(*buffer<*int64> b) { return "opt-ni64"; }
+string sub buf_nullable_req_vs_opt(buffer<*int64> b) { return "req-ni64"; }
+
+string sub buf_three(*buffer b) { return "opt-plain"; }
+string sub buf_three(*buffer<int64> b) { return "opt-i64"; }
+string sub buf_three(buffer<int64> b) { return "req-i64"; }
+
+# --- untyped container preservation (#5541) & empty untyped (#2647) ---
+string sub untyped_list_opt(*list<int> l) { return "opt-int"; }
+string sub untyped_list_opt(*list<auto> l) { return "opt-auto"; }
+
+string sub untyped_hash_opt(*hash<string, int> h) { return "opt-ch"; }
+string sub untyped_hash_opt(*hash<auto> h) { return "opt-auto"; }
+
+# --- union types with hashdecl ---
+string sub union_hd_auto_first(*hash<auto> h) { return "opt-auto"; }
+string sub union_hd_auto_first(*union<hash<Foo>, int> v) { return "opt-union-foo"; }
+
+# --- fold vs generic container preservation ---
+string sub fold_vs_auto(list<hash<Foo>> l) { return "fold"; }
+string sub fold_vs_auto(list<auto> l) { return "list-auto"; }
+
+class OptionalContainerOverloadTest inherits QUnit::Test {
+    constructor() : Test("OptionalContainerOverload", "1.0") {
+        addTestCase("hashdecl *hash<Foo> vs *hash<auto> and *hash", \hashdeclOverloadTest());
+        addTestCase("hashdecl inheritance overloads", \hashdeclInheritanceTest());
+        addTestCase("varargs, multi-param, named, and parse/runtime agreement", \multiParamAndAgreementTest());
+        addTestCase("complex hash overloads", \complexHashOverloadTest());
+        addTestCase("complex list and softlist overloads", \complexListOverloadTest());
+        addTestCase("complex buffer overloads", \complexBufferOverloadTest());
+        addTestCase("untyped container, union, and fold preservation", \untypedUnionAndFoldTest());
+        addTestCase("reflection Type::isAssignableFrom stability", \reflectionTest());
+        set_return_value(main());
+    }
+
+    hashdeclOverloadTest() {
+        hash<Foo> h = <Foo>{"a": 2};
+        *hash<Foo> oh = h;
+        *hash<Foo> nh;
+        auto ah = h;
+        hash<Bar> bar = <Bar>{};
+        hash<auto> gen = {"a": 1};
+
+        code r_opt_first = \hd_opt_first();
+        code r_auto_first = \hd_auto_first();
+        code r_plain_opt = \hd_plain_opt_first();
+        code r_plain_first = \hd_plain_first();
+        code r_req_auto = \hd_req_auto_first();
+        code r_opt_req_auto = \hd_opt_vs_req_auto();
+        code r_req_plain = \hd_req_plain_first();
+        code r_three_a = \hd_three_a();
+        code r_three_b = \hd_three_b();
+
+        # Both declaration orders select *hash<Foo> for hash<Foo>, *hash<Foo>, constant, untyped, callref, call_function
+        assertEq("opt-foo", hd_opt_first(h));
+        assertEq("opt-foo", hd_opt_first(oh));
+        assertEq("opt-foo", hd_opt_first(ah));
+        assertEq("opt-foo", hd_opt_first(FooC));
+        assertEq("opt-foo", r_opt_first(h));
+        assertEq("opt-foo", call_function("hd_opt_first", h));
+
+        assertEq("opt-foo", hd_auto_first(h));
+        assertEq("opt-foo", hd_auto_first(oh));
+        assertEq("opt-foo", hd_auto_first(ah));
+        assertEq("opt-foo", hd_auto_first(FooC));
+        assertEq("opt-foo", r_auto_first(h));
+        assertEq("opt-foo", call_function("hd_auto_first", h));
+
+        # *hash<Foo> beats *hash, hash<auto>, and hash in both declaration orders
+        assertEq("opt-foo", hd_plain_opt_first(h));
+        assertEq("opt-foo", r_plain_opt(h));
+        assertEq("opt-foo", hd_plain_first(h));
+        assertEq("opt-foo", r_plain_first(h));
+        assertEq("opt-foo", hd_req_auto_first(h));
+        assertEq("opt-foo", r_req_auto(h));
+        assertEq("opt-foo", hd_opt_vs_req_auto(h));
+        assertEq("opt-foo", r_opt_req_auto(h));
+        assertEq("opt-foo", hd_req_plain_first(h));
+        assertEq("opt-foo", r_req_plain(h));
+
+        # Required hash<Foo> still beats optional *hash<Foo> in both declaration orders
+        assertEq("req-foo", hd_three_a(h));
+        assertEq("req-foo", r_three_a(h));
+        assertEq("req-foo", hd_three_b(h));
+        assertEq("req-foo", r_three_b(h));
+
+        # Unrelated hashdecl and generic hash still route to *hash<auto>
+        assertEq("opt-auto", hd_opt_first(bar));
+        assertEq("opt-auto", hd_auto_first(bar));
+        assertEq("opt-auto", hd_opt_first(gen));
+        assertEq("opt-auto", hd_auto_first(gen));
+
+        # NOTHING respects declaration order
+        assertEq("opt-foo", hd_opt_first(nh));
+        assertEq("opt-auto", hd_auto_first(nh));
+        assertEq("opt-auto", r_auto_first(NOTHING));
+
+        # Weak reference to hash<Foo>
+        hash<Foo> wh := h;
+        assertEq("opt-foo", hd_auto_first(wh));
+        assertEq("opt-foo", r_auto_first(wh));
+    }
+
+    hashdeclInheritanceTest() {
+        hash<SubFoo> sub_h = <SubFoo>{"a": 3, "b": "hi"};
+        auto asub = sub_h;
+        code r_inh_auto = \hd_inh_auto_first();
+        code r_inh_plain = \hd_inh_plain_first();
+        code r_inh_opt = \hd_inh_opt_only();
+        code r_inh_opt_plain = \hd_inh_opt_plain();
+        code r_inh_sub = \hd_inh_opt_sub();
+        code r_inh_sub_rev = \hd_inh_opt_sub_rev();
+
+        assertEq("req-foo", hd_inh_auto_first(sub_h));
+        assertEq("req-foo", hd_inh_auto_first(asub));
+        assertEq("req-foo", r_inh_auto(sub_h));
+
+        assertEq("req-foo", hd_inh_plain_first(sub_h));
+        assertEq("req-foo", r_inh_plain(sub_h));
+
+        assertEq("opt-foo", hd_inh_opt_only(sub_h));
+        assertEq("opt-foo", hd_inh_opt_only(asub));
+        assertEq("opt-foo", r_inh_opt(sub_h));
+
+        assertEq("opt-foo", hd_inh_opt_plain(sub_h));
+        assertEq("opt-foo", r_inh_opt_plain(sub_h));
+
+        # Exact optional *hash<SubFoo> beats base optional *hash<Foo> in both orders
+        assertEq("opt-subfoo", hd_inh_opt_sub(sub_h));
+        assertEq("opt-subfoo", r_inh_sub(sub_h));
+        assertEq("opt-subfoo", hd_inh_opt_sub_rev(sub_h));
+        assertEq("opt-subfoo", r_inh_sub_rev(sub_h));
+        # Required derived->base hashdecl beats optional derived->base hashdecl
+        code r_inh_ro = \hd_inh_req_vs_opt();
+        assertEq("req-foo", hd_inh_req_vs_opt(sub_h));
+        assertEq("req-foo", r_inh_ro(sub_h));
+        assertEq("req-foo", hd_inh_req_vs_opt(id(sub_h)));
+    }
+
+    multiParamAndAgreementTest() {
+        # Regression 1 (HttpServerUtil::makeResponse shape): typed header hash MUST NOT pick varargs fmt variant
+        hash<string, string> hdr = {"Content-Type": "text/plain"};
+        code r_mr = \mr_like();
+        assertEq("body+hdr", mr_like(200, "ok", {"Content-Type": "text/plain"}));
+        assertEq("body+hdr", mr_like(200, "ok", hdr));
+        assertEq("body+hdr", r_mr(200, "ok", hdr));
+        assertEq("body+hdr", call_function("mr_like", 200, "ok", hdr));
+
+        # Regression 2: parse-time and runtime dispatch MUST agree on (number, *hash<Foo>) vs (int, auto)
+        hash<Foo> h = <Foo>{};
+        int i = 1;
+        code r_mp = \mp_agree();
+        code r_mpr = \mp_agree_rev();
+        string st = mp_agree(i, h);
+        assertEq("B", st);
+        assertEq(st, r_mp(i, h));
+        assertEq(st, call_function("mp_agree", i, h));
+        assertEq(st, mp_agree(id(i), id(h)));
+
+        string str = mp_agree_rev(i, h);
+        assertEq("B", str);
+        assertEq(str, r_mpr(i, h));
+        assertEq(str, call_function("mp_agree_rev", i, h));
+        assertEq(str, mp_agree_rev(id(i), id(h)));
+
+        # 3-param two optional hashdecls: static and runtime agree
+        code r_mp2 = \mp_two_hd();
+        string st2 = mp_two_hd(i, h, h);
+        assertEq("A", st2);
+        assertEq(st2, r_mp2(i, h, h));
+        assertEq(st2, call_function("mp_two_hd", i, h, h));
+        assertEq(st2, mp_two_hd(id(i), id(h), id(h)));
+
+        # Multi-parameter parse-time/runtime agreement on optional list + container boost + scalar softlist
+        hash<SubFoo> hsf = <SubFoo>{};
+        *list<int> oli = (1, 2);
+        buffer<int64> b64 = new buffer<int64>((1, 2));
+        buffer<int32> b32 = new buffer<int32>((1, 2));
+        assertEq("A", mp_opt_list_hd(hsf, oli));
+        assertEq("A", (\mp_opt_list_hd())(hsf, oli));
+        assertEq("A", mp_softlist_buf(i, b64));
+        assertEq("A", (\mp_softlist_buf())(i, b64));
+        assertEq("A", mp_buf_softlist(b32, i));
+        assertEq("A", (\mp_buf_softlist())(b32, i));
+        assertEq("A", mp_buf_num(b64, i));
+        assertEq("A", (\mp_buf_num())(b64, i));
+
+        # Named-argument call picks *hash<Foo> over *hash<auto> (compiled via Program so base fails the case cleanly)
+        {
+            Program np(PO_MODERN);
+            np.parse("
+                hashdecl Foo { int a = 1; }
+                auto sub id(auto x) { return x; }
+                string sub named_hd(*hash<auto> where_cond, *hash<auto> opts) { return \"auto\"; }
+                string sub named_hd(*hash<Foo> where_cond, *hash<auto> opts) { return \"foo\"; }
+                list<string> sub run_named() {
+                    hash<Foo> h = <Foo>{};
+                    return (
+                        named_hd(where_cond: h),
+                        named_hd(where_cond: id(h)),
+                        named_hd(where_cond: {\"a\": 1}),
+                    );
+                }
+            ", "named-hd-test");
+            assertEq(("foo", "foo", "auto"), np.callFunction("run_named"));
+        }
+
+        # AbstractDataProvider method overloads in both declaration orders
+        ProviderLike p();
+        code r_upd = \p.update();
+        code r_upd_rev = \p.updateRev();
+        code r_del = \p.del();
+        code r_del_rev = \p.delRev();
+        assertEq("expr", p.update({"x": 1}, h));
+        assertEq("expr", r_upd({"x": 1}, h));
+        assertEq("expr", p.updateRev({"x": 1}, h));
+        assertEq("expr", r_upd_rev({"x": 1}, h));
+        assertEq("hash", p.update({"x": 1}, {"a": 1}));
+        assertEq("expr", p.del(h));
+        assertEq("expr", r_del(h));
+        assertEq("expr", p.delRev(h));
+        assertEq("expr", r_del_rev(h));
+        assertEq("hash", p.del({"a": 1}));
+
+        # Arity tie-break for 1-arg (*hash<auto>) vs 2-arg (hash<auto>, *hash<auto>)
+        CtorArityLike c1({"a": 1});
+        assertEq("1-arg", c1.selected);
+        CtorArityLike c2(h);
+        assertEq("1-arg", c2.selected);
+        CtorArityLike c3({"a": 1}, {"b": 2});
+        assertEq("2-arg", c3.selected);
+    }
+
+    complexHashOverloadTest() {
+        hash<string, int> hsi = {"a": 1, "b": 2};
+        hash<string, int> empty_hsi = {};
+        hash<string, ElemDerived> hsd = {"a": new ElemDerived()};
+        code r_opt_first = \ch_opt_first();
+        code r_req_first = \ch_req_first();
+        code r_auto = \ch_auto_first();
+        code r_req_auto = \ch_req_auto_first();
+        code r_plain = \ch_plain_first();
+        code r_wide = \ch_widened_opt();
+        code r_cls = \ch_class_auto_first();
+
+        # Required hash<string, int> beats optional *hash<string, int> in both orders
+        assertEq("req-ch", ch_opt_first(hsi));
+        assertEq("req-ch", r_opt_first(hsi));
+        assertEq("req-ch", ch_opt_first(id(hsi)));
+        assertEq("req-ch", ch_req_first(hsi));
+        assertEq("req-ch", r_req_first(hsi));
+
+        # Optional *hash<string, int> beats *hash<auto>, hash<auto>, *hash, and widened *hash<string, number>
+        assertEq("opt-ch", ch_auto_first(hsi));
+        assertEq("opt-ch", r_auto(hsi));
+        assertEq("opt-ch", ch_auto_first(empty_hsi));
+        assertEq("opt-ch", r_auto(empty_hsi));
+        assertEq("opt-ch", ch_req_auto_first(hsi));
+        assertEq("opt-ch", r_req_auto(hsi));
+        assertEq("opt-ch", ch_plain_first(hsi));
+        assertEq("opt-ch", r_plain(hsi));
+        assertEq("opt-int", ch_widened_opt(hsi));
+        assertEq("opt-int", r_wide(hsi));
+
+        # Derived element class beats *hash<auto>
+        assertEq("opt-base", ch_class_auto_first(hsd));
+        assertEq("opt-base", r_cls(hsd));
+
+        # Weak reference
+        hash<string, int> wh := hsi;
+        assertEq("opt-ch", ch_auto_first(wh));
+        assertEq("opt-ch", r_auto(wh));
+    }
+
+    complexListOverloadTest() {
+        list<int> li = (1, 2, 3);
+        list<int> empty_li = ();
+        list<ElemDerived> ld = (new ElemDerived(),);
+        code r_auto = \list_auto_first();
+        code r_opt = \list_opt_first();
+        code r_plain = \list_plain_first();
+        code r_req_auto = \list_req_auto_first();
+        code r_three = \list_three();
+        code r_sla = \list_vs_softlist_a();
+        code r_slb = \list_vs_softlist_b();
+        code r_sl_auto = \softlist_auto_first();
+        code r_cls = \list_class_auto_first();
+
+        assertEq("opt-int", list_auto_first(li));
+        assertEq("opt-int", r_auto(li));
+        assertEq("opt-int", list_auto_first(empty_li));
+        assertEq("opt-int", r_auto(empty_li));
+        assertEq("opt-int", list_opt_first(li));
+        assertEq("opt-int", r_opt(li));
+        assertEq("opt-int", list_plain_first(li));
+        assertEq("opt-int", r_plain(li));
+        assertEq("opt-int", list_req_auto_first(li));
+        assertEq("opt-int", r_req_auto(li));
+
+        # Required list<int> beats optional *list<int>
+        assertEq("req-int", list_three(li));
+        assertEq("req-int", r_three(li));
+
+        # *softlist<int> keeps its base QTI_IDENT precedence over *list<int> in both orders (no tie)
+        assertEq("opt-soft-int", list_vs_softlist_a(li));
+        assertEq("opt-soft-int", r_sla(li));
+        assertEq("opt-soft-int", list_vs_softlist_b(li));
+        assertEq("opt-soft-int", r_slb(li));
+
+        # *softlist<int> beats *softlist<auto>; softlist<int> beats *softlist<int> for list<int>
+        assertEq("opt-soft-int", softlist_auto_first(li));
+        assertEq("opt-soft-int", r_sl_auto(li));
+        assertEq("req-soft-int", softlist_req_vs_opt(li));
+        assertEq("req-soft-int", (\softlist_req_vs_opt())(li));
+        # Scalar int keeps base behavior (first declared wins identically at parse time and runtime)
+        int iv = 42;
+        assertEq("opt-soft-int", softlist_req_vs_opt(iv));
+        assertEq("opt-soft-int", (\softlist_req_vs_opt())(iv));
+
+        # Derived element class beats *list<auto>
+        assertEq("opt-base", list_class_auto_first(ld));
+        assertEq("opt-base", r_cls(ld));
+
+        # Weak reference
+        list<int> wl := li;
+        assertEq("opt-int", list_auto_first(wl));
+        assertEq("opt-int", r_auto(wl));
+    }
+
+    complexBufferOverloadTest() {
+        buffer<int64> b = new buffer<int64>((1, 2));
+        code r_plain = \buf_plain_first();
+        code r_req_plain = \buf_req_plain_first();
+        code r_null = \buf_nullable_first();
+        code r_three = \buf_three();
+
+        assertEq("opt-i64", buf_plain_first(b));
+        assertEq("opt-i64", r_plain(b));
+        assertEq("opt-i64", buf_plain_first(id(b)));
+        assertEq("opt-i64", buf_req_plain_first(b));
+        assertEq("opt-i64", r_req_plain(b));
+        assertEq("opt-i64", buf_nullable_first(b));
+        assertEq("opt-i64", r_null(b));
+        assertEq("req-ni64", buf_nullable_req_vs_opt(b));
+        assertEq("req-ni64", (\buf_nullable_req_vs_opt())(b));
+        assertEq("req-i64", buf_three(b));
+        assertEq("req-i64", r_three(b));
+    }
+
+    untypedUnionAndFoldTest() {
+        # Untyped containers keep preferring *list<auto> / *hash<auto> (#5541)
+        list<auto!> ul = ();
+        push ul, 1;
+        push ul, 2;
+        assertEq("opt-auto", untyped_list_opt(ul));
+
+        hash<auto!> uh = {};
+        uh.a = 1;
+        assertEq("opt-auto", untyped_hash_opt(uh));
+
+        # Empty untyped containers keep #2647 behavior (first declared wins)
+        hash<auto!> eh = {};
+        list<auto!> el = ();
+        assertEq("opt-ch", untyped_hash_opt(eh));
+        assertEq("opt-int", untyped_list_opt(el));
+
+        # Union containing hashdecl beats *hash<auto> for hash<Foo>
+        hash<Foo> h = <Foo>{};
+        code r_u = \union_hd_auto_first();
+        assertEq("opt-union-foo", union_hd_auto_first(h));
+        assertEq("opt-union-foo", r_u(h));
+
+        # Fold conversion does not beat list<auto>
+        list<hash<auto>> lha = ({"a": 1},);
+        code r_f = \fold_vs_auto();
+        assertEq("list-auto", fold_vs_auto(lha));
+        assertEq("list-auto", r_f(lha));
+
+        # Plain container beats generic <auto> container for typed container args
+        hash<string, int> hsi = {"a": 1};
+        list<int> li = (1, 2);
+        assertEq("plain", plain_vs_gen_hash(h));
+        assertEq("plain", (\plain_vs_gen_hash())(h));
+        assertEq("plain", plain_vs_gen_hash(hsi));
+        assertEq("plain", (\plain_vs_gen_hash())(hsi));
+        assertEq("plain", plain_vs_gen_list(li));
+        assertEq("plain", (\plain_vs_gen_list())(li));
+
+        # Parameterized hashdecl (exact and derived) beats *hash<auto>
+        hash<Box<int>> bi = cast<hash<Box<int>>>({"val": 5});
+        hash<SubBox<int>> sbi = cast<hash<SubBox<int>>>({"val": 5, "tag": "x"});
+        assertEq("box-int", param_hd_auto(bi));
+        assertEq("box-int", (\param_hd_auto())(bi));
+        assertEq("box-int", param_hd_derived(sbi));
+        assertEq("box-int", (\param_hd_derived())(sbi));
+
+        # Typed container wrapped into softlist<Container> agrees between parse time and runtime
+        buffer<int64> b64 = new buffer<int64>((1, 2));
+        assertEq("opt-foo", sl_hd_wrap(h));
+        assertEq("opt-foo", (\sl_hd_wrap())(h));
+        assertEq("opt-ch", sl_ch_wrap(hsi));
+        assertEq("opt-ch", (\sl_ch_wrap())(hsi));
+        assertEq("opt-buf", sl_buf_wrap(b64));
+        assertEq("opt-buf", (\sl_buf_wrap())(b64));
+
+        # Union containing softlist<string> + int keeps QTI_IDENT for int
+        int iv = 1;
+        assertEq("union", union_sl_int(iv, iv, iv));
+        assertEq("union", (\union_sl_int())(iv, iv, iv));
+
+        # Multi-member union container arguments agree between parse time and runtime
+        union<hash<Foo>, hash<SubFoo>> uhd = h;
+        assertEq("A", uarg_hd(uhd, uhd, uhd, iv));
+        assertEq("A", (\uarg_hd())(uhd, uhd, uhd, iv));
+
+        union<hash<string, int>, hash<string, float>> uch = hsi;
+        assertEq("A", uarg_ch(uch, uch, iv));
+        assertEq("A", (\uarg_ch())(uch, uch, iv));
+
+        union<buffer<int64>, buffer<*int64>> ubuf = b64;
+        assertEq("A", uarg_buf(ubuf, ubuf, ubuf, iv));
+        assertEq("A", (\uarg_buf())(ubuf, ubuf, ubuf, iv));
+
+        # Union container parameter skips non-matching earlier container spec
+        assertEq("opt-ni64", uparam_buf(b64));
+        assertEq("opt-ni64", (\uparam_buf())(b64));
+        assertEq("plain", uparam_ch(hsi));
+        assertEq("plain", (\uparam_ch())(hsi));
+        assertEq("plain", uparam_list(li));
+        assertEq("plain", (\uparam_list())(li));
+
+        # Generic class receiver inference prefers *hash<auto> over softlist in both orders, and *hash<Foo> with sibling params
+        assertEq("hash-auto", (new GenericInferA(h, li)).which);
+        assertEq("hash-auto", (new GenericInferB(h, li)).which);
+        assertEq("foo", (new GenericInferN(iv, h, li)).which);
+        assertEq("foo-4", (new GenericInferM(iv, h, li)).which);
+
+        # Freed complex hash / complex list containers are treated as NOTHING (not boosted as live containers)
+        {
+            hash<string, int> live_h = {"a": 1};
+            auto wh := live_h;
+            delete live_h;
+            assertEq("opt-str", freed_hsi(wh));
+            assertEq("opt-str", (\freed_hsi())(wh));
+
+            list<int> live_l = (1, 2);
+            auto wl := live_l;
+            delete live_l;
+            assertEq("opt-str", freed_li(wl));
+            assertEq("opt-str", (\freed_li())(wl));
+        }
+
+        # Union widened complex containers: exact container beats widened union member at parse time and runtime
+        assertEq("req-int", uwid_list(li));
+        assertEq("req-int", (\uwid_list())(li));
+        assertEq("opt-int", uwid_hash(hsi));
+        assertEq("opt-int", (\uwid_hash())(hsi));
+
+        # Union fallthrough after element-check rejection (fold + may_not_match): plain list beats union(..., list<auto>)
+        list<hash<auto>> bad_foo = ({"bad": 1},);
+        assertEq("plain", ufall_fold(bad_foo));
+        assertEq("plain", (\ufall_fold())(bad_foo));
+        assertEq("plain", ufall_fold(lha));
+        assertEq("plain", (\ufall_fold())(lha));
+        list<*int> opt_ints = (NOTHING,);
+        assertEq("plain", ufall_mnm(opt_ints));
+        assertEq("plain", (\ufall_mnm())(opt_ints));
+
+        # Direct container beats softlist<Container> wrapping; softlist<Container> agrees parse vs runtime
+        assertEq("hash", direct_vs_sl_h(h));
+        assertEq("hash", (\direct_vs_sl_h())(h));
+        assertEq("hash-auto", direct_vs_sl_ha(h));
+        assertEq("hash-auto", (\direct_vs_sl_ha())(h));
+        assertEq("buffer", direct_vs_sl_buf(b64));
+        assertEq("buffer", (\direct_vs_sl_buf())(b64));
+        assertEq(sl_vs_sl_hd(h), (\sl_vs_sl_hd())(h));
+        assertEq("ch-num", ch_wid_vs_sl(hsi));
+        assertEq("ch-num", (\ch_wid_vs_sl())(hsi));
+
+        # Union with broader container spec before exact container spec agrees parse vs runtime
+        hash<SubFoo> sf = <SubFoo>{};
+        assertEq("opt-foo", uorder_hd(h));
+        assertEq("opt-foo", (\uorder_hd())(h));
+        assertEq("opt-sub", uorder_sub(sf));
+        assertEq("opt-sub", (\uorder_sub())(sf));
+        assertEq("opt-int", uorder_list(li));
+        assertEq("opt-int", (\uorder_list())(li));
+        assertEq("opt-i64", uorder_buf(b64));
+        assertEq("opt-i64", (\uorder_buf())(b64));
+        assertEq("plain", uorder_ch(hsi));
+        assertEq("plain", (\uorder_ch())(hsi));
+
+        # 3-variant max_boost_score guard (positional and named)
+        assertEq("V2-num-foo", three_boost(li, h));
+        assertEq("V2-num-foo", (\three_boost())(li, h));
+        assertEq("V2-num-foo", three_boost(a: li, b: h));
+        assertEq("V2-num-foo", three_boost(a: id(li), b: id(h)));
+
+        # softlist<*Container> runtime QTI_AMBIGUOUS vs *Container QTI_NEAR
+        assertEq("V2-base", sl_opt_hd(sf, sf, sf));
+        assertEq("V2-base", (\sl_opt_hd())(sf, sf, sf));
+        assertEq("V2-ni64", sl_opt_buf(b64, b64, b64));
+        assertEq("V2-ni64", (\sl_opt_buf())(b64, b64, b64));
+
+        # softlist<Container> wrapping and softlist<U> catch-all NT_LIST do not beat list<auto> / *hash<auto>
+        list<int> eli = ();
+        assertEq("opt-auto", sl_list_wrap(li));
+        assertEq("opt-auto", (\sl_list_wrap())(li));
+        assertEq("opt-auto", sl_list_wrap(eli));
+        assertEq("opt-auto", (\sl_list_wrap())(eli));
+        assertEq("opt-auto", sl_list_wrap_rev(li));
+        assertEq("opt-auto", (\sl_list_wrap_rev())(li));
+        assertEq("list-auto", sl_incompat_list(li));
+        assertEq("list-auto", (\sl_incompat_list())(li));
+        assertEq("list-auto", sl_incompat_list(eli));
+        assertEq("list-auto", (\sl_incompat_list())(eli));
+        assertEq("list-auto", sl_incompat_list_rev(li));
+        assertEq("list-auto", (\sl_incompat_list_rev())(li));
+        assertEq("list-auto", sl_incompat_list_rev(eli));
+        assertEq("list-auto", (\sl_incompat_list_rev())(eli));
+        assertEq("opt-auto", sl_hash_wrap(h));
+        assertEq("opt-auto", (\sl_hash_wrap())(h));
+        assertEq("opt-auto", sl_hash_wrap_rev(h));
+        assertEq("opt-auto", (\sl_hash_wrap_rev())(h));
+
+        # Union with earlier matching spec before softlist<T> stops at the earlier spec
+        assertEq("union-opt-foo", u_sl_opt_hd(h));
+        assertEq("union-opt-foo", (\u_sl_opt_hd())(h));
+        assertEq("union-opt-foo", u_sl_opt_hd_rev(h));
+        assertEq("union-opt-foo", (\u_sl_opt_hd_rev())(h));
+        assertEq("union", u_sl_auto_hd(h));
+        assertEq("union", (\u_sl_auto_hd())(h));
+        assertEq("union-opt-i64", u_sl_opt_buf(b64));
+        assertEq("union-opt-i64", (\u_sl_opt_buf())(b64));
+        assertEq("number", u_sl_num(iv));
+        assertEq("number", (\u_sl_num())(iv));
+
+        # Nested softlist<softlist<hash<auto>>> wrapping preserves runtime QTI_NEAR max_result
+        assertEq("nest", sl_nested_wrap(h, h, iv));
+        assertEq("nest", (\sl_nested_wrap())(h, h, iv));
+
+        # Generic class receiver inference counts runtime-QTI_IDENT widened complex containers in nperfect
+        assertEq("num-num", (new GenericInferWidened(li, iv, li)).which);
+
+        # softlist<T> return_vec argument specs (QTS_COMPLEXSOFTLIST) match list<T> at parse time and runtime
+        softlist<int> sli = (1, 2);
+        union<softlist<int>, int> usli = sli;
+        assertEq("A", sl_ret_a(sli, sli, iv));
+        assertEq("A", (\sl_ret_a())(sli, sli, iv));
+        assertEq("A", sl_ret_b(sli, sli, iv));
+        assertEq("A", (\sl_ret_b())(sli, sli, iv));
+        assertEq("A", sl_ret_c(usli, usli, iv));
+        assertEq("A", (\sl_ret_c())(usli, usli, iv));
+
+        # Union with earlier non-IDENT softlist<T> before exact member stops at the earlier spec
+        assertEq("V1-num", u_sl_first_num(iv));
+        assertEq("V1-num", (\u_sl_first_num())(iv));
+        assertEq("V2-base", u_sl_first_hd(h, sf, sf, sf));
+        assertEq("V2-base", (\u_sl_first_hd())(h, sf, sf, sf));
+        assertEq("V2-base", u_sl_first_hd_rev(h, sf, sf, sf));
+        assertEq("V2-base", (\u_sl_first_hd_rev())(h, sf, sf, sf));
+
+        # Generic receiver inference with broader-before-exact unions (softlist / *union<hash<auto>, hash<Foo>>)
+        auto g_usl = new GenericInferUnionSoftlist(h, li);
+        assertEq("hash-auto", g_usl.which);
+        assertEq(1, g_usl.val);
+        auto g_uoh = new GenericInferUnionOptHd(h, li);
+        assertEq("opt-foo", g_uoh.which);
+        assertEq(1, g_uoh.val);
+        {
+            Program p_ambig(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", "ambiguous inferred type arguments", sub () {
+                p_ambig.parse("
+                    hashdecl Foo { int a = 1; }
+                    class GenericInferUnionOptHd<T> {
+                        public { string which; T val; }
+                        constructor(*hash<Foo> a, list<T> x) { which = \"opt-foo\"; val = x[0]; }
+                        constructor(*union<hash<auto>, hash<Foo>> a, T x) { which = \"union\"; val = x; }
+                    }
+                    sub test_ambig(*hash<Foo> oh, list<int> li) {
+                        auto g = new GenericInferUnionOptHd(oh, li);
+                    }
+                ", "ambig-union-opt-hd");
+            });
+        }
+
+        # Multi-parameter uninitialized container vars defer when another variant beats chosen on remaining params
+        hash<SubFoo> uninit_sf;
+        assertEq("V2", uninit_multi(uninit_sf, uninit_sf, sf));
+        assertEq("V2", (\uninit_multi())(uninit_sf, uninit_sf, sf));
+
+        # softlist<T> catch-all NT_LIST is content-dependent (may_not_match) and does not commit on non-empty list<int>
+        assertEq("V2-auto-auto", sl_catchall_multi(li, h));
+        assertEq("V2-auto-auto", (\sl_catchall_multi())(li, h));
+
+        # 3-variant non-exact boost deferral (positional and named)
+        assertEq("V2-num-foo", three_nonexact_boost(li, h));
+        assertEq("V2-num-foo", (\three_nonexact_boost())(li, h));
+        assertEq("V2-num-foo", three_nonexact_boost(a: li, b: h));
+        assertEq("V2-num-foo", three_nonexact_boost(a: id(li), b: id(h)));
+
+        # Bounded generic type parameter T: hash<Foo> unwraps identically to hash<Foo>
+        assertEq("V1-foo", gen_bound_hd_call<hash<Foo>>(h, h, iv));
+        assertEq("V1-foo", (\gen_bound_hd())(h, h, iv));
+
+        # union<softlist, hash<Foo>> scores QTI_AMBIGUOUS (2) like runtime, not QTI_WILDCARD (1)
+        assertEq("V1-union", u_sl_plain_hd(h, h, h, iv));
+        assertEq("V1-union", (\u_sl_plain_hd())(h, h, h, iv));
+        assertEq("V1-union", u_sl_plain_hd(a: h, b: h, c: h, d: iv));
+        assertEq("V1-union", u_sl_plain_hd(a: id(h), b: id(h), c: id(h), d: id(iv)));
+
+        # Untyped container with typed container elements preserves primary rv dominance over tie-break quality
+        list<auto!> ul_li = ();
+        push ul_li, li;
+        list<auto!> ul_sf = ();
+        push ul_sf, sf;
+        assertEq("typed-num", untyped_elem_list_a(ul_li));
+        assertEq("typed-num", untyped_elem_list_b(ul_li));
+        assertEq("req-sub", untyped_elem_hd_a(ul_sf));
+        assertEq("req-sub", untyped_elem_hd_b(ul_sf));
+
+        # Uninitialized container vars defer to earlier softlist<T> or later union<..., nothing>
+        hash<Foo> uninit_h2;
+        hash<string, int> uninit_ch;
+        buffer<int64> uninit_b;
+        assertEq("V1-softlist", uninit_sl_hd(uninit_h2));
+        assertEq("V1-softlist", (\uninit_sl_hd())(uninit_h2));
+        assertEq("V1-softlist", uninit_sl_hd(h: uninit_h2));
+        assertEq("V1-softlist", uninit_sl_hd(h: id(uninit_h2)));
+        assertEq("V1-softlist", uninit_sl_ch(uninit_ch));
+        assertEq("V1-softlist", (\uninit_sl_ch())(uninit_ch));
+        assertEq("V1-softlist", uninit_sl_buf(uninit_b));
+        assertEq("V1-softlist", (\uninit_sl_buf())(uninit_b));
+        assertEq("V2-union-nothing", uninit_union_nothing(uninit_h2));
+        assertEq("V2-union-nothing", (\uninit_union_nothing())(uninit_h2));
+        assertEq("V2-union-nothing", uninit_union_nothing(h: uninit_h2));
+        assertEq("V2-union-nothing", uninit_union_nothing(h: id(uninit_h2)));
+
+        # softlist<auto> wrapping non-list scores QTI_WILDCARD (1) at parse time like runtime
+        assertEq("V1-sl-int", sl_int_vs_sl_auto(iv, iv, iv));
+        assertEq("V1-sl-int", (\sl_int_vs_sl_auto())(iv, iv, iv));
+        assertEq("V1-union", u_sl_auto_vs_sl_auto(h));
+        assertEq("V1-union", (\u_sl_auto_vs_sl_auto())(h));
+        auto g_slp = new GenericInferSlAutoVsPlain(h, li);
+        assertEq("softlist", g_slp.which);
+        assertEq(1, g_slp.val);
+        {
+            Program p_sl_ambig(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", "ambiguous inferred type arguments", sub () {
+                p_sl_ambig.parse("
+                    hashdecl Foo { int a = 1; }
+                    class GSlAmbig<T> {
+                        public { string which; T val; }
+                        constructor(softlist<auto> a, T x) { which = \"sl-auto\"; val = x; }
+                        constructor(union<softlist<auto>, hash<Foo>> a, list<T> x) { which = \"union\"; val = x[0]; }
+                    }
+                    sub test_ambig(hash<Foo> h, list<int> li) {
+                        auto g = new GSlAmbig(h, li);
+                    }
+                ", "ambig-sl-auto-union");
+            });
+        }
+
+        # Named omitted_defaultable does not override higher container quality when use_container_quality is false
+        assertEq("V1-req", named_omit_quality(x: iv, y: hsi));
+        assertEq("V1-req", named_omit_quality(x: id(iv), y: id(hsi)));
+
+        # Uninitialized args defer when chosen has softlist<auto> (QTI_WILDCARD on NOTHING) vs *list (QTI_AMBIGUOUS)
+        int uninit_i;
+        list<int> uninit_li;
+        assertEq("V2-opt-list", uninit_sl_auto_1(uninit_i));
+        assertEq("V2-opt-list", (\uninit_sl_auto_1())(uninit_i));
+        assertEq("V2-list-opt", uninit_sl_auto_2(uninit_li, hsi));
+        assertEq("V2-list-opt", (\uninit_sl_auto_2())(uninit_li, hsi));
+        assertEq("V2-list-opt", uninit_sl_auto_2(a: uninit_li, b: hsi));
+        assertEq("V2-list-opt", uninit_sl_auto_2(a: id(uninit_li), b: id(hsi)));
+
+        # Nested softlist<softlist<auto>> wrapping non-list scores QTI_WILDCARD (1) like runtime
+        assertEq("V1-sl-auto", sl_auto_vs_nest(h));
+        assertEq("V1-sl-auto", (\sl_auto_vs_nest())(h));
+        assertEq("V1-sl-auto", sl_auto_vs_nest(iv));
+        assertEq("V1-sl-auto", (\sl_auto_vs_nest())(iv));
+        assertEq("V2-auto", u_nest_sl_auto(h, h, h, iv));
+        assertEq("V2-auto", (\u_nest_sl_auto())(h, h, h, iv));
+
+        # Untyped list with typed container elements preserves exact > widened (issue #5541)
+        list<auto!> ul_hsi = ();
+        push ul_hsi, hsi;
+        assertEq("int", untyped_nested_list(ul_li));
+        assertEq("int", untyped_nested_ch(ul_hsi));
+
+        # Non-exact union<*hash<string, int>, int> beats *hash<auto> at both parse time and runtime
+        assertEq("union-ch", ch_union_auto_first(hsi));
+        assertEq("union-ch", (\ch_union_auto_first())(hsi));
+
+        # Generic receiver inference excludes softlist<string> catch-all (may_not_match) for list<int>
+        auto g_slf = new GenericInferSoftlistFallback(li, h, li);
+        assertEq("auto-auto", g_slf.which);
+        assertEq((1, 2), g_slf.val);
+
+        # Uninitialized hash<Foo> (NOTHING at runtime) defers to lower-arity / non-default later variant
+        hash<Foo> uninit_hf;
+        assertEq("V2-auto-1", uninit_arity(uninit_hf));
+        assertEq("V2-auto-1", (\uninit_arity())(uninit_hf));
+        assertEq("V2-auto-nodef", uninit_def(uninit_hf));
+        assertEq("V2-auto-nodef", (\uninit_def())(uninit_hf));
+
+        # Generic class receiver inference with 2x *hash<Foo> matches non-generic ranking
+        assertEq("num-foo", (new GenericInferTwoHd(iv, h, h, li)).which);
+
+        # Named calls with non-container sibling params and max_pscore != max_score deferral
+        {
+            Program np2(PO_MODERN);
+            np2.parse("
+                hashdecl Foo { int a = 1; }
+                auto sub id(auto x) { return x; }
+                string sub req_search(auto req, *hash<auto> where_cond, *hash<auto> opts) { return \"auto\"; }
+                string sub req_search(auto req, *hash<Foo> where_cond, *hash<auto> opts) { return \"foo\"; }
+                string sub bulk_search(*int block_size, *hash<auto> where_cond, *hash<auto> opts) { return \"auto\"; }
+                string sub bulk_search(*int block_size, *hash<Foo> where_cond, *hash<auto> opts) { return \"foo\"; }
+                string sub named_ch(hash<string, int> a, number b) { return \"req\"; }
+                string sub named_ch(*hash<string, int> a, number b) { return \"opt\"; }
+                string sub named_max(number x, softlist y) { return \"softlist\"; }
+                string sub named_max(*hash y, number x) { return \"hash\"; }
+                list<string> sub run_named2() {
+                    hash<Foo> h = <Foo>{};
+                    hash<string, int> hsi = {\"a\": 1};
+                    return (
+                        req_search(req: {\"q\": 1}, where_cond: h),
+                        req_search(req: {\"q\": 1}, where_cond: id(h)),
+                        bulk_search(block_size: 100, where_cond: h),
+                        bulk_search(block_size: 100, where_cond: id(h)),
+                        named_ch(a: hsi, b: 1),
+                        named_ch(a: id(hsi), b: id(1)),
+                        named_max(x: 1, y: h),
+                        named_max(x: 1, y: id(h)),
+                    );
+                }
+            ", "named-sibling-8993");
+            assertEq(("foo", "foo", "foo", "foo", "req", "req", "hash", "hash"), np2.callFunction("run_named2"));
+        }
+    }
+
+    reflectionTest() {
+        hash<Foo> hf = <Foo>{};
+        hash<string, int> hsi = {"a": 1};
+        list<int> li = (1, 2);
+        buffer<int64> b = new buffer<int64>((1, 2));
+
+        # Primary runtimeAcceptsValue() match codes remain unchanged for generic/plain containers and *hash<Foo>
+        assertEq(QTI_IDENT, (new Type("hash<Foo>")).isAssignableFrom(hf));
+        assertEq(QTI_AMBIGUOUS, (new Type("*hash<Foo>")).isAssignableFrom(hf));
+        assertEq(QTI_NEAR, (new Type("hash<auto>")).isAssignableFrom(hf));
+        assertEq(QTI_NEAR, (new Type("*hash<auto>")).isAssignableFrom(hf));
+        assertEq(QTI_NEAR, (new Type("hash")).isAssignableFrom(hsi));
+        assertEq(QTI_NEAR, (new Type("list<auto>")).isAssignableFrom(li));
+        assertEq(QTI_NEAR, (new Type("buffer")).isAssignableFrom(b));
+
+        # *hash<string, int> and *softlist<int> keep their base QTI_IDENT codes (zero Type::isAssignableFrom() changes)
+        assertEq(QTI_IDENT, (new Type("*hash<string, int>")).isAssignableFrom(hsi));
+        assertEq(QTI_IDENT, (new Type("*softlist<int>")).isAssignableFrom(li));
+        assertEq(QTI_AMBIGUOUS, (new Type("*list<int>")).isAssignableFrom(li));
+        assertEq(QTI_AMBIGUOUS, (new Type("*buffer<int64>")).isAssignableFrom(b));
+    }
+}

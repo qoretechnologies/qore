@@ -184,6 +184,14 @@ total(strs);    # calls total(list<string>), which gets a list<string>
     A variant whose binding would fail for the elements given is not selected; otherwise such a container is ranked
     by its type as before.  A typed container whose element type is the parameter's element type is not checked.
 
+    For a typed container argument (\c hash<Foo>, \c hash<string, T>, \c list<T>, or \c buffer<T>), overload
+    resolution ranks an optional typed container parameter (\c *hash<Foo>, \c *hash<string, T>, \c *list<T>,
+    \c *buffer<T>) and a compatible base @ref hashdecl "hashdecl" parameter above plain (\c hash, \c *hash,
+    \c list, \c *list, \c buffer, \c *buffer) and generic (\c hash<auto>, \c *hash<auto>, \c list<auto>,
+    \c *list<auto>) container parameters (and plain above generic) via tie-break quality at both parse time and run
+    time, while a required exact typed container parameter still ranks above an optional one and generic/plain
+    container primary scores remain unchanged for multi-parameter and varargs overloads.
+
     An empty untyped container is accepted by every typed container parameter, and is not checked, so the first such
     variant declared is called.  A hash argument is not converted to a @ref hashdecl "hashdecl" type, as an
     assignment does not convert it, but a hash element of an untyped container is converted to a hashdecl element
