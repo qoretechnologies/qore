@@ -62,6 +62,10 @@ enum qore_var_t {
 
 // forward references
 class Var;
+
+//! returns true if the process-information variables of \a pgm hold only what was assigned to them in it: the
+//! Program is restricted from external information and its variables were emptied (see Var::VK_PROCESS_INFO)
+DLLLOCAL bool qore_process_info_program_holds_own_values(const QoreProgram* pgm);
 class ScopedObjectCallNode;
 class QoreSquareBracketsOperatorNode;
 class QoreSquareBracketsRangeOperatorNode;
@@ -301,7 +305,11 @@ private:
         flag is set as before.
     */
     mutable uint8_t write_flags = 0;
-    bool is_thread_local;               // is this a thread_local var?
+    //! the kind of the variable (VK_THREAD_LOCAL, VK_PROCESS_INFO), tested at once by the reads (see eval())
+    /** Set when the variable is created, before it can be reached by other threads, and never changed: a read tests
+        it in the one load that tested whether the variable is thread_local
+    */
+    uint8_t var_kind;
     //! the key of the values of a thread_local variable in each thread; never reused, 0 if not thread_local
     /** The address of the variable is not a key: a variable of a Program created after another one was deleted can
         have the address of a deleted variable, and was given the value that the deleted variable had in the thread
@@ -311,6 +319,10 @@ private:
     /** A thread that ends, or whose values are cleared between tasks, enters it to release its value, so that the
         Program can still run the value's destructors (see ThreadLocalVarRegistry in lib/thread.cpp); the Program can
         be deleted before the variable, which another Program can import
+
+        Also the Program of a process-information variable (see VK_PROCESS_INFO), which is read only while the
+        variable is not finalized, with the variable's lock held: the Program finalizes its variables before it is
+        deleted (see processInfoWithheld())
     */
     const QoreProgram* tl_pgm = nullptr;
     //! the ID of tl_pgm, which identifies it: its address can be reused by a Program created after it was deleted
@@ -347,7 +359,7 @@ private:
 
     //! Sets the serial and the owning Program of a thread_local variable
     DLLLOCAL void initThreadLocal() {
-        if (is_thread_local) {
+        if (threadLocal()) {
             tl_serial = qore_get_next_thread_local_var_serial();
             tl_pgm = qore_get_thread_local_var_owner(tl_pgm_id);
         }
@@ -382,13 +394,51 @@ protected:
     static constexpr uint8_t VAR_FINALIZED = (1 << 0);
     //! a data breakpoint watches the variable (see write_flags)
     static constexpr uint8_t VAR_WATCHED = (1 << 1);
+    //! the variable is a process-information variable (see var_kind and VK_PROCESS_INFO): its writes are checked
+    static constexpr uint8_t VAR_PROCESS_INFO = (1 << 2);
+
+    //! the variable is thread_local (see var_kind)
+    static constexpr uint8_t VK_THREAD_LOCAL = (1 << 0);
+    //! the variable is one of the process-information variables of a Program (\c Qore::ARGV, \c Qore::QORE_ARGV,
+    //! \c Qore::ENV; see var_kind)
+    /** They are external information: code that may not read it (qore_runtime_withholds_external_info()) reads them
+        as they are in a Program restricted from external information, and may not write them (qore#9153), unless they
+        are the variables of its own Program restricted from external information, which hold only what was assigned
+        to them there (see qore_process_info_var_withheld())
+    */
+    static constexpr uint8_t VK_PROCESS_INFO = (1 << 1);
+
+    //! returns true if the variable is thread_local
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool threadLocal() const {
+        return var_kind & VK_THREAD_LOCAL;
+    }
+
+    //! the read of a process-information variable (see VK_PROCESS_INFO)
+    DLLLOCAL __attribute__((noinline, cold)) QoreValue evalProcessInfo() const;
+
+    //! returns true if the running code may not be given the value of this process-information variable; the
+    //! variable's lock must be held
+    /** \a runtime_withheld is the result of qore_runtime_withholds_external_info(): it is not withheld if the running
+        code may read external information, or if the variable is one of its Program's, which is restricted from
+        external information and whose variables were emptied: they hold only what was assigned to them there (see
+        qore_program_private_base::withholdProcessInfo())
+    */
+    DLLLOCAL bool processInfoWithheld(bool runtime_withheld) const {
+        assert(isProcessInfo());
+        return runtime_withheld
+            && ((write_flags & VAR_FINALIZED) || !qore_process_info_program_holds_own_values(tl_pgm));
+    }
+
+    //! raises \c SANDBOX-ACCESS-ERROR for a write or an lvalue of a process-information variable that the running code
+    //! may not read (see VK_PROCESS_INFO)
+    DLLLOCAL __attribute__((noinline, cold)) void raiseProcessInfoAccessError(ExceptionSink* xsink) const;
 
     //! returns true if a write of the variable must take getLValueFlagged(): it is finalized or watched
     /** A thread_local variable is also finalized in a thread that is ending, for that thread only; one test of the
         flags covers finalization and data breakpoints (qore#5565)
     */
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool hasWriteFlags() const {
-        return write_flags || (is_thread_local && thread_local_vars_finalizing());
+        return write_flags || (threadLocal() && thread_local_vars_finalizing());
     }
 
     //! the write of a variable for which hasWriteFlags() is true (qore#5565)
@@ -399,11 +449,14 @@ protected:
 
         @return 0 for OK, -1 if an exception was raised
     */
+    /** @param check_process_info false for the internal writes of a process-information variable (see
+        getProcessInfoLValue())
+    */
     DLLLOCAL __attribute__((noinline, cold)) int getLValueFlagged(LValueHelper& lvh,
-            QoreLValue<qore_gvar_ref_u>& val) const;
+            QoreLValue<qore_gvar_ref_u>& val, bool check_process_info = true) const;
 
     QoreLValue<qore_gvar_ref_u>& getVal() const {
-        if (is_thread_local) {
+        if (threadLocal()) {
             QoreLValue<qore_gvar_ref_u>* lvar;
             bool is_new;
             get_thread_local_lvalue(tl_serial, tl_pgm, tl_pgm_id, lvar, is_new);
@@ -422,20 +475,20 @@ protected:
 
 public:
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, bool is_thread_local = false)
-            : loc(loc), name(n_name), pub(false), is_thread_local(is_thread_local) {
+            : loc(loc), name(n_name), pub(false), var_kind(is_thread_local ? VK_THREAD_LOCAL : 0) {
         initThreadLocal();
     }
 
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, QoreParseTypeInfo* n_parseTypeInfo,
             bool is_thread_local = false) : loc(loc), name(n_name), parseTypeInfo(n_parseTypeInfo),
-            pub(false), is_thread_local(is_thread_local) {
+            pub(false), var_kind(is_thread_local ? VK_THREAD_LOCAL : 0) {
         initThreadLocal();
     }
 
     DLLLOCAL Var(const QoreProgramLocation* loc, const char* n_name, const QoreTypeInfo* n_typeInfo,
             bool builtin = false, bool is_thread_local = false)
             : loc(loc), name(n_name), pub(false),
-              is_thread_local(is_thread_local), builtin(builtin) {
+              var_kind(is_thread_local ? VK_THREAD_LOCAL : 0), builtin(builtin) {
         initThreadLocal();
         const QoreTypeInfo* base_ti;
         no_narrowing = isNoNarrowMarkerType(n_typeInfo, base_ti);
@@ -463,12 +516,33 @@ public:
     }
 
     DLLLOCAL bool isThreadLocal() const {
-        return is_thread_local;
+        return threadLocal();
     }
 
     DLLLOCAL bool isGlobal() const {
-        return !is_thread_local;
+        return !threadLocal();
     }
+
+    //! marks one of the process-information variables of a Program (see VK_PROCESS_INFO)
+    /** Called when the Program creates the variable, before it can be reached by other threads
+    */
+    DLLLOCAL void setProcessInfo(const QoreProgram* pgm) {
+        assert(!is_ref);
+        assert(!threadLocal());
+        assert(pgm);
+        tl_pgm = pgm;
+        var_kind |= VK_PROCESS_INFO;
+        write_flags |= VAR_PROCESS_INFO;
+    }
+
+    //! returns true if the variable is one of the process-information variables of a Program (see VK_PROCESS_INFO)
+    DLLLOCAL bool isProcessInfo() const {
+        return var_kind & VK_PROCESS_INFO;
+    }
+
+    //! returns the lvalue of a process-information variable for an internal write of the Program, which the code
+    //! running does not make (see VK_PROCESS_INFO)
+    DLLLOCAL int getProcessInfoLValue(LValueHelper& lvh) const;
 
     //! sets or clears the flag of a variable watched by data breakpoints (qore#5565)
     /** Called for the variable that holds the value (not a reference to another one) by the registry of the watched
@@ -476,7 +550,7 @@ public:
     */
     DLLLOCAL void setWatched(bool watched) const {
         assert(!is_ref);
-        assert(!is_thread_local);
+        assert(!threadLocal());
         // the writes test the flags with the variable's lock held (see write_flags)
         QoreAutoVarRWWriteLocker al(rwl);
         if (watched) {
@@ -505,7 +579,7 @@ public:
         // the other threads of an imported one are released when the last Program holding it releases it (del()); the
         // importers are counted, not the references: the reference of another holder (a data breakpoint added while
         // the Program leaves its debugger) must not keep the values of the threads past the Program (qore#5565)
-        if (is_thread_local && !tl_importers.load(std::memory_order_acquire)) {
+        if (threadLocal() && !tl_importers.load(std::memory_order_acquire)) {
             write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing thread_local '%s' %p\n", name.c_str(), this);
             release_thread_local_var(tl_serial, xsink);
@@ -586,7 +660,7 @@ public:
         the variable is created, so this can be read without the lock
     */
     DLLLOCAL bool referenceFastReadable() const {
-        return !is_ref && !is_thread_local;
+        return !is_ref && !var_kind;
     }
 
     //! Reads the value of a global variable for a read through a reference to it, as eval() reads it (qore#8263)
@@ -765,6 +839,10 @@ public:
 };
 
 DLLLOCAL void delete_global_variables();
+
+//! returns the value that the process-information variable \a v has in a Program restricted from external
+//! information: an empty hash for \c ENV and an empty list for \c ARGV and \c QORE_ARGV
+DLLLOCAL QoreValue qore_get_restricted_process_info_value(const Var* v);
 
 DLLLOCAL extern QoreHashNode* ENV;
 

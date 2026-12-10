@@ -335,9 +335,9 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo.get()), pub(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo.get()), pub(false), var_kind(0) {
     // a Program that imports a thread_local variable keeps the values of the threads (see clearLocal())
-    if (ref->is_thread_local) {
+    if (ref->threadLocal()) {
         ref->tl_importers.fetch_add(1, std::memory_order_acq_rel);
     }
     ref->ROreference();
@@ -595,12 +595,18 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
     return -1;
 }
 
-int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) const {
+int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val, bool check_process_info) const {
     // a thread_local variable is also finalized in a thread that is ending, for that thread only
     uint8_t flags = write_flags;
-    if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
+    if ((flags & VAR_FINALIZED) || (threadLocal() && thread_local_vars_finalizing())) {
         lvh.vl.xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of " \
             "variable destruction");
+        return -1;
+    }
+    // code that may not read the process information may not write it, nor read it through an lvalue (qore#9153)
+    if ((flags & VAR_PROCESS_INFO) && check_process_info
+            && processInfoWithheld(qore_runtime_withholds_external_info())) {
+        raiseProcessInfoAccessError(lvh.vl.xsink);
         return -1;
     }
     // the thread compares the watches of the variable at its next debugger event (qore#5565)
@@ -614,6 +620,35 @@ int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) c
 
 int Var::getLValue(LValueHelper& lvh, bool for_remove) const {
     return getLValueIntern(lvh, for_remove, true);
+}
+
+int Var::getProcessInfoLValue(LValueHelper& lvh) const {
+    assert(isProcessInfo());
+    QoreLValue<qore_gvar_ref_u>& val = getVal();
+    lvh.setAndLock(rwl);
+    return getLValueFlagged(lvh, val, false);
+}
+
+void Var::raiseProcessInfoAccessError(ExceptionSink* xsink) const {
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "Qore::%s cannot be written or referenced by code restricted from "
+        "external information: the process information is external information (see "
+        "SandboxManager::callerMayReadExternalInfo())", name.c_str());
+}
+
+QoreValue Var::evalProcessInfo() const {
+    assert(isProcessInfo());
+    assert(!is_ref);
+    assert(!threadLocal());
+    // decided before the variable's lock is taken
+    bool runtime_withheld = qore_runtime_withholds_external_info();
+    QoreAutoVarRWReadLocker al(rwl);
+    // code that may not read external information reads the variable as it is in a Program restricted from it
+    // (qore#9153)
+    if (processInfoWithheld(runtime_withheld)) {
+        return qore_get_restricted_process_info_value(this);
+    }
+    // the variables hold no weak references: ENV is a hash, ARGV and QORE_ARGV are lists
+    return val.getReferencedValue();
 }
 
 int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) const {
@@ -649,7 +684,7 @@ int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) 
         return val.v.getPtr()->getLValueIntern(lvh, for_remove, false);
     }
 
-    if (!is_thread_local) {
+    if (!threadLocal()) {
         lvh.setAndLock(rwl);
     }
 
@@ -682,21 +717,28 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         return;
     }
 
-    if (is_thread_local) {
+    if (threadLocal()) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {
         QoreAutoVarRWWriteLocker al(rwl);
         // the thread compares the watches of the variable at its next debugger event (qore#5565); a thread_local
         // variable is never watched
-        if (write_flags & VAR_WATCHED) {
-            qore_data_watch_note_write(this);
+        if (write_flags & (VAR_WATCHED | VAR_PROCESS_INFO)) {
+            // code that may not read the process information may not remove it (qore#9153)
+            if ((write_flags & VAR_PROCESS_INFO) && processInfoWithheld(qore_runtime_withholds_external_info())) {
+                raiseProcessInfoAccessError(lvrh.getExceptionSink());
+                return;
+            }
+            if (write_flags & VAR_WATCHED) {
+                qore_data_watch_note_write(this);
+            }
         }
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     }
 }
 
 void Var::del(ExceptionSink* xsink) {
-    if (is_thread_local) {
+    if (threadLocal()) {
         // the values of every thread are released with the variable
         release_thread_local_var(tl_serial, xsink);
         return;
@@ -706,7 +748,7 @@ void Var::del(ExceptionSink* xsink) {
     if (is_ref) {
         printd(4, "Var::~Var() refptr: %p\n", val.v.getPtr());
         Var* target = val.v.getPtr();
-        if (target->is_thread_local) {
+        if (target->threadLocal()) {
             assert(target->tl_importers.load(std::memory_order_relaxed));
             target->tl_importers.fetch_sub(1, std::memory_order_acq_rel);
         }
@@ -726,10 +768,16 @@ const char* Var::getName() const {
 }
 
 QoreValue Var::eval() const {
-    QoreLValue<qore_gvar_ref_u>& val = getVal();
-    if (is_ref)
-        return val.v.getPtr()->eval();
-    if (is_thread_local) {
+    // one test of the kind for thread_local and process-information variables before the value is found, so that a
+    // global variable is read with no more tests than before process-information variables (qore#9153)
+    if (var_kind) {
+        if (var_kind & VK_PROCESS_INFO) {
+            return evalProcessInfo();
+        }
+        QoreLValue<qore_gvar_ref_u>& val = getVal();
+        if (is_ref) {
+            return val.v.getPtr()->eval();
+        }
         switch (val.getType()) {
             case NT_WEAKREF: {
                 QoreObject* o = static_cast<WeakReferenceNode*>(val.v.n)->get();
@@ -745,6 +793,10 @@ QoreValue Var::eval() const {
                 return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
         }
         return val.getReferencedValue();
+    }
+    QoreLValue<qore_gvar_ref_u>& val = getVal();
+    if (is_ref) {
+        return val.v.getPtr()->eval();
     }
     QoreAutoVarRWReadLocker al(rwl);
     switch (val.getType()) {
@@ -765,7 +817,7 @@ QoreValue Var::eval() const {
 }
 
 QoreValue Var::evalThreadValueIfAny() const {
-    assert(is_thread_local);
+    assert(threadLocal());
     assert(!is_ref);
     const QoreLValue<qore_gvar_ref_u>* lvar = find_thread_local_lvalue(tl_serial);
     if (!lvar) {
@@ -807,7 +859,8 @@ bool Var::referenceFastRead(QoreValue& rv) const {
 }
 
 int Var::evalInt(int64& result) const {
-    if (is_thread_local) {
+    // a process-information variable is read with eval() (see evalProcessInfo())
+    if (var_kind) {
         return -1;
     }
     QoreAutoVarRWReadLocker al(rwl);

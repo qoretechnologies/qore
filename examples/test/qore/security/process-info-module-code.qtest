@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in worker processes started with each execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ProcessInfoModuleCodeTest
+
+#! Library module code that a restricted, sandboxed caller calls reads the process-information variables of its Program
+#! (ENV, ARGV, QORE_ARGV) as they are in a Program restricted from external information, and cannot write them
+#! (qore#9153)
+/** The checks are in fixed-variant-external-info/process-info-module-code-worker.q, which runs in a child process so
+    that the directory of its modules is a directory of the module path, from which library code is loaded; its output
+    must be one "ok" line per check.  The worker covers the domains that a library module declares for its own code,
+    and host grants: a grant that the module's code sets up lends the restriction to the module's own code, but not to
+    the call references and closures of the caller that it calls, nor to a Program entered inside it.  A caller
+    restricted without a sandbox does not restrict the module code that runs for it, also on the module's thread.
+*/
+class ProcessInfoModuleCodeTest inherits QUnit::Test {
+    public {
+        #! the number of checks of the worker
+        const Checks = 54;
+    }
+
+    private {
+        string dir = normalize_dir(get_script_dir()) + DirSep + "fixed-variant-external-info" + DirSep;
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("ProcessInfoModuleCodeTest", "1.0", \ARGV) {
+        prefix = sprintf("QORE_MODULE_DIR=%s FIXED_VARIANT_PLANTED=fixed-variant-planted ",
+            quote((dir + "lib", ENV.QORE_MODULE_DIR).join(PathSep)));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a variable of its own for each closure: the loop variable is one variable for all of them
+            string m = mode;
+            addTestCase(m, sub () { testMode(m); });
+        }
+        addTestCase("ir tier", \testIrTier());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string command(string opts) {
+        return prefix + quote(TestInterpreter::qore_interpreter()) + " -b --enable-debug " + opts + " "
+            + quote(dir + "process-info-module-code-worker.q");
+    }
+
+    private checkOutput(string out, string label) {
+        list<string> lines = select out.split("\n"), $1 =~ /^[^ =]+=/;
+        list<string> failed = select lines, $1 !~ /=ok$/;
+        assertEq((), failed, label + ": failed checks");
+        assertEq(Checks, lines.size(), label + ": number of checks");
+    }
+
+    testMode(string mode) {
+        checkOutput(ExecModeHarness::run_stdout(command("--exec-mode=" + mode)), mode);
+    }
+
+    testIrTier() {
+        checkOutput(ExecModeHarness::run_ir_tier_stdout(command("--exec-mode=tiered")), "ir tier");
+    }
+}

@@ -1,0 +1,29 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for process-info-module-code.qtest that declares the external-information domain for its own code
+
+%modern
+
+module ProcessInfoDeclared {
+    domains = "EXTERNAL_INFO";
+    version = "1.0";
+    desc = "test module declaring the external-information domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ProcessInfoDeclared {
+    #! reads the process-information variable ENV
+    public *string sub env_read(string name) {
+        return ENV{name};
+    }
+
+    #! writes the process-information variable ENV and restores it
+    public string sub env_write() {
+        ENV.FIXED_VARIANT_WRITTEN = "x";
+        remove ENV.FIXED_VARIANT_WRITTEN;
+        return "written";
+    }
+}
