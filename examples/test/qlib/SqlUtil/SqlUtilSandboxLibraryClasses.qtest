@@ -297,6 +297,12 @@ code sub closure(AbstractDatasource ds, string name) {
     };
 }
 
+# calls host code that gives an object of a class that it parses for the code, which runs SQL text
+string sub parsed(code factory, AbstractDatasource ds, string name) {
+    object o = factory(ds);
+    return o.run(sprintf(\"insert into %s values (801)\", name));
+}
+
 # aligns a schema that it gets
 string sub align(object schema) {
     try {
@@ -306,6 +312,24 @@ string sub align(object schema) {
         return ex.err;
     }
 }
+";
+
+#! the code that host code parses into a Program of its own for a tenant that calls it
+const ParsedSource = "%new-style
+public class Runner {
+    public { AbstractDatasource ds; }
+    constructor(AbstractDatasource ds) { self.ds = ds; }
+    string run(string sql) {
+        try {
+            ds.exec(sql);
+            ds.commit();
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+object sub make(AbstractDatasource ds) { return new Runner(ds); }
 ";
 
 #! the code of the host: a schema that it declares
@@ -410,6 +434,8 @@ public class SqlUtilSandboxLibraryClassesTest inherits QUnit::Test {
         addTestCase("no subclass sets the statement of a RawSqlStatementOutboundMapper", \initOptionsTest());
         addTestCase("library code that runs code of a tenant runs no SQL text that it gives", \libraryCallerTest());
         addTestCase("the host runs a closure of a tenant that gives SQL text, which is refused", \hostCallerTest());
+        addTestCase("a class that host code parses for a tenant runs SQL text in a Program of the host",
+            \parsedForTenantTest());
         addTestCase("a call reference to a Datasource method that library code calls (qore#9172)",
             \datasourceCallReferenceTest());
         set_return_value(main());
@@ -707,6 +733,45 @@ class OwnRawMapper inherits RawSqlStatementOutboundMapper {
                 bool refused = mode && !mode[1];
                 assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", c(), label);
                 assertEq(refused ? () : (401,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+            }
+        }
+    }
+
+    #! a class that host code parses into a Program of its own (without a sandbox) when code whose sandbox refuses
+    #! SQL text calls it is that code's class (qore#7635): its method, which runs in the host's Program, gives no SQL
+    #! text while such code calls it; the rule decides the code by the sandboxes of the thread, not by the Program in
+    #! which it runs, which no sandbox governs (qore_caller_program_allows_raw_sql())
+    parsedForTenantTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        # host code that the code calls: parses code into a new Program of the host and gives an object of it
+        list<Program> programs;
+        code factory = object sub (AbstractDatasource ds) {
+            Program p2(PO_NEW_STYLE);
+            p2.loadModule("sqlite3");
+            p2.parse(ParsedSource, "parsed");
+            push programs, p2;
+            return p2.callFunction("make", ds);
+        };
+        foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+            foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                if (!mode && po) {
+                    continue;
+                }
+                string cs = sqliteDb();
+                Program p = program(mode, "sqlite3", po);
+                Datasource ds(cs);
+                if (mode) {
+                    SandboxManager::transferObjectToProgram(ds, p);
+                }
+                string label = SqlUtilSandboxLibraryClassesTest::label("parsed class", mode)
+                    + (po ? ", restricted" : "");
+                bool refused = mode && !mode[1];
+                assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("parsed", factory, ds, "t_data"), label);
+                assertEq(refused ? () : (801,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+                # the Program of the class has no sandbox
+                assertEq(NOTHING, programs.last().getSandboxManager(), label);
             }
         }
     }
