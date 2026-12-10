@@ -291,8 +291,6 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       makes while it runs stands, and a wait for another thread's initialization is seen by deadlock detection (see
       @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-
-    @section connectionprovider_3_1 ConnectionProvider 3.1
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
       \c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store options (except the connections whose client does not take
       them, as \c ftp and \c ftps, and \c smtp and \c smtps of SmtpClient; see
@@ -301,6 +299,8 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       gives all of a client's TLS client options to the connection manager that it creates; the managers of
       @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager() "HttpConnection::getAsyncConnectionManager()"
       take the CA locations and the trust store too (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    @section connectionprovider_3_1 ConnectionProvider 3.1
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
       if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the

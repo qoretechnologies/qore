@@ -436,6 +436,12 @@ hash<string, hash<auto>> all = refl.discoverAll();
 
     @section connect_v1_3 Connect Module Version 1.3
     - initial release
+    - a pin, CA certificates, a trust store or an \c ssl_verify_mode with \c SSL_VERIFY_PEER in the \c ssl option of
+      @ref Connect::ConnectClient "ConnectClient" are kept for its connection manager, with its client certificate and
+      key, where they were dropped; a ConnectionProvider module that cannot load them raises \c CONNECT-ERROR, as does
+      an opt-out in the \c ssl option (\c ssl_verify_cert @ref False "False" or an \c ssl_verify_mode without
+      \c SSL_VERIFY_PEER) with the client's \c accept_all_certs option set to @ref False "False", which asks for the
+      verification of the server (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - a client of an \c https URL verifies the server's TLS certificate by default: the
       @ref Connect::ConnectClientOptions "accept_all_certs" option defaults to @ref False "False", and
       @ref True "True" is the explicit opt-out (see @ref Connect::ConnectClient "ConnectClient";

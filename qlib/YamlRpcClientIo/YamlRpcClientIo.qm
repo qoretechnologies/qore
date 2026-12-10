@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires Logger
 %requires HttpClientIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
@@ -113,6 +113,11 @@ client.close();
 
     @subsection yamlrpcclientio_v1_0 YamlRpcClientIo v1.0
     - initial release
+    - the client takes every TLS client option of its options for its connection manager (the CA certificates, the
+      trust store, the pinned certificate, the client certificate and key and the verification options), where it took
+      a selection that dropped the pin, the CA certificates, the trust store and the client certificate, so that a
+      pinned client accepted any publicly trusted certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! the YamlRpcClientIo namespace holds all public definitions in the YamlRpcClientIo module

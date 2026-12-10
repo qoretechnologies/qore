@@ -32,7 +32,7 @@
 %requires ServerSentEventClient
 %requires HttpClientIo
 %requires HttpClientStreamingIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
@@ -134,6 +134,11 @@ module A2aClient {
 
     @subsection A2aClient_1_0 A2aClient v1.0
     - initial release
+    - the client takes every TLS client option of its options for its connection manager (the CA certificates, the
+      trust store, the pinned certificate, the client certificate and key and the verification options), where it took
+      a selection that dropped the pin, the CA certificates, the trust store and the client certificate, so that a
+      pinned client accepted any publicly trusted certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! the %A2aClient namespace holds all public definitions in the %A2aClient module

@@ -139,7 +139,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         /** Connection types that reuse the options of this one with a client that does not take them leave them
             out (qore#9124)
 
-            @since ConnectionProvider 3.1
+            @since ConnectionProvider 3.2
         */
         const list<string> TrustOptionNames = (
             "ssl_ca_file",
@@ -932,7 +932,7 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
 } + HttpConnection::getAsyncTlsManagerOptions(opts);
         @endcode
 
-        @since ConnectionProvider 3.1
+        @since ConnectionProvider 3.2
     */
     static hash<auto> getAsyncTlsManagerOptions(*hash<auto> opts, bool allow_verify_opt_out = True) {
         hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts, allow_verify_opt_out);
@@ -955,7 +955,7 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
         @return the options to give to @ref HttpClientIo::HttpClientCreatorProof::forClient()
         "HttpClientCreatorProof::forClient()": \c proxy, \c ssl_ca_file and \c ssl_ca_path
 
-        @since ConnectionProvider 3.1
+        @since ConnectionProvider 3.2
     */
     static hash<auto> getAsyncProofOptions(*hash<auto> opts, *hash<auto> tls_mgr_opts) {
         return {
