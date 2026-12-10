@@ -176,3 +176,39 @@
    fun:sasl_client_init
    obj:*/libmongoc*.so*
 }
+#
+# ICU (both system libicuuc/libicui18n used by modules/i18n and V8/libnode's bundled ICU copy used by Intl.PluralRules):
+# icu::PluralRules::createSharedInstance() (called by PluralRules::forLocale(), LongNameHandler::forCurrencyLongNames(),
+# and MeasureFormat::initMeasureFormat()) caches SharedPluralRules entries in ICU's process-wide UnifiedCache via
+# UnifiedCache::_get().  Each cached PluralRules stores parsed rule strings in icu::UnicodeString heap buffers allocated
+# by icu::UnicodeString::allocate() with a 4-byte reference-count header preceding the UChar payload, so UnifiedCache
+# retains only an interior pointer to each buffer.  Because ICU provides no public API to evict UnifiedCache entries
+# (unifiedcache.h is internal) and u_cleanup() is unsafe whenever another library or embedding host (such as Python,
+# JVM, or V8's bundled ICU) may still use ICU after qore_cleanup(), valgrind reports those cache entries as "possibly
+# lost" at process exit (7,920 bytes in 23 blocks for modules/i18n/test/i18n.qtest; 688 bytes in 2 blocks for a single
+# "en" locale lookup).  examples/test/valgrind-repro/icu-unified-cache/ reproduces the same report with no Qore code
+# (plural_rules.cpp makes one icu::PluralRules::forLocale("en") call and frees the returned PluralRules with
+# std::unique_ptr).  The entry below matches only "possible" leaks along the exact UnicodeString::allocate() ->
+# PluralRuleParser::parse() -> PluralRules::internalForLocale() -> LocaleCacheKey<SharedPluralRules>::createObject() ->
+# UnifiedCache::_get() -> PluralRules::createSharedInstance() call chain, covering both system ICU (e.g. icu_78, or
+# unversioned icu) and V8/libnode's bundled ICU (e.g. icu_77 with GCC .part.0 partial-inlining clones) with headroom
+# under valgrind's default --num-callers=12 while never hiding definite/indirect leaks or any report in Qore's code
+# (qore#9171).
+{
+   icu-unified-cache-plural-rules
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   ...
+   fun:_ZN?icu*13UnicodeString8allocateEi*
+   ...
+   fun:_ZN?icu*16PluralRuleParser5parseERKNS_13UnicodeStringEPNS_11PluralRulesER10UErrorCode*
+   ...
+   fun:_ZN?icu*11PluralRules17internalForLocaleERKNS_6LocaleE11UPluralTypeR10UErrorCode*
+   ...
+   fun:_ZNK?icu*14LocaleCacheKeyINS_17SharedPluralRulesEE12createObjectEPKvR10UErrorCode*
+   ...
+   fun:_ZNK?icu*12UnifiedCache4_getERKNS_12CacheKeyBaseERPKNS_12SharedObjectEPKvR10UErrorCode*
+   ...
+   fun:_ZN?icu*11PluralRules20createSharedInstanceERKNS_6LocaleE11UPluralTypeR10UErrorCode*
+}
