@@ -947,8 +947,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         ));
     }
 
-    #! the predicate and the driver block of an index of a data provider description are refused, also through a
-    #! subclass that takes every option, whose immediate caller in the module is the DataProvider module
+    #! the predicate and the driver block of an index of a data provider description are refused; a subclass that
+    #! takes every option is refused itself
     dataProviderTest(string name) {
         checkDb(name);
         string drv = Drivers{name};
@@ -956,7 +956,9 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             {"entry": "makeTableDesc index", "value": {"columns": ("id",)}, "ok": True},
             {"entry": "makeTableDesc index", "value": {"columns": ("id",), "where": "id > 0"}, "ok": False},
             {"entry": "makeTableDesc index", "value": {"columns": ("id",), "driver": {drv: {}}}, "ok": False},
-            {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",)}, "ok": True},
+            # a tenant that refuses SQL text creates no object of a data provider class of its own (qore#9135), so it
+            # is refused also with a structured index; the host and a tenant that allows SQL text create it
+            {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",)}, "ok": False, "host_ok": True},
             {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",), "where": "id > 0"}, "ok": False},
             {"entry": "DbDataProvider subclass index", "value": {"columns": ("id",), "driver": {drv: {}}},
                 "ok": False},
