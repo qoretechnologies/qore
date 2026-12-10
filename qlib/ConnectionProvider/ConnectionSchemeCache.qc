@@ -462,10 +462,11 @@ public class ConnectionSchemeCache {
             (see initPending()); a change of the scheme by another thread, and a new pending initialization that the
             initialization's own thread registers, remove its entry (registerScheme(), registerPendingScheme(),
             deregisterScheme() and the other registrations), so that the end of the initialization changes nothing
-            for a scheme that was changed while it ran, and the registrations of the scheme that the initialization
-            makes after the change are ignored (see endedRun(); qore#9062).  A registration or deregistration of the
-            scheme that the initialization makes itself does not end the run: it gives the run a new token (see
-            changeEndsRun()), so that a change that another thread makes later still ends it.
+            for a scheme that was changed while it ran, and the registrations and deregistrations of the scheme that
+            the initialization makes after the change, and the rollback of a registration that a module made in the
+            run, are ignored (see endedRun(); qore#9062).  A registration or deregistration of the scheme that the
+            initialization makes itself does not end the run: it gives the run a new token (see changeEndsRun()),
+            so that a change that another thread makes later still ends it.
 
             The lock of the run is a Mutex that the running thread holds until the run has ended, also after a change
             of the scheme removed the entry: a lookup that waits for the run locks it, so that Qore's deadlock
@@ -680,14 +681,15 @@ public class ConnectionSchemeCache {
           consumed, as before: it is removed from @ref initmap, and the revision of the registry is advanced once
 
         When a change of the scheme that another thread made ended the run, the change stands: what the initialization
-        registers for the scheme after it is ignored (see endedRun()); a registration or deregistration of the scheme
-        that the initialization makes itself does not end the run (see changeEndsRun()).  If the initialization
-        returned and another thread replaced it with a new pending initialization, the scheme is looked up again,
-        once, so that the new initialization is run (or waited for) in its place; a further replacement is left pending
-        for the next lookup.  A new pending initialization that the initialization's own thread registered (an
-        initialization that registers itself again to retry later, for example) is not run by the same lookup: the
-        lookup returns unresolved, and the next lookup runs it.  So a lookup runs at most two initializations of the
-        scheme, and an initialization that always registers itself again cannot keep a lookup running.
+        registers or deregisters for the scheme after it is ignored (see endedRun()); a registration or deregistration
+        of the scheme that the initialization makes itself does not end the run (see changeEndsRun()).  If the
+        initialization returned and another thread replaced it with a new pending initialization, the scheme is
+        looked up again, once, so that the new initialization is run (or waited for) in its place; a further
+        replacement is left pending for the next lookup.  A new pending initialization that the initialization's own
+        thread registered (an initialization that registers itself again to retry later, for example) is not run by the
+        same lookup: the lookup returns unresolved, and the next lookup runs it.  So a lookup runs at most two
+        initializations of the scheme, and an initialization that always registers itself again cannot keep a lookup
+        running.
 
         A lookup of a scheme whose initialization another thread runs waits for it to end, unless it cannot wait
         without the risk of a deadlock: when the lock of the registry is held by its caller (\a may_unlock is
@@ -846,9 +848,10 @@ public class ConnectionSchemeCache {
 
     #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
     #! the run (qore#9062)
-    /** A registration of the scheme that the initialization makes after that is ignored: a host that deregistered the
-        scheme, registered it or registered a new pending initialization for it while the initialization ran keeps
-        its change, in every order of the threads
+    /** A registration or deregistration of the scheme that the initialization makes after that, and the rollback of a
+        registration that a module made in the run, are ignored: a host that deregistered the scheme, registered it
+        or registered a new pending initialization for it while the initialization ran keeps its change, in every
+        order of the threads
 
         @note the lock of the registry must be held by the current thread
     */
@@ -950,7 +953,9 @@ public class ConnectionSchemeCache {
     #! Removes a scheme
     /** @param scheme the scheme name
 
-        @return the scheme definition, if it was deregistered
+        @return the scheme definition, if it was deregistered; nothing is deregistered and nothing is returned when the
+        initialization of a pending scheme whose run a change of the scheme by another thread ended calls it (a
+        deregistration, a registration or a new pending initialization while it ran; qore#9062)
 
         The caller must not be restricted with @ref Qore::PO_NO_PROCESS_CONTROL
 
@@ -974,6 +979,11 @@ public class ConnectionSchemeCache {
             lck.unlock();
         }
 
+        # an initialization of the scheme whose run a change of the scheme ended removes nothing for it: a host that
+        # changed the scheme while it ran keeps its change (qore#9062)
+        if (ConnectionSchemeCache::endedRun(scheme)) {
+            return;
+        }
         bool had_pending = exists initmap{scheme};
         remove initmap{scheme};
         # an initialization of the scheme that runs now changes nothing when it ends: the scheme is removed
@@ -1624,8 +1634,12 @@ public class ConnectionSchemeCache {
         return False;
     }
 
-    #! Deregisters a scheme in case module intiialization fails for the module that registered it
-    /** @param scheme the scheme for the connection provider
+    #! Deregisters a scheme in case module initialization fails for the module that registered it
+    /** In the initialization of a pending scheme whose run a change of the scheme by another thread ended, it removes
+        nothing: the registration that the module made was already replaced or removed by that change, which stands
+        (see endedRun(); qore#9062)
+
+        @param scheme the scheme for the connection provider
     */
     private:internal static deregisterSchemeIntern(string scheme) {
         # the rollback can run on a thread that holds the lock
@@ -1637,7 +1651,7 @@ public class ConnectionSchemeCache {
             lck.unlock();
         }
 
-        if (exists cache{scheme}) {
+        if (exists cache{scheme} && !ConnectionSchemeCache::endedRun(scheme)) {
             remove cache{scheme};
             ConnectionSchemeCache::changeEndsRun(scheme);
             ++registry_revision;

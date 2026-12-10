@@ -3005,7 +3005,10 @@
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
-      - see @ref connectionprovider_3_1 for all changes
+      - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
+        another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3044,6 +3047,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
       - a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes the records of an
         iterator instead of hanging (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
+      - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
+        (see @ref dataprovider_v3_15;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - see @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
@@ -3380,7 +3386,10 @@
         errors of an inspection as bounded structured records with closed reason codes and without error descriptions,
         paths or URLs (see @ref providerindexutil_diagnostics;
         <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
-      - see @ref providerindexutil_v1_3 for all changes
+      - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
+        code that a sandbox governs (see @ref providerindexutil_v1_4;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
