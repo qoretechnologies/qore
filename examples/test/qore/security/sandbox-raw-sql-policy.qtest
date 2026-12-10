@@ -53,14 +53,14 @@ string sub set(SandboxManager sm, bool allowed) {
     }
 }
 
-string sub set_copy(SandboxManager sm) {
-    try {
-        SandboxManager c = sm.copy();
-        c.setRawSqlAllowed(True);
-        return \"ok\";
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
-    }
+# a copy of the sandbox that allows SQL text, as the sandbox of a child Program of this code
+bool sub copy_allowed(SandboxManager sm, string src) {
+    SandboxManager c = sm.copy();
+    c.setRawSqlAllowed(True);
+    Program child(PO_NEW_STYLE);
+    child.setSandboxManager(c);
+    child.parse(src, \"child\");
+    return child.callFunction(\"allowed\");
 }
 
 # a child Program of this code, whose own sandbox allows SQL text
@@ -202,8 +202,9 @@ public auto sub run_select(Qore::SQL::AbstractDatasource ds, string sql) {
         assertFalse(p.callFunction("allowed"), "still refused");
         # refusing only adds a restriction
         assertEq("ok", p.callFunction("set", sm, False), "refusing it");
-        # a copy of its sandbox that it made, which it cannot use to allow it for itself either
-        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set_copy", sm), "allowing it for a copy");
+        # a copy of its sandbox that it made is its own (as for every rule of a sandbox), but a child Program that the
+        # copy governs is governed by the code's sandbox as well
+        assertFalse(p.callFunction("copy_allowed", sm, Source), "a copy that allows it");
         # a child Program whose sandbox allows it is governed by the sandbox of its creator as well
         assertFalse(p.callFunction("child_allowed", Source), "a child Program with a sandbox that allows it");
         # a sandbox of another Program of the host that allows it
@@ -226,7 +227,7 @@ public auto sub run_select(Qore::SQL::AbstractDatasource ds, string sql) {
         assertFalse(deny.callFunction("allowed_background"), "a thread of the code");
         assertTrue(allow.callFunction("allowed_background"), "a thread of the code that is allowed it");
         # host code that the code calls is the host's code
-        assertTrue(deny.callFunction("through", sub () { return SandboxManager::isCallerRawSqlAllowed(); }),
+        assertTrue(deny.callFunction("through", bool sub () { return SandboxManager::isCallerRawSqlAllowed(); }),
             "host code that the code calls");
         # a closure of the code that the host calls is the code's
         code c = deny.callFunction("closure");

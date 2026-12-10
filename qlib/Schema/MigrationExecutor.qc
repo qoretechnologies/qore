@@ -74,6 +74,26 @@ public const RestrictedActions = {
     "script": True,
 };
 
+# refuses the SQL text of migration steps to code whose sandbox refuses it (qore#9135): the steps are checked as at
+# the untrusted access level (see schema_upgrade_access); a step that gives SQL text (sql, script, add_trigger, a check
+# constraint, an index expression, a native type) raises DB-SANDBOX-ERROR unless the immediate caller of the public
+# method, which the method reads itself, is the code of a library module
+sub schema_check_caller_steps(Qore::SQL::AbstractDatasource ds, *hash<ImmediateCallerInfo> caller,
+        auto steps) {
+    try {
+        if (steps.typeCode() == NT_HASH && exists steps.action) {
+            SchemaAccessCheck::checkUntrustedStep("step", steps);
+        } else {
+            SchemaAccessCheck::checkUntrustedDescription({"migrations": steps});
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "SCHEMA-ACCESS-ERROR") {
+            rethrow;
+        }
+        SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, ex.desc);
+    }
+}
+
 #! Executes one DataSchema migration action
 /** This convenience function provides the same access checks, DDL cache
     callback, and bounded action result as @ref MigrationExecutor while
@@ -122,7 +142,7 @@ public *hash<auto> sub execute_migration_action(
             ddl_callback = NOTHING) {
     # the SQL text of a step of code whose sandbox refuses SQL text (qore#9135)
     if (!SandboxManager::isCallerRawSqlAllowed()) {
-        MigrationExecutor::checkCallerSteps(ds, SandboxManager::getImmediateCaller(), step);
+        schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), step);
     }
     MigrationExecutor executor(ds, access_level, verbose, NOTHING,
         ddl_callback);
@@ -184,32 +204,6 @@ public class MigrationExecutor {
         migration_table_cache = new SqlUtil::Tables();
     }
 
-    #! Refuses the SQL text of migration steps to code whose sandbox refuses it (qore#9135)
-    /** The steps are checked as at the untrusted access level (see @ref schema_upgrade_access): a step that gives SQL
-        text (\c sql, \c script, \c add_trigger, a check constraint, an index expression, a native type) is refused
-        with \c DB-SANDBOX-ERROR unless the immediate caller of the public method, which the method reads itself, is the
-        code of a library module
-
-        @param ds the datasource of the steps
-        @param caller the immediate caller of the public method
-        @param steps a step, a list of steps or migrations
-    */
-    static private:internal checkCallerSteps(Qore::SQL::AbstractDatasource ds, *hash<ImmediateCallerInfo> caller,
-            auto steps) {
-        try {
-            if (steps.typeCode() == NT_HASH && exists steps.action) {
-                SchemaAccessCheck::checkUntrustedStep("step", steps);
-            } else {
-                SchemaAccessCheck::checkUntrustedDescription({"migrations": steps});
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "SCHEMA-ACCESS-ERROR") {
-                rethrow;
-            }
-            SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, ex.desc);
-        }
-    }
-
     #! Executes migration steps for the given version transition
     /** Filters migrations by version, then executes the specified phase (pre_align or post_align).
 
@@ -227,7 +221,7 @@ public class MigrationExecutor {
         }
         # the SQL text of the steps of code whose sandbox refuses SQL text (qore#9135)
         if (!SandboxManager::isCallerRawSqlAllowed()) {
-            MigrationExecutor::checkCallerSteps(ds, SandboxManager::getImmediateCaller(), migrations);
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), migrations);
         }
 
         schema_info = n_schema_info;
@@ -358,7 +352,7 @@ public class MigrationExecutor {
             *SqlUtil::Tables table_cache) {
         # the SQL text of a step of code whose sandbox refuses SQL text (qore#9135)
         if (!SandboxManager::isCallerRawSqlAllowed()) {
-            MigrationExecutor::checkCallerSteps(ds, SandboxManager::getImmediateCaller(), step);
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), step);
         }
         string action = step.action;
 
