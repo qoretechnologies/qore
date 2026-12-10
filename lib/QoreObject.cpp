@@ -5459,8 +5459,8 @@ void qore_object_private::raiseDeletedCall(const qore_class_private* cls, const 
     // code that is not a method entered with the object (a background expression or a closure created in a method)
     // raises the error that it raised before issue #5824, which names no class
     if (mname && (!strcmp(mname, "background operator") || !strcmp(mname, "<anonymous closure>"))) {
-        qore_raise_deleted_object_for(xsink, obj, "cannot call method '%s()' on an object that has already been deleted",
-            mname);
+        qore_raise_deleted_object_for(xsink, obj,
+            "cannot call method '%s()' on an object that has already been deleted", mname);
         return;
     }
     // the class of the method, as the error of CodeEvaluationHelper names it, so that every execution mode raises the

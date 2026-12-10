@@ -4538,14 +4538,6 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         if (forked_here()) {
                             return;
                         }
-                        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself before running
-                        // the follow-up delivery task, so it does not mix with any exception from onComplete()
-                        // (qore#9112)
-                        if (work_xsink
-                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
-                                && !async_item.spop_obj->isCurrent()) {
-                            work_xsink.clear();
-                        }
                     }
                     // the result of the operation is delivered once abort() has returned; see
                     // AsyncIoControllerPriv::AbortThenDeliverTask
@@ -4578,8 +4570,26 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             task->run(&task_xsink);
                         }
                         delete task;
+                        // Filter self OBJECT-ALREADY-DELETED independently on work_xsink (abort()) and task_xsink
+                        // (the follow-up delivery task / onComplete()) before assimilating into work_xsink:
+                        // - if abort() raised a real error and onComplete() then deleted the operation and raised
+                        //   self OBJECT-ALREADY-DELETED, filtering task_xsink keeps only abort()'s real error;
+                        // - conversely, if abort() deleted the operation and raised self OBJECT-ALREADY-DELETED and
+                        //   task->run()/discard() (e.g. queue->push() on an errored Queue) raised a real error,
+                        //   filtering work_xsink prevents self OBJECT-ALREADY-DELETED from mixing with or masking
+                        //   the delivery error (qore#9112).
+                        if (work_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&work_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            work_xsink.clear();
+                        }
+                        if (task_xsink
+                                && qore_es_private::isDeletedObjectExceptionOnly(&task_xsink, async_item.spop_obj)
+                                && !async_item.spop_obj->isCurrent()) {
+                            task_xsink.clear();
+                        }
                         if (task_xsink && !work_xsink) {
-                            // the exception is from the operation's onComplete()
+                            // the exception is from the operation's onComplete() / delivery task
                             method_name = "onComplete";
                         }
                         work_xsink.assimilate(task_xsink);
@@ -13608,13 +13618,15 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
             "delivery and onComplete dispatch", dd.spop_obj->getClassName());
     }
     bool on_complete = dd.has_on_complete && dd.spop_obj && dd.result;
-    bool will_call_on_complete = on_complete && call_on_complete && dd.spop_obj->isCurrent();
+    bool op_current = on_complete && dd.spop_obj->isCurrent();
+    bool will_call_on_complete = op_current && call_on_complete;
     if (dd.queue && (on_complete || !dd.has_on_complete || !dd.spop_obj)) {
-        // the operation's reference is kept for onComplete() if it is called; otherwise it is handed to
-        // deliverResult(), which releases it (to a synchronous caller first; see AsyncIoSyncRelease)
-        QoreHashNode* queue_result = will_call_on_complete ? dd.result->hashRefSelf() : dd.result;
-        QoreObject* spop_obj = will_call_on_complete ? nullptr : dd.spop_obj;
-        if (!will_call_on_complete) {
+        // Keep the pre-existing release order on discard (call_on_complete == false); hand the operation's
+        // reference to deliverResult() only when onComplete() is absent or dropped because the op is deleted.
+        bool keep_for_later = on_complete && (!call_on_complete || op_current);
+        QoreHashNode* queue_result = keep_for_later ? dd.result->hashRefSelf() : dd.result;
+        QoreObject* spop_obj = keep_for_later ? nullptr : dd.spop_obj;
+        if (!keep_for_later) {
             dd.result = nullptr;
             dd.spop_obj = nullptr;
         }
@@ -13636,13 +13648,6 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
         // a child that onComplete() forked does not release the parent's operation (qore#7579)
         if (ctrl->forked()) {
             return;
-        }
-        // Drop OBJECT-ALREADY-DELETED raised for the deleted poll operation itself while we still hold a strong
-        // reference to dd.spop_obj so its address cannot be reused (qore#9112)
-        if (*xsink
-                && qore_es_private::isDeletedObjectExceptionOnly(xsink, dd.spop_obj)
-                && !dd.spop_obj->isCurrent()) {
-            xsink->clear();
         }
     }
     // the remaining references; the last ones to the operation and everything it holds can be these (see

@@ -1,0 +1,352 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in a child qore process with its own --exec-mode
+# test-platform: macos - AsyncIoController module cleanup inline onComplete() cancellation on deleted poll operations
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AsyncIoDeletedPollOpInlineCleanupTest
+
+#! Verifies the AsyncIoControllerPriv::doCancelIntern(..., inline_on_complete=true) guards during module cleanup
+#! (qore#9112):
+#! - pre-call isCurrent() drop + result->deref() when abort() deleted the operation
+#! - post-call self OBJECT-ALREADY-DELETED suppression when onComplete() deletes self before member access
+#! - negative control: non-deleted exception in inline onComplete() is still reported
+class AsyncIoDeletedPollOpInlineCleanupTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ast", "ir", "jit");
+    }
+
+    private {
+        const ModSource = "%modern
+
+module InlineCleanupDeletedOp {
+    version = \"1.0\";
+    desc = \"tests doCancelIntern inline_on_complete guards for deleted poll operations\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace InlineCleanupDeletedOp {
+public class InlineStepOp inherits AbstractPollOperation<auto> {
+    public {
+        int state_val = 99;
+    }
+
+    private {
+        EventNotifier notifier;
+        string mode;
+    }
+
+    constructor(EventNotifier notifier, string mode) {
+        self.notifier = notifier;
+        self.mode = mode;
+    }
+
+    string getGoal() {
+        return \"inline-cleanup\";
+    }
+
+    string getState() {
+        return \"running\";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return <SocketPollInfo>{
+            \"events\": SOCK_POLLIN,
+            \"socket\": notifier,
+        };
+    }
+
+    abort() {
+        if (mode == \"delete-in-abort\") {
+            printf(\"abort-deleted\\n\");
+            flush();
+            delete self;
+        }
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        printf(\"onComplete-entered\\n\");
+        flush();
+        if (mode == \"delete-in-oncomplete\") {
+            delete self;
+            int v = self.state_val;
+            if (v < 0) {
+                throw \"UNEXPECTED-STATE\", \"unexpected\";
+            }
+        } else if (mode == \"custom-error-in-oncomplete\") {
+            throw \"INLINE-CLEANUP-TEST-ERROR\", \"expected inline error\";
+        }
+    }
+}
+
+public class Holder {
+    public {
+        static *EventNotifier notifier;
+        static *InlineStepOp op;
+    }
+
+    static start(string mode) {
+        notifier = new EventNotifier();
+        op = new InlineStepOp(notifier, mode);
+        call_function(\"dbg_async_io_hold_step_results\", True);
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            \"sock\": notifier,
+            \"spop\": op,
+            \"owner\": \"inline-cleanup-deleted-op\",
+            \"to\": -1s,
+        }, True);
+        if (!call_function(\"dbg_async_io_wait_held_step_results\", 1, 20s)) {
+            throw \"TEST-TIMEOUT\", \"step result was not held\";
+        }
+    }
+}
+}
+";
+
+        const ChildScriptFmt = "%%modern
+%%prepend-module-path \"%s\"
+%%requires InlineCleanupDeletedOp
+InlineCleanupDeletedOp::Holder::start(ARGV[0]);
+";
+
+        const MixedAbortOnCompleteScript = "%modern
+class OtherObj {
+    public { int x = 1; }
+    int getX() { return x; }
+}
+class MixedAbortOp inherits AbstractPollOperation<auto> {
+    public {
+        int state_val = 42;
+    }
+    private {
+        EventNotifier notifier;
+        string mode;
+        *OtherObj deleted_other;
+        Counter step_entered(1);
+    }
+    constructor(EventNotifier notifier, string mode, *OtherObj deleted_other) {
+        self.notifier = notifier;
+        self.mode = mode;
+        self.deleted_other = deleted_other;
+    }
+    waitStepEntered() {
+        step_entered.waitForZero(20s);
+    }
+    string getGoal() { return \"mixed-abort\"; }
+    string getState() { return \"running\"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        if (step_entered.getCount() > 0) {
+            step_entered.dec();
+        }
+        return <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": notifier};
+    }
+    abort() {
+        printf(\"abort-entered\\n\");
+        flush();
+        if (mode == \"abort-self-oad-queue-err\") {
+            delete self;
+            int v = self.state_val;
+            if (v < 0) {
+                throw \"UNEXPECTED-STATE\", \"unexpected\";
+            }
+        } else {
+            throw \"PROBE-ABORT-ERROR\", \"expected abort error\";
+        }
+    }
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        printf(\"onComplete-entered\\n\");
+        flush();
+        if (mode == \"self-oad\") {
+            delete self;
+            int v = self.state_val;
+            if (v < 0) {
+                throw \"UNEXPECTED-STATE\", \"unexpected\";
+            }
+        } else if (mode == \"custom-err\") {
+            throw \"PROBE-ONCOMPLETE-ERROR\", \"expected onComplete error\";
+        } else if (mode == \"other-oad\") {
+            OtherObj o1 = deleted_other;
+            OtherObj o2 = o1;
+            delete o1;
+            delete self;
+            o2.getX();
+        }
+    }
+}
+
+string mode = ARGV[0];
+EventNotifier n();
+OtherObj other();
+MixedAbortOp op(n, mode, other);
+Queue<hash<SocketPollResultInfo>> rq();
+if (mode == \"abort-self-oad-queue-err\") {
+    rq.setError(\"PROBE-QUEUE-ERROR\", \"expected queue delivery error\");
+}
+string owner = sprintf(\"qore-9112-mixed-%d\", getpid());
+AsyncIoController::submit(<SocketPollOperationInfo>{
+    \"sock\": n,
+    \"spop\": op,
+    \"owner\": owner,
+    \"to\": 30s,
+    \"resultQueue\": rq,
+}, True);
+op.waitStepEntered();
+AsyncIoController::cancel(n);
+if (mode != \"abort-self-oad-queue-err\") {
+    rq.get(20s);
+}
+AsyncIoController::waitForProcessing(20s);
+AsyncIoController::flushCallbacks();
+";
+    }
+
+    constructor() : Test("AsyncIoDeletedPollOpInlineCleanupTest", "1.0", \ARGV) {
+        addTestCase("inline_on_complete drops callback when op deleted in abort()", \testDeleteInAbort());
+        addTestCase("inline_on_complete suppresses self OBJECT-ALREADY-DELETED", \testDeleteInOnComplete());
+        addTestCase("inline_on_complete still reports non-deleted exceptions", \testCustomErrorReported());
+        addTestCase("mixed abort() error + onComplete() self OAD reports only abort error (no logger)",
+            \testMixedAbortErrorAndOnCompleteSelfOadNoLogger());
+        set_return_value(main());
+    }
+
+    private hash<auto> runCase(string mode, string exec_mode) {
+        string tmp = make_tmp_dir("qore-9112-inline-");
+        on_exit remove_tree(tmp);
+        File mf();
+        mf.open2(tmp + "/InlineCleanupDeletedOp.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        mf.write(ModSource);
+        mf.close();
+        string script = tmp + "/run.q";
+        File sf();
+        sf.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write(sprintf(ChildScriptFmt, tmp));
+        sf.close();
+        string cmd = sprintf("%s --exec-mode=%s --enable-debug %s %s",
+            TestInterpreter::qore_interpreter(), exec_mode, script, mode);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        return {
+            "exit_code": r.rc,
+            "stdout": r.stdout,
+            "stderr": r.stderr,
+        };
+    }
+
+    testDeleteInAbort() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build step-result hold hooks");
+        }
+        foreach string em in (ExecModes) {
+            hash<auto> rv = runCase("delete-in-abort", em);
+            assertEq(0, rv.exit_code, sprintf("%s: exit=%d stderr=%y", em, rv.exit_code, rv.stderr));
+            assertRegex("abort-deleted", rv.stdout, sprintf("%s: abort() ran and deleted op", em));
+            assertEq(-1, rv.stdout.find("onComplete-entered"),
+                sprintf("%s: inline onComplete() must not enter after delete in abort(): stdout=%y", em, rv.stdout));
+            assertEq("", rv.stderr, sprintf("%s: expected empty stderr, got: %y", em, rv.stderr));
+        }
+    }
+
+    testDeleteInOnComplete() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build step-result hold hooks");
+        }
+        foreach string em in (ExecModes) {
+            hash<auto> rv = runCase("delete-in-oncomplete", em);
+            assertEq(0, rv.exit_code, sprintf("%s: exit=%d stderr=%y", em, rv.exit_code, rv.stderr));
+            assertRegex("onComplete-entered", rv.stdout, sprintf("%s: inline onComplete() ran", em));
+            assertEq("", rv.stderr, sprintf("%s: self OBJECT-ALREADY-DELETED must be suppressed: %y", em, rv.stderr));
+        }
+    }
+
+    testCustomErrorReported() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build step-result hold hooks");
+        }
+        foreach string em in (ExecModes) {
+            hash<auto> rv = runCase("custom-error-in-oncomplete", em);
+            assertRegex("onComplete-entered", rv.stdout, sprintf("%s: inline onComplete() ran", em));
+            assertRegex("INLINE-CLEANUP-TEST-ERROR", rv.stderr,
+                sprintf("%s: custom error in inline onComplete() must be reported: %y", em, rv.stderr));
+        }
+    }
+
+    #! Regression test for #9112 fu2 blocker B1: when abort() raises a real error and onComplete() then runs,
+    #! deletes self, and raises OBJECT-ALREADY-DELETED for itself, with no logger installed only PROBE-ABORT-ERROR
+    #! is reported on stderr (self OBJECT-ALREADY-DELETED must be suppressed before assimilating task_xsink)
+    testMixedAbortErrorAndOnCompleteSelfOadNoLogger() {
+        string tmp = make_tmp_dir("qore-9112-mixed-");
+        on_exit remove_tree(tmp);
+        string script = tmp + "/mixed.q";
+        File sf();
+        sf.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write(MixedAbortOnCompleteScript);
+        sf.close();
+
+        foreach string em in (ExecModes) {
+            # 1. abort() throws PROBE-ABORT-ERROR + onComplete() deletes self and hits self OBJECT-ALREADY-DELETED
+            string cmd = sprintf("%s --exec-mode=%s --enable-debug %s self-oad",
+                TestInterpreter::qore_interpreter(), em, script);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+            assertEq(0, r.rc, sprintf("%s self-oad: exit=%d stderr=%y", em, r.rc, r.stderr));
+            assertRegex("abort-entered", r.stdout, sprintf("%s: premise: abort() ran", em));
+            assertRegex("onComplete-entered", r.stdout, sprintf("%s: premise: onComplete() ran", em));
+            assertRegex("PROBE-ABORT-ERROR", r.stderr,
+                sprintf("%s: abort() error must be reported on stderr: %y", em, r.stderr));
+            assertEq(-1, r.stderr.find("OBJECT-ALREADY-DELETED"),
+                sprintf("%s: onComplete() self OBJECT-ALREADY-DELETED must not leak onto stderr: %y", em, r.stderr));
+
+            # 2. Reverse mixed case: abort() deletes self and hits self OBJECT-ALREADY-DELETED + deliver() hits
+            #    PROBE-QUEUE-ERROR on errored resultQueue -> only PROBE-QUEUE-ERROR reported (no self OAD leak)
+            string cmd_rev = sprintf("%s --exec-mode=%s --enable-debug %s abort-self-oad-queue-err",
+                TestInterpreter::qore_interpreter(), em, script);
+            hash<ExecModeHarness::ModeRunResult> r_rev = ExecModeHarness::run_command(cmd_rev);
+            assertEq(0, r_rev.rc, sprintf("%s abort-self-oad-queue-err: exit=%d stderr=%y", em, r_rev.rc,
+                r_rev.stderr));
+            assertRegex("abort-entered", r_rev.stdout, sprintf("%s: premise: abort() ran", em));
+            assertEq(-1, r_rev.stdout.find("onComplete-entered"),
+                sprintf("%s: onComplete() must not run after abort() deleted self", em));
+            assertRegex("PROBE-QUEUE-ERROR", r_rev.stderr,
+                sprintf("%s: queue delivery error must be reported on stderr: %y", em, r_rev.stderr));
+            assertEq(-1, r_rev.stderr.find("OBJECT-ALREADY-DELETED"),
+                sprintf("%s: abort() self OBJECT-ALREADY-DELETED must not leak alongside queue error: %y", em,
+                    r_rev.stderr));
+
+            # 3. Negative control: abort() throws PROBE-ABORT-ERROR + onComplete() throws PROBE-ONCOMPLETE-ERROR ->
+            #    BOTH errors must appear on stderr
+            string cmd2 = sprintf("%s --exec-mode=%s --enable-debug %s custom-err",
+                TestInterpreter::qore_interpreter(), em, script);
+            hash<ExecModeHarness::ModeRunResult> r2 = ExecModeHarness::run_command(cmd2);
+            assertEq(0, r2.rc, sprintf("%s custom-err: exit=%d stderr=%y", em, r2.rc, r2.stderr));
+            assertRegex("PROBE-ABORT-ERROR", r2.stderr,
+                sprintf("%s: abort() error must be reported: %y", em, r2.stderr));
+            assertRegex("PROBE-ONCOMPLETE-ERROR", r2.stderr,
+                sprintf("%s: onComplete() custom error must also be reported: %y", em, r2.stderr));
+
+            # 4. Negative control: abort() throws PROBE-ABORT-ERROR + onComplete() hits other-object OAD ->
+            #    BOTH errors must appear on stderr
+            string cmd3 = sprintf("%s --exec-mode=%s --enable-debug %s other-oad",
+                TestInterpreter::qore_interpreter(), em, script);
+            hash<ExecModeHarness::ModeRunResult> r3 = ExecModeHarness::run_command(cmd3);
+            assertEq(0, r3.rc, sprintf("%s other-oad: exit=%d stderr=%y", em, r3.rc, r3.stderr));
+            assertRegex("PROBE-ABORT-ERROR", r3.stderr,
+                sprintf("%s: abort() error must be reported: %y", em, r3.stderr));
+            assertRegex("OBJECT-ALREADY-DELETED", r3.stderr,
+                sprintf("%s: other-object OAD in onComplete() must also be reported: %y", em, r3.stderr));
+        }
+    }
+}
