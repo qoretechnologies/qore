@@ -128,11 +128,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
     @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
-    Connection scheme, data provider factory, app, action and type lookups and DPQL load no module for code that a
-    sandbox governs: the host loads the modules that its sandboxes use, and such code gets \c SCHEME-ERROR,
-    \c PROVIDER-ERROR or \c DATA-PROVIDER-REGISTRATION-DENIED where a module would have been loaded (see
-    @ref sandbox_process_wide_registries;
-    <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>).
+    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
+    where a module would have been loaded; the host loads the modules that its sandboxes use (see
+    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+    9062</a>).
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
