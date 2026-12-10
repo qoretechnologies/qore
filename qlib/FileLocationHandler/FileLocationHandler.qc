@@ -1299,6 +1299,12 @@ public class FileLocationHandler {
         #! The connection filter, if any; see setConnectionFilter()
         static *code<bool(string, bool)> connection_filter;
 
+        #! QORE_FILE_LOCATION_HANDLERS and QORE_FILE_LOCATION_CONNECTIONS in the environment that the module's
+        #! Program got, read when the module is loaded: the code that calls the module may not read it, and the
+        #! initialization from them can run for any caller (qore#9153)
+        static *string env_handlers = ENV.QORE_FILE_LOCATION_HANDLERS;
+        static *string env_connections = ENV.QORE_FILE_LOCATION_CONNECTIONS;
+
         #! The connections allowed by the \c QORE_FILE_LOCATION_CONNECTIONS environment variable, if set
         /** Kept as data, not as a filter closure: a closure created for the caller that initializes it would record
             the sandbox of that caller (qore#8808)
@@ -2038,7 +2044,7 @@ getHandlerNames
         }
         connection_filter_init = True;
 
-        *string allowed = ENV.QORE_FILE_LOCATION_CONNECTIONS;
+        *string allowed = env_connections;
         if (!allowed.val()) {
             return;
         }
@@ -2182,7 +2188,7 @@ getHandlerNames
         dynamic_init = True;
 
         # try to register handlers from the environment
-        if (*string handlers = ENV.QORE_FILE_LOCATION_HANDLERS) {
+        if (*string handlers = env_handlers) {
             foreach string handler in (handlers.split(PathSep)) {
                 try {
                     load_module(handler);

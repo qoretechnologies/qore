@@ -28,7 +28,7 @@
 %modern
 
 module DatasourceProvider {
-    version = "1.2";
+    version = "1.3";
     desc    = "API for providing datasource connection strings";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -165,6 +165,11 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
     @endverbatim
 
     @section datasourceproviderrelnotes Release Notes
+
+    @subsection datasourceprovider_1_3 DatasourceProvider 1.3
+    - the datasource provider modules configured in the environment are read when the module is loaded, so that
+      the module reads no external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @subsection datasourceprovider_1_2 DatasourceProvider 1.2
     - added @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()", which also returns a snapshot bound to a
@@ -324,8 +329,8 @@ Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(i
         hash<string, string> rv;
 
         # process datasource provider modules in declaration order
-        if (ENV.QORE_DATASOURCE_PROVIDERS) {
-            list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
+        if (DatasourceProviderEnv::providers) {
+            list<string> pl = DatasourceProviderEnv::providers.split(PathSep);
             foreach string mod in (pl) {
                 try {
                     rv += try_get_ds_hash(mod, host);
@@ -345,6 +350,15 @@ Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(i
 
 # private, non-exported namespace
 namespace Priv {
+    #! the environment of the module
+    class DatasourceProviderEnv {
+        public {
+            #! QORE_DATASOURCE_PROVIDERS in the environment that the module's Program got, read when the module is
+            #! loaded: the code that calls the module may not read it (qore#9153)
+            static *string providers = ENV.QORE_DATASOURCE_PROVIDERS;
+        }
+    }
+
     # returns the datasource string; sets resolved_by to the name of the module that resolved it, if any, and
     # host_targets to whether that module declares that its targets are the host's choice (qore#8361)
     string sub get_ds_string_intern(string str, *bool verbose, reference<*string> resolved_by,
@@ -355,8 +369,8 @@ namespace Priv {
         bool host = SandboxManager::callerMayReceiveHostSecrets();
 
         # process datasource provider modules in declaration order
-        if (ENV.QORE_DATASOURCE_PROVIDERS) {
-            list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
+        if (DatasourceProviderEnv::providers) {
+            list<string> pl = DatasourceProviderEnv::providers.split(PathSep);
             foreach string mod in (pl) {
                 try {
                     *string rv = try_get_ds_string(mod, str, host, \host_targets);
@@ -493,7 +507,7 @@ namespace Priv {
         #! out: the capability never loads them
         private:internal static list<string> initModules() {
             try {
-                *string v = ENV.QORE_DATASOURCE_PROVIDERS;
+                *string v = DatasourceProviderEnv::providers;
                 return v ? (select v.split(PathSep), DatasourceProviderProgramLoader::isModuleName($1)) : ();
             } catch (hash<ExceptionInfo> ex) {
                 # no modules: the capability loads none

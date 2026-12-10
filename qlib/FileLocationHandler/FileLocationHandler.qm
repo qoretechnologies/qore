@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.0";
+    version = "3.1";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -505,6 +505,11 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 */
 /** @page filelocationhandler_relnotes Release Notes
 
+
+    @section filelocationhandler_v3_1 FileLocationHandler v3.1
+    - the location handlers and connections configured in the environment are read when the module is loaded, so
+      that the module reads no external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
     - the \c LOCATION-ERROR for an invalid \c http_version option describes a string that is not valid in its

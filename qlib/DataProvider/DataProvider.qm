@@ -1877,6 +1877,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
       raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the data provider modules configured in the environment are read when the module is loaded, and a forked
+      process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
+      reads no external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy

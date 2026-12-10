@@ -550,6 +550,11 @@ public *string sub resolveCredentialLocation(*string location) {
 
 #! Returns @ref True "True" if QORE_GCP_ADC_DISABLED turns the implicit credentials off (see @ref gcpauthintro)
 public bool sub adcDisabled() {
+    # the environment is external information: for code that may not read it, which may not use the implicit
+    # credentials either, they are off (qore#9153)
+    if (!SandboxManager::callerMayReadExternalInfo()) {
+        return True;
+    }
     *string v = getenv("QORE_GCP_ADC_DISABLED");
     return v.val() && v != "0";
 }

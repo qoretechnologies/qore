@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in a worker process started without an execution mode
+# test-platform: macos - listener sockets and the name resolver for sandboxed code
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerRestrictedListenerAddressTest
+
+#! The listeners that code restricted from external information adds (qore#9153)
+/** The resolver is external information: code restricted from it binds a numeric address and port without it, and
+    cannot add a listener that needs it.  The checks are in
+    HttpServerRestrictedListenerAddress/listener-address-worker.q, which runs in a child process whose module path is
+    the repository's qlib directory, so that HttpServer is library code there, as it is in a deployment
+*/
+class HttpServerRestrictedListenerAddressTest inherits QUnit::Test {
+    public {
+        const Expected = {
+            "restricted/ipv4": "port",
+            "restricted/ipv4-request": "served",
+            "restricted/ipv6": "port",
+            "restricted/ipv6-as-ipv4": "INVALID-FUNCTION-ACCESS",
+            "restricted/hostname": "INVALID-FUNCTION-ACCESS",
+            "restricted/service-name": "INVALID-FUNCTION-ACCESS",
+            "restricted/bad-octet": "INVALID-FUNCTION-ACCESS",
+            "restricted/bad-port": "INVALID-FUNCTION-ACCESS",
+            "restricted/single-hostname": "port",
+            "unrestricted/hostname": "port",
+        };
+    }
+
+    constructor() : QUnit::Test("HttpServerRestrictedListenerAddressTest", "1.0", \ARGV) {
+        addTestCase("listeners of restricted and unrestricted code", \listenerTest());
+        set_return_value(main());
+    }
+
+    listenerTest() {
+        string dir = normalize_dir(get_script_dir());
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s -b --enable-debug %s 2>&1",
+            quote((normalize_dir(dir + "/../../../../qlib"), ENV.QORE_MODULE_DIR ?? ()).join(PathSep)),
+            quote(TestInterpreter::qore_interpreter()),
+            quote(dir + "/HttpServerRestrictedListenerAddress/listener-address-worker.q"));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, "worker exit code: " + out);
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            *list<*string> kv = (line =~ x/^([a-z0-9-]+\/[a-z0-9-]+)=(.*)$/);
+            if (kv) {
+                results{kv[0]} = kv[1];
+            }
+        }
+        assertEq(Expected, results);
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

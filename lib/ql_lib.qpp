@@ -43,6 +43,7 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cerrno>
 #include <csignal>
@@ -1176,6 +1177,30 @@ int getppid() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
 #else
    return missing_function_error("getppid", xsink);
 #endif
+}
+
+//! Returns the number of times that the process was copied with \c fork() since the library was initialized
+/** The value is 0 in the process that initialized the library, and grows by one in the child process of each
+    \c fork(), whichever code calls it (@ref Qore::fork() "fork()" or native code); it never changes in a parent
+    process.  Code that keeps state of the threads of the process, which a child process does not have, compares the
+    value that it saved with the current one to find out that it runs in a child process: unlike the PID (see
+    @ref Qore::getpid() "getpid()"), it is no external information, so every caller can read it
+
+    @return the number of times that the process was copied with \c fork() since the library was initialized
+
+    @par Example:
+    @code{.py}
+int gen = get_fork_generation();
+# ...
+if (gen != get_fork_generation()) {
+    # the child process of a fork(): the threads started before are gone
+}
+    @endcode
+
+    @since %Qore 3.0
+ */
+int get_fork_generation() [flags=RET_VALUE_ONLY] {
+   return static_cast<int64>(qore_fork_get_generation());
 }
 
 //! Creates a copy of the current process with a new PID

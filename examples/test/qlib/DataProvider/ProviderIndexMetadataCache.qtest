@@ -599,11 +599,18 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         assertEq(routing, ReadOnlyFile::readBinaryFile(dir + DirSep + "qore-routing-index.yaml"));
 
         # a publication that fails when the routing index is written, after the chunks and the manifest; the
-        # temporary file cannot be created where a directory exists
-        string tmp = sprintf("%s%sqore-routing-index.yaml.tmp.%d.%d", dir, DirSep, getpid(), gettid());
+        # temporary file cannot be created where a directory exists (its name is random without the test hook of
+        # debug builds)
+        code<string(string)> temp_path = string sub (string path) { return path + ".tmp.test"; };
+        if (!ProviderIndexMetadataCacheTest::setTempPathHook(temp_path)) {
+            testSkip("the temporary path test hook of ProviderIndexUtil is only in debug builds");
+        }
+        on_exit ProviderIndexMetadataCacheTest::setTempPathHook();
+        string tmp = sprintf("%s%sqore-routing-index.yaml.tmp.test", dir, DirSep);
         mkdir(tmp);
         assertThrows("PROVIDER-INDEX-ERROR", \writeTestIndex(), (False, getTestMaps("changed orders"), actions));
         rmdir(tmp);
+        ProviderIndexMetadataCacheTest::setTempPathHook();
         assertEq(routing, ReadOnlyFile::readBinaryFile(dir + DirSep + "qore-routing-index.yaml"));
         assertEq(2, glob(dir + DirSep + "qore-data-index-manifest-*.msgpack").size(), "both manifests exist");
 
@@ -618,6 +625,19 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         assertEq(3, getChunks(dir).size());
         resetIndexState();
         assertEq("changed orders", ProviderIndexUtil::tryGetAppInfo("QoreTestOrders").desc);
+    }
+
+    #! sets or removes the temporary path test hook of ProviderIndexUtil (debug builds); returns False without it
+    private static bool setTempPathHook(*code<string(string)> hook) {
+        try {
+            call_static_method("ProviderIndexUtil::ProviderIndexUtil", "setTempPathTestHook", hook);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNKNOWN-METHOD") {
+                return False;
+            }
+            rethrow;
+        }
     }
 
     integrityTest() {

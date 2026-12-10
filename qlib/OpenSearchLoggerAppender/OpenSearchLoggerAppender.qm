@@ -1110,8 +1110,8 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             }
         }
 
-        # Add host info
-        if (add_host) {
+        # Add host info; the host name is external information that the code logging may not read (qore#9153)
+        if (add_host && SandboxManager::callerMayReadExternalInfo()) {
             doc.host = {"name": gethostname()};
         }
 

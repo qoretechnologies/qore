@@ -1810,8 +1810,13 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       constants of the declared domains (such as @ref Qore::BuildHost "BuildHost"), directly or with reflection,
       for a sandboxed caller too; the same
       calls that the caller's code makes are checked against the caller's restrictions, also when the caller gives its
-      code (a call reference or a closure) to the module to call.  The module's own functions and methods that declare
-      a domain are checked against the code that calls the module when they are entered: code restricted from the domain
+      code (a call reference or a closure) to the module to call.  The domains that the module's code uses for its
+      caller are checked where they are used (see @ref sandbox_caller_domains_where_used): a call of a builtin
+      function or method of the \c EXTERNAL_INFO domain that the code of a module that does not declare the domain
+      makes for a sandboxed caller restricted from it is refused, also when its variant was fixed when the module was
+      parsed, and the module's process-information variables read empty for it (qore#9153).  The module's own
+      functions and methods that declare a domain are checked against the code that calls the module when they are
+      entered: code restricted from the domain
       cannot reach them through other code of the module either (a function or method of the module that does not
       declare the domain, a call that the module resolves at run time, a call reference that the module creates, or a
       thread that the module starts, whose calling code is the code that called the module when the thread was

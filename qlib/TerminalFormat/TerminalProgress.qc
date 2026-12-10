@@ -543,7 +543,8 @@ while (!done.waitForZero(500ms)) {
                 # the width is not available
             }
         }
-        int cols = (getenv("COLUMNS") ?? "").toInt();
+        # the environment is external information that the calling code may not read (qore#9153)
+        int cols = SandboxManager::callerMayReadExternalInfo() ? (getenv("COLUMNS") ?? "").toInt() : 0;
         return cols > 0 ? cols : 80;
     }
 
@@ -1009,6 +1010,10 @@ while (!done.waitForZero(500ms)) {
 
     #! Returns @ref True "True" if the locale uses UTF-8
     private static bool isUtf8Locale() {
+        # the environment is external information that the calling code may not read (qore#9153)
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            return False;
+        }
         *string locale = getenv("LC_ALL") ?? getenv("LC_CTYPE") ?? getenv("LANG");
         return locale =~ /utf-?8/i;
     }

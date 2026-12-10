@@ -1206,10 +1206,20 @@ public class ProviderIndexUtil {
         */
         static *code index_file_reader = ProviderIndexUtil::initIndexFileReader();
 
+        #! The configured index directory (@ref ProviderIndexEnvVar), or @ref NOTHING if none is configured
+        /** Read from the environment when the module is loaded, and set by setEnvironmentVariable(): the module serves
+            callers that may not read the environment, which is external information (qore#9153)
+        */
+        static *string configured_index_dir = ENV{ProviderIndexEnvVar};
+
 %ifdef QoreDebug
         #! For tests (debug builds only): called by the capability with the path of an index file after it was
         #! checked and before it is opened; see setIndexFileOpenTestHook()
         static *code index_file_open_test_hook;
+
+        #! For tests (debug builds only): returns the path of the temporary file of an index file that is written;
+        #! see setTempPathTestHook()
+        static *code<string(string)> temp_path_test_hook;
 %endif
     }
 
@@ -3648,7 +3658,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
             size += str.size();
         };
         if (canonical) {
-            tmp_path = sprintf("%s.tmp.%d.%d", path, getpid(), gettid());
+            tmp_path = ProviderIndexUtil::getTempPath(path);
             f = new File();
             f.open2(path: tmp_path, flags: O_CREAT | O_TRUNC | O_WRONLY, mode: IndexFileMode);
             writeCanonicalMaps(write, maps, getCanonicalMapNames(exists maps.factoryinfomap));
@@ -5686,12 +5696,25 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain (qore#7044)
     */
+    #! Returns the path of the temporary file that a file of the index is written to before it is renamed
+    /** The suffix is random, not the PID, which is external information that the calling code may not read
+        (qore#9153)
+    */
+    private:internal static string getTempPath(string path) {
+%ifdef QoreDebug
+        if (*code hook = temp_path_test_hook) {
+            return hook(path);
+        }
+%endif
+        return sprintf("%s.tmp.%s.%d", path, get_random_bytes(8).toHex(), gettid());
+    }
+
     static private writeFileAtomic(string path, data contents) {
         if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
             throw "PERMISSION-DENIED", "the calling code may not write files, as it is restricted from the FILESYSTEM "
                 "functional domain";
         }
-        string tmp_path = sprintf("%s.tmp.%d.%d", path, getpid(), gettid());
+        string tmp_path = ProviderIndexUtil::getTempPath(path);
         # ensure that the temporary file is removed if the write or the rename fails
         on_error {
             try {
@@ -5791,6 +5814,29 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the index test hooks";
         }
         index_file_open_test_hook = hook;
+    }
+
+    #! Sets a hook that gives the path of the temporary file that a file of the index is written to
+    /** For tests (debug builds only): the hook is called with the path of the index file that is written and returns
+        the path of its temporary file, which is otherwise random (a test can then make the write fail)
+
+        @param hook the hook, or @ref NOTHING to remove it
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL, or a sandbox
+        governs it
+    */
+    static setTempPathTestHook(*code<string(string)> hook) [dom=PROCESS_CONTROL] {
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::setTempPathTestHook",
+            "set the test hook of");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set an index test hook from a context with restricted process control";
+        }
+        # test hooks are for trusted test code only (qore#7939)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the index test hooks";
+        }
+        temp_path_test_hook = hook;
     }
 %endif
 
@@ -5907,7 +5953,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @since %ProviderIndexUtil 1.2
     */
     static bool hasConfiguredIndexDir() {
-        return ENV{ProviderIndexEnvVar}.val();
+        return configured_index_dir.val();
     }
 
     #! Returns the configured index directory, normalized, or @ref NOTHING if none is configured
@@ -5917,7 +5963,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         if (!ProviderIndexUtil::hasConfiguredIndexDir()) {
             return;
         }
-        string dir = ENV{ProviderIndexEnvVar};
+        string dir = configured_index_dir;
         dir =~ s/[\/\\]+$//;
         return normalize_dir(dir);
     }
@@ -6086,6 +6132,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "set the index directory of");
         setenv(ProviderIndexEnvVar, dir);
         ENV{ProviderIndexEnvVar} = dir;
+        configured_index_dir = dir;
     }
 
     #! Try to get the index directory from the environment variable
@@ -6151,7 +6198,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
-        string dir = ENV{ProviderIndexEnvVar};
+        string dir = configured_index_dir;
         dir =~ s/[\/\\]+$//;
         dir = normalize_dir(dir);
         *hash<StatInfo> info = statIndexFile(dir);
@@ -6212,11 +6259,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             return;
         }
         *hash<StatInfo> info = hstat(dir);
+        # the IDs of the process's user are external information that the calling code may not read (qore#9153)
+        string user = SandboxManager::callerMayReadExternalInfo()
+            ? sprintf("the current user (uid %d, gid %d)", getuid(), getgid())
+            : "the current user";
         return sprintf("Provider index directory %y (from environment variable %y) is not readable, writable, and "
-            "traversable by the current user (uid %d, gid %d); the directory has permissions %y (owner uid %d, "
-            "gid %d); fix the permissions (ex: \"chmod %s %s\") and retry", dir, ProviderIndexEnvVar, getuid(),
-            getgid(), info.perm ?? "<unknown>", info.uid ?? -1, info.gid ?? -1,
-            sprintf("%o", IndexDirMode), dir);
+            "traversable by %s; the directory has permissions %y (owner uid %d, gid %d); fix the permissions (ex: "
+            "\"chmod %s %s\") and retry", dir, ProviderIndexEnvVar, user, info.perm ?? "<unknown>", info.uid ?? -1,
+            info.gid ?? -1, sprintf("%o", IndexDirMode), dir);
     }
 
     #! Logs a message through the process-wide sink

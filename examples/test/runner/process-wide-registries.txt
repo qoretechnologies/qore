@@ -591,6 +591,7 @@ entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::s
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setEnvironmentVariable provider-index-environment
 entry handed-out-live:f+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setGlobalLogger provider-index-logger
 entry never-handed-out+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setIndexFileOpenTestHook index-file-open-hook
+entry never-handed-out+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setTempPathTestHook temp-path-hook
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadata
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadataForApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetAppInfo

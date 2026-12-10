@@ -2163,6 +2163,29 @@ authenticate();
     trusted %Program that a sandbox governs only for its resources or I/O policy keeps the operation.  A closure runs
     in the %Program that created it, so a closure of restricted code that trusted code calls back is restricted code.
 
+    @anchor sandbox_caller_domains_where_used
+    The functional domains that a module function or method uses in its code are checked where they are used, not
+    where the function is declared: a function whose declaration names no domain can still not use, for a restricted
+    caller, what the caller may not use itself:
+    - a call of a builtin function or method of the \c EXTERNAL_INFO domain (such as @ref Qore::getenv() "getenv()",
+      @ref Qore::getpid() "getpid()" or @ref Qore::gethostname() "gethostname()") made by module code that runs with
+      the restrictions of a sandboxed caller is refused when the caller is restricted from external information
+      (\c INVALID-FUNCTION-ACCESS), whether the variant was found when the module was parsed or when the call runs,
+      also in a closure that module code created for the caller, or in a method of an object that the caller created,
+      that a thread that the caller did not start runs (a worker thread of the module, a task of an I/O controller),
+      and the process-information variables read empty (see @ref sandbox_program_process_information); a library
+      module that declares the domain for its own code, and trusted code under a host grant (see
+      @ref sandbox_lent_objects), use it as before, but not the call references and closures of the restricted code
+      that they call, nor a %Program entered under the grant (qore#9153); module code that runs for a caller
+      restricted without a sandbox runs with the module's own options, on any thread
+    - the file system, the network, the database, uncontrolled APIs, process control and terminal I/O are checked in
+      the builtin code against the policies of the governing sandbox and the calling code (see
+      @ref sandbox_filesystem, @ref sandbox_process_control and @ref sandbox_uncontrolled_api)
+    - module code that takes a decision for its caller that depends on such information asks
+      @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()" first,
+      and reads the switches of the environment that configure the module itself when the module is loaded, which
+      is not a call by the code that loads it (see @ref sandbox_module_init)
+
     State of library code that restricted code creates keeps the restrictions of its creator: an object of a class of
     a library module, a call reference to a library module's function or method and a closure of a library module's
     code that restricted code creates, directly or through the library's code that it calls, are run for that code

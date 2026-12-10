@@ -1,0 +1,52 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for dataframe-fixed-variant-external-info.qtest: it calls each builtin variant of the dataframe module
+#! of a functional domain that fixed calls check against the calling code
+#! (QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS), with arguments of the types of the variant, so that the variant is
+#! fixed when the module is parsed
+
+/** examples/test/runner/test_fixed_variant_domain_inventory.py checks that the keys of Cases are the variants of the
+    module of those domains, one key per variant: "<name>(<parameter types>)"
+*/
+
+%modern
+%requires dataframe
+
+module FixedVariantInventoryDataFrame {
+    version = "1.0";
+    desc = "test module calling the builtin variants of the checked domains of the dataframe module for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FixedVariantInventoryDataFrame {
+    #! the calls of the variants
+    const Cases = {
+        "DataFrame::getArrowMemoryPoolInfo(*string)": auto sub () {
+            *string backend;
+            return DataFrame::DataFrame::getArrowMemoryPoolInfo(backend);
+        },
+        "DataFrame::getArrowMemoryBackends()": auto sub () {
+            return DataFrame::DataFrame::getArrowMemoryBackends();
+        },
+        "DataFrame::getParquetCompressionCodecs()": auto sub () {
+            return DataFrame::DataFrame::getParquetCompressionCodecs();
+        },
+    };
+
+    #! calls each variant for the calling code: the error of a call that raised one, else "ran"
+    public hash<string, string> sub run() {
+        return map {$1.key: try_call($1.value)}, Cases.pairIterator();
+    }
+
+    string sub try_call(code c) {
+        try {
+            c();
+            return "ran";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

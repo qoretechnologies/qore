@@ -37,7 +37,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
 
+
+    @section websockethandler_v2_9 Version 2.9
+    - the debugging switch of the environment is read when the module is loaded, and the test switches are not
+      read for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section websockethandler_v2_8 Version 2.8
     - the code of a handler of restricted code (a subclass of a restricted %Program) gets no value of the server in
@@ -2978,6 +2983,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
     }
 
     private:internal {
+        #! the debug switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool h2_ws_debug_handler_env = boolean(getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
+
         #! Thread-local key for I/O check
         string tlk = get_random_string(50);
 
@@ -3751,7 +3760,7 @@ handler.setCloseTimeout(2s);
                 cid);
         }
         bool is_ws_async = exists ws_poll_op;
-        @debug(bool h2_ws_debug_handler = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
+        @debug(bool h2_ws_debug_handler = is_http2 && h2_ws_debug_handler_env);
         @debug {
             if (h2_ws_debug_handler) {
                 log(LoggerLevel::INFO, "HTTP/2 WS handler start: cid=%y stream_id=%d from %s:%d", cx.id, h2_stream_id,
@@ -3857,7 +3866,12 @@ handler.setCloseTimeout(2s);
             # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
             # of release builds
             @debug {
-                if (*string delay_ms = getenv("QORE_WS_SETUP_DELAY_MS")) {
+                # a live test hook: read only for code that may read external information, as the environment is
+                # (qore#9153)
+                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
+                    ? getenv("QORE_WS_SETUP_DELAY_MS")
+                    : NOTHING;
+                if (delay_ms) {
                     usleep(delay_ms.toInt() * 1000);
                 }
             }

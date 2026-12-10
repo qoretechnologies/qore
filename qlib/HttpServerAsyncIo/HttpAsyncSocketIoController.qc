@@ -133,6 +133,13 @@ public class HttpAsyncSocketIoController {
     }
 
     private:internal {
+        #! the trace switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool accept_trace = boolean(getenv("QORE_HTTP_ACCEPT_TRACE"));
+
+        #! the trace switch of the async I/O of the environment, read when the module is loaded (see accept_trace)
+        static bool asyncio_trace = boolean(getenv("QORE_ASYNCIO_TRACE"));
+
         #! the test hook that the completion of a lingering close calls (see dbgSetLingeringCloseHook()): not readable
         #! by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_lingering_close_hook;
@@ -1064,7 +1071,7 @@ public class HttpAsyncSocketIoController {
             controller.start();
         }
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "HttpAsyncSocketIoController started (%d I/O threads)",
                     1);
             }
@@ -1757,7 +1764,7 @@ public class HttpAsyncSocketIoController {
         }
         # logged before the stops that joined this one are woken below: one of them can delete the controller
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "HttpAsyncSocketIoController stopped");
             }
         }
@@ -5079,7 +5086,7 @@ public class HttpAsyncSocketIoController {
             ssl_accept_all_certs, eff_http_version, False);
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "submitAcceptOp: key=%s listener=%s ssl=%y http_version=%s",
                     op_key, owner, ssl, eff_http_version);
@@ -5697,7 +5704,7 @@ public class HttpAsyncSocketIoController {
 
         logIntern(LoggerLevel::DEBUG, "Accept complete: %y (SSL: %y, HTTP/2: %y)", uh, output.ssl, output.is_http2);
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "Accept complete: sock=%s ssl=%y secure=%y http2=%y",
                     uh, output.ssl, output.secure ?? False, output.is_http2);
@@ -5731,7 +5738,7 @@ public class HttpAsyncSocketIoController {
 
             SocketPollOperation ssl_op = sock.startPollUpgradeServerToSSL();
             @debug {
-                if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+                if (accept_trace) {
                     logIntern(LoggerLevel::INFO, "SSL handshake start: sock=%s alpn=%y", uh, alpn);
                 }
             }
@@ -6352,7 +6359,12 @@ public class HttpAsyncSocketIoController {
             # test hook: widens the window between the read of the request and the registration of its Queue, in
             # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
             @debug {
-                if (*string delay_ms = getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")) {
+                # a live test hook: read only for code that may read external information, as the environment is
+                # (qore#9153)
+                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
+                    ? getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")
+                    : NOTHING;
+                if (delay_ms) {
                     usleep(delay_ms.toInt() * 1000);
                 }
             }
@@ -6951,7 +6963,7 @@ public class HttpAsyncSocketIoController {
         }
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "SSL handshake complete: sock=%s negotiated=%y http2=%y",
                     uh, negotiated ?? "none", is_http2);
@@ -7576,7 +7588,7 @@ public class HttpAsyncSocketIoController {
         string owner = uh;
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "submitConnectionOpIntern: uh=%s state=%y", uh, cinfo.state);
             }
         }
@@ -8329,7 +8341,7 @@ public class HttpAsyncSocketIoController {
             endH3Operation(cinfo.sock.uniqueHash());
         }
         @debug {
-            if (getenv("QORE_ASYNCIO_TRACE")) {
+            if (asyncio_trace) {
                 logIntern(LoggerLevel::INFO,
                     "connection error: state=%y conn=%y err=%s desc=%s",
                     state, uh, ex.err, ex.desc);

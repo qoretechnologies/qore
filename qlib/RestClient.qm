@@ -53,7 +53,7 @@
 %requires json
 
 module RestClient {
-    version = "2.7";
+    version = "2.8";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -261,6 +261,15 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_8 RestClient v2.8
+    - a relative path of a TLS certificate or key file is not resolved against the working directory for code that
+      may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+    - @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" created without CA certificates by code
+      that may not read external information use the CA certificates that TLS connections trusted by default at
+      the first such use
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section restclientv2_7 RestClient v2.7
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
@@ -2040,7 +2049,8 @@ class RestClientResponseOutputStream inherits Qore::OutputStream {
       CA, with \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path when the object is created (qore#8723)
     - the server's certificate is verified with an in-memory @ref Qore::SSLTrustStore "SSLTrustStore" made when the
       object was created: from the CA certificates given, or else from those that TLS connections trust by default at
-      that time (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); the request reads no file, so
+      that time (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"), or, for code that may not
+      read external information, those trusted by default at the first such use; the request reads no file, so
       it works under the filesystem policy of any caller, and a later change of the process environment or of the
       files does not change the certificates; create the object in trusted code
     - only the token fields of a response are returned (@ref TokenResponseFields), and errors give the HTTP status and
@@ -2083,6 +2093,17 @@ public final class SealedOAuth2Credentials {
         SSLTrustStore trust_store;
         timeout timeout_ms;
         timeout connect_timeout_ms;
+
+        #! a capability, created when the module is loaded, that returns the CA certificates that TLS connections
+        #! trust by default; takes no arguments (qore#9153)
+        static *code default_trust_store_call = SealedOAuth2Credentials::initDefaultTrustStoreCall();
+
+        #! the CA certificates that TLS connections trusted by default at the first use by code that may not read
+        #! external information; set by getDefaultTrustStore() under restricted_trust_store_lock (qore#9153)
+        static *SSLTrustStore restricted_trust_store;
+
+        #! the lock of restricted_trust_store
+        static Mutex restricted_trust_store_lock();
     }
 
     #! Creates the object
@@ -2099,11 +2120,15 @@ public final class SealedOAuth2Credentials {
           now, into a trust store
         - \c ssl_ca_path: a directory of CA certificates in PEM format, as with \c ssl_ca_file; read now
         - if none of them is given, the CA certificates that TLS connections trust by default are read now
-          (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); only one of them can be given
+          (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); for code that may not read external
+          information (see @ref Qore::SandboxManager::callerMayReadExternalInfo()
+          "SandboxManager::callerMayReadExternalInfo()"), those that TLS connections trusted by default when
+          such code first created an object without them are used; only one of them can be given
         - \c timeout: the I/O timeout of a token request (default: 30 seconds)
         - \c connect_timeout: the connect timeout of a token request (default: 30 seconds)
 
-        @throw OAUTH2-SEALED-ERROR an option is missing or invalid
+        @throw OAUTH2-SEALED-ERROR an option is missing or invalid, or no CA certificates are given by code that may
+        not read external information and none can be read from the default locations
         @throw ILLEGAL-FILESYSTEM-ACCESS \c ssl_ca_file or \c ssl_ca_path is given by code that is restricted from
         the filesystem (the code that calls a lent object's method counts; see @ref sandbox_lent_objects)
     */
@@ -2162,10 +2187,58 @@ public final class SealedOAuth2Credentials {
                 ? SSLTrustStore::fromFile(opts.ssl_ca_file)
                 : (opts.ssl_ca_path
                     ? SSLTrustStore::fromDirectory(opts.ssl_ca_path)
-                    : SSLTrustStore::getDefault());
+                    : getDefaultTrustStore());
         }
         timeout_ms = opts.timeout ?? 30s;
         connect_timeout_ms = opts.connect_timeout ?? 30s;
+    }
+
+    #! Returns the CA certificates that TLS connections trust by default, for the code that creates the object
+    /** the default CA locations are external information: code that may not read it gets the certificates that were
+        trusted by default when such code first created an object without CA certificates; they are read then, once,
+        with the capability of the module, and a failure is retried by the next such use; that code learns only
+        whether default CA certificates could be read (qore#9153)
+    */
+    private:internal static SSLTrustStore getDefaultTrustStore() {
+        if (SandboxManager::callerMayReadExternalInfo()) {
+            return SSLTrustStore::getDefault();
+        }
+        AutoLock al(restricted_trust_store_lock);
+        if (!restricted_trust_store) {
+            *SSLTrustStore ts;
+            if (default_trust_store_call) {
+                try {
+                    ts = call_function(default_trust_store_call);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the error is not given: it can name the default CA locations
+                }
+            }
+            if (!ts) {
+                throw "OAUTH2-SEALED-ERROR", "no CA certificates are trusted by default; give the CA certificates "
+                    "of the token endpoint";
+            }
+            restricted_trust_store = ts;
+        }
+        return restricted_trust_store;
+    }
+
+    #! Returns the capability that returns the CA certificates that TLS connections trust by default
+    /** Called when the module is loaded (see
+        @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"); the module
+        calls the method by name, so that it can be loaded by any Program: when it is loaded first by code that may
+        not create the capability, there is none, and code that may not read external information must give the CA
+        certificates of the token endpoint
+
+        @return the capability, or @ref NOTHING if it cannot be created
+    */
+    private:internal static *code initDefaultTrustStoreCall() {
+        try {
+            return call_static_method("SandboxManager", "createSystemPolicyCall", SSLTrustStore sub () {
+                return SSLTrustStore::getDefault();
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: code that may not read external information must give the CA certificates
+        }
     }
 
     #! Returns the OAuth2 client ID
@@ -7842,6 +7915,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             return;
         }
         if (!absolute_path(path)) {
+            # the working directory is external information that the calling code may not read (qore#9153)
+            if (!SandboxManager::callerMayReadExternalInfo()) {
+                return;
+            }
             path = getcwd() + DirSep + path;
         }
         return *data sub (string requested, string url, bool der) {

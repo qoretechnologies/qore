@@ -334,6 +334,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
         #   an execution mode, as each case builds its own Program and connection state
         # - QdpDpql (#9039): its checks run qdp in child processes of its own binary started without an execution mode
+        # - HttpServerRestrictedListenerAddress (#9153): its checks run in a child process of the qore interpreter
+        #   started without an execution mode, whose module path makes HttpServer library code
+        # - SealedOAuth2RestrictedTrustStore (#9153): its checks run in child processes of the qore interpreter
+        #   started without an execution mode, whose module path makes RestClient library code
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -482,7 +486,9 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/backquote-closed-std-descriptors.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
                                  "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
-                                 "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest"]),
+                                 "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest",
+                                 "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
+                                 "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):

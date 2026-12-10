@@ -46,7 +46,7 @@ module ProviderIndex {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the index worker threads of ProviderIndex::createDataProviderIndex(), which declares PROCESS
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -63,6 +63,10 @@ module ProviderIndex {
     on-demand initialization.
 
     @section providerindex_relnotes Release Notes
+
+    @subsection providerindex_v1_6 ProviderIndex v1.6
+    - the staging directory and temporary files of an index build have random names instead of the process ID,
+      which is external information (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @subsection providerindex_v1_5 ProviderIndex v1.5
     - the result of

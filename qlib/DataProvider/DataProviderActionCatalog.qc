@@ -1614,8 +1614,11 @@ public class DataProviderActionCatalog {
         #! Serializes taking an initialization and the cycle check; never held while an initialization runs
         static Mutex init_lck();
 
-        #! The process that the deferred initialization state belongs to; see checkFork()
-        static int init_pid = 0;
+        #! The process that the deferred initialization state belongs to, as its fork generation (see
+        #! Qore::get_fork_generation()), or -1 before the state is used; see checkFork()
+        /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
+        */
+        static int init_fork_gen = -1;
 
         #! The queue of the catalog worker, which runs lazy registrations for sandboxed readers; see runOnWorker()
         /** Created when the module is loaded; each job is a hash with the job's \c id and the \c app whose lazy action
@@ -1671,8 +1674,10 @@ public class DataProviderActionCatalog {
         #! The jobs that catalog workers run: job ID -> the TID of the worker; set under @ref init_lck
         static hash<string, int> lazy_job_running = {};
 
-        #! The process that the catalog workers run in
-        static int lazy_worker_pid = getpid();
+        #! The process that the catalog workers run in, as its fork generation (see Qore::get_fork_generation())
+        /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
+        */
+        static int lazy_worker_fork_gen = get_fork_generation();
 
         #! Set by the exit hook: no worker is started afterwards, and a running one ends
         static bool lazy_worker_shutdown = False;
@@ -2571,14 +2576,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (++lazy_delivery_requests != 1) {
             return;
         }
-        if (lazy_worker_pid != getpid()) {
+        if (lazy_worker_fork_gen != get_fork_generation()) {
             # the child of a fork(): the worker state of the parent is reset under the lock (see startLazyWorker())
             try {
                 AutoLock al(lazy_worker_lck);
                 DataProviderActionCatalog::startLazyWorker();
             } catch (hash<ExceptionInfo> ex) {
             }
-            if (lazy_worker_pid != getpid()) {
+            if (lazy_worker_fork_gen != get_fork_generation()) {
                 # interrupted: the next request queues the delivery
                 lazy_delivery_requests = 0;
                 return;
@@ -6935,7 +6940,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if the current thread is the catalog worker
     private:internal static bool isLazyWorker() {
-        return lazy_worker_pid == getpid() && (lazy_workers{gettid().toString()} ?? False);
+        return lazy_worker_fork_gen == get_fork_generation() && (lazy_workers{gettid().toString()} ?? False);
     }
 
     #! Runs a job on the catalog worker and waits for it, starting the worker if needed
@@ -7174,16 +7179,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a worker needed for the incoming reader could not be started
     */
     private:internal static bool startLazyWorker(*hash<auto> job) {
-        int pid = getpid();
+        int fork_gen = get_fork_generation();
         # the child of a fork() has none of the parent's threads; the jobs queued for them are dropped
-        if (lazy_worker_pid != pid) {
+        if (lazy_worker_fork_gen != fork_gen) {
             lazy_workers = {};
             lazy_workers_starting = 0;
             lazy_confirmed_starts = {};
             lazy_pending = 0;
             lazy_jobs.clear();
             lazy_delivery_requests = 0;
-            lazy_worker_pid = pid;
+            lazy_worker_fork_gen = fork_gen;
         }
         int count = lazy_workers.size() + lazy_confirmed_starts.size();
         if (lazy_worker_shutdown || !lazy_worker_start) {
@@ -7224,7 +7229,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             AutoLock al(lazy_worker_lck);
             # only a thread that startLazyWorker() started runs as a worker, and no more than the pool's maximum:
             # one that the capability starts otherwise, or that calls this method otherwise, ends at once
-            if (!lazy_workers_starting || lazy_worker_pid != getpid() || SandboxManager::isSandboxed()) {
+            if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation()
+                    || SandboxManager::isSandboxed()) {
                 return;
             }
             # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
@@ -7337,7 +7343,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         AutoLock al(lazy_worker_lck);
         lazy_worker_shutdown = True;
         # one end marker for every worker, also for those started that have not registered yet
-        if (lazy_worker_pid == getpid()) {
+        if (lazy_worker_fork_gen == get_fork_generation()) {
             map lazy_jobs.push(NOTHING), xrange(lazy_workers.size() + lazy_workers_starting);
         }
     }
@@ -7348,27 +7354,27 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         runs them again
     */
     private:internal static checkFork() {
-        int pid = getpid();
-        if (init_pid == pid) {
+        int fork_gen = get_fork_generation();
+        if (init_fork_gen == fork_gen) {
             return;
         }
         AutoLock al(init_lck);
-        if (init_pid == pid) {
+        if (init_fork_gen == fork_gen) {
             return;
         }
-        if (init_pid) {
+        if (init_fork_gen >= 0) {
             foreach hash<auto> i in (init_owners.pairIterator()) {
-                if (i.value.pid != pid && i.value.running) {
+                if (i.value.fork_gen != fork_gen && i.value.running) {
                     DataProviderActionCatalog::restoreLazy(i.value.running);
                 }
             }
-            init_owners = map {$1.key: $1.value}, init_owners.pairIterator(), $1.value.pid == pid;
+            init_owners = map {$1.key: $1.value}, init_owners.pairIterator(), $1.value.fork_gen == fork_gen;
             init_waits = {};
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
         }
-        init_pid = pid;
+        init_fork_gen = fork_gen;
     }
 
     #! Completes the deferred initialization of an app: a pending app, its pending actions and its lazy actions
@@ -7417,7 +7423,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 *hash<auto> owner = init_owners{app};
                 if (!owner) {
                     Counter done(1);
-                    init_owners{app} = {"tid": tid, "pid": getpid(), "done": done, "what": what};
+                    init_owners{app} = {"tid": tid, "fork_gen": get_fork_generation(), "done": done, "what": what};
                     return done;
                 }
                 if (owner.tid == tid || get_module_context_path()
@@ -7441,7 +7447,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         that another thread builds (see waitReaches())
     */
     private:internal static bool lazyWorkerWaitsFor(int tid) {
-        if (lazy_worker_pid != getpid()) {
+        if (lazy_worker_fork_gen != get_fork_generation()) {
             return False;
         }
         return DataProviderActionCatalog::waitReaches((map $1.toInt(), keys lazy_workers), tid);

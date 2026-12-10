@@ -1,0 +1,91 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for fixed-variant-inventory.qtest: it calls each builtin variant of the library of a functional domain
+#! that fixed calls check against the calling code (QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS), with arguments of the
+#! types of the variant, so that the variant is fixed when the module is parsed
+
+/** examples/test/runner/test_fixed_variant_domain_inventory.py checks that the keys of Cases are the variants of the
+    library (lib/*.qpp) of those domains, one key per variant: "<name>(<parameter types>)"
+*/
+
+%modern
+
+module FixedVariantInventory {
+    version = "1.0";
+    desc = "test module calling the builtin variants of the checked domains for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        FixedVariantInventory::ProgramObj = new Program(PO_NEW_STYLE);
+    };
+}
+
+public namespace FixedVariantInventory {
+    #! the calls of the variants
+    const Cases = {
+        "getenv(string)": auto sub () { return getenv("FIXED_VARIANT_PLANTED"); },
+        "get_startup_environment()": auto sub () { return get_startup_environment(); },
+        "getuid()": auto sub () { return getuid(); },
+        "geteuid()": auto sub () { return geteuid(); },
+        "getgid()": auto sub () { return getgid(); },
+        "getegid()": auto sub () { return getegid(); },
+        "getgroups()": auto sub () { return getgroups(); },
+        "getpid()": auto sub () { return getpid(); },
+        "getppid()": auto sub () { return getppid(); },
+        "gethostname()": auto sub () { return gethostname(); },
+        "gethostbyname(string)": auto sub () { return gethostbyname("localhost"); },
+        "gethostbyaddr(string, softint)": auto sub () { return gethostbyaddr("127.0.0.1", AF_INET); },
+        "gethostbyname_long(string)": auto sub () { return gethostbyname_long("localhost"); },
+        "gethostbyaddr_long(string, softint)": auto sub () { return gethostbyaddr_long("127.0.0.1", AF_INET); },
+        "getaddrinfo(*string, *softstring, softint, softint)": auto sub () {
+            return getaddrinfo("127.0.0.1", "80", AF_INET, AI_NUMERICHOST);
+        },
+        "getaddrinfo_async(*string, *softstring, softint, softint, softint, softint, timeout)": auto sub () {
+            return getaddrinfo_async("127.0.0.1", "80", AF_INET, AI_NUMERICHOST, SOCK_STREAM, 0, 10s).get();
+        },
+        "getnameinfo_async(string, softint, softint, timeout)": auto sub () {
+            return getnameinfo_async("127.0.0.1", AF_INET, 0, 10s);
+        },
+        "get_netif_list()": auto sub () { return get_netif_list(); },
+        "get_scan_stats()": auto sub () { return get_scan_stats(); },
+        "get_scan_waits()": auto sub () { return get_scan_waits(); },
+        "getpwuid(softint)": auto sub () { return getpwuid(0); },
+        "getpwuid2(softint)": auto sub () { return getpwuid2(0); },
+        "getpwnam(string)": auto sub () { return getpwnam("root"); },
+        "getpwnam2(string)": auto sub () { return getpwnam2("root"); },
+        "getgrgid(softint)": auto sub () { return getgrgid(0); },
+        "getgrgid2(softint)": auto sub () { return getgrgid2(0); },
+        "getgrnam(string)": auto sub () { return getgrnam("root"); },
+        "getgrnam2(string)": auto sub () { return getgrnam2("root"); },
+        "getusername()": auto sub () { return getusername(); },
+        "getcwd()": auto sub () { return getcwd(); },
+        "getcwd2()": auto sub () { return getcwd2(); },
+        "get_qore_library_info()": auto sub () { return get_qore_library_info(); },
+        "get_default_ssl_ca_locations()": auto sub () { return get_default_ssl_ca_locations(); },
+        "SSLTrustStore::getDefault()": auto sub () { return SSLTrustStore::getDefault(); },
+        "SSLTrustStore::getStoreCount()": auto sub () { return SSLTrustStore::getStoreCount(); },
+        "Socket::resolveAddrInfo(*string, *softstring, softint, softint, softint, softint, timeout)": auto sub () {
+            return Socket::resolveAddrInfo("127.0.0.1", "80", AF_INET, AI_NUMERICHOST, SOCK_STREAM, 0, 10s);
+        },
+        "Program::getTempDir()": auto sub () { return ProgramObj.getTempDir(); },
+    };
+
+    #! a Program of the module's code, whose method is called
+    our Program ProgramObj;
+
+    #! calls each variant for the calling code: the error of a call that raised one, else "ran"
+    public hash<string, string> sub run() {
+        return map {$1.key: try_call($1.value)}, Cases.pairIterator();
+    }
+
+    string sub try_call(code c) {
+        try {
+            c();
+            return "ran";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

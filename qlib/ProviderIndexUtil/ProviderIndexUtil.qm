@@ -291,6 +291,10 @@ if (inspection.diagnostics.truncated) {
       that a sandbox governs (\c PROVIDER-INDEX-REGISTRATION-DENIED), and the module checks return @ref False for
       it (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the configured index directory is read from the environment when the module is loaded (and set with
+      @ref ProviderIndexUtil::ProviderIndexUtil::setEnvironmentVariable() "setEnvironmentVariable()"), the
+      temporary files of the index have random names, and errors name the user and group IDs only for code
+      that may read external information (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section providerindexutil_v1_3 ProviderIndexUtil v1.3
     - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",

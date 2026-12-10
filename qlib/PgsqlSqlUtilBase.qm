@@ -37,7 +37,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.19";
+    version = "1.20";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -287,6 +287,11 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    - the names of the objects that the deparse of a trigger condition creates use a random value instead of the
+      process ID, which is external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
@@ -7061,7 +7066,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 cast<Datasource>(ds).setAutoCommit(True);
             }
         }
-        string id = sprintf("%d_%d_%d", getpid(), gettid(), clock_get_monotonic_us());
+        # unique for the names of the objects that the deparse creates in the transaction, which roll back with it;
+        # random, not the PID, which is external information that the calling code may not read (qore#9153)
+        string id = sprintf("%s_%d", get_random_bytes(8).toHex(), gettid());
         string sp = "__qore_wn_" + id + "_sp";
         string tmp_tbl = "__qore_wn_" + id + "_t";
         string tmp_fn = "__qore_wn_" + id + "_f";

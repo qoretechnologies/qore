@@ -172,7 +172,7 @@ EdifactDelimiters delim(<EdifactDelimiterInfo>{
             una_present = True;
 
             @debug {
-                if (getenv("QORE_EDIFACT_DEBUG") && SandboxManager::isTerminalIoAllowed()) {
+                if (EdifactDebugEnv::enabled && SandboxManager::isTerminalIoAllowed()) {
                     stdout.printf("EdifactDelimiters::parseUna(): comp=%y elem=%y dec=%y rel=%y term=%y\n",
                         component_separator, element_separator, decimal_notation,
                         release_character, segment_terminator);

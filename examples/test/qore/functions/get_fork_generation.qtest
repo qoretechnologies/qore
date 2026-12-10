@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - fork() and the fork handlers of the library
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestSocketRecv.qm
+
+%exec-class GetForkGenerationTest
+
+#! get_fork_generation() grows by one in the child of each fork() and never changes in the parent, also for code
+#! restricted from external information, which may not read the PID that the value replaces as a fork check (qore#9153)
+class GetForkGenerationTest inherits QUnit::Test {
+    public {
+        const Deadline = 60s;
+    }
+
+    constructor() : QUnit::Test("GetForkGenerationTest", "1.0", \ARGV) {
+        addTestCase("the child of each fork()", \testFork());
+        addTestCase("code restricted from external information", \testRestricted());
+        set_return_value(main());
+    }
+
+    testFork() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        int gen = get_fork_generation();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        int pid = fork();
+        if (!pid) {
+            # the child, and the child of the child
+            list<int> gens = (get_fork_generation(),);
+            int pid2 = fork();
+            if (!pid2) {
+                GetForkGenerationTest::report(port, "grandchild " + get_fork_generation());
+                exit(0);
+            }
+            gens += get_fork_generation();
+            GetForkGenerationTest::report(port, "child " + (map $1.toString(), gens).join(" "));
+            exit(0);
+        }
+        assertEq(gen, get_fork_generation(), "the parent's generation does not change");
+        list<string> reports;
+        for (int i = 0; i < 2; ++i) {
+            *Socket s = listener.accept(Deadline);
+            assertTrue(exists s, "a child reports");
+            reports += trim(TestSocketRecv::recv_until_close(s, Deadline));
+        }
+        assertEq(sort((sprintf("child %d %d", gen + 1, gen + 1), sprintf("grandchild %d", gen + 2))), sort(reports));
+    }
+
+    testRestricted() {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse("int sub f() { return get_fork_generation(); }", "restricted");
+        assertEq(get_fork_generation(), p.callFunction("f"));
+    }
+
+    private static report(int port, string msg) {
+        Socket s();
+        s.connect("127.0.0.1:" + port);
+        s.send(msg + "\n");
+        s.close();
+    }
+}

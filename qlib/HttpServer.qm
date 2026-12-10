@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -318,6 +318,19 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref Qore::Socket::getRemoteCertificate() "getRemoteCertificate()": the request context gives them, in
     \c cx."peer-info" and \c cx."client-cert" (see @ref httpserverutil_request_context).
 
+    @section httpserver_listener_addresses The Addresses of a Listener
+
+    The addresses of the Internet listeners that @ref HttpServer::addListeners() "addListeners()" adds for a bind
+    address are resolved with @ref Qore::getaddrinfo_async() "getaddrinfo_async()", whose information about the
+    host's names and addresses is external information: for code that may not read it (see
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as a
+    sandboxed caller restricted from external information, a listener with a numeric IPv4 or IPv6 address and a
+    numeric port (for example \c "127.0.0.1:8080") is bound without the resolver, and a listener with a host name, a
+    service name or no address (all addresses) cannot be added, as the resolver is refused to the code
+    (\c INVALID-FUNCTION-ACCESS; qore#9153).  A single listener that @ref HttpServer::addListener() "addListener()"
+    adds is bound by its socket, which resolves a host name as @ref Qore::Socket::bind() "Socket::bind()" does for
+    code that may use the network.
+
     @section httpserver_http2_errors HTTP/2 Errors and the End of an HTTP/2 Connection
 
     The server logs the HTTP/2 error frames of a connection at warning level, with the client's address and port
@@ -496,6 +509,12 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_8 HttpServer 1.8
+    - for code that may not read external information, the addresses of listeners are numeric addresses only, which
+      are not resolved (see @ref httpserver_listener_addresses), and the test switches of the environment are not
+      read
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section http1_7 HttpServer 1.7
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
@@ -6647,6 +6666,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     private:internal Future resolveINETListenerAddressesAsync(hash<HttpListenerOptionInfo> info) {
+        # a numeric address and port need no resolver: code that may not read external information, to which the
+        # resolver is refused, can still bind them (qore#9153)
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            *hash<auto> addr = HttpServer::getNumericListenerAddress(info);
+            if (addr) {
+                Promise p();
+                p.set((addr,));
+                return p.getFuture();
+            }
+        }
         if (info.node || info.family != AF_UNSPEC) {
             return getaddrinfo_async(info.node, info.service, info.family, AIFlags);
         }
@@ -6692,6 +6721,40 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
 
         return f;
+    }
+
+    #! returns the address of a listener with a numeric address and port as the resolver gives it, or nothing
+    private:internal static *hash<auto> getNumericListenerAddress(hash<HttpListenerOptionInfo> info) {
+        if (!info.node || !exists info.service) {
+            return;
+        }
+        string service = info.service.toString();
+        if (service !~ /^[0-9]{1,5}$/ || service.toInt() > 65535) {
+            return;
+        }
+        int family;
+        if (info.node =~ /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) {
+            foreach string octet in (info.node.split(".")) {
+                if (octet.toInt() > 255) {
+                    return;
+                }
+            }
+            family = AF_INET;
+        } else if (info.node =~ /^[0-9a-fA-F:.]+$/ && info.node =~ /:/) {
+            family = AF_INET6;
+        } else {
+            return;
+        }
+        if (info.family != AF_UNSPEC && info.family != family) {
+            return;
+        }
+        return {
+            "address": info.node,
+            "address_desc": family == AF_INET ? sprintf("ipv4(%s)", info.node) : sprintf("ipv6[%s]", info.node),
+            "family": family,
+            "familystr": family == AF_INET ? "ipv4" : "ipv6",
+            "port": service.toInt(),
+        };
     }
 
     private list<hash<auto>> addINETListenersInternResolved(hash<HttpListenerOptionInfo> info, list<auto> al,
@@ -8107,7 +8170,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     */
     private:internal static bool handoffTestFails(string step) {
         @debug {
-            if (getenv("QORE_HTTP_HANDOFF_TEST_FAIL") == step) {
+            # a live test hook: read only for code that may read external information, as the environment is (qore#9153)
+            if (SandboxManager::callerMayReadExternalInfo() && getenv("QORE_HTTP_HANDOFF_TEST_FAIL") == step) {
                 return True;
             }
         }
@@ -8946,7 +9010,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # regression test can force a listener stop into it; compiled out of
                     # release builds
                     @debug {
-                        if (*string prestart_delay_ms = getenv("QORE_WS_PRESTART_DELAY_MS")) {
+                        # a live test hook: read only for code that may read external information, as the environment is
+                        # (qore#9153)
+                        *string prestart_delay_ms = SandboxManager::callerMayReadExternalInfo()
+                            ? getenv("QORE_WS_PRESTART_DELAY_MS")
+                            : NOTHING;
+                        if (prestart_delay_ms) {
                             usleep(prestart_delay_ms.toInt() * 1000);
                         }
                     }
