@@ -24,12 +24,15 @@
 class RequiredModuleRedeclarationTest inherits QUnit::Test {
     public {
         #! the kinds of declarations that are kept: the declaration (a format string that takes the value), the
-        #! expression in the namespace that reads the value
+        #! expression in the namespace that reads the value, the parse error of a duplicate in a namespace that is not
+        #! imported (the error of the declaration itself: the error of an enum is not the one of its member constants)
         const Kept = {
-            "Constant": ("decl": "public const X = %d;", "expr": "X"),
+            "Constant": ("decl": "public const X = %d;", "expr": "X",
+                "error": "constant \"X\" has already been defined"),
             "Class": ("decl": "public class X {\n        public {\n            const V = %d;\n        }\n    }",
-                "expr": "X::V"),
-            "Enum": ("decl": "public enum X : int {\n        A = %d,\n    }", "expr": "X::A"),
+                "expr": "X::V", "error": "class 'X' has already been defined"),
+            "Enum": ("decl": "public enum X : int {\n        A = %d,\n    }", "expr": "X::A",
+                "error": "enum 'X' has already been defined"),
         };
 
         #! the kinds of declarations that are duplicates: the declaration (a format string that takes the value),
@@ -173,7 +176,7 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
         string decl = Kept{kind}.decl;
         string ns = "OwnDuplicateOneParse" + kind + "Ns";
         Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
-        assertThrows("PARSE-EXCEPTION", "already been defined", \pgm.parse(),
+        assertThrows("PARSE-EXCEPTION", Kept{kind}.error, \pgm.parse(),
             (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1))
             + sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 2)), "own-duplicate"));
     }
@@ -189,7 +192,7 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
         # a Program can be parsed only once; parsePending() adds the first declaration to the namespace, and the
         # second call parses against it
         pgm.parsePending(sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "first");
-        assertThrows("PARSE-EXCEPTION", "already been defined", \pgm.parsePending(),
+        assertThrows("PARSE-EXCEPTION", Kept{kind}.error, \pgm.parsePending(),
             (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "second"));
     }
 
