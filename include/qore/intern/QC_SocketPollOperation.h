@@ -2594,7 +2594,7 @@ private:
 
 
     //! Binds the unbound socket to the wildcard address of the given family; the socket's lock must be held
-    DLLLOCAL int bindUnboundLocked(int family, ExceptionSink* xsink);
+    DLLLOCAL int openUnboundLocked(int family, ExceptionSink* xsink);
 
     //! Coalesced timer + write + send pending QUIC packets via UDP
     /** The datagrams that are not sent are kept by the session and sent before those written after them

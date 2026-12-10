@@ -438,7 +438,9 @@ public:
     /** @return @ref true if the default policy denies access, or if there are allowed IP ranges, denied IP ranges
         (blockPrivateNetworks() and blockLocalhost() add denied ranges), or allowed port rules; @ref false otherwise.
         Allowed host patterns alone do not count: with the default policy "allow" they restrict nothing, and with
-        "deny" the default policy already counts
+        "deny" the default policy already counts.  The bind policy is not part of it (a bind policy of deny is
+        reported by QoreSandboxManager::networkRestricts(), which knows the enforcement level that decides what an
+        unset bind policy means)
 
         @note
         - for the network manager of a composition of sandbox managers, the result is the OR over the members
@@ -521,10 +523,6 @@ public:
         BK_LISTENER = 0,
         //! a listener, at the enforcement level @ref QSEL_TENANT_ISOLATION: a bind policy that was not set denies
         BK_LISTENER_TENANT = 1,
-        //! the local socket of an outgoing connection that the library binds to a system-assigned port (the UDP socket
-        //! of a QUIC client): neither the bind policy nor the wildcard rule applies, as the socket accepts no
-        //! connection; denied ranges, ports and the rules of connections still do
-        BK_CLIENT = 2,
     };
 
     //! Checks if binding a local address is allowed, for a given kind of bind
@@ -1074,14 +1072,6 @@ public:
     */
     DLLEXPORT void setNetworkBindDefaultPolicy(bool allow);
 
-    //! Checks if the library may bind the local socket of an outgoing connection to a system-assigned port
-    /** @see QoreNetworkSecurityManager::BK_CLIENT
-
-        @since Qore 3.0
-    */
-    DLLEXPORT bool checkNetworkClientBind(const struct sockaddr* addr, socklen_t len, int proto,
-                                          ExceptionSink* xsink);
-
     //! Returns the effective default policy for binds
     /** the value that was set; otherwise @ref false at the enforcement level @ref QSEL_TENANT_ISOLATION, and the
         default policy for connections at @ref QSEL_CODE_SAFETY; for a composition, @ref true only if every member
@@ -1092,8 +1082,9 @@ public:
     DLLEXPORT bool getNetworkBindDefaultPolicy() const;
 
     //! Returns @ref true if the sandbox restricts network access
-    /** @return the result of QoreNetworkSecurityManager::isRestricting(); the OR over the members for a composition
-        of sandbox managers
+    /** @return the result of QoreNetworkSecurityManager::isRestricting(), or @ref true if the effective bind policy
+        denies binds (see getNetworkBindDefaultPolicy()); the OR over the members for a composition of sandbox
+        managers
 
         @since Qore 3.0
     */

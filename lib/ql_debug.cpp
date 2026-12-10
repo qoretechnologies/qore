@@ -9454,29 +9454,6 @@ static void ut_network_security_rules(UnitTestCounters& c) {
         net3.blockPrivateNetworks();
         b = ut_net_bind_allowed(net3, AF_INET6, "::", 0);
         UT_ASSERT(c, !b, "the IPv6 wildcard bind is refused when private networks are blocked");
-        // the local socket of an outgoing connection (the UDP socket of a QUIC client) is not a listener: neither the
-        // bind policy nor the wildcard rule applies to it, while a denied range still does
-        {
-            QoreNetworkSecurityManager cl;
-            cl.setDefaultPolicy(true);
-            cl.setBindDefaultPolicy(false);
-            cl.blockPrivateNetworks();
-            struct sockaddr_storage ss;
-            socklen_t len = ut_net_addr(ss, AF_INET, "0.0.0.0", 0);
-            ExceptionSink cxsink;
-            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
-                QoreNetworkSecurityManager::BK_CLIENT, &cxsink);
-            UT_ASSERT(c, b, "the socket of an outgoing connection is bound although binds are denied");
-            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
-                QoreNetworkSecurityManager::BK_LISTENER, &cxsink);
-            cxsink.clear();
-            UT_ASSERT(c, !b, "a listener is refused where binds are denied");
-            len = ut_net_addr(ss, AF_INET, "10.1.2.3", 0);
-            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
-                QoreNetworkSecurityManager::BK_CLIENT, &cxsink);
-            cxsink.clear();
-            UT_ASSERT(c, !b, "a denied range still denies the bind of an outgoing connection");
-        }
         // a composition: every member decides
         QoreSandboxManager* sm = new QoreSandboxManager;
         sm->network().setDefaultPolicy(true);
@@ -9487,6 +9464,26 @@ static void ut_network_security_rules(UnitTestCounters& c) {
         UT_ASSERT(c, cp->getNetworkBindDefaultPolicy(), "a copy keeps the bind policy");
         cp->setNetworkBindDefaultPolicy(false);
         UT_ASSERT(c, sm->getNetworkBindDefaultPolicy(), "a change of the copy does not change the original");
+        // the composition of a manager that allows binds and one that denies them: the effective policy is allow only
+        // if every member allows it, and it restricts the network while any member denies binds (qore#9158)
+        {
+            QoreSandboxManager* denier = new QoreSandboxManager;
+            denier->network().setDefaultPolicy(true);
+            UT_ASSERT(c, !denier->getNetworkBindDefaultPolicy(), "the member that has not set the policy denies binds");
+            QoreSandboxManager* comp = QoreSandboxComposition::combine({sm, denier});
+            UT_ASSERT(c, comp != sm && comp != denier && QoreSandboxComposition::members(comp),
+                "a composition of two managers is a manager of its own");
+            UT_ASSERT(c, !comp->getNetworkBindDefaultPolicy(),
+                "a composition with a member that denies binds does not allow them");
+            UT_ASSERT(c, comp->networkRestricts(), "a composition with a member that denies binds restricts the network");
+            comp->deref(&xsink);
+            denier->setNetworkBindDefaultPolicy(true);
+            comp = QoreSandboxComposition::combine({sm, denier});
+            UT_ASSERT(c, comp->getNetworkBindDefaultPolicy(), "a composition of members that allow binds allows them");
+            UT_ASSERT(c, !comp->networkRestricts(), "a composition of members that allow everything restricts nothing");
+            comp->deref(&xsink);
+            denier->deref(&xsink);
+        }
         cp->deref(&xsink);
         sm->deref(&xsink);
     }

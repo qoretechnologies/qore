@@ -984,8 +984,23 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
         xsink->raiseException("QUIC-POLL-ERROR", "socket closed during poll operation");
         return -1;
     }
-    if (bind_unbound_ && !sock->priv->socket->priv->isOpen() && bindUnboundLocked(family, xsink)) {
-        return -1;
+    // a socket that is opened here is not left behind, open and unconnected, by a failure below: sandboxed code that
+    // holds the Socket could use it as a UDP socket of its own (qore#9158)
+    struct OpenedSocketGuard {
+        qore_socket_private* sp;
+        bool armed = false;
+        ~OpenedSocketGuard() {
+            if (armed) {
+                sp->prepareForClose();
+                sp->close();
+            }
+        }
+    } opened_guard{sock->priv->socket->priv};
+    if (bind_unbound_ && !sock->priv->socket->priv->isOpen()) {
+        if (openUnboundLocked(family, xsink)) {
+            return -1;
+        }
+        opened_guard.armed = true;
     }
     if (sock->priv->checkOpen(xsink)) {
         return -1;
@@ -1040,6 +1055,7 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
         handshake_deadline_ns_ = QuicSession::timestamp() + handshake_timeout_ns_;
     }
 
+    opened_guard.armed = false;
     qcs_state = QCS::HANDSHAKE_SEND;
     return 0;
 }
@@ -1182,30 +1198,8 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
     }
     a->fd = fd;
 
-    // the wildcard address of the family with a port of its own, with the network policy check of any bind (see
-    // bindUnboundLocked())
-    struct sockaddr_storage addr{};
-    int size;
-    if (ai.family == AF_INET6) {
-        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&addr);
-        in6->sin6_family = AF_INET6;
-        in6->sin6_addr = in6addr_any;
-        size = static_cast<int>(sizeof(*in6));
-    } else {
-        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&addr);
-        in4->sin_family = AF_INET;
-        in4->sin_addr.s_addr = htonl(INADDR_ANY);
-        size = static_cast<int>(sizeof(*in4));
-    }
-    if (qore_socket_bind_descriptor_checked(fd, reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM,
-            *sandbox_manager_, xsink)) {
-        if (!*xsink) {
-            qore_socket_error_intern(errno, xsink, "SOCKET-BIND-ERROR",
-                "error binding the UDP socket of the QUIC connection", nullptr, host.c_str(), service.c_str(),
-                reinterpret_cast<const struct sockaddr*>(&addr));
-        }
-        return -1;
-    }
+    // no bind: connect() gives the socket the local address of the route and a port of its own (see
+    // openUnboundLocked())
 
     if (quic_client_connect_descriptor(fd, a->remote_addr, a->remote_addrlen, a->local_addr, a->local_addrlen,
             xsink)) {
@@ -1452,31 +1446,15 @@ void SocketQuicClientPollOperation::removeAttempt(size_t idx) {
     // the descriptor is released with the attempt
 }
 
-int SocketQuicClientPollOperation::bindUnboundLocked(int family, ExceptionSink* xsink) {
-    struct sockaddr_storage addr{};
-    int size;
-    if (family == AF_INET6) {
-        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&addr);
-        in6->sin6_family = AF_INET6;
-        in6->sin6_addr = in6addr_any;
-        size = static_cast<int>(sizeof(*in6));
-    } else {
-        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&addr);
-        in4->sin_family = AF_INET;
-        in4->sin_addr.s_addr = htonl(INADDR_ANY);
-        size = static_cast<int>(sizeof(*in4));
-    }
-    // a numeric bind with the network policy check of any bind; it neither resolves nor waits, so it can run on the
-    // I/O thread.  QUIC client sockets need a unique local UDP 4-tuple: without SO_REUSEADDR, the system assigns a
-    // port of their own; with it, concurrent clients can be bound to the same ephemeral port on Linux, which makes
-    // server replies ambiguous
-    if (qore_socket_bind_family_sockaddr_direct(sock->priv->socket, family,
-            reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM, 0, *sandbox_manager_, xsink, true)) {
-        if (!*xsink) {
-            qore_socket_error_intern(errno, xsink, "SOCKET-BIND-ERROR",
-                "error binding the UDP socket of the QUIC connection", nullptr, host.c_str(), service.c_str(),
-                reinterpret_cast<const struct sockaddr*>(&addr));
-        }
+int SocketQuicClientPollOperation::openUnboundLocked(int family, ExceptionSink* xsink) {
+    // the socket is not bound: connect() binds it implicitly, to the local address of the route to the server and a
+    // port that no other socket has (as with the socket of a connection migration), so it is a connected client socket
+    // from the start and never a bound, unconnected UDP socket that code with the Socket could receive from; with
+    // SO_REUSEADDR concurrent clients can get the same ephemeral port on Linux, which makes server replies ambiguous,
+    // so none is set (qore#9158)
+    if (sock->priv->socket->priv->openINET(family, SOCK_DGRAM, 0)) {
+        xsink->raiseErrnoException("QUIC-ERROR", errno, "cannot create the UDP socket of the QUIC connection to %s:%s",
+            host.c_str(), service.c_str());
         return -1;
     }
     return 0;

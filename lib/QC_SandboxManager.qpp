@@ -640,6 +640,10 @@ hashdecl FilesystemSecurityConfigInfo {
 hashdecl NetworkSecurityConfigInfo {
     //! Default policy: "allow" or "deny"
     string default_policy;
+    //! The default policy for binding and listening, separate from the default policy: "allow" or "deny", or "unset"
+    //! when it was not set (a manager at the default enforcement level then denies binds, one at
+    //! @ref Qore::QSEL_CODE_SAFETY follows the rules of connections; see SandboxManager::setNetworkBindDefaultPolicy())
+    string bind_policy;
     //! List of allowed hostname patterns
     list<string> allowed_hosts;
     //! Count of allowed IP ranges (ranges not exposed for security)
@@ -1302,9 +1306,10 @@ hash<SandboxConfigInfo> SandboxManager::getConfiguration() {
 }
 
 //! Returns @ref True if the sandbox restricts network access
-/** @return @ref True if the default network policy denies access, or if there are allowed IP ranges, denied IP ranges
-    (blockPrivateNetworks() and blockLocalhost() add denied ranges) or allowed port rules; @ref False otherwise.
-    Allowed host patterns alone do not count
+/** @return @ref True if the default network policy denies access, if the bind policy denies binds (see
+    getNetworkBindDefaultPolicy(); a manager at the default enforcement level that has not set it denies them), or if
+    there are allowed IP ranges, denied IP ranges (blockPrivateNetworks() and blockLocalhost() add denied ranges) or
+    allowed port rules; @ref False otherwise.  Allowed host patterns alone do not count
 
     @see restricts()
 
@@ -1349,6 +1354,8 @@ SandboxManager sm();
 printf("%y\n", sm.restricts());  # True: the default policies deny
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+printf("%y\n", sm.restricts());  # True: binds are still denied (the default level denies them)
+sm.setNetworkBindDefaultPolicy(True);
 printf("%y\n", sm.restricts());  # False
 sm.setMaxThreads(4);
 printf("%y\n", sm.restricts());  # True: a resource limit

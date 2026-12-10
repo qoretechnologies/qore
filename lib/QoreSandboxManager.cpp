@@ -2230,8 +2230,7 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!(kind == BK_CLIENT ? manager->checkNetworkClientBind(addr, len, proto, xsink)
-                    : manager->checkNetworkBind(addr, len, proto, xsink))) {
+            if (!manager->checkNetworkBind(addr, len, proto, xsink)) {
                 return false;
             }
         }
@@ -2240,7 +2239,6 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     struct sockaddr_storage storage;
     const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, false);
-    bool client = kind == BK_CLIENT;
     bool unset_denies = kind == BK_LISTENER_TENANT;
 
     // denied ranges keep code from reaching networks; a socket bound to a loopback address can only be reached from
@@ -2254,14 +2252,13 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     // a system-assigned port (port 0) is not restricted
     int port = priv->getPort(addr);
     // a wildcard address binds every interface (qore#9158)
-    bool wildcard = !client && qore_net_security_private::isWildcard(addr);
+    bool wildcard = qore_net_security_private::isWildcard(addr);
 
     // one set of rules for the whole check (qore#8727); decided in the read, raised after it
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        // the bind policy governs listeners, not the socket of an outgoing connection
-        uint8_t bind_policy = client ? 0 : rules->bindPolicy();
+        uint8_t bind_policy = rules->bindPolicy();
         if (bind_policy == 2 || (!bind_policy && unset_denies)) {
             // a bind policy of deny, or none at the enforcement level that denies binds by default
             decision = QoreNetDecision::DefaultDeny;
@@ -2326,6 +2323,10 @@ QoreHashNode* QoreNetworkSecurityManager::getConfiguration(ExceptionSink* xsink)
     // Default policy
     config->setKeyValue("default_policy",
         new QoreStringNode(rules.default_allow ? "allow" : "deny"), xsink);
+
+    // the default policy for binds: 0 = not set, 1 = allow, 2 = deny
+    config->setKeyValue("bind_policy", new QoreStringNode(rules.bindPolicy() == 1 ? "allow"
+        : (rules.bindPolicy() == 2 ? "deny" : "unset")), xsink);
 
     // Allowed hosts
     ReferenceHolder<QoreListNode> hosts(new QoreListNode(stringTypeInfo), xsink);
@@ -3520,11 +3521,6 @@ bool QoreSandboxManager::checkNetworkBind(const struct sockaddr* addr, socklen_t
     // checks each member with its own level
     return net_mgr.checkBind(addr, len, proto, getEnforcementLevel() == QSEL_TENANT_ISOLATION
         ? QoreNetworkSecurityManager::BK_LISTENER_TENANT : QoreNetworkSecurityManager::BK_LISTENER, xsink);
-}
-
-bool QoreSandboxManager::checkNetworkClientBind(const struct sockaddr* addr, socklen_t len,
-                                                int proto, ExceptionSink* xsink) {
-    return net_mgr.checkBind(addr, len, proto, QoreNetworkSecurityManager::BK_CLIENT, xsink);
 }
 
 void QoreSandboxManager::setNetworkBindDefaultPolicy(bool allow) {

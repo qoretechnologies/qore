@@ -113,6 +113,39 @@ string sub nested_set(SandboxManager sm) {
         p.callFunction(\"f\", sm);
     });
 }
+# the UDP socket of a QUIC client in the sandbox: the operation opens and connects it, so it is never bound by the code
+hash<auto> sub quic_client(string addr, int port, int family) {
+    hash<auto> rv;
+    try {
+        Socket s();
+        on_exit {
+            try {
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Http3ClientPollOperationBase op(s, addr, port, new AbstractHttpPollConnection(), family);
+        op.continuePoll();
+        rv.open = s.isOpen();
+        if (rv.open) {
+            hash<auto> info = s.getSocketInfo();
+            rv.local = info.address;
+        }
+        # a receiver that the code makes of the socket of a QUIC client that did not connect
+        if (rv.open) {
+            try {
+                s.startPollRecvFrom();
+                rv.recv = \"STARTED\";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.recv = ex.err;
+            }
+        }
+        rv.err = \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.err = ex.err;
+    }
+    return rv;
+}
 string sub nested_bind(SandboxManager sm, string addr) {
     return run(sub () {
         Program p(PO_NEW_STYLE);
@@ -141,6 +174,9 @@ string sub nested_bind(SandboxManager sm, string addr) {
         addTestCase("sandboxed code cannot loosen the policy", \noLoosening());
         addTestCase("the trusted side is not restricted", \trusted());
         addTestCase("negative: restricting state", \restricting());
+        addTestCase("a QUIC client works where binds are denied and is never left bound", \quicClient());
+        addTestCase("the bind policy of a composition is allow only if every member allows it", \compositionGetter());
+        addTestCase("the configuration reports the bind policy", \configuration());
         set_return_value(main());
     }
 
@@ -404,5 +440,73 @@ string sub nested_bind(SandboxManager sm, string addr) {
         cs.setNetworkDefaultPolicy(True);
         cs.setEnforcementLevel(QSEL_CODE_SAFETY);
         assertFalse(cs.networkRestricts());
+    }
+
+    quicClient() {
+        # a UDP socket of the trusted side that the client connects to: no ICMP refusal, and no server needed to see
+        # that the socket is connected from a local address the kernel chose, never bound by the code
+        Socket srv();
+        on_exit srv.close();
+        srv.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        int port = srv.getSocketInfo().port;
+        SandboxManager sm = connectAll();
+        assertFalse(sm.getNetworkBindDefaultPolicy());
+        Program p = governed(sm);
+        hash<auto> r = p.callFunction("quic_client", "127.0.0.1", port, AF_INET);
+        assertEq("OK", r.err, "a QUIC client of a sandbox that denies binds starts: " + r.err);
+        assertTrue(r.open, "the socket is open and connected");
+        assertEq("127.0.0.1", r.local, "the kernel chose the local address of the route");
+        # a failed connect leaves no unconnected socket for the code to receive from (a UDP connect to a broadcast
+        # address fails with EACCES): the socket is closed, so the code has no receiver; the manager allows the
+        # destination
+        hash<auto> b = p.callFunction("quic_client", "255.255.255.255", 443, AF_INET);
+        assertFalse(b.open ?? False, "no open, unconnected, bound socket after a failed connect: "
+            + sprintf("%y", b));
+        assertFalse(exists b.recv, "the code cannot receive on it: " + sprintf("%y", b));
+        # the same through a manager that allows binds is a plain client too
+        SandboxManager ab = connectAll();
+        ab.setNetworkBindDefaultPolicy(True);
+        hash<auto> a = governed(ab).callFunction("quic_client", "127.0.0.1", port, AF_INET);
+        assertEq("OK", a.err);
+        assertTrue(a.open);
+        # nested: a Program that another governed Program makes is governed by both managers
+        SandboxManager outer = connectAll();
+        Program po = governed(outer);
+        hash<auto> n = po.callFunction("quic_client", "127.0.0.1", port, AF_INET);
+        assertEq("OK", n.err);
+        assertTrue(n.open);
+    }
+
+    compositionGetter() {
+        SandboxManager outer = connectAll();
+        outer.setNetworkBindDefaultPolicy(True);
+        SandboxManager inner_allow = connectAll();
+        inner_allow.setNetworkBindDefaultPolicy(True);
+        SandboxManager inner_deny = connectAll();
+        inner_deny.setNetworkBindDefaultPolicy(False);
+        # what a Program that two managers govern sees: the composition reports allow only if every member allows
+        Program po = governed(outer);
+        assertEq("OK", po.callFunction("nested_bind", inner_allow, "127.0.0.1"));
+        assertEq("NETWORK-ACCESS-DENIED", po.callFunction("nested_bind", inner_deny, "127.0.0.1"));
+        assertTrue(inner_allow.getNetworkBindDefaultPolicy());
+        assertFalse(inner_deny.getNetworkBindDefaultPolicy());
+        assertTrue(inner_allow.networkRestricts() == False);
+        assertTrue(inner_deny.networkRestricts());
+    }
+
+    configuration() {
+        SandboxManager sm = connectAll();
+        assertEq("unset", sm.getNetworkConfiguration().bind_policy);
+        assertEq("unset", sm.getConfiguration().network.bind_policy);
+        sm.setNetworkBindDefaultPolicy(True);
+        assertEq("allow", sm.getNetworkConfiguration().bind_policy);
+        sm.setNetworkBindDefaultPolicy(False);
+        assertEq("deny", sm.getNetworkConfiguration().bind_policy);
+        assertEq("deny", sm.copy().getNetworkConfiguration().bind_policy);
+        # a manager at code safety that has not set it reports it as unset, whatever the connect rules say
+        SandboxManager cs = connectAll();
+        cs.setEnforcementLevel(QSEL_CODE_SAFETY);
+        assertEq("unset", cs.getNetworkConfiguration().bind_policy);
+        assertTrue(cs.getNetworkBindDefaultPolicy());
     }
 }
