@@ -10329,7 +10329,7 @@ public class WebSocketClientHcioPollOp {
                 try {
                     AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
                     close_timer_id = controller.addTimerDelay(milliseconds(close_timeout_ms),
-                        sub () { self.handleCloseTimer(); });
+                        closeTimerCallback(\handleCloseTimer()));
                 } catch (hash<ExceptionInfo> ex) {
                     timer_err = ex;
                 }
@@ -10411,7 +10411,7 @@ public class WebSocketClientHcioPollOp {
                 try {
                     AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
                     close_timer_id = controller.addTimerDelay(milliseconds(close_timeout_ms
-                        ? close_timeout_ms : DefaultCloseWaitMs), sub () { self.handleCloseTimer(); });
+                        ? close_timeout_ms : DefaultCloseWaitMs), closeTimerCallback(\handleCloseTimer()));
                     timer = True;
                 } catch (hash<ExceptionInfo> ex) {
                     timer_err = ex;
@@ -10537,8 +10537,25 @@ public class WebSocketClientHcioPollOp {
         on_poll_complete = NOTHING;
     }
 
+    #! Calls the weak method reference from outside the poll operation's object scope
+    private static code<nothing()> closeTimerCallback(code callback) {
+        return sub () {
+            bool entered = False;
+            try {
+                callback(\entered);
+            } catch (hash<ExceptionInfo> ex) {
+                # A timer can already be claimed by a worker when it is canceled. Preserve exceptions from a running
+                # handler.
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        };
+    }
+
     #! Ends a close the client started when the server has not answered it within the close timeout
-    private handleCloseTimer() {
+    private handleCloseTimer(reference<bool> entered) {
+        entered = True;
         string cause;
         {
             AutoLock al(heartbeat_mutex);

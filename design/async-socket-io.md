@@ -865,10 +865,11 @@ Three properties are required and each has a reason:
   narrow residual window remains between a worker claiming the dispatched timer and the callback body
   pinning the target object, during which `cancelTimer()` returns `False` and the callback still runs.
   The callback therefore still re-checks its generation under the object's lock and returns if the
-  timer has since been stopped or restarted, and users without an owner tag (such as `Http2SseStream`,
-  `Http3SseStream`, `WebSocketHandler`, and `WebSocketClient`) wrap their weak method reference in a
-  `private static` callback helper outside the object's scope so pre-entry `OBJECT-ALREADY-DELETED` is
-  caught while exceptions thrown after entering the handler are rethrown.
+  timer has since been stopped or restarted, and users without an owner tag (such as `Http2SseStream`
+  and `Http3SseStream` heartbeat timers, and `WebSocketHandler` and `WebSocketClient` heartbeat and
+  close timers) wrap their weak method references in a `private static` callback helper outside the
+  object's scope so pre-entry `OBJECT-ALREADY-DELETED` is caught while exceptions thrown after entering
+  the handler are rethrown.
 - **owner tag + `flushCallbacksByOwner()`** on teardown: this discards still-queued (unclaimed)
   callbacks of the owner and drains any callback that has already been claimed by a worker or is in
   progress, closing the window between `cancelTimer()` and the destructor returning. It is safe from
