@@ -1,0 +1,283 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementHashdeclCycleTest
+
+#! Tests collection of cycles among retired hashdecl declarations and their mortal derived types (qore#8923)
+class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
+    public {
+        const PairWithInherits =
+            "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
+            "hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n"
+            "auto sub makeEmpty() { return cast<hash<Node>>({}); }\n";
+
+        const PairWithoutInherits =
+            "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
+            "hashdecl Child { int x = 1; }\n"
+            "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n";
+
+        const PairWithListDerived =
+            "hashdecl Node { *list<hash<Child>> children; }\n"
+            "hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub make() { return cast<hash<Node>>({\"children\": (cast<hash<Child>>({\"x\": 3}),)}); }\n";
+
+        const ThreeDeclCycle =
+            "hashdecl A { *hash<C> c; }\n"
+            "hashdecl B inherits A { int b = 1; }\n"
+            "hashdecl C inherits B { int c_val = 2; }\n"
+            "auto sub make() { return cast<hash<A>>({\"c\": cast<hash<C>>({\"c_val\": 4})}); }\n";
+
+        const SharedParentBody =
+            "public hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
+            "public hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n"
+            "Program sub makeChild() {\n"
+            "    Program c(PO_NEW_STYLE);\n"
+            "    c.parse(\"%modern\\nauto sub make() { \"\n"
+            "        \"return cast<hash<Node>>({\\\"child\\\": cast<hash<Child>>({\\\"x\\\": 5})}); }\\n\", \"child\");\n"
+            "    return c;\n"
+            "}\n";
+
+        const Generations = 5;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementHashdeclCycleTest", "1.0", \ARGV) {
+        addTestCase("single Program hashdecl pair cycle with inherits", \singleProgramCycle());
+        addTestCase("parent and child Program sharing hashdecl pair", \parentChildSharedPair());
+        addTestCase("controls: without inherits and empty value", \controls());
+        addTestCase("three-hashdecl cycle and list derived-type member", \deeperAndDerivedCycles());
+        addTestCase("live value keeps cycle alive until released", \liveValueKeepsCycle());
+        set_return_value(main());
+    }
+
+    private bool skipNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return True;
+        }
+        return False;
+    }
+
+    private hash<auto> retirementInfo() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    private int freeRetired() {
+        return call_function("dbg_type_retirement_free");
+    }
+
+    private hash<auto> baseline() {
+        # Deleting the first child Program groups the live QUnit module classes inherited from the parent Program;
+        # warm up an empty child Program once so subsequent generations measure only the test's own declarations.
+        {
+            Program warm(PO_NEW_STYLE);
+            warm.parse("%modern\n", "warm");
+        }
+        freeRetired();
+        hash<auto> info = retirementInfo();
+        return {
+            "pending": info."pending declarations",
+            "live_mortal": info."live mortal derived types",
+            "groups": call_function("dbg_type_declaration_groups"),
+            "freed": info."freed declarations",
+        };
+    }
+
+    private assertBackToBaseline(hash<auto> base, string label) {
+        hash<auto> info = retirementInfo();
+        assertEq(base.pending, info."pending declarations", label + ": no retired declarations leaked");
+        assertEq(base.live_mortal, info."live mortal derived types", label + ": no mortal derived types leaked");
+        assertEq(base.groups, call_function("dbg_type_declaration_groups"), label + ": no survivor groups leaked");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), label + ": no cyclic declarations leaked");
+    }
+
+    singleProgramCycle() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        int total_freed = 0;
+        for (int i = 0; i < Generations; ++i) {
+            int pid;
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "single");
+                pid = p.getProgramId();
+                h = p.callFunction("make");
+            }
+            assertEq("node", h.name);
+            assertEq(2, h.child.x);
+            remove h;
+            total_freed += freeRetired();
+            assertFalse(call_function("dbg_is_live_program", pid),
+                sprintf("single gen %d: Program destroyed", i));
+            assertBackToBaseline(base, sprintf("single gen %d", i));
+        }
+        assertGe(Generations * 2, total_freed, "each generation freed at least 2 retired hashdecls");
+    }
+
+    parentChildSharedPair() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Variant 1: parent makes value, parent deleted first, child makes value, child deleted
+        hash<auto> base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            int pid;
+            int cid;
+            hash<auto> h1;
+            hash<auto> h2;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + SharedParentBody, "parent");
+                Program c = p.callFunction("makeChild");
+                pid = p.getProgramId();
+                cid = c.getProgramId();
+                h1 = p.callFunction("make");
+                delete p;
+                h2 = c.callFunction("make");
+            }
+            assertEq(2, h1.child.x);
+            assertEq(5, h2.child.x);
+            remove h1;
+            remove h2;
+            freeRetired();
+            assertFalse(call_function("dbg_is_live_program", pid),
+                sprintf("shared p-first gen %d: parent destroyed", i));
+            assertFalse(call_function("dbg_is_live_program", cid),
+                sprintf("shared p-first gen %d: child destroyed", i));
+            assertBackToBaseline(base, sprintf("shared p-first gen %d", i));
+        }
+
+        # Variant 2: child deleted first, then parent
+        base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            int pid;
+            int cid;
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + SharedParentBody, "parent");
+                Program c = p.callFunction("makeChild");
+                pid = p.getProgramId();
+                cid = c.getProgramId();
+                h = c.callFunction("make");
+                delete c;
+                delete p;
+            }
+            assertEq(5, h.child.x);
+            remove h;
+            freeRetired();
+            assertFalse(call_function("dbg_is_live_program", pid),
+                sprintf("shared c-first gen %d: parent destroyed", i));
+            assertFalse(call_function("dbg_is_live_program", cid),
+                sprintf("shared c-first gen %d: child destroyed", i));
+            assertBackToBaseline(base, sprintf("shared c-first gen %d", i));
+        }
+    }
+
+    controls() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # Without inherits
+        hash<auto> base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithoutInherits, "no-inherits");
+                h = p.callFunction("make");
+            }
+            assertEq(2, h.child.x);
+            remove h;
+            freeRetired();
+            assertBackToBaseline(base, sprintf("without inherits gen %d", i));
+        }
+
+        # With inherits, empty hash<Node> value
+        base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "empty-val");
+                h = p.callFunction("makeEmpty");
+            }
+            assertEq("node", h.name);
+            assertNothing(h.child);
+            remove h;
+            freeRetired();
+            assertBackToBaseline(base, sprintf("empty value gen %d", i));
+        }
+    }
+
+    deeperAndDerivedCycles() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # 3-hashdecl cycle: A -> C inherits B inherits A
+        hash<auto> base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + ThreeDeclCycle, "three-cycle");
+                h = p.callFunction("make");
+            }
+            assertEq(4, h.c.c_val);
+            remove h;
+            freeRetired();
+            assertBackToBaseline(base, sprintf("3-hashdecl cycle gen %d", i));
+        }
+
+        # Member with mortal derived container type *list<hash<Child>>
+        base = baseline();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> h;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithListDerived, "list-derived");
+                h = p.callFunction("make");
+            }
+            assertEq(3, h.children[0].x);
+            remove h;
+            freeRetired();
+            assertBackToBaseline(base, sprintf("list derived-type cycle gen %d", i));
+        }
+    }
+
+    liveValueKeepsCycle() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        hash<auto> h;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithInherits, "live-keep");
+            h = p.callFunction("make");
+        }
+        # While h is still live, neither Node nor Child can be freed
+        freeRetired();
+        assertEq("node", h.name);
+        assertEq(2, h.child.x);
+        assertEq("hash<Node>", h.fullType());
+        assertEq("hash<Child>", h.child.fullType());
+        # Once h is released, both retired hashdecls and their mortal derived type are freed
+        remove h;
+        int freed = freeRetired();
+        assertGe(2, freed, "releasing live value allows cycle collection to free both hashdecls");
+        assertBackToBaseline(base, "after releasing live value");
+    }
+}
