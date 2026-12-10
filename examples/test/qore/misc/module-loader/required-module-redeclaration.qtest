@@ -12,13 +12,14 @@
 
 #! A module declares again a public declaration of a module that it requires (qore#9136, qore#9159)
 /** A module that requires another module, with or without \c reexport or through a module that reexports it, gets
-    the public declarations of the other module in its Program.  When its source declares one of the public classes,
-    constants or enums again as public, the module loads: the other module's declaration is kept and used by the
-    module's code, the parsed one is dropped, and the module does not export it, as it is not its own declaration
-    (qore#8948).  A constant or an enum declared again with another value is a parse error (qore#9159); a class is
-    kept without a comparison.  A hashdecl, typedef or function declared again is a duplicate, and the module does
-    not load.  A class, constant or enum that a Program's own code declares twice in a namespace
-    that is not imported is a duplicate as well.
+    the public declarations of the other module in its Program.  When its source declares one of the public constants
+    or enums again as public with the same value, the module loads: the other module's declaration is kept and used
+    by the module's code, the parsed one is dropped, and the module does not export it, as it is not its own
+    declaration (qore#8948).  A constant or an enum declared again with another value is a parse error (qore#9159); a
+    class of another module cannot be compared, so every redeclaration of it is a parse error, as in 2.2.1
+    (qore#9159).  A hashdecl, typedef or function declared again is a duplicate, and the module does not load.  A
+    class, constant or enum that a Program's own code declares twice in a namespace that is not imported is a
+    duplicate as well.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -27,18 +28,21 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
         #! the kinds of declarations that are kept: the declaration (a format string that takes the value), the
         #! expression in the namespace that reads the value, the parse error of a duplicate in a namespace that is not
         #! imported (the error of the declaration itself: the error of an enum is not the one of its member constants),
-        #! the parse error of a redeclaration with another value if it is compared (qore#9159)
+        #! the parse error of a redeclaration with another value if it is compared (qore#9159), the parse error of
+        #! every redeclaration if the kind cannot be compared (a class, qore#9159), the name of the kind in a sentence
         const Kept = {
             "Constant": ("decl": "public const X = %d;", "expr": "X",
                 "error": "constant \"X\" has already been defined",
                 "differs": "constant \"X\" has already been defined in namespace \"::%s\" by module \"%s\"; "
-                    "module \"%s\" cannot declare it again with another value"),
+                    "module \"%s\" cannot declare it again with another value", "name": "a constant"),
             "Class": ("decl": "public class X {\n        public {\n            const V = %d;\n        }\n    }",
-                "expr": "X::V", "error": "class 'X' has already been defined"),
+                "expr": "X::V", "error": "class 'X' has already been defined",
+                "refused": "class \"X\" has already been defined in namespace \"::%s\" by module \"%s\"; module "
+                    "\"%s\" cannot declare it again", "name": "a class"),
             "Enum": ("decl": "public enum X : int {\n        A = %d,\n    }", "expr": "X::A",
                 "error": "enum 'X' has already been defined",
                 "differs": "enum \"X\" has already been defined in namespace \"::%s\" by module \"%s\"; module \"%s\" "
-                    "cannot declare it again with another base type or other members or values"),
+                    "cannot declare it again with another base type or other members or values", "name": "an enum"),
         };
 
         #! the kinds of declarations that are duplicates: the declaration (a format string that takes the value),
@@ -82,12 +86,22 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
 
     #! Adds the cases of a kept declaration
     private addKeptCases(string kind, string shape) {
+        if (Kept{kind}.refused) {
+            # a class of another module cannot be compared: every redeclaration is refused, as in 2.2.1 (qore#9159)
+            addTestCase(sprintf("an identical %s redeclared with %s requires is refused", kind, shape), sub () {
+                differentRedeclaration(kind, shape, 1);
+            });
+            addTestCase(sprintf("a different %s redeclared with %s requires is refused", kind, shape), sub () {
+                differentRedeclaration(kind, shape, 2);
+            });
+            return;
+        }
         addTestCase(sprintf("an identical %s redeclared with %s requires loads", kind, shape), sub () {
             keptRedeclaration(kind, shape, 1);
         });
         if (Kept{kind}.differs) {
             addTestCase(sprintf("a different %s redeclared with %s requires is refused", kind, shape), sub () {
-                differentRedeclaration(kind, shape);
+                differentRedeclaration(kind, shape, 2);
             });
         } else {
             addTestCase(sprintf("a different %s redeclared with %s requires loads with the required one", kind,
@@ -99,12 +113,12 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
 
     #! Adds the cases of a declaration that a Program's own code makes twice in a namespace that is not imported
     private addOwnDuplicateCases(string kind) {
-        addTestCase(sprintf("a %s declared twice in one parse in a namespace that is not imported is a duplicate",
-                kind), sub () {
+        addTestCase(sprintf("%s declared twice in one parse in a namespace that is not imported is a duplicate",
+                Kept{kind}.name), sub () {
             ownDuplicateOneParse(kind);
         });
-        addTestCase(sprintf("a %s declared again by a later parse in a namespace that is not imported is a duplicate",
-                kind), sub () {
+        addTestCase(sprintf("%s declared again by a later parse in a namespace that is not imported is a duplicate",
+                Kept{kind}.name), sub () {
             ownDuplicateLaterParse(kind);
         });
     }
@@ -151,13 +165,13 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
     /** The redeclaration is refused, with an error that names both modules, and the module does not load; the
         required module's declaration is not changed
     */
-    private differentRedeclaration(string kind, string shape) {
+    private differentRedeclaration(string kind, string shape, int value) {
         hash<auto> info = Kept{kind};
-        string prefix = sprintf("Different%s%s", kind, shape);
+        string prefix = sprintf("Different%s%s%d", kind, shape, value);
         string ns = prefix + "Ns";
-        string mod = writeModules(prefix, ns, info.decl, shape, 2);
-        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf(info.differs, ns, prefix + "Base", prefix + "Mod")),
-            \load_module(), mod);
+        string mod = writeModules(prefix, ns, info.decl, shape, value);
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf(info.refused ?? info.differs, ns, prefix + "Base",
+            prefix + "Mod")), \load_module(), mod);
         assertNothing(get_module_hash(){prefix + "Mod"});
 
         # the required module's declaration is not changed by the refused parse

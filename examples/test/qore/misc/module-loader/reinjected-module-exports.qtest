@@ -164,10 +164,12 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         });
         addTestCase("the run-time merge of a namespace keeps the marking of inherited constants",
             \runtimeMergeInherited());
-        addTestCase("another module that declares an inherited class keeps it without an export", sub () {
-            # a class is not compared (qore#9159): the other module's has another value
-            otherModuleKept("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
-                "C::Origin", "B");
+        addTestCase("another module that declares an inherited class is refused", sub () {
+            # a class of another module cannot be compared: its redeclaration is refused, as in 2.2.1 (qore#9159)
+            otherModuleDiffers("ClassValue",
+                "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
+                "class \"C\" has already been defined in namespace \"::SharedDeclarationClassValue\" by module "
+                "\"SharedOriginClassValueA\"; module \"SharedOriginClassValueB\" cannot declare it again");
         });
         addTestCase("another module that declares an inherited constant keeps it without an export", sub () {
             otherModuleKept("Constant", "public const Origin = \"%s\";\n", "Origin", "A");
@@ -448,17 +450,11 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         load_module(writeModule(api, apiSource(api)));
         checkInherited(api);
 
-        # code outside a module declares the inherited class, constant and enum of the module again: the inherited
-        # ones are kept (qore#9136); the class with another value, as a class is not compared, the constant and the
-        # enum with the same values, as other values are refused (qore#9159)
+        # code outside a module declares the inherited constant and enum of the module again with the same values:
+        # the inherited ones are kept (qore#9136); other values are refused (qore#9159)
         Program container = inheritingProgram();
         container.parse(sprintf("%%new-style\n"
             "public namespace %s {\n"
-            "    public class Api {\n"
-            "        public {\n"
-            "            const Value = 2;\n"
-            "        }\n"
-            "    }\n"
             "    public const Answer = 42;\n"
             "    public enum Level : int {\n"
             "        Low = 1,\n"
@@ -470,6 +466,12 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "    return {\"value\": %s::Api::Value, \"answer\": %s::Answer, \"level\": level};\n"
             "}\n", api, api, api, api), "redeclaration");
         assertEq({"value": 1, "answer": 42, "level": 2}, container.callFunction("info"));
+        # the class of the module is refused: it cannot be compared (qore#9159)
+        Program class_container = inheritingProgram();
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("class \"Api\" has already been defined in namespace "
+            "\"::%s\" by module \"%s\"; code outside a module cannot declare it again", api, api)),
+            \class_container.parse(), (sprintf("%%new-style\npublic namespace %s {\n    public class Api {\n"
+            "        public {\n            const Value = 1;\n        }\n    }\n}\n", api), "class"));
         # the constant with another value is refused (qore#9159)
         Program other_container = inheritingProgram();
         assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"Answer\" has already been defined in "

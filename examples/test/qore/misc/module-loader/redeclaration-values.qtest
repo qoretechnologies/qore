@@ -262,12 +262,12 @@ class RedeclarationValuesTest inherits QUnit::Test {
         assertEq("6.1.2", call_function(prefix + "Mod::value"));
     }
 
-    #! Code outside a module that requires a module and declares one of its constants again
+    #! Code outside a module that requires a module and declares one of its constants, enums or classes again
     private nonModuleCode() {
         string prefix = "NonModuleCode";
         string ns = prefix + "Ns";
         string base_path = writeBase(prefix, ns, "public const X = 1;\n    public enum E : int {\n        A = 1,\n"
-            "    }");
+            "    }\n    public class K {\n    }");
 
         # the same value: kept, and the code reads it
         {
@@ -292,6 +292,14 @@ class RedeclarationValuesTest inherits QUnit::Test {
                 \pgm.parse(),
                 (sprintf("%%requires %s\npublic namespace %s {\n    public enum E : int {\n        A = 2,\n    }\n}\n",
                 base_path, ns), "other-enum"));
+        }
+        # a class of the module, also the same declaration: refused, as a class cannot be compared
+        {
+            Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("class \"K\" has already been defined in namespace "
+                "\"::%s\" by module \"%sBase\"; code outside a module cannot declare it again", ns, prefix)),
+                \pgm.parse(), (sprintf("%%requires %s\npublic namespace %s {\n    public class K {\n    }\n}\n",
+                base_path, ns), "class"));
         }
     }
 
