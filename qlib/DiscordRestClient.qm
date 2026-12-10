@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 1.4
 
 module DiscordRestClient {
-    version = "1.2";
+    version = "1.1";
     desc = "User module for calling Discord REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -90,13 +90,11 @@ printf("%Y\n", ans.body);
 
     @section discordrestclientrelnotes Release Notes
 
-    @subsection discordrestclientv1_2 DiscordRestClient v1.2
+    @subsection discordrestclientv1_1 DiscordRestClient v1.1
     - the data provider subtypes of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection" are given
       to code that the host lent the connection to also when that code may not load modules (\c PO_NO_MODULES):
       the module declares the \c MODULE functional domain for loading the data provider modules of the subtypes
       (<a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>)
-
-    @subsection discordrestclientv1_1 DiscordRestClient v1.1
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection" can
       be created (it raised \c RUNTIME-OVERLOAD-ERROR): it connects to the connection's gateway with the connection's
       token, and a \c token constructor option that is not the connection's, a \c wsclient constructor option, or a
