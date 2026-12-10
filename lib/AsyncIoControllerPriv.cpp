@@ -1389,8 +1389,10 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(ExceptionSink* xsink)
         }
     } catch (...) {
         // If dispatchAsync() threw (in_dispatch == true), entry `dispatched` threw before enqueue() took ownership
-        // of h.code and dispatchAsync()'s catch block is responsible for claiming entry `dispatched`'s timer_id;
-        // if ensureCallDispatcher() threw (in_dispatch == false), claim entry `dispatched`'s timer_id here too.
+        // of h.code (after async_queue.push_back() in enqueue(), worker-start registration is noexcept and logging
+        // routes Qore exceptions via ExceptionSink) and dispatchAsync()'s catch block is responsible for claiming
+        // entry `dispatched`'s timer_id; if ensureCallDispatcher() threw (in_dispatch == false), claim entry
+        // `dispatched`'s timer_id here too.
         // Release h.code for `dispatched` and any un-dispatched entries, claim un-dispatched entries' timer_ids,
         // and flush/deref every h.ctrl using a per-item local sink so caller `xsink` stays clean for rethrow.
         for (size_t i = 0; i < held.size(); ++i) {
@@ -2909,7 +2911,10 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
         item.runtime_po = std::move(runtime_po);
         item.release_ctx = std::move(release_ctx);
 #ifdef DEBUG
-        if (item.timer_id > 0 && dbg_fail_next_timer_dispatch.exchange(false, std::memory_order_acq_rel)) {
+        // Fire only off the I/O thread (!on_async_io_thread, i.e. dbgReleaseHeldTimerCallbacks()): Pass 2 of
+        // ioThread() on an I/O thread has no catch around dispatchAsync() and would abort the process (qore#8925)
+        if (item.timer_id > 0 && !on_async_io_thread
+            && dbg_fail_next_timer_dispatch.exchange(false, std::memory_order_acq_rel)) {
             throw std::bad_alloc();
         }
 #endif
@@ -4689,16 +4694,24 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 case DT_CALLBACK: {
                     method_name = "callback";
                     bool run_cb = true;
-                    if (async_item.timer_id > 0 && ctrl) {
+                    bool is_timer = async_item.timer_id > 0;
+                    if (is_timer && ctrl) {
                         // Claim the dispatched timer entry under the controller lock before invoking the callback
                         // (qore#8925). A narrow residual window remains between this claim returning true and
                         // callback->invoke() pinning any target object, during which a concurrent cancelTimer()
-                        // returns false and the callback still runs; timer owners such as Http2SseStream and
-                        // Http3SseStream keep their weak-reference / generation / deleted-object tolerance for it.
+                        // returns false and the callback still runs; timer owners such as Http2SseStream,
+                        // Http3SseStream, WebSocketHandler, and WebSocketClient wrap their weak-method callbacks
+                        // outside the object's scope to suppress pre-entry OBJECT-ALREADY-DELETED (or use an owner
+                        // tag + flushCallbacksByOwner()).
                         run_cb = ctrl->claimDispatchedTimer(async_item.timer_id);
                         async_item.timer_id = 0;
                     }
                     if (run_cb && async_item.callback) {
+#ifdef DEBUG
+                        if (is_timer && qore_dbg_timer_after_claim_hold_armed.load(std::memory_order_relaxed)) {
+                            qore_dbg_http_hold(QoreDbgHttpHoldPoint::TimerAfterClaim);
+                        }
+#endif
                         ValueHolder rv(async_item.callback->invoke(async_item.args, &work_xsink),
                             &work_xsink);
                     }
