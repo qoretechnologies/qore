@@ -4066,8 +4066,10 @@ class HttpRawRequestScope {
             keep_handlers = cast<list<AbstractHttpRequestHandler>>(());
             keep_handlers += handler;
         }
+        # the handler that the request is dispatched to: the trusted code of its class gets the server's values of
+        # the request with HttpServerValueAccess, matched by handler identity and request ID (qore#9161)
         http_raw_requests += ({"cx": cx, "hdr": hdr, "s": s, "keep_for": keep_for, "keep_handlers": keep_handlers,
-            "token": token, "state": state},);
+            "handler": handler, "token": token, "state": state},);
         active = True;
     }
 
@@ -4350,9 +4352,11 @@ class HttpServerContextScope {
                     break;
                 }
             }
+            # the raw request of this handler's own request: matched by handler identity and request ID, as the
+            # contexts of the connections; a raw request without a handler is no handler's (fails closed)
             if (!scx) {
                 *hash<auto> raw = HttpRawRequestScope::current();
-                if (raw.cx.id === cx.id) {
+                if (raw.handler === handler && raw.cx.id === cx.id) {
                     scx = raw.cx;
                 }
             }
