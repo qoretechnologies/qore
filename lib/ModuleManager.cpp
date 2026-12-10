@@ -85,6 +85,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <tuple>
 #include <functional>
 #include <set>
@@ -4334,25 +4335,25 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 }
                 if (it->second.ex_chain) {
                     if (!it->second.replayed) {
-                        // First cache hit in this parse: replay the full original exception chain (QoreException's
-                        // copy constructor already preserves arg, call stack, chained exceptions, and per-node
-                        // sandboxed-origin marks; qore#7004, qore#7232, qore#9179, qore#8988 fu3 S4).
+                        // First cache hit in this load scope: replay the stored (already bounded) exception chain
+                        // (QoreException's copy constructor already preserves arg, call stack, chained exceptions,
+                        // and per-node sandboxed-origin marks, including any mark carried by the suppression note;
+                        // qore#7004, qore#7232, qore#9179, qore#8988 fu3 S4).
                         QoreException* copy = new QoreException(*it->second.ex_chain);
                         qore_es_private::get(xsink)->insert(copy);
                         it->second.replayed = true;
                     } else {
-                        // Subsequent cache hits in this parse: emit a single short exception so reported exception
-                        // count stays bounded on dense diamond DAGs (qore#9179).
-                        QoreRestrictedMessageScopeHelper msg_scope(fail_key.msg_restricted);
-                        QoreStringValueHelper head_err(it->second.ex_chain->err);
-                        const char* err_code = (head_err && !head_err->empty())
-                            ? head_err->c_str() : "LOAD-MODULE-ERROR";
-                        std::string disp_name = strchrs(name, "/\\") ? qore_msg_path(name) : qore_msg_text(name);
-                        xsink.raiseException(err_code, "module '%s' failed earlier in this parse",
-                            disp_name.c_str());
-                        if (it->second.err_sandboxed) {
-                            qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
+                        // Subsequent cache hits in this load scope: emit a single-exception copy of the head
+                        // exception with a "(failed earlier in this load)" suffix so cause, location, arg
+                        // (needed by qore#7004), redaction, and sandbox mark are preserved while keeping chains
+                        // bounded for both parse-time and runtime load_module() scopes (qore#9179).
+                        QoreException* copy = QoreException::copyOneWithDescSuffix(*it->second.ex_chain,
+                            " (failed earlier in this load)");
+                        if (it->second.err_sandboxed && !copy->isSandboxed()) {
+                            copy->sandboxed = true;
+                            copy->sandboxed_pgm_id = it->second.err_pgm_id;
                         }
+                        qore_es_private::get(xsink)->insert(copy);
                     }
                 }
                 return nullptr;
@@ -4388,14 +4389,23 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if (is_cacheable_module_load_error(xsink)) {
                 const QoreException* head = qore_es_private::get(xsink)->head;
                 if (head) {
-                    ModuleLoadFailEntry entry;
-                    entry.ex_chain = new QoreException(*head);
-                    entry.err_sandboxed = qore_exception_sandboxed_origin(xsink, entry.err_pgm_id);
-                    entry.was_not_found = *nf_ptr;
-                    if (!key_built) {
-                        fail_key = build_fail_key();
+                    // Keep 19 exceptions + 1 suppression note = 20 total (within QORE_MAX_EXCEPTIONS) so
+                    // stacked diamond DAGs cannot double exception chains per level and the suppression note
+                    // remains visible in ExceptionInfo (qore#9179).
+                    static constexpr size_t MODULE_LOAD_FAIL_MAX_EXCEPTIONS = 19;
+                    try {
+                        ModuleLoadFailEntry entry;
+                        entry.ex_chain = QoreException::copyBounded(*head, MODULE_LOAD_FAIL_MAX_EXCEPTIONS);
+                        entry.err_sandboxed = qore_exception_sandboxed_origin(xsink, entry.err_pgm_id);
+                        entry.was_not_found = *nf_ptr;
+                        if (!key_built) {
+                            fail_key = build_fail_key();
+                        }
+                        cache->entries[std::move(fail_key)] = std::move(entry);
+                    } catch (const std::bad_alloc&) {
+                        // OOM while populating the negative-cache entry: skip caching and preserve the
+                        // original failure already recorded in xsink (qore#9179).
                     }
-                    cache->entries[std::move(fail_key)] = std::move(entry);
                 }
             }
         }

@@ -34,6 +34,7 @@
 #define _QORE_QOREEXCEPTION_H
 
 #include <cstdarg>
+#include <memory>
 #include <string>
 
 // Forward declaration for loc_builtin fallback
@@ -309,6 +310,89 @@ public:
             releaseValues();
             throw;
         }
+    }
+
+    //! Copies at most \a max_count exceptions from \a old, appending a single summary note if more were omitted;
+    //! the summary note inherits the sandboxed-origin mark of any omitted exception (qore#9179)
+    DLLLOCAL static QoreException* copyBounded(const QoreException& old, size_t max_count) {
+        assert(max_count > 0);
+        QoreException* head = new QoreException(old, CopyOne);
+        QoreException* tail = head;
+        try {
+            size_t count = 1;
+            const QoreException* w = old.next;
+            while (w && count < max_count) {
+                tail->next = new QoreException(*w, CopyOne);
+                tail = tail->next;
+                w = w->next;
+                ++count;
+            }
+            if (w) {
+                const QoreException* first_omitted = w;
+                size_t omitted = 0;
+                bool dropped_sandboxed = false;
+                qore_program_id_t dropped_pgm_id = 0;
+                for (; w; w = w->next) {
+                    ++omitted;
+                    if (w->sandboxed && !dropped_sandboxed) {
+                        dropped_sandboxed = true;
+                        dropped_pgm_id = w->sandboxed_pgm_id;
+                    }
+                }
+                QoreStringValueHelper head_err(old.err);
+                const char* err_code = (head_err && !head_err->empty())
+                    ? head_err->c_str() : "LOAD-MODULE-ERROR";
+                SimpleRefHolder<QoreStringNode> note_desc(
+                    new QoreStringNodeMaker("... %zu further exception%s suppressed",
+                        omitted, omitted == 1 ? "" : "s"));
+                struct NoteDeleter {
+                    void operator()(QoreException* e) const noexcept {
+                        if (e) {
+                            e->del(nullptr);
+                        }
+                    }
+                };
+                // Allocate note with empty desc first so operator new failure cannot leak note_desc,
+                // then transfer note_desc and copyLocation under RAII NoteDeleter until linked (qore#9179)
+                std::unique_ptr<QoreException, NoteDeleter> note(new QoreException(err_code, QoreValue()));
+                note->desc = note_desc.release();
+                // Copy the first omitted exception's location so the summary note points where suppression begins (qore#9179).
+                note->copyLocation(*first_omitted);
+                if (dropped_sandboxed) {
+                    note->sandboxed = true;
+                    note->sandboxed_pgm_id = dropped_pgm_id;
+                }
+                tail->next = note.release();
+            }
+        } catch (...) {
+            head->del(nullptr);
+            throw;
+        }
+        return head;
+    }
+
+    //! Copies only the head exception of \a old (keeping err, desc, arg, location, call stack, and sandbox mark)
+    //! and appends \a suffix to its description if not already present (qore#9179)
+    DLLLOCAL static QoreException* copyOneWithDescSuffix(const QoreException& old, const char* suffix) {
+        struct ExcDeleter {
+            void operator()(QoreException* e) const noexcept {
+                if (e) {
+                    e->del(nullptr);
+                }
+            }
+        };
+        std::unique_ptr<QoreException, ExcDeleter> copy(new QoreException(old, CopyOne));
+        if (suffix && *suffix) {
+            QoreStringValueHelper cur(copy->desc);
+            if (!cur || !strstr(cur->c_str(), suffix)) {
+                QoreStringNode* next_desc = cur
+                    ? new QoreStringNodeMaker("%s%s", cur->c_str(), suffix)
+                    : new QoreStringNode(suffix);
+                copy->desc.discard(nullptr);
+                copy->desc = next_desc;
+            }
+        }
+        return copy.release();
     }
 
     // called for user exceptions
