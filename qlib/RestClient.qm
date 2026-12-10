@@ -248,8 +248,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     are made with a client of their own, with the TLS options that
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin (the trust options of
     the client, and verification, without the pin and the client certificate), so that the client secret is never
-    sent to a server that is not verified; a RestClientIo token request to another origin through a shared
-    connection manager that is bound to TLS credentials and has such options is refused with \c OAUTH2-ERROR
+    sent to a server that is not verified; the client of a token endpoint of an origin that the TLS credentials of
+    the connection of the client are bound to presents them, and a RestClientIo token request through a connection
+    manager that is bound to TLS credentials is made with a copy of the manager with those options and the
+    credentials (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()")
     (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
     @section rest-info-output REST Info Output
@@ -5870,8 +5872,40 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sensitive_headers) {
             opts.sensitive_headers = keys sensitive_headers;
         }
+        # the credentials of the connection that are bound to the origin of the token endpoint, which govern that
+        # origin
+        if (*hash<RestConnectionTlsCredentials> credentials = getTokenOriginCredentials(token_url)) {
+            # tls-options: none - the token endpoint of another origin, with the options of rest_tls_options_for_url()
+            return new RestClient(opts, True, credentials);
+        }
         # tls-options: none - the token endpoint of another origin, with the TLS options of rest_tls_options_for_url()
         return new RestClient(opts, True);
+    }
+
+    #! Returns the TLS credentials of the connection of this client for a token endpoint of another origin
+    /** @param token_url the URL of the token endpoint
+
+        @return the credentials, bound to the origin of the token endpoint and to the other origins that they are
+        bound to, if the credentials of the connection of this client are bound to the origin of the token endpoint,
+        otherwise @ref nothing (qore#9124)
+    */
+    private:internal *hash<RestConnectionTlsCredentials> getTokenOriginCredentials(string token_url) {
+        if (!connection_tls_credentials || !connection_tls_origin) {
+            return;
+        }
+        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
+        int i = 0;
+        foreach string origin_url in (credentials.additional_origins ?? ()) {
+            hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(origin_url);
+            if (target.protocol == origin.protocol
+                    && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
+                # the origin of the token endpoint becomes the primary origin of the credentials, as for copyWithUrl()
+                credentials.additional_origins[i] = HttpRedirectFollower::getOriginUrl(connection_tls_origin);
+                return credentials;
+            }
+            ++i;
+        }
     }
 
     #! Perform OAuth2 authentication

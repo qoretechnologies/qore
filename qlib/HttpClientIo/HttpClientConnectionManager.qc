@@ -1635,6 +1635,40 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @since %HttpClientIo 1.0 (qore#8723)
     */
     HttpClientConnectionManager copyWithTlsOptions(hash<auto> tls_opts) {
+        return copyIntern(tls_opts, False);
+    }
+
+    #! Returns a new connection manager for the requests of this manager's client to another origin
+    /** As @ref copyWithTlsOptions(), for the requests of the client of this manager to another origin than the one
+        that the TLS options of this manager are given for, such as an OAuth2 token endpoint: a verification opt-out,
+        a pinned certificate and a client certificate apply only to the origin that they are given for (see
+        @ref hasOriginBoundTlsOptions(); qore#9124), so the new manager:
+        - verifies the server (\c SSL_VERIFY_PEER), whatever the process-wide TLS verification mode and the opt-outs
+          of this manager and of \a tls_opts, and has no pinned certificate
+        - has the trust options of this manager (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), which those
+          of \a tls_opts, such as the trust options that \c RestClient::rest_tls_options_for_url() gives another
+          origin, replace
+        - has the client credentials bound to the origins of this manager's client (the \c origin_tls_credentials
+          option), which are presented only to those origins and refuse a request to another origin, as by this
+          manager
+        - does not have the client certificate and key of the options of this manager (\c client_cert and
+          \c client_pk)
+
+        @param tls_opts the TLS options of the new manager, as for @ref copyWithTlsOptions()
+
+        @return the new connection manager
+
+        @throw PERMISSION-DENIED as for @ref copyWithTlsOptions()
+        @throw HTTPCLIENT-OPTION-ERROR as for @ref copyWithTlsOptions()
+
+        @since %HttpClientIo 1.0 (qore#9124)
+    */
+    HttpClientConnectionManager copyForOtherOrigin(hash<auto> tls_opts) {
+        return copyIntern(tls_opts, True);
+    }
+
+    #! Returns a new connection manager with other TLS options; see copyWithTlsOptions() and copyForOtherOrigin()
+    private:internal HttpClientConnectionManager copyIntern(hash<auto> tls_opts, bool other_origin) {
         # the copy has the secrets of the manager for other servers: restricted code that does not own the manager
         # cannot copy it, also through library code that acts for it
         checkStateCaller("copy");
@@ -1647,12 +1681,27 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         hash<HttpClientConnectionManagerOptions> new_opts = opts;
         remove new_opts.ssl_verify_mode;
         new_opts.accept_all_certs = False;
-        remove new_opts.ssl_ca_file;
-        remove new_opts.ssl_ca_path;
-        remove new_opts.ssl_trust_store;
+        if (!other_origin) {
+            remove new_opts.ssl_ca_file;
+            remove new_opts.ssl_ca_path;
+            remove new_opts.ssl_trust_store;
+        }
         remove new_opts.ssl_pinned_cert;
         remove new_opts.logger;
+        if (other_origin) {
+            # the client certificate of the options applies only to the origin of this manager's client (qore#9124)
+            remove new_opts.client_cert;
+            remove new_opts.client_pk;
+        }
         new_opts += http_client_tls_manager_options(tls_opts);
+        if (other_origin) {
+            # the server of another origin is verified, whatever the process-wide mode and the opt-outs of this
+            # manager and of the TLS options given, which apply only to the origin of this manager's client; a pin
+            # applies only to its own origin as well (qore#9124)
+            new_opts.ssl_verify_mode = (new_opts.ssl_verify_mode ?? 0) | SSL_VERIFY_PEER;
+            new_opts.accept_all_certs = False;
+            remove new_opts.ssl_pinned_cert;
+        }
         list<code<string(string)>> masks;
         {
             # the current logger and masks, which setLogger() and addLogMask() change after the manager was created
@@ -1669,6 +1718,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # as the manager is
         rv.owner_pgm_id = owner_pgm_id;
         rv.lent_proof = lent_proof;
+        if (other_origin && origin_tls_credentials) {
+            # the credentials bound to origins, which govern those origins themselves
+            rv.origin_tls_credentials = origin_tls_credentials;
+            rv.client_credential_origins = client_credential_origins;
+        }
         foreach code<string(string)> mask in (masks) {
             rv.addLogMaskIntern(mask);
         }

@@ -230,9 +230,9 @@ resp = rc.restGet("/api/data");
       (@ref restclientio_redirects; <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the blocking OAuth2 token request to a token endpoint of another origin is made as the non-blocking one, with
       a client whose TLS options are those that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
-      gives that origin, and a token request to another origin through a shared connection manager that is bound to
-      TLS credentials and has TLS options of the client's origin only is refused with \c OAUTH2-ERROR: the client
-      secret is never sent to a server that is not verified (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+      gives that origin, or, through a connection manager that is bound to TLS credentials, with a copy of the manager
+      with those options and the credentials: the client secret is never sent to a server that is not verified
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Main namespace for the RestClientIo module
@@ -4339,29 +4339,49 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @return the client of the token request: on the connection manager of this client if it is bound to TLS
             credentials, or else on a manager of its own, with the TLS options of this client for the origin of the
             token endpoint (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"), which gives
-            another origin the trust options of this client and verifies its server (qore#9124); it does not follow
-            redirects
+            another origin the trust options of this client and verifies its server (qore#9124); a manager bound to TLS
+            credentials with TLS options of the origin of this client only (an opt-out, a pin or a client certificate,
+            see @ref HttpClientIo::HttpClientConnectionManager::hasOriginBoundTlsOptions() "hasOriginBoundTlsOptions()")
+            is copied for a token endpoint of another origin with those options instead
+            (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), which keeps
+            the credentials bound to their origins; it does not follow redirects
 
             @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the connection manager of this client is bound to TLS
             credentials and the token endpoint is on an origin that they are not bound to
-            @throw OAUTH2-ERROR the connection manager of this client is bound to TLS credentials and turns off the
-            verification of the server's TLS certificate or has a pinned certificate or a client certificate, and the
-            token endpoint is on another origin than this client
+            @throw OAUTH2-ERROR the connection manager of this client is bound to TLS credentials, has TLS options of
+            the origin of this client only and cannot be copied by the calling code, and the token endpoint is on
+            another origin than this client
         */
         private:internal RestClientIo getOAuth2TokenClient(string base_url_str, *string signer_header) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
+            # the owner of a copy of the manager, which closes it
+            *RestClientIoConnectionManagerOwner token_mgr_owner;
             if (mgr.hasBoundTlsCredentials()) {
                 mgr.checkTlsCredentialOrigin(base_url_str);
-                # the verification opt-out and the pin of the manager apply only to the origin of this client: the
-                # client secret is not sent to a server of another origin that is not verified (qore#9124)
+                # the verification opt-out, the pin and the client certificate of the manager apply only to the origin
+                # of this client: the token endpoint of another origin is reached with a copy of the manager with the
+                # TLS options of this client for that origin, which verifies its server and keeps the credentials
+                # bound to their origins, so that the client secret is not sent to a server that is not verified
+                # (qore#9124)
                 if (mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
-                    throw "OAUTH2-ERROR", "the OAuth2 token endpoint is on another origin than the client, and the "
-                        "connection manager of the client, which is bound to TLS credentials, has TLS options that "
-                        "apply only to the origin of the client (accept_all_certs, an ssl_verify_mode without "
-                        "SSL_VERIFY_PEER, ssl_pinned_cert, client_cert or client_pk): the token request is not made to "
-                        "an unverified server";
+                    try {
+                        token_mgr = mgr.copyForOtherOrigin(
+                            RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str));
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "PERMISSION-DENIED") {
+                            rethrow;
+                        }
+                        throw "OAUTH2-ERROR", sprintf("the OAuth2 token endpoint is on another origin than the client, "
+                            "and the connection manager of the client, which is bound to TLS credentials, has TLS "
+                            "options that apply only to the origin of the client (accept_all_certs, an ssl_verify_mode "
+                            "without SSL_VERIFY_PEER, ssl_pinned_cert, client_cert or client_pk) and cannot be copied "
+                            "for the token endpoint: %s: the token request is not made to an unverified server",
+                            ex.desc);
+                    }
+                    token_mgr_owner = new RestClientIoConnectionManagerOwner(token_mgr);
+                } else {
+                    token_mgr = mgr;
                 }
-                token_mgr = mgr;
             }
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
@@ -4395,7 +4415,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             token_opts.request_max_redirects = 0;
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
-                token_client.setConnectionManagerOwner(mgr_owner);
+                token_client.setConnectionManagerOwner(token_mgr_owner ?? mgr_owner);
             }
             return token_client;
         }

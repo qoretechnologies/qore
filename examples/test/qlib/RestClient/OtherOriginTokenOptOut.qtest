@@ -228,34 +228,42 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
 
     restClientIoBound() {
         checkPki();
+        # the token endpoint requires a client certificate: the credentials bound to its origin are presented to it
+        string token_url = tok.mtls_url + "/token";
+        code poll = auto sub (RestClientIo rcio) {
+            hash<auto> h = rcio.startOAuth2PollRefreshToken();
+            on_exit h.rcio.close();
+            hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                new EventNotifier());
+            return r.future.get();
+        };
         foreach hash<auto> optout in (({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE},
                 {"ssl_pinned_cert": api.pki.localhost_cert})) {
-            string what = sprintf("%y", optout);
-            HttpClientConnectionManager bound(cast<hash<HttpClientConnectionManagerOptions>>({
-                "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
-                    "url": api.url,
-                    "additional_origins": (tok.url,),
-                    "cert": new SSLCertificate(api.client_cert),
-                    "key": new SSLPrivateKey(api.client_key),
-                },
-            } + optout));
-            on_exit bound.closeAll();
-            RestClientIo rcio(oauth2Options() + {"skip_login": True}, bound);
-            int hits = token_handler.hits.getCount();
-            foreach hash<auto> c in ({"what": "blocking", "call": sub () { rcio.restGet("/api"); }},
-                    {"what": "non-blocking", "call": sub () { rcio.startOAuth2PollRefreshToken(); }}) {
-                string msg = what + ": " + c.what;
-                bool reached = False;
-                try {
-                    c.call();
-                    reached = True;
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("OAUTH2-ERROR", ex.err, msg + ": " + ex.desc);
-                    assertRegex("unverified server", ex.desc, msg);
+            # a manager bound to TLS credentials of the client's origin and the token endpoint's: the opt-out and the
+            # pin apply only to the client's origin, so the token endpoint is verified with a copy of the manager
+            # (qore#9124), which is refused without the trust of its CA, and accepted with it
+            foreach hash<auto> trust in ({}, {"ssl_ca_file": tok.pki.ca_file}) {
+                string what = sprintf("%y %y", optout, trust);
+                HttpClientConnectionManager bound(cast<hash<HttpClientConnectionManagerOptions>>({
+                    "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                        "url": api.url,
+                        "additional_origins": (tok.mtls_url,),
+                        "cert": new SSLCertificate(tok.client_cert),
+                        "key": new SSLPrivateKey(tok.client_key),
+                    },
+                } + optout + trust));
+                on_exit bound.closeAll();
+                RestClientIo rcio(oauth2Options(token_url) + {"skip_login": True}, bound);
+                on_exit rcio.close();
+                assertTrue(bound.hasOriginBoundTlsOptions(), what);
+                if (trust) {
+                    accepted(sub () { assertEq(True, rcio.restGet("/api").body.ok, what); }, what + ": blocking");
+                    accepted(sub () { poll(rcio); }, what + ": non-blocking");
+                } else {
+                    refused(sub () { rcio.restGet("/api"); }, what + ": blocking");
+                    refused(sub () { poll(rcio); }, what + ": non-blocking");
                 }
-                assertFalse(reached, msg + ": the token request was made through the manager's opt-out");
             }
-            assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");
         }
     }
 
@@ -314,6 +322,9 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
             call();
             reached = True;
         } catch (hash<ExceptionInfo> ex) {
+            # the token endpoint refuses the TLS handshake without a client certificate
+            string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            assertRegex("SSL|TLS|certificate|alert|handshake", ex.desc + " " + (ex.arg.desc ?? ""), msg);
         }
         assertFalse(reached, what + ": the token request was made with the client certificate");
         assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");

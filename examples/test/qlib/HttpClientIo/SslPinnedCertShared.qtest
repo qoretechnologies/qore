@@ -229,6 +229,8 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
     }
 
     blockingTokenTest() {
+        # the token requests to the server whose certificate is not pinned that the other cases made
+        int trusted_before = tokenRequests("trusted");
         hash<auto> opts = {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False};
         # a token endpoint of the client's origin, given by its path or by an absolute URL, is reached with the pin:
         # the server's certificate is not valid for its CA nor for the host name, and is accepted under Strict
@@ -238,23 +240,31 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
             assertEq(before + 1, tokenRequests("other"), "the token was requested, token URL " + token_url);
             assertEq(200, rest.restDoRequest("GET", "/x").status_code, "token URL " + token_url);
         }
-        # the blocking request uses the client's own manager, whose pin applies to every server it connects to: a
-        # token endpoint of another origin whose certificate is not the pinned one fails closed with a pinned
-        # certificate mismatch, whatever the client's verification and trust settings
+        # the pin and the opt-outs apply only to the client's origin: a token endpoint of another origin is verified
+        # with the trust options of the client, without the pin (qore#9124): refused without the trust of its CA,
+        # whatever the client's opt-outs and the process-wide mode
         foreach hash<auto> o in ((opts, opts + {"accept_all_certs": True}, opts + {"ssl_verify_mode": SSL_VERIFY_NONE},
-                opts + {"ssl_ca_file": pki.ca_file}, {"ssl_pinned_cert": pki.other_cert})) {
-            assertRegex("pinned certificate", errorOf(sub () { tokenClient(url("trusted") + "/token", o); }) ?? "",
-                sprintf("another origin, options %y", keys o));
+                {"ssl_pinned_cert": pki.other_cert})) {
+            *string err = errorOf(sub () { tokenClient(url("trusted") + "/token", o); });
+            assertRegex("verif", err ?? "", sprintf("another origin, options %y", keys o));
+            assertFalse((err ?? "") =~ /pinned certificate/, sprintf("another origin, options %y: no pin", keys o));
         }
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
-        assertRegex("pinned certificate", errorOf(sub () {
+        assertRegex("verif", errorOf(sub () {
             tokenClient(url("trusted") + "/token", {"ssl_pinned_cert": pki.other_cert});
         }) ?? "", "another origin, Tolerant");
-        assertEq(0, tokenRequests("trusted"), "no token request reaches the server whose certificate is not pinned");
-        # a token endpoint of another origin of the pinned server (another host name) has the pinned certificate
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertEq(trusted_before, tokenRequests("trusted"), "no token request reaches the server that is not verified");
+        # ... and accepted with it
+        tokenClient(url("trusted") + "/token", opts + {"ssl_ca_file": pki.ca_file});
+        assertEq(trusted_before + 1, tokenRequests("trusted"),
+            "the token request to the verified server of another origin");
+        # another origin of the pinned server (another host name) does not get the pin either: its certificate is not
+        # valid for its CA nor for the host name
         int before = tokenRequests("other");
-        tokenClient(url("other", "127.0.0.1") + "/token", opts);
-        assertEq(before + 1, tokenRequests("other"), "another origin of the pinned server");
+        assertRegex("verif", errorOf(sub () { tokenClient(url("other", "127.0.0.1") + "/token", opts); }) ?? "",
+            "another origin of the pinned server");
+        assertEq(before, tokenRequests("other"), "another origin of the pinned server: not reached");
     }
 
     #! Returns the error of the request of the async OAuth2 token client of a RestClientIo with a shared manager
@@ -279,6 +289,8 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         # client secret
         HttpClientConnectionManager mgr = manager({"ssl_pinned_cert": pki.other_cert});
         on_exit mgr.closeAll();
+        # the token requests to the server whose certificate is not pinned that the other cases made
+        int trusted_before = tokenRequests("trusted");
         # the control: the main request fails closed
         RestClientIo main = restClient({"url": url("trusted") + "/api", "ssl_ca_file": pki.ca_file}, mgr, False);
         assertRegex("pinned certificate", errorOf(sub () { main.restDoRequest("GET", "/"); }) ?? "",
@@ -296,7 +308,8 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         assertRegex("pinned certificate", asyncToken(mgr, url("trusted") + "/api", "/token", {}) ?? "",
             "same origin, Tolerant");
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
-        assertEq(0, tokenRequests("trusted"), "no token request reaches the server whose certificate is not pinned");
+        assertEq(trusted_before, tokenRequests("trusted"),
+            "no token request reaches the server whose certificate is not pinned");
         # the pinned server: its token endpoint is accepted with the manager's pin, although its certificate is not
         # valid for its CA nor for the host name
         int before = tokenRequests("other");
@@ -311,7 +324,8 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         }
         assertNothing(asyncToken(mgr, url("other") + "/api", url("trusted") + "/token", {"ssl_ca_file": pki.ca_file}),
             "another origin: the client's trust options");
-        assertEq(1, tokenRequests("trusted"), "the token request to the verified server of another origin");
+        assertEq(trusted_before + 1, tokenRequests("trusted"), "the token request to the verified server of another "
+            "origin");
     }
 
     redirectTest() {
@@ -339,18 +353,26 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
                 rc.get(to_trusted);
             }) ?? "", "RestClient " + version + ": a redirect to another server");
         }
-        foreach hash<auto> o in ((base + {"ssl_pinned_cert": other, "ssl_ca_file": pki.ca_file},
-                base + {"ssl_pinned_cert": other, "accept_all_certs": True})) {
-            o += {"http_version": "1.1"};
-            RestClientIo rest(o);
-            assertRegex("pinned certificate", errorOf(sub () { rest.restDoRequest("GET", to_trusted); }) ?? "",
-                sprintf("RestClientIo, options %y: a redirect to another server", keys o));
-            assertEq(200, rest.restDoRequest("GET", to_other_ip).status_code, sprintf("RestClientIo, options %y: a "
-                "redirect to another origin of the pinned server", keys o));
-        }
         assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "no redirected request reaches the "
             "server whose certificate is not pinned");
         assertTrue((select ep.other.getLog(), $1.path =~ /^\/?ok/).size() > 0, "the redirects to the pinned server");
+        # RestClientIo: the pin applies only to the origin of the client; the target of a redirect to another origin
+        # is verified with the trust options of the client, without the pin (qore#9124)
+        {
+            RestClientIo rest(base + {"ssl_pinned_cert": other, "accept_all_certs": True, "http_version": "1.1"});
+            *string err = errorOf(sub () { rest.restDoRequest("GET", to_trusted); });
+            assertRegex("verif", err ?? "", "RestClientIo without trust: a redirect to another server");
+            assertFalse((err ?? "") =~ /pinned certificate/, "RestClientIo without trust: no pin");
+            assertRegex("verif", errorOf(sub () { rest.restDoRequest("GET", to_other_ip); }) ?? "",
+                "RestClientIo without trust: a redirect to another origin of the pinned server");
+            assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo without trust: no "
+                "redirected request reaches the server that is not verified");
+        }
+        RestClientIo rest(base + {"ssl_pinned_cert": other, "ssl_ca_file": pki.ca_file, "http_version": "1.1"});
+        assertEq(200, rest.restDoRequest("GET", to_trusted).status_code,
+            "RestClientIo with the trust of the CA: a redirect to another server");
+        assertEq(1, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo with the trust of the CA: "
+            "the redirected request reaches the verified server");
     }
 
     #! Returns the CONNECT requests that the proxy received from the given index
