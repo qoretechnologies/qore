@@ -3144,11 +3144,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     - If \c getState() returns \c "stream-complete": \c getOutput() returns a hash with \c "hdr" and \c "info" keys
     - If \c getState() returns \c "timeout": the idle timeout expired
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe
-    InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
-    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
-    given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 
@@ -3352,11 +3348,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
 
     @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe
-    InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
-    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
-    given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 

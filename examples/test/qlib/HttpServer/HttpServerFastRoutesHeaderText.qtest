@@ -273,9 +273,9 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
         }
     }
 
-    #! a header name of a route response, of the default headers of a FastResponseSlot or of the extra headers of a
-    #! listener that is not an ASCII HTTP token is refused with the rule of the other HTTP writers (qore#9138): the
-    #! route is not added and nothing is sent, also for a value that is not a string
+    #! a header name of a route response, of the response or the default headers of a FastResponseSlot or of the extra
+    #! headers of a listener that is not an ASCII HTTP token is refused with the rule of the other HTTP writers
+    #! (qore#9138): the route is not added and nothing is sent, also for a value that is not a string
     namesTest() {
         HttpListener l = hs.captured_listeners[0];
         on_exit l.setHttpFastExtraHeaders();
@@ -289,6 +289,9 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
                         "content_type": "text/plain", "hdr": {name: v}}});
                 }, c[1], desc + ": route");
                 FastResponseSlot slot();
+                assertNameRefused(sub () {
+                    slot.set({"code": 200, "body": "fast", "content_type": "text/plain", "hdr": {name: v}});
+                }, c[1], desc + ": slot response");
                 assertNameRefused(sub () { slot.setDefaults({name: v}); }, c[1], desc + ": slot defaults");
                 assertNameRefused(sub () { l.setHttpFastExtraHeaders({"X-Ok": "1", name: v}); }, c[1],
                     desc + ": extra headers");

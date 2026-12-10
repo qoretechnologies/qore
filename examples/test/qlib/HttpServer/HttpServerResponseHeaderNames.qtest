@@ -104,6 +104,10 @@ class HttpServerResponseHeaderNamesTest inherits QUnit::Test {
             try {
                 str = s.recv(-1, 10s);
             } catch (hash<ExceptionInfo> ex) {
+                # a server that neither answers nor closes the connection is a failure, not "nothing"
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    rethrow;
+                }
                 # the server closed the connection or reset it
                 break;
             }
