@@ -652,6 +652,19 @@ l50Xb2GWQesIt9k5jF5IOw==
         return {"code": code, "body": parseBody(body)};
     }
 
+    #! sends a GET request with a raw target on HTTP/1.1 to a port; returns the status code and the body
+    static hash<auto> rawCall(int port, string target) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        s.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", target));
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        string body = resp."transfer-encoding" == "chunked"
+            ? s.readHTTPChunkedBody(HangGuard).body
+            : (resp."content-length" ? s.recv(resp."content-length".toInt(), HangGuard) : "");
+        return {"code": resp.status_code, "body": body};
+    }
+
     #! returns the body of a response: parsed if it is JSON (the response of an RPC handler of another format is
     #! not examined)
     static auto parseBody(string body) {
@@ -1139,6 +1152,25 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         # nothing was reported by the REST class or the RPC code
         assertEq(0, t.callFunction("pending"));
+        # a handler that answers inline on the callback dispatcher (canHandleInline(), no authenticator): the inline
+        # path refuses a "#" as the full path does (HttpServerNativeAsyncTarget::inlineHeadValid()); the full path
+        # answers it with 400, and the handler is never called
+        {
+            InlineProbeHandler ih();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setHandler("inline", "probe", NOTHING, ih);
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            server.waitForAsyncIo();
+            # the request without a "#" is answered inline
+            assertEq({"code": 200, "body": "inline:/probe?keep=1"}, rawCall(port, "/probe?keep=1"), "inline");
+            assertEq(1, ih.calls.getCount(), "inline: called");
+            foreach string target in ("/probe?keep=1#&token=X", "/probe#x", "http://x/probe?a#b",
+                    "/probe?#token=X") {
+                assertEq({"code": 400}, rawCall(port, target) - "body", "inline: " + target);
+            }
+            assertEq(1, ih.calls.getCount(), "inline: not called for a \"#\"");
+        }
         # an encoded "#" is data: in the query it is a character of a value
         foreach string proto in (Protocols) {
             *hash<auto> rv = call(t.callFunction("handler", platformAuth()), proto, NOTHING,
@@ -1445,6 +1477,27 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(200, call(open, "h1", {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "keep=1", NOTHING,
             "POST", body).code);
         assertEq(("SECRETQB", "SECRETQC"), parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
+    }
+}
+
+#! a trusted handler that answers inline on the callback dispatcher: reports the path that it got
+class InlineProbeHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter calls();
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        calls.inc();
+        return <HttpResponseInfo>{"code": 200, "body": "inline:" + hdr.path};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        calls.inc();
+        return <HttpResponseInfo>{"code": 200, "body": "full:" + hdr.path};
     }
 }
 
