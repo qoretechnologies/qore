@@ -313,9 +313,9 @@ foreach string kind in (keys Docs) {
 
 # the Stripe schema, which the module builds for every Program on first use, here by the tenant; only the changes that
 # leave the schema usable are tried, so that a change that is not refused does not hide the others
+# the Stripe schema is published (registered process-wide and shared), so that trusted code cannot change it either
+# (qore#6947): it keeps no logger, and the snapshot checks that none is set
 object stripe = p.callFunction("stripe_schema");
-# trusted code gives the shared schema its logger, which the snapshot checks
-stripe.setLogger(HostLogger);
 printf("Stripe:\n");
 foreach string change in (p.callFunction("change_names", "customer")) {
     if (change == "delete the schema" || change == "reusable schemas") {
