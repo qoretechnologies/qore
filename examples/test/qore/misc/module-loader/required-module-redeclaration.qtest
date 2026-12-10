@@ -16,7 +16,8 @@
     constants or enums again as public, the module loads: the other module's declaration is kept and used by the
     module's code, the parsed one is dropped without an error, also when it differs, and the module does not export
     it, as it is not its own declaration (qore#8948).  A hashdecl, typedef or function declared again is a duplicate,
-    and the module does not load.
+    and the module does not load.  A class, constant or enum that a Program's own code declares twice in a namespace
+    that is not imported is a duplicate as well.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -64,6 +65,9 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
             }
         }
         addTestCase("the members of a dropped enum are not added to the kept enum", \droppedEnumMembers());
+        foreach string kind in (keys Kept) {
+            addOwnDuplicateCases(kind);
+        }
         set_return_value(main());
     }
 
@@ -75,6 +79,18 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
         addTestCase(sprintf("a different %s redeclared with %s requires loads with the required one", kind, shape),
                 sub () {
             keptRedeclaration(kind, shape, 2);
+        });
+    }
+
+    #! Adds the cases of a declaration that a Program's own code makes twice in a namespace that is not imported
+    private addOwnDuplicateCases(string kind) {
+        addTestCase(sprintf("a %s declared twice in one parse in a namespace that is not imported is a duplicate",
+                kind), sub () {
+            ownDuplicateOneParse(kind);
+        });
+        addTestCase(sprintf("a %s declared again by a later parse in a namespace that is not imported is a duplicate",
+                kind), sub () {
+            ownDuplicateLaterParse(kind);
         });
     }
 
@@ -120,7 +136,7 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
     /** The enum of the required module is kept; the namespace of the values of the dropped enum is dropped with it,
         so its other member is not added to the kept enum, and the module's code that reads it does not load
     */
-    droppedEnumMembers() {
+    private droppedEnumMembers() {
         string prefix = "DroppedEnumMembers";
         string ns = prefix + "Ns";
         string base = prefix + "Base";
@@ -147,6 +163,34 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
                 "        return v;\n    }\n}\n", other, ns));
         assertThrows("PARSE-EXCEPTION", "cannot resolve bareword .B.", \load_module(), other_path);
         assertNothing(get_module_hash(){other});
+    }
+
+    #! A Program's own code declares a class, a constant or an enum twice in one parse
+    /** The namespace is the Program's own, not one copied from a module or from the parent Program, so the second
+        declaration is a duplicate, whatever its value (the keep rule applies only to an imported namespace)
+    */
+    private ownDuplicateOneParse(string kind) {
+        string decl = Kept{kind}.decl;
+        string ns = "OwnDuplicateOneParse" + kind + "Ns";
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        assertThrows("PARSE-EXCEPTION", "already been defined", \pgm.parse(),
+            (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1))
+            + sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 2)), "own-duplicate"));
+    }
+
+    #! A Program's own code declares a class, a constant or an enum that an earlier parse of it declared
+    /** The namespace is the Program's own: the declaration of the later parse is a duplicate, also with the same
+        value
+    */
+    private ownDuplicateLaterParse(string kind) {
+        string decl = Kept{kind}.decl;
+        string ns = "OwnDuplicateLaterParse" + kind + "Ns";
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        # a Program can be parsed only once; parsePending() adds the first declaration to the namespace, and the
+        # second call parses against it
+        pgm.parsePending(sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "first");
+        assertThrows("PARSE-EXCEPTION", "already been defined", \pgm.parsePending(),
+            (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "second"));
     }
 
     #! A module declares a duplicate declaration of a module that it requires again
