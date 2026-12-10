@@ -277,8 +277,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     value, and the error gives no character of the name, only its length and the offset of its first byte that is not
     allowed (or that it is empty), as a field given as <tt>"name: value"</tt> would give its value (since %Qore 3.0;
     earlier versions sent such a name as given).  A name that starts with \c ":" (a pseudo-header field) is not
-    checked here and is not refused: it is not sent over HTTP/1.1 (it is dropped, as in earlier versions), and over
-    HTTP/2 and HTTP/3 only the pseudo-header fields of a request can be given; see @ref socket_http_fields.
+    checked here and is not refused: it is not sent over HTTP/1.1 (since %Qore 3.0; earlier versions sent it as
+    given), and over HTTP/2 and HTTP/3 only the pseudo-header fields of a request can be given; see
+    @ref socket_http_fields.
 
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
