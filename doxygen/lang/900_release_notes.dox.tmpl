@@ -91,9 +91,9 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par HTTP Client Request Targets Are Always in Origin-Form
-    @ref Qore::HTTPClient::send() "HTTPClient::send()" and the @ref httpclientiointro "HttpClientIo" requests prefix a
-    \c "/" to a target without one; %Qore 2 sent it as given, and an absolute URL in absolute-form, which is now a path
-    of the client's origin (use \c HTTPClient::sendUrl()); see @ref http_client_migration_qore2_targets
+    @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
+    without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
+    %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
 
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
@@ -6261,10 +6261,6 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
-    - an HTTP client request target without a leading \c "/" could change the host of a request sent through a plain
-      HTTP proxy; every HTTP client request target is now in origin-form, also in a Digest \c uri and in the client
-      modules that send the path of a URL (see @ref http_client_migration_qore2_targets;
-      <a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>)
     - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
       \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
       information; such a location is now refused, and those errors do not give it (see
