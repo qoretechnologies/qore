@@ -92,7 +92,7 @@ public class ShipStationUsersDataProvider inherits ShipStationDataProviderBase {
             params.showInactive = search_options.showInactive ? "true" : "false";
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         auto response = doGet("/users", params);
         list<hash<auto>> records = response.typeCode() == NT_LIST

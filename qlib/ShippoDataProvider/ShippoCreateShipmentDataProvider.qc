@@ -103,7 +103,7 @@ public class ShippoCreateShipmentDataProvider inherits ShippoDataProviderBase {
             body.async = req.async;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating shipment with body: %y", body));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating shipment with body: %y", http_mask_value(body)));
         hash<auto> response = doPost("/shipments", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: created shipment %y", response.object_id));
         return response;

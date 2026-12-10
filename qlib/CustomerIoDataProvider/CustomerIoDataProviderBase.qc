@@ -218,7 +218,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -239,7 +239,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -256,7 +256,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
@@ -317,7 +317,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = tc.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPost: success"));
@@ -334,7 +334,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = tc.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPut: success"));
@@ -377,7 +377,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 v2.setLogger(logger);
             }
         }
-        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = v2.restPost(path, body);
         checkResponse(response);
         return response.body;
