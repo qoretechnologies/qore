@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+
+%exec-class SocketHttpRequestLineTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! The information hash of Socket::readHTTPHeader() and the data event give the whole request line of a request
+#! (qore#9161) and the whole status line of a response
+class SocketHttpRequestLineTest inherits QUnit::Test {
+    constructor() : Test("SocketHttpRequestLineTest", "1.0", \ARGV) {
+        addTestCase("the request line in the information hash", \requestLineTest());
+        addTestCase("the request line in the data event", \requestLineEventTest());
+        addTestCase("the status line in the information hash", \statusLineTest());
+        set_return_value(main());
+    }
+
+    #! returns a connected pair of sockets: the client and the peer of the server
+    private list<Socket> pair() {
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + server.getSocketInfo().port, HangGuard);
+        Socket peer = server.accept(HangGuard);
+        server.close();
+        return (client, peer);
+    }
+
+    requestLineTest() {
+        list<Socket> l = pair();
+        on_exit {
+            l[0].close();
+            l[1].close();
+        }
+        foreach string target in ("/probe?keep=1&token=x", "/a%3Fb?c=d;e", "*") {
+            string method = target == "*" ? "OPTIONS" : "GET";
+            l[0].send(sprintf("%s %s HTTP/1.1\r\nHost: localhost\r\n\r\n", method, target));
+            hash<auto> info;
+            hash<auto> hdr = l[1].readHTTPHeader(HangGuard, \info);
+            assertEq(sprintf("%s %s HTTP/1.1", method, target), info."request-uri", target);
+            assertFalse(info.hasKey("response-uri"), target);
+            # the parts of the request line are given as they always were
+            assertEq(method, hdr.method, target);
+            assertEq(target, hdr.path, target);
+            assertEq("1.1", hdr.http_version, target);
+        }
+    }
+
+    requestLineEventTest() {
+        list<Socket> l = pair();
+        on_exit {
+            l[0].close();
+            l[1].close();
+        }
+        Queue q();
+        l[1].setEventQueue(q, NOTHING, True);
+        l[0].send("POST /probe?keep=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
+        hash<auto> info;
+        l[1].readHTTPHeader(HangGuard, \info);
+        l[1].setEventQueue();
+        list<string> read = ();
+        while (q.size()) {
+            hash<auto> e = q.get();
+            if (e.event == EVENT_SOCKET_DATA_READ) {
+                read += e.data;
+            }
+        }
+        assertEq("POST /probe?keep=1 HTTP/1.1", read[0], "the data event of the request line");
+        assertEq("POST /probe?keep=1 HTTP/1.1", info."request-uri");
+    }
+
+    statusLineTest() {
+        list<Socket> l = pair();
+        on_exit {
+            l[0].close();
+            l[1].close();
+        }
+        l[1].send("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        hash<auto> info;
+        hash<auto> hdr = l[0].readHTTPHeader(HangGuard, \info);
+        assertEq("HTTP/1.1 404 Not Found", info."response-uri");
+        assertFalse(info.hasKey("request-uri"));
+        assertEq(404, hdr.status_code);
+        assertEq("Not Found", hdr.status_message);
+    }
+}

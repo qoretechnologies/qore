@@ -197,6 +197,27 @@
     @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
     before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
 
+    @par Socket::readHTTPHeader() Gives the Request Line in request-uri
+    The \c request-uri key of the information hash of @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()"
+    and the data event of a request header give the whole request line (ex: \c "GET /x?a=1 HTTP/1.1"), as
+    @ref Qore::HTTPClient "HTTPClient" does; 2.x gave only the method (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par parse_uri_query() Splits a Query on Both Separators and Names a Parameter by Its First "="
+    @ref Util::parse_uri_query() "parse_uri_query()" splits a query on both \c "&" and \c ";" (\c "a=1;b&c=2" gives
+    \c a, \c b and \c c; 2.x split only on \c ";" if the query had one), and \c "=a=b" has an empty name and the
+    value \c "a=b" (2.x: \c a); see @ref Util::parse_uri_query_params() "parse_uri_query_params()" (issue 9161).
+
+    @par HttpServer Keeps a Percent-Encoded "?" in the Decoded Resource Path
+    The resource path (\c hdr.path, \c cx.url.path) keeps a percent-encoded \c "?" as \c "%3F" (2.x: \c "/a%3Fb"
+    gave \c "a?b"); @ref WebUtil::FileHandler "FileHandler" names a file from the raw target, so \c "/a%3Fb" serves
+    \c "a?b" and \c "/a%253Fb" serves \c "a%3Fb" (2.x served \c "a" for \c "/a%3Fb")
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par HttpServer Answers a Request Target With a "#" With 400
+    A request target cannot have a fragment (RFC 9112 section 3.2): @ref HttpServer::HttpServer "HttpServer" answers
+    one with a \c "#" with 400 on HTTP/1.x, HTTP/2 and HTTP/3; 2.x gave the handler the path with the \c "#"
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
     request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
@@ -1886,6 +1907,11 @@
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
     was never started, so that the handler can release what it reserved for it
     (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
+    @par Trusted Authenticators Name the Credential Query Parameters That Restricted Handlers Do Not Get
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"
+    names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
+    every protocol (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
