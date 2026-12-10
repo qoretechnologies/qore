@@ -90,7 +90,7 @@ module OracleSqlUtil {
       COMMENT ANY TABLE is needed for the interim's comments and for the materialized view log that the operation
       creates on a table without one, which Oracle comments). The preflight checks the privileges when the operation
       starts; if a comment is added to the table or its columns after that, or its materialized view log is
-      dropped, the operation checks COMMENT ANY TABLE again just before it copies the comments and before it creates
+      dropped, the operation checks COMMENT ANY TABLE again just before it copies each comment and before it creates
       the log, and raises the same ORA-20015 error naming it instead of Oracle's ORA-41900, after removing its
       interim table.
 

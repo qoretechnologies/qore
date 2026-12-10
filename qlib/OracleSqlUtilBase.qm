@@ -5042,7 +5042,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     end;
     -- The preflight needs COMMENT ANY TABLE for another owner's table only for the comments and the log that the
     -- table has when the plan starts; comments added, or a log dropped, since then need it where the plan comments
-    -- (ORA-41900 otherwise), so it is checked again just before.
+    -- (ORA-41900 otherwise), so it is checked again in each statement's own step: before each comment is copied, so
+    -- that a comment added at any point before its copy is covered, and before the log is created.
     procedure check_comment_priv is
         n pls_integer;
     begin
@@ -5085,18 +5086,15 @@ begin
     execute immediate ddl;
     created_interim := true;
     execute immediate %s;
-    -- the comments are copied to the interim table
-    for r in (select 1 from dual where exists (select 1 from all_tab_comments where owner=own and table_name=src
-              and comments is not null) or exists (select 1 from all_col_comments where owner=own and table_name=src
-              and comments is not null)) loop
-        check_comment_priv;
-    end loop;
+    -- the comments are copied to the interim table; the privilege is checked for each comment that the copy reads
     for r in (select comments from all_tab_comments where owner=own and table_name=src and comments is not null) loop
+        check_comment_priv;
         execute immediate 'comment on table ' || %s || ' is ' || chr(39)
             || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
     for r in (select column_name,comments from all_col_comments where owner=own and table_name=src
               and comments is not null) loop
+        check_comment_priv;
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;

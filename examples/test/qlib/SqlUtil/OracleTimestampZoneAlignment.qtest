@@ -980,8 +980,8 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
 
     #! Another owner's table has a materialized view log and no comments when the plan starts, so the preflight does
     #! not need COMMENT ANY TABLE; then the log is dropped before the plan creates its own (\a change \c "log"), or a
-    #! comment is added to the table (\c "comment") or a column (\c "colcomment") before the plan copies the comments,
-    #! which then need it
+    #! comment is added to the table (\c "comment") or a column (\c "colcomment") just before the plan's loop that
+    #! copies that kind of comment, which then needs it
     /** The owner's autonomous procedure makes the change at that exact point of the plan (a deterministic stand-in for
         another session): the plan refuses with ORA-20015 naming the privilege, not Oracle's ORA-41900, and leaves the
         table as it was, without its interim table or a log that the plan created.
@@ -1037,10 +1037,13 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         OracleTable table(migration, owner + "." + name);
         string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
             {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
-        # the change is made where it matters: just before the step that needs the privilege
-        string at = change == "log"
-            ? "select count(*) into had_mvlog from"
-            : "-- the comments are copied to the interim table";
+        # the change is made where it matters: just before the statement that needs the privilege; a comment is
+        # added just before the copy loop that reads it, after every earlier step of the plan
+        string at = {
+            "log": "select count(*) into had_mvlog from",
+            "comment": "for r in (select comments from all_tab_comments",
+            "colcomment": "for r in (select column_name,comments from all_col_comments",
+        }{change};
         plan = replacePlan(plan, at, owner + "." + name.upr() + "_CHANGE; " + at);
         assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20015: Missing privileges for DBMS_REDEFINITION: "
             + "COMMENT ANY TABLE(\n|$)", \migration.execRaw(), (plan,));
