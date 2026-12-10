@@ -250,6 +250,7 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             \nestedCredentialLogTest());
         addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
         addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
+        addTestCase("getUri() gives no credential", \getUriTest());
         set_return_value(main());
     }
 
@@ -580,6 +581,56 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         # the server's text gives the public values, which no client's mask replaces
         assertTrue(out =~ /service pubsvc[0-9]+ realm pubrealm[0-9]+/, "a public property value is masked");
         assertTrue(out.find(svc) >= 0 && out.find(realm) >= 0, "the public property values are not in the log");
+    }
+
+    #! getUri() gives the URI with each credential masked, and everything else as given
+    getUriTest() {
+        string pw = sentinel + "p";
+        string key = sentinel + "k";
+        string token = sentinel + "t";
+        hash<string, string> cases = {
+            "mongodb://127.0.0.1:27017/?replicaSet=rs": "mongodb://127.0.0.1:27017/?replicaSet=rs",
+            "mongodb://user@127.0.0.1:27017/db": "mongodb://user@127.0.0.1:27017/db",
+            sprintf("mongodb://user:%s@127.0.0.1:27017/db?authSource=admin&appName=a", pw):
+                "mongodb://user:***@127.0.0.1:27017/db?authSource=admin&appName=a",
+            sprintf("mongodb://user:%s%%40x@h1:27017,h2:27018/?replicaSet=rs", pw):
+                "mongodb://user:***@h1:27017,h2:27018/?replicaSet=rs",
+            # a short password that occurs elsewhere in the URI: only the password is replaced
+            "mongodb://host:host@host/host?appName=host": "mongodb://host:***@host/host?appName=host",
+            # the driver ends the user information at the first '@': a '?' that is not percent-encoded is part of the
+            # password; an '@' in the database is not
+            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): "mongodb://u:***@127.0.0.1/",
+            sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): "mongodb://u:***@127.0.0.1?appName=a",
+            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): "mongodb://u:***@127.0.0.1/db@x",
+            sprintf("mongodb://u:%s@[::1]:27017/", pw): "mongodb://u:***@[::1]:27017/",
+            # the driver separates options with '&' only: a ';' is part of a value
+            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s;tail&appName=a", key):
+                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
+            # an encoded ',' in a public property's value starts another property, after the driver decodes them
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:x%%2CAWS_SESSION_TOKEN:%s", token):
+                "mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:***",
+            # an encoded ':' in a name: the driver reads the session token "<token>:x"
+            sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN%%3A%s:x",
+                token):
+                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=***",
+            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s&appName=a", key):
+                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
+            sprintf("mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=%s", key):
+                "mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=***",
+            sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:%s",
+                token):
+                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***",
+            "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
+                "CANONICALIZE_HOST_NAME:true":
+                "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
+                "CANONICALIZE_HOST_NAME:true",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            MongoClient client(i.key);
+            string uri = client.getUri();
+            assertFalse(leaks(uri), "getUri() gives a part of the sentinel");
+            assertEq(i.value, uri);
+        }
     }
 
     objectErrorTest() {

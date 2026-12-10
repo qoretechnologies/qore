@@ -115,13 +115,16 @@ public:
         return result;
     }
 
-    //! Get the URI string
+    //! Returns the URI with its credentials masked
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
     DLLLOCAL QoreStringNode* getUri() const {
         if (!uri) {
             return nullptr;
         }
-        // the URI given to the constructor, which was checked and converted to UTF-8
-        return new QoreStringNode(mongoc_uri_get_string(uri), QCS_UTF8);
+        // the URI given to the constructor, which was checked and converted to UTF-8; its credentials are not given
+        // (qoretechnologies/qore#8944)
+        return new QoreStringNode(QoreMongoErrorMask::maskUri(mongoc_uri_get_string(uri)), QCS_UTF8);
     }
 
     //! Returns the mask of the driver's error texts

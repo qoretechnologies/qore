@@ -227,6 +227,41 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
         }
     }
 
+    // the password as the driver reads it, which the mask of the parsed URI also has: the user information ends at
+    // the first '@' of the text, also after a '?' that is not percent-encoded in the password (the driver rejects an
+    // unencoded '/' or '@' there); this mask is used for the warnings that the driver logs while it parses the URI
+    size_t driver_at = str.find('@', scheme_end);
+    if (driver_at != std::string::npos) {
+        size_t colon = str.find(':', scheme_end);
+        if (colon != std::string::npos && colon + 1 < driver_at) {
+            add(secrets, str.substr(colon + 1, driver_at - colon - 1));
+        }
+    }
+
+    // adds the value of a credential option, and of a mechanism property option the value of each property: what
+    // follows the first ':' of each comma-separated property
+    auto addCredential = [this](const std::string& name_lc, const std::string& value) {
+        add(secrets, value);
+        if (name_lc != mechanism_properties_option) {
+            return;
+        }
+        for (const std::string& props : {value, percentDecode(value)}) {
+            size_t pstart = 0;
+            while (pstart <= props.size()) {
+                size_t pend = props.find(',', pstart);
+                if (pend == std::string::npos) {
+                    pend = props.size();
+                }
+                std::string prop = props.substr(pstart, pend - pstart);
+                size_t colon = prop.find(':');
+                if (colon != std::string::npos && !isPublicMechanismProperty(prop.substr(0, colon))) {
+                    add(secrets, prop.substr(colon + 1));
+                }
+                pstart = pend + 1;
+            }
+        }
+    };
+
     // the options
     if (options_start != std::string::npos) {
         std::string options = str.substr(options_start + 1);
@@ -247,26 +282,30 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
                 std::string value = option.substr(eq + 1);
                 add(uri_values, value);
                 if (isCredentialOption(name_lc)) {
-                    add(secrets, value);
-                    // each property's value: what follows the first ':' of each comma-separated property
-                    if (name_lc == mechanism_properties_option) {
-                        for (const std::string& props : {value, percentDecode(value)}) {
-                            size_t pstart = 0;
-                            while (pstart <= props.size()) {
-                                size_t pend = props.find(',', pstart);
-                                if (pend == std::string::npos) {
-                                    pend = props.size();
-                                }
-                                std::string prop = props.substr(pstart, pend - pstart);
-                                size_t colon = prop.find(':');
-                                if (colon != std::string::npos
-                                        && !isPublicMechanismProperty(prop.substr(0, colon))) {
-                                    add(secrets, prop.substr(colon + 1));
-                                }
-                                pstart = pend + 1;
-                            }
-                        }
-                    }
+                    addCredential(name_lc, value);
+                }
+            }
+            start = end + 1;
+        }
+    }
+    // the value of a credential option as the driver reads it: the options start at the first '?' after the user
+    // information that ends at the first '@' (a password can have a '?'), and a value ends at the next '&' (a ';' is
+    // part of it); the reading above takes the first '?' and a ';' as separators too
+    size_t driver_options = str.find('?', driver_at == std::string::npos ? scheme_end : driver_at);
+    if (driver_options != std::string::npos) {
+        std::string options = str.substr(driver_options + 1);
+        size_t start = 0;
+        while (start <= options.size()) {
+            size_t end = options.find('&', start);
+            if (end == std::string::npos) {
+                end = options.size();
+            }
+            std::string option = options.substr(start, end - start);
+            size_t eq = option.find('=');
+            if (eq != std::string::npos) {
+                std::string name_lc = lowerCase(percentDecode(option.substr(0, eq)));
+                if (isCredentialOption(name_lc)) {
+                    addCredential(name_lc, option.substr(eq + 1));
                 }
             }
             start = end + 1;
@@ -299,6 +338,101 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
             bson_destroy(&props);
         }
     }
+}
+
+std::string QoreMongoErrorMask::maskUri(const std::string& str) {
+    std::string rv;
+    rv.reserve(str.size());
+
+    // the scheme; a text without one is a URI that the driver could not have parsed: nothing is known of its parts
+    size_t scheme_end = str.find("://");
+    if (scheme_end == std::string::npos) {
+        return str.empty() ? str : QORE_MONGO_MASK;
+    }
+    scheme_end += 3;
+
+    // the user information, as the driver reads it: up to the first '@' (a password can have a '?' that is not
+    // percent-encoded; the driver rejects an unencoded '/' or '@' in it, which this masks all the same); the password
+    // is all that follows the first ':' of it
+    size_t at = str.find('@', scheme_end);
+    // the part of the text before this offset is in rv
+    size_t copied = 0;
+    size_t hosts_start = scheme_end;
+    if (at != std::string::npos) {
+        size_t colon = str.find(':', scheme_end);
+        if (colon != std::string::npos && colon + 1 < at) {
+            rv.append(str, 0, colon + 1);
+            rv += QORE_MONGO_MASK;
+            copied = at;
+        }
+        hosts_start = at;
+    }
+    // the hosts and the database
+    size_t options_start = str.find('?', hosts_start);
+    size_t authority_end = options_start == std::string::npos ? str.size() : options_start;
+    rv.append(str, copied, authority_end - copied);
+    if (options_start == std::string::npos) {
+        return rv;
+    }
+
+    // the options, with their separators as given; the driver separates them with '&' only (a ';' is part of a value)
+    rv += '?';
+    size_t start = options_start + 1;
+    while (start <= str.size()) {
+        size_t end = str.find('&', start);
+        if (end == std::string::npos) {
+            end = str.size();
+        }
+        std::string option = str.substr(start, end - start);
+        size_t eq = option.find('=');
+        std::string name_lc = lowerCase(percentDecode(option.substr(0, eq)));
+        if (eq == std::string::npos || eq + 1 == option.size() || !isCredentialOption(name_lc)) {
+            rv += option;
+        } else {
+            rv.append(option, 0, eq + 1);
+            if (name_lc != mechanism_properties_option) {
+                rv += QORE_MONGO_MASK;
+            } else {
+                // each comma-separated property: the value of one that never carries secrets is kept
+                std::string props = option.substr(eq + 1);
+                size_t pstart = 0;
+                while (pstart <= props.size()) {
+                    size_t pend = props.find(',', pstart);
+                    if (pend == std::string::npos) {
+                        pend = props.size();
+                    }
+                    std::string prop = props.substr(pstart, pend - pstart);
+                    size_t colon = prop.find(':');
+                    if (colon == std::string::npos
+                            // the driver splits the properties after decoding them: a name with an encoded ':' or ','
+                            // holds a value or another property
+                            || percentDecode(prop.substr(0, colon)).find_first_of(":,") != std::string::npos) {
+                        if (!prop.empty()) {
+                            rv += QORE_MONGO_MASK;
+                        }
+                    } else if ((isPublicMechanismProperty(percentDecode(prop.substr(0, colon)))
+                                // the driver separates the properties after decoding them: a public value with an
+                                // encoded ',' can hold another property, which is masked with it
+                                && lowerCase(prop).find("%2c") == std::string::npos)
+                            || colon + 1 == prop.size()) {
+                        rv += prop;
+                    } else {
+                        rv.append(prop, 0, colon + 1);
+                        rv += QORE_MONGO_MASK;
+                    }
+                    if (pend < props.size()) {
+                        rv += ',';
+                    }
+                    pstart = pend + 1;
+                }
+            }
+        }
+        if (end < str.size()) {
+            rv += str[end];
+        }
+        start = end + 1;
+    }
+    return rv;
 }
 
 void QoreMongoErrorMask::add(std::vector<std::string>& list, const std::string& value) {

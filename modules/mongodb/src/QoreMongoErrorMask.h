@@ -76,6 +76,20 @@ public:
     */
     DLLLOCAL QoreMongoErrorMask(const char* uri_string, const mongoc_uri_t* uri);
 
+    //! Returns the URI with the values of its credentials replaced by \c QORE_MONGO_MASK
+    /** The password of the user information, the values of the \c tlsCertificateKeyFilePassword and
+        \c sslClientCertificateKeyPassword options and the value of each property of the \c authMechanismProperties
+        option, except those of the properties that never carry secrets, are replaced where they are in the URI, by
+        its structure (not by searching the text for their values, which could also replace other parts of the URI
+        that contain a short credential); option names are compared percent-decoded and in any letter case, and a
+        property whose name and value cannot be told apart is replaced whole.  An empty value is kept.
+
+        @param uri the URI as given
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static std::string maskUri(const std::string& uri);
+
     //! Returns the description of a driver error: the masked text with the error's domain and code
     /** @param what the operation that failed (not masked)
         @param error the driver's error

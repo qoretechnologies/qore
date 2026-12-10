@@ -134,6 +134,10 @@ list<hash<auto>> docs = users.aggregate((
     first entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the
     module's handler; it has no values of the connection string.
 
+    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string with the same
+    credentials replaced with <tt>***</tt>, where they are in it (its other parts are given as they are); the
+    credentials cannot be retrieved from a client.
+
     @section mongodbsandbox Sandboxed Code
 
     Each connection that the module makes for code that a sandbox governs is checked against the sandbox's network
