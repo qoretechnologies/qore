@@ -102,6 +102,12 @@
     @ref http_client_migration_qore2_targets (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue
     9089</a>).
 
+    @par Duplicate and Invalid Base Class Constructor Argument Lists
+    Duplicate ancestor constructor lists now keep the most-derived list and skip later ones instead of 2.x release
+    builds overwriting it, and same-constructor duplicates or arguments to a constructor-less base are now parse
+    errors — drop such arguments (see @ref base_class_constructor_args "constructor argument lists";
+    <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
