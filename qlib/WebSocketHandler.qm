@@ -151,8 +151,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       @ref WebSocketHandler::WebSocketHandler::upgradeAbandoned() "upgradeAbandoned()"); they were kept for a
       connection that never started
       (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
-    - the \c WEBSOCKETHANDLER-OPTION-ERROR for an unknown option describes an option name that is not valid in its
-      encoding instead of giving its invalid bytes; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c WEBSOCKETHANDLER-OPTION-ERROR for an unknown option or an invalid option value describes an option name
+      or a value that is not valid in its encoding instead of giving its invalid bytes or raising
+      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
       ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3 (including the
       client's close answer when the server initiates the close via @ref WebSocketHandler::WebSocketConnection::stop()
@@ -3110,7 +3111,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                     break;
                 }
                 case "send_min_rate": {
-                    if (h.value.typeCode() != NT_INT && (h.value.typeCode() != NT_STRING || h.value !~ /^-?[0-9]+$/)) {
+                    # a string that is not valid in its encoding is refused before the match, which would raise
+                    if (h.value.typeCode() != NT_INT && (h.value.typeCode() != NT_STRING
+                            || DataProvider::AbstractDataProvider::isEncodingInvalid(h.value)
+                            || h.value !~ /^-?[0-9]+$/)) {
                         throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s cannot be converted to an "
                             "integer giving the minimum rate in bytes per second", h.key,
                                 DataProvider::AbstractDataProvider::getErrorValue(h.value));

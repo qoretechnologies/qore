@@ -45,7 +45,17 @@ class WebSocketHandlerOptionKeyInvalidEncodingTest inherits QUnit::Test {
             checkException("WEBSOCKETHANDLER-OPTION-ERROR", "idle_timeout " + str.encoding(), getError(sub () {
                 new WebSocketHandler(NOTHING, {"idle_timeout": str});
             }), "^Option \"idle_timeout\" value a string that is not valid in its encoding is not a non-negative");
+            # the match of the string raised INVALID-ENCODING or ENCODING-CONVERSION-ERROR before the error
+            checkException("WEBSOCKETHANDLER-OPTION-ERROR", "send_min_rate " + str.encoding(), getError(sub () {
+                new WebSocketHandler(NOTHING, {"send_min_rate": str});
+            }), "^Option \"send_min_rate\" value a string that is not valid in its encoding cannot be converted to an "
+                "integer giving the minimum rate");
         }
+        checkException("WEBSOCKETHANDLER-OPTION-ERROR", "send_min_rate: valid", getError(sub () {
+            new WebSocketHandler(NOTHING, {"send_min_rate": "zz"});
+        }), "^Option \"send_min_rate\" value \"zz\" cannot be converted to an integer giving the minimum rate");
+        # a valid value is accepted as before
+        assertEq("WebSocketHandler", new WebSocketHandler(NOTHING, {"send_min_rate": "100"}).className());
         checkException("WEBSOCKETHANDLER-OPTION-ERROR", "value: valid", getError(sub () {
             new WebSocketHandler(NOTHING, {"heartbeat": "zz"});
         }), "^Option \"heartbeat\" value \"zz\" cannot be converted to");
