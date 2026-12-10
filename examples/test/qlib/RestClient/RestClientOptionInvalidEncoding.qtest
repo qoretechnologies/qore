@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+
+%exec-class RestClientOptionInvalidEncodingTest
+
+#! The option errors of RestClient for a string or a key that is not valid in its encoding (qore#9006)
+/** The text was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; the options are enumerations, never
+    credentials, so a valid value is still given
+*/
+class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Desc = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("RestClientOptionInvalidEncoding", "1.0") {
+        addTestCase("invalid options", \invalidOptions());
+        addTestCase("valid options", \validOptions());
+        set_return_value(main());
+    }
+
+    invalidOptions() {
+        RestClient::RestClient rc({"url": "http://127.0.0.1:1"}, True);
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RESTCLIENT-ERROR", "serialization " + e, getError(sub () { rc.setSerialization(str); }),
+                "^data serialization option " + Desc + " is unknown; valid options: ");
+            checkException("RESTCLIENT-ERROR", "send encoding " + e, getError(sub () { rc.setSendEncoding(str); }),
+                "^send content encoding option " + Desc + " is unknown; valid options: ");
+            checkException("RESTCLIENT-ERROR", "content_encoding " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "content_encoding": str}, True);
+            }), "^send content encoding option " + Desc + " is unknown; valid options: ");
+        }
+        # an option key that is not valid in its encoding in the options of an OAuth2 grant type
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("OAUTH2-ERROR", "OAuth2 option key", getError(sub () {
+            RestClient::RestClient::checkOAuth2GrantOptions("client_credentials", {key: 1});
+        }), "^OAuth2 grant type \"client_credentials\" requires option \"oauth2_client_id\", but this option is not "
+            "set or is empty; options provided: \\[a name that is not valid in its encoding\\]$");
+    }
+
+    validOptions() {
+        RestClient::RestClient rc({"url": "http://127.0.0.1:1"}, True);
+        checkException("RESTCLIENT-ERROR", "valid serialization", getError(sub () { rc.setSerialization("zzz"); }),
+            "^data serialization option \"zzz\" is unknown; valid options: \\[\"auto\", ");
+        checkException("RESTCLIENT-ERROR", "valid send encoding", getError(sub () { rc.setSendEncoding("zzz"); }),
+            "^send content encoding option \"zzz\" is unknown; valid options: \\[\"gzip\", ");
+        checkException("OAUTH2-ERROR", "valid OAuth2 key", getError(sub () {
+            RestClient::RestClient::checkOAuth2GrantOptions("client_credentials", {"zzz": 1});
+        }), "options provided: \\[\"zzz\"\\]$");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

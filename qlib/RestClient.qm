@@ -36,6 +36,7 @@
 
 %requires Util >= 3.0
 %requires Mime >= 1.7
+%requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
@@ -272,6 +273,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
       credential request and the cache key parts that they give, for clients that cache tokens
+    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding or data serialization option, and the
+      \c OAUTH2-ERROR for missing OAuth2 grant options, describe a string or an option name that is not valid in its
+      encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16); the module
+      requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -2965,9 +2970,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.content_encoding) {
             if (!opts.send_encoding) {
                 setSendEncoding(opts.content_encoding);
-            } else if (!EncodingSupport.(opts.content_encoding)) {
-                throw "RESTCLIENT-ERROR", sprintf("content encoding option %y is unknown; valid options: %y",
-                    opts.content_encoding, keys EncodingSupport);
+            } else if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.content_encoding)
+                    || !EncodingSupport.(opts.content_encoding)) {
+                # an option that is not valid in its encoding is described, not written (qore#9006)
+                throw "RESTCLIENT-ERROR", sprintf("content encoding option %s is unknown; valid options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(opts.content_encoding), keys EncodingSupport);
             }
             # the caller's headers may be narrowed (e.g. hash<string, int>), and adding the string header would throw
             hash<auto!> hdrs = opts.headers ?? {};
@@ -3218,9 +3225,9 @@ rest.setSerialization("yaml");
         - @ref RestClient::RestClient::DataSerializationOptions for valid options
     */
     setSerialization(string data = "auto") {
-        if (!DataSerializationOptions{data})
-            throw "RESTCLIENT-ERROR", sprintf("data serialization option %y is unknown; valid options: %y", data,
-                DataSerializationOptions.keys());
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(data) || !DataSerializationOptions{data})
+            throw "RESTCLIENT-ERROR", sprintf("data serialization option %s is unknown; valid options: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(data), DataSerializationOptions.keys());
 
         if (data == "auto" && DataSerializationSupport) {
             delete sct;
@@ -3257,9 +3264,9 @@ rest.setSendEncoding("gzip");
         if (enc == "auto") {
             seh = EncodingSupport.firstValue();
         } else {
-            if (!EncodingSupport{enc}) {
-                throw "RESTCLIENT-ERROR", sprintf("send content encoding option %y is unknown; valid options: %y",
-                    enc, keys EncodingSupport);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(enc) || !EncodingSupport{enc}) {
+                throw "RESTCLIENT-ERROR", sprintf("send content encoding option %s is unknown; valid options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(enc), keys EncodingSupport);
             }
             seh = EncodingSupport{enc};
         }
@@ -5559,7 +5566,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     "%s is set", opt), {"grant_type": grant_type, "option": opt};
             }
             throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y, but this option is not set or "
-                "is empty; options provided: %y", grant_type, opt, keys opts),
+                "is empty; options provided: %s", grant_type, opt,
+                DataProvider::AbstractDataProvider::getErrorNames(keys opts)),
                 {"grant_type": grant_type, "option": opt};
         }
         if (check_types) {
