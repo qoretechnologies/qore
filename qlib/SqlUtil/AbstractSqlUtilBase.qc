@@ -721,6 +721,36 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         return sqlutil_caller_owns_object_connection(ds_owner, ds) || !sqlutil_caller_lacks_host_data_access();
     }
 
+    #! Returns @ref True if the code that the library acts for may give SQL text to run on this object's connection
+    /** Decides as @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" does for this object's
+        owner and connection (see @ref sqlutil_sandbox_sql_text): code of a tenant gives SQL text through an object
+        that it may use the connection of (one that it created, on a datasource that it was given, or one on a
+        connection that it owns), never through an object that it was only lent.  It tells the caller nothing but
+        whether it may give SQL text through this object
+
+        @return @ref True if the calling code may give SQL text to run on this object's connection
+
+        @since %SqlUtil 3.11.0
+    */
+    final bool callerMayGiveSql() {
+        return sqlutil_caller_may_give_sql(ds_owner, ds);
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if the code that the library acts for may not give SQL text to run on this object's
+    #! connection
+    /** Decides as callerMayGiveSql() does, and raises the error of
+        @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()"
+
+        @param what what the caller gives, for the error message
+
+        @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
+
+        @since %SqlUtil 3.11.0
+    */
+    final nothing checkCallerSql(string what) {
+        sqlutil_check_caller_sql(ds_owner, ds, what);
+    }
+
     #! Gives this object, which the calling code owns, another owner (for the library)
     /** An object gets the code that creates it as its owner.  An object that the library creates on the connection of
         another object, which the calling code may only have been lent (a table of a database object, for example),

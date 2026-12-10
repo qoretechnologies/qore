@@ -866,6 +866,14 @@ DLLLOCAL QoreProgram* qore_builtin_caller_program();
 */
 DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
 
+//! Returns true if the code that is calling this builtin is the code of a library module (qore#9135)
+/** For a check that a builtin makes for its own caller: the innermost frame is the builtin's, whose Program is that of
+    the code that called it, which must be a library module's (qore_program_is_library_module(): a module of a trusted
+    module path; a module that a tenant or restricted code loaded from a path of its own is not); fails closed: false
+    if the innermost frame is not a builtin's, or the code is code that restricted code created or declared
+*/
+DLLLOCAL bool qore_builtin_caller_is_library_code();
+
 //! Returns true if the innermost frame of the thread is the frame of a builtin function or method (qore#7146)
 /** In such a frame, the class context of the code that called the builtin is runtime_get_caller_class()
 */
@@ -1805,6 +1813,8 @@ DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* fo
 //! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
 //! qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code that runs on the current thread allows raw SQL (qore#9135)
+DLLLOCAL bool qore_thread_sandbox_allows_raw_sql();
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library

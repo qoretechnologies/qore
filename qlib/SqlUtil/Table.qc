@@ -128,6 +128,8 @@ Table table("pgsql:user/pass@db%host", "table");
         table, not for other code that it gives the table to (see @ref sqlutil_sandbox_table_names)
     */
     constructor(AbstractDatasource ds, hash<auto> desc, string name, *hash<auto> opts) {
+        # the SQL source of the description of code whose sandbox refuses SQL text is refused by
+        # AbstractTable::setupTable(), which this constructor calls for the same caller (qore#9135)
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
         # which it shares through the template cache (issue #5584); it is created with the datasource that the
         # calling code gave (qore#8947)
@@ -284,6 +286,16 @@ Table table("pgsql:user/pass@db%host", "table");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # a method of a driver that takes SQL text, for code whose sandbox refuses SQL text: the driver's method
+            # sees this method, which is the code of another library module, as its caller, so the check is made here;
+            # a method that SqlUtil defines refuses the caller of this method itself, as calls within a module are not
+            # frames (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                *string what = sqlutil_method_sql_text(meth, argv);
+                if (what) {
+                    sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(), what);
+                }
             }
         }
         # issue #6321: the methods of AbstractTable take an AbstractTable, which a Table is not

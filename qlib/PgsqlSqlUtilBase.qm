@@ -5047,6 +5047,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a trigger function");
+        }
         l.lock();
         on_exit l.unlock();
 

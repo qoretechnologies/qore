@@ -2373,8 +2373,12 @@ printf("%Y\n", m.getDataRows());
         @endcode
          */
         constructor(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> sqlargs, hash<auto> mapv, *hash<auto> opts)
-            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds, "select": sql, "bind": sqlargs))  {
+            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds,
+                "select": sql, "bind": sqlargs))  {
+            # the SQL text of code whose sandbox refuses SQL text is refused by getStaticInputRecord(), which the
+            # constructor calls for the same caller (qore#9135)
         }
+
 
         private:internal {
             # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)
@@ -2434,6 +2438,11 @@ printf("%Y\n", m.getDataRows());
 
         #! returns a description of the input record based on @ref Qore::SQL::AbstractSQLStatement::describe()
         static *hash<string, AbstractDataField> getStaticInputRecord(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> args, *hash<auto> input) {
+            # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds,
+                    SandboxManager::getImmediateCaller(), "an SQL statement of a mapper");
+            }
             # AbstractSQLStatement::describe() implicitly starts a transaction,
             # and we have to ensure that no transaction is started here if one is not already in progress
             bool trans = ds.currentThreadInTransaction();

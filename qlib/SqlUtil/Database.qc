@@ -179,6 +179,8 @@ AbstractDatabase db("pgsql:user/pass@db%host");
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
+            # no method of a driver's database object takes SQL text that it runs (see DriverSqlTextMethods); the
+            # methods that SqlUtil defines refuse the caller of this method themselves (qore#9135)
         }
         return call_object_method_args(db, meth, argv);
     }

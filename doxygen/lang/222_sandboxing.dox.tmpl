@@ -1058,6 +1058,37 @@ authenticate();
     (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
     datasource or pool.
 
+    @subsection sandbox_raw_sql SQL Text: Owning a Connection Is Not Giving SQL Text
+
+    A sandbox decides separately whether the code that it governs may give SQL text, an SQL statement or query that
+    the database runs as it is (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
+    default @ref Qore::True "True"; qore#9135).  A host whose tenants own their datasources, so that they own the
+    credentials (a datasource that the host transferred to them with
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", for example),
+    but must use them only through the structured operations of the library, refuses it:
+    - every SQL text entry point of the core raises \c DB-SANDBOX-ERROR for such code: the \c exec(), \c vexec(),
+      \c execRaw(), \c select*(), \c vselect*() and \c describe() methods of @ref Qore::SQL::Datasource "Datasource"
+      and @ref Qore::SQL::DatasourcePool "DatasourcePool", and \c prepare() and \c prepareRaw() of
+      @ref Qore::SQL::SQLStatement "SQLStatement", also when a subclass of @ref Qore::SQL::AbstractDatasource
+      "AbstractDatasource" or a binary module's method (such as \c DataFrame::fromQuery()) calls them for it; a
+      statement that was prepared before still runs
+    - the SQL that the code of a library module runs is not refused: the library writes it itself, or decides itself
+      what SQL text it takes from its caller (it refuses SQL text of such code with the same rule, see
+      @ref sqlutil_sandbox_raw_sql_policy).  A library module is a module of the trusted module path; a module that the
+      code, or other restricted code, loaded from a path of its own is not, and its SQL text is refused as the code's
+      own
+    - the code is decided as for the isolation domain of the caller's %Program
+      (@ref Qore::SandboxManager::getCallerProgramIsolationDomain() "SandboxManager::getCallerProgramIsolationDomain()"):
+      host code that such code calls decides itself; code that several sandboxes govern may give SQL text only if
+      every one of them allows it, and a child %Program of such code is governed by its sandbox as well
+    - only code that no sandbox governs allows SQL text for a sandbox: sandboxed code cannot allow it for the sandbox
+      that governs it, for another sandbox or for a composition (\c SANDBOX-ACCESS-ERROR); a copy that it makes of
+      its sandbox is its own, but a child %Program that such a copy governs is governed by the code's sandbox as well,
+      so it still gives no SQL text.  \c copy() and @ref Qore::SandboxManager::getConfiguration() "getConfiguration()"
+      carry the setting
+
+    Until a sandbox refuses SQL text, the check costs a single atomic read per statement.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports
@@ -1368,7 +1399,14 @@ authenticate();
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
-    of tenant isolation.  The bound of the rule: an object that the code of a trusted class creates directly in a
+    of tenant isolation.  Trusted code that serves no sandboxed code (the host when it sets a sandboxed %Program up, or
+    a helper %Program of its own) hands an object that it created to the code of a %Program with
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()": the sandbox that
+    governs that %Program's code (at the enforcement level of tenant isolation) then owns it, for every %Program that it
+    governs; the transfer is one-way, and refused for a system or shared object, an object that a sandbox owns
+    already, an object that trusted code created while it served another sandbox, and a %Program that the sandboxes of
+    several tenants govern (qore#9135).
+    The bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
     it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
     provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that

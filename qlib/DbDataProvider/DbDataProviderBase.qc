@@ -202,11 +202,15 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     #! Throws \c DB-SANDBOX-ERROR if a sandbox restricts the caller, who cannot give SQL text (qore#6578)
     /** Uses Qore::SandboxManager::isRestricted(), which also sees a sandbox under a policy barrier: SQL text is I/O
         that the sandbox does not control, so a sandbox that allows uncontrolled APIs (ex: one that a host attaches
-        for resource limits only) does not restrict it
+        for resource limits only) does not restrict it.  It does not know the connection, so it refuses a tenant whose
+        sandbox does not allow uncontrolled APIs also on a connection of its own: code that knows the connection uses
+        checkRawSqlAllowed(string, AbstractDatasource) instead.  Code whose sandbox refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gives none either
+        (qore#9135)
 
         @param what what the caller gives, for the error message
 
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller
+        @throw DB-SANDBOX-ERROR a sandbox governs the caller, or refuses it SQL text
 
         @since DbDataProvider 2.5
     */
@@ -215,36 +219,69 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which "
                 "the database runs as it is", what);
         }
+        # code whose sandbox refuses SQL text, decided by the one rule of SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
+        }
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text to run on the given connection
+    /** For a datasource that the calling code gives the library itself (such as to the constructor of a record
+        iterator): code of a tenant gives SQL text on it, as it could run it on the datasource itself; other restricted
+        code gives none (qore#6578, qore#9135); see
+        @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" and @ref sqlutil_sandbox_sql_text
+
+        @param what what the caller gives, for the error message
+        @param ds the connection that the SQL text would run on
+
+        @throw DB-SANDBOX-ERROR the caller may not give SQL text on \a ds
+
+        @since DbDataProvider 2.5
+    */
+    static checkRawSqlAllowed(string what, AbstractDatasource ds) {
+        # a datasource that the calling code gives the library itself: the caller's own (qore#9135)
+        sqlutil_check_caller_sql(SandboxManager::getCallerProgramId(), ds, what);
     }
 
     #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
-    /** Restricted code may give no SQL text (see checkRawSqlAllowed()); code of a tenant, and other code that the
-        library acts for, may give it only on the connection of a database object that it owns, or on a connection that
-        its sandbox created (see @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
-        "AbstractSqlUtilBase::callerMayUseConnection()"): SQL text runs on the connection as it is, with every table of
-        the connection, as @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it,
-        which such code may not call on a database object that it was only lent (qore#8977)
+    /** Code of a tenant gives SQL text only through a database object whose connection it may use: one that it
+        created (on a datasource that it was given or owns), one that the host made its own, or one on a connection that
+        it owns; not through one that it was only lent (\c DB-SANDBOX-ERROR, see
+        @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()"); other restricted
+        code gives none (qore#6578), and other code that the library acts for gives it only on the connection of a
+        database object that it may use (\c PERMISSION-DENIED, see
+        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"):
+        SQL text runs on the connection as it is, with every table of the connection, as
+        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it (qore#8977,
+        qore#9135).  Every provider of the module that calls it has a database object; one without (a subclass that
+        sets none) knows no connection that the caller may use, and refuses SQL text of a tenant (fails closed)
 
         @param what what the caller gives, for the error message
 
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller
+        @throw DB-SANDBOX-ERROR the caller may not give SQL text on the connection
         @throw PERMISSION-DENIED the calling code may not use the connection of the database object
 
         @since DbDataProvider 2.5
     */
     final private checkSqlOnConnection(string what) {
-        DbDataProviderBase::checkRawSqlAllowed(what);
         *AbstractDatabase d = db;
-        if (d && !d.callerMayUseConnection()) {
-            throw "PERMISSION-DENIED", sprintf("code of a tenant that was only lent the database object of %y cannot "
-                "give %s: it is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
+        if (!d) {
+            # no connection that the caller may use: fails closed for a tenant, and for restricted code (qore#6578)
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
+            return;
+        }
+        # the owner rule of the connection (qore#8977, qore#9135)
+        d.checkCallerSql(what);
+        if (!d.callerMayUseConnection()) {
+            throw "PERMISSION-DENIED", sprintf("code that was only lent the database object of %y cannot give %s: it "
+                "is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
         }
     }
 
     #! Returns a table description hash from a field description
     /** @throw TABLE-DESC-ERROR error in table description
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller and an index column is not a field (it would be written
-        into the SQL as an expression)
+        @throw DB-SANDBOX-ERROR an index column is not a field (it would be written into the SQL as an expression), and
+        the caller may not give SQL text on the connection (see checkRawSqlAllowed(string, AbstractDatasource))
         @throw PERMISSION-DENIED an index column is not a field, and the calling code may not use the connection of the
         database object (see checkSqlOnConnection(); since DbDataProvider 2.5)
     */
