@@ -332,6 +332,19 @@ public class Runner {
 object sub make(AbstractDatasource ds) { return new Runner(ds); }
 ";
 
+#! host code in a Program with a sandbox of its own: parses code into a new Program and gives an object of it
+const HostFactorySource = "%new-style
+list<Program> programs;
+object sub factory(AbstractDatasource ds, string src) {
+    Program p2(PO_NEW_STYLE);
+    p2.loadModule(\"sqlite3\");
+    p2.parse(src, \"parsed\");
+    push programs, p2;
+    return p2.callFunction(\"make\", ds);
+}
+code sub get_factory(string src) { return object sub (AbstractDatasource ds) { return factory(ds, src); }; }
+";
+
 #! the code of the host: a schema that it declares
 const HostSource = "%requires SqlUtil
 %requires Schema
@@ -737,10 +750,16 @@ class OwnRawMapper inherits RawSqlStatementOutboundMapper {
         }
     }
 
-    #! a class that host code parses into a Program of its own (without a sandbox) when code whose sandbox refuses
-    #! SQL text calls it is that code's class (qore#7635): its method, which runs in the host's Program, gives no SQL
-    #! text while such code calls it; the rule decides the code by the sandboxes of the thread, not by the Program in
-    #! which it runs, which no sandbox governs (qore_caller_program_allows_raw_sql())
+    #! a class that host code parses into a Program of its own when code whose sandbox refuses SQL text calls it
+    #! runs no SQL text for that code
+    /** - host code without a sandbox: the Program gets the sandbox of the code that it runs for as the sandbox of its
+          creator, which refuses the SQL text as the sandbox of the Program in which the method runs
+        - host code in a Program with a sandbox of its own that allows SQL text and trusts its code: the Program gets
+          that sandbox as the sandbox of its creator, which allows SQL text; for a tenant whose sandbox does not trust
+          its code, the class is restricted code (qore#7635), so the sandboxes of the thread decide, the tenant's
+          among them (the from_restricted rule of qore_caller_program_allows_raw_sql()).  Not for a tenant whose
+          sandbox trusts its code, whose class is decided by the Program in which it runs
+    */
     parsedForTenantTest() {
         if (!have_sqlite) {
             testSkip("the sqlite3 module is not available");
@@ -754,24 +773,46 @@ class OwnRawMapper inherits RawSqlStatementOutboundMapper {
             push programs, p2;
             return p2.callFunction("make", ds);
         };
-        foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
-            foreach int po in ((0, PO_NO_FILESYSTEM)) {
-                if (!mode && po) {
+        # the same in a Program of the host with a sandbox of its own that allows SQL text
+        Program hp(PO_NEW_STYLE);
+        hp.loadModule("sqlite3");
+        hp.parse(HostFactorySource, "host-factory");
+        {
+            SandboxManager hsm();
+            hsm.setUncontrolledApiPolicy(True);
+            hsm.setRawDatasourcePolicy(True);
+            hsm.setFilesystemDefaultPolicy(True);
+            hsm.setRawSqlAllowed(True);
+            hp.setSandboxManager(hsm);
+        }
+        code sandboxed_factory = hp.callFunction("get_factory", ParsedSource);
+        foreach bool host_sandbox in ((False, True)) {
+            foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+                # with a host sandbox, only tenants whose sandbox does not trust their code
+                if (host_sandbox && mode && !mode[0]) {
                     continue;
                 }
-                string cs = sqliteDb();
-                Program p = program(mode, "sqlite3", po);
-                Datasource ds(cs);
-                if (mode) {
-                    SandboxManager::transferObjectToProgram(ds, p);
+                foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                    if (!mode && po) {
+                        continue;
+                    }
+                    string cs = sqliteDb();
+                    Program p = program(mode, "sqlite3", po);
+                    Datasource ds(cs);
+                    if (mode) {
+                        SandboxManager::transferObjectToProgram(ds, p);
+                    }
+                    string label = SqlUtilSandboxLibraryClassesTest::label("parsed class", mode)
+                        + (po ? ", restricted" : "") + (host_sandbox ? ", host sandbox" : "");
+                    bool refused = mode && !mode[1];
+                    assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("parsed",
+                        host_sandbox ? sandboxed_factory : factory, ds, "t_data"), label);
+                    assertEq(refused ? () : (801,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+                    if (!host_sandbox) {
+                        # the Program of the class has no manager of its own
+                        assertEq(NOTHING, programs.last().getSandboxManager(), label);
+                    }
                 }
-                string label = SqlUtilSandboxLibraryClassesTest::label("parsed class", mode)
-                    + (po ? ", restricted" : "");
-                bool refused = mode && !mode[1];
-                assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("parsed", factory, ds, "t_data"), label);
-                assertEq(refused ? () : (801,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
-                # the Program of the class has no sandbox
-                assertEq(NOTHING, programs.last().getSandboxManager(), label);
             }
         }
     }
