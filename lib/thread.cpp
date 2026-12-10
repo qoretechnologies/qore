@@ -11543,6 +11543,19 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool
     return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
+bool qore_thread_sandbox_allows_raw_sql() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // every manager that governs the code that runs must allow it: the first that denies it ends the walk (qore#9135)
+    auto allows = [](QoreSandboxManager* sm) -> bool {
+        return sm->getRawSqlPolicy();
+    };
+    return visit_thread_sandbox_stack(td, nullptr, true, false, allows)
+        && visit_thread_provenance(td, true, false, allows);
+}
+
 bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
     ThreadData* td = thread_data.get();
     if (!td) {

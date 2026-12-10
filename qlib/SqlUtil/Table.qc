@@ -170,6 +170,11 @@ Table table("pgsql:user/pass@db%host", "table");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                "SQL text on the connection of the object");
+        }
         return t.getDatasource();
     }
 
@@ -274,6 +279,12 @@ Table table("pgsql:user/pass@db%host", "table");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # a method that takes or gives SQL text, for code whose sandbox refuses SQL text: the method sees this
+            # method, which is library code, as its caller, so the check is made here (qore#9135)
+            if (SqlTextMethods{meth} && !SandboxManager::isCallerRawSqlAllowed()) {
+                sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    sprintf("SQL text through %s()", meth));
             }
         }
         # issue #6321: the methods of AbstractTable take an AbstractTable, which a Table is not

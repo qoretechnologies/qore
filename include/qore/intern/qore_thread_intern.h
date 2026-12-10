@@ -1805,6 +1805,8 @@ DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* fo
 //! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
 //! qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code that runs on the current thread allows raw SQL (qore#9135)
+DLLLOCAL bool qore_thread_sandbox_allows_raw_sql();
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library

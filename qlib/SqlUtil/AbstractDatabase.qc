@@ -435,6 +435,11 @@ t.tryExec("drop table tmp_table");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecArgsImpl(sql, argv);
     }
 
@@ -462,6 +467,11 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
         }
         return tryExecArgsImpl(sql, args);
     }
@@ -491,6 +501,11 @@ t.tryExecRaw("drop table tmp_table");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
         }
         return tryExecRawImpl(sql);
     }
@@ -1384,6 +1399,11 @@ AbstractFunction f = db.makeFunction("update_queue", src);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a function");
+        }
         return makeFunctionIntern(name, src, opts);
     }
 
@@ -1424,6 +1444,11 @@ AbstractFunction f = db.makeProcedure("get_queue_info", src);
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a procedure");
         }
         return makeProcedureIntern(name, src, opt);
     }
@@ -1647,6 +1672,11 @@ string sql = db.getDropTableSqlIfExists(name);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "SQL statements to execute");
+        }
         return doDropIntern(l, type, name, opt);
     }
 
@@ -1687,6 +1717,11 @@ list l = db.getAlignFunctionSql(f);
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a function");
         }
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
 
@@ -1730,6 +1765,11 @@ list l = db.getAlignProcedureSql(f);
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a procedure");
         }
         *AbstractFunction of = getProcedureImpl(f.name);
 

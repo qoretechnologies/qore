@@ -217,6 +217,10 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which "
                 "the database runs as it is", what);
         }
+        # code whose sandbox refuses SQL text, decided by the one rule of SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
+        }
     }
 
     #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text to run on the given connection

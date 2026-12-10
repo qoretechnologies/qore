@@ -128,6 +128,11 @@ AbstractDatabase db("pgsql:user/pass@db%host");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                "SQL text on the connection of the object");
+        }
         return db.getDatasource();
     }
 
@@ -178,6 +183,12 @@ AbstractDatabase db("pgsql:user/pass@db%host");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # a method that takes or gives SQL text, for code whose sandbox refuses SQL text: the method sees this
+            # method, which is library code, as its caller, so the check is made here (qore#9135)
+            if (SqlTextMethods{meth} && !SandboxManager::isCallerRawSqlAllowed()) {
+                sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    sprintf("SQL text through %s()", meth));
             }
         }
         return call_object_method_args(db, meth, argv);

@@ -693,6 +693,11 @@ hashdecl SandboxConfigInfo {
     /** @since %Qore 3.0
     */
     bool raw_datasource_policy;
+    //! Whether code that the sandbox governs may give SQL text to the library's SQL text paths (see
+    //! SandboxManager::setRawSqlAllowed())
+    /** @since %Qore 3.0
+    */
+    bool raw_sql_policy;
     //! The enforcement level of the sandbox (see SandboxManager::setEnforcementLevel())
     /** @ref QSEL_TENANT_ISOLATION or @ref QSEL_CODE_SAFETY
 
@@ -1701,6 +1706,54 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 */
 bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
     return sm->getRawDatasourcePolicy();
+}
+
+//! Sets whether code that the sandbox governs may give SQL text to the library
+/** SQL text is an SQL statement or query that the code gives and that the database runs as it is, such as the SQL of
+    a \c tryExecRaw() call or of a \c DbExecSqlDataProvider request.  A sandbox that allows it (the default) lets the
+    code give it where the rules of the library allow it: on a connection that the code was given or owns (see
+    @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all SQL
+    text through the library, also on a datasource that the code owns, such as one that the host transferred to it so
+    that it owns its credentials: credential ownership and SQL text are separate permissions.  The SQL that the
+    library writes itself for a structured operation (a select, insert, update or delete, or the DDL of a table
+    description) and the record operations of the data providers are not affected.
+
+    When more than one sandbox governs the code, it may give SQL text only if every one of them allows it; copy() and
+    getConfiguration() carry the setting.  Only code that no sandbox governs allows it: refusing it only adds a
+    restriction.  The library reads the setting with isCallerRawSqlAllowed().
+
+    @param allowed @ref Qore::True "True" (the default) to let the code give SQL text where the library's rules allow
+    it, @ref Qore::False "False" to refuse it all SQL text
+
+    @par Example:
+    @code{.py}
+SandboxManager sm();
+# the tenant owns the credentials of its datasources, but gives no SQL text
+sm.setRawSqlAllowed(False);
+pgm.setSandboxManager(sm);
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, tried to allow SQL
+    text for a sandbox that its own Program did not create
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setRawSqlAllowed(bool allowed = True) [flags=NAMED_ARGS] {
+    // refusing only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allowed && qore_sandbox_manager_check_change(sm, "SandboxManager::setRawSqlAllowed()", xsink)) {
+        return QoreValue();
+    }
+    sm->setRawSqlPolicy(allowed);
+}
+
+//! Returns whether code that the sandbox governs may give SQL text to the library
+/** @return @ref Qore::True "True" if the sandbox allows it (setRawSqlAllowed(), the default); for a composition,
+    @ref Qore::True "True" only if every member does
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return sm->getRawSqlPolicy();
 }
 
 //! Returns whether code that the sandbox governs may use uncontrolled APIs
@@ -4785,6 +4838,24 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 static bool SandboxManager::isRawDatasourceCreationAllowed() [flags=RET_VALUE_ONLY] {
     return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
         && !qore_caller_restricts_domain(QDOM_DATABASE);
+}
+
+//! Returns @ref Qore::True "True" if the sandboxes that govern the code that the library acts for allow it SQL text
+/** The code is the code of the %Program that the library acts for, decided as for
+    getCallerProgramIsolationDomain(): host code that sandboxed code calls is the host's code.  The sandboxes that
+    govern that %Program must all allow it (setRawSqlAllowed()); code that no sandbox governs may give it.  The library
+    calls it from its one test for SQL text that the caller gives (see @ref sqlutil_sandbox_sql_text); it decides
+    nothing about the SQL that the library writes itself.
+
+    Like isSandboxed(), it reveals only whether the calling code is restricted, so it is not restricted itself.
+
+    @return @ref Qore::True "True" if the code may give SQL text, @ref Qore::False "False" if a sandbox that governs
+    its %Program refuses it
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallerRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return qore_caller_program_allows_raw_sql();
 }
 
 //! Returns @ref True if a sandbox that does not trust the current thread's code governs it, also inside a policy barrier

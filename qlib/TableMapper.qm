@@ -1367,6 +1367,11 @@ on_error table_mapper.rollback();
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text on the connection of the object");
+            }
             return table.getDatasource();
         }
 
@@ -1652,6 +1657,11 @@ InboundTableMapperIterator i(input, mapper);
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text on the connection of the object");
             }
             return mapc.getDatasource();
         }
@@ -2054,6 +2064,11 @@ InboundTableMapperIterator i(input, mapper);
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text through a statement of the connection");
+            }
             if (!m_stmt)
                 initStatement();
             return m_stmt;
@@ -2075,6 +2090,11 @@ InboundTableMapperIterator i(input, mapper);
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text through a statement of the connection");
             }
             if (!m_stmt)
                 initStatement();
@@ -2269,6 +2289,11 @@ InboundTableMapperIterator i(input, mapper);
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text on the connection of the object");
+            }
             return m_table.getDatasource();
         }
 
@@ -2393,6 +2418,11 @@ printf("%Y\n", m.getDataRows());
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
+            }
+            # code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
+                    "SQL text on the connection of the object");
             }
             return m_ds;
         }

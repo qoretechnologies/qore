@@ -517,6 +517,9 @@ struct DLLLOCAL qore_fs_security_private {
     //! the raw datasource policy of the QoreSandboxManager (see QoreSandboxManager::setRawDatasourcePolicy()); kept
     //! here for the same reason (qore#8320)
     std::atomic<bool> raw_datasource_allowed{false};
+    //! the raw SQL policy of the QoreSandboxManager (see QoreSandboxManager::setRawSqlPolicy()); kept here for the
+    //! same reason (qore#9135)
+    std::atomic<bool> raw_sql_allowed{true};
     //! the enforcement level of the QoreSandboxManager (see QoreSandboxManager::setEnforcementLevel()); kept here for
     //! the same reason
     std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
@@ -2621,6 +2624,35 @@ bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
     return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire);
 }
 
+namespace {
+//! true once any manager denied raw SQL: until then every caller may give it, and the check costs nothing (qore#9135)
+std::atomic<bool> qore_raw_sql_denied{false};
+}
+
+void QoreSandboxManager::setRawSqlPolicy(bool allow) {
+    if (!allow) {
+        qore_raw_sql_denied.store(true, std::memory_order_release);
+    }
+    fs_mgr.priv->raw_sql_allowed.store(allow, std::memory_order_release);
+}
+
+bool QoreSandboxManager::getRawSqlPolicy() const {
+    // the manager's own setting (also a composition's: trusted code can refuse it for a composition)
+    if (!fs_mgr.priv->raw_sql_allowed.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // a composition allows it only if every member does, and an empty one denies
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (!member->getRawSqlPolicy()) {
+                return false;
+            }
+        }
+        return !members->empty();
+    }
+    return true;
+}
+
 bool QoreSandboxManager::getRawDatasourcePolicy() const {
     // the effective policy: a manager that allows uncontrolled APIs allows raw datasources, as the uncontrolled APIs
     // reach any database (JDBC, Python); a composition allows them only if every member does, and an empty one denies
@@ -3344,6 +3376,7 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("uncontrolled_api_policy", getUncontrolledApiPolicy(), xsink);
     // the stored setting, not the effective policy (qore#8320)
     config->setKeyValue("raw_datasource_policy", getRawDatasourcePolicySetting(), xsink);
+    config->setKeyValue("raw_sql_policy", getRawSqlPolicy(), xsink);
     config->setKeyValue("enforcement_level", static_cast<int64>(getEnforcementLevel()), xsink);
 
     return config.release();
@@ -3459,6 +3492,8 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw
     // datasources copies as denying them (qore#8320)
     result->setRawDatasourcePolicy(getRawDatasourcePolicySetting());
+    // the raw SQL policy: a copy of a composition allows it only if every member does (qore#9135)
+    result->setRawSqlPolicy(getRawSqlPolicy());
     // the effective enforcement level, fixed if this manager's is: a copy is never looser
     result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
     result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
@@ -4786,6 +4821,30 @@ std::string qore_caller_program_isolation_domain() {
         domain = QoreSandboxComposition::MixedIsolationDomain;
     }
     return domain;
+}
+
+bool qore_caller_program_allows_raw_sql() {
+    // no manager has denied it: every caller may give it
+    if (!qore_raw_sql_denied.load(std::memory_order_acquire)) {
+        return true;
+    }
+    try {
+        // the code is decided as for qore_caller_program_isolation_domain(): code that restricted code created or
+        // declared, which runs in another Program, as the code that it acts for
+        const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
+            || qore_calling_class_is_restricted();
+        QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();
+        if (!pgm) {
+            // every sandbox that governs the code that runs must allow it
+            return qore_thread_sandbox_allows_raw_sql();
+        }
+        // the sandbox that governs the Program's code (referenced); a composition allows it only if every member does
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*pgm)->getSandboxManagerRef(), nullptr);
+        return !*sm || sm->getRawSqlPolicy();
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        return false;
+    }
 }
 
 int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink) {

@@ -9791,14 +9791,18 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         that it was only lent it gives none, as such an object gives it no connection either.  The code of a %Program
         that the sandboxes of several tenants govern, whose domain is not known, is decided as the code of a tenant
         (fails closed).  Other code may give SQL text unless a sandbox restricts it
-        (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as before (qore#6578).
+        (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as before (qore#6578).  Code
+        whose sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
+        read with @ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()") gives
+        none, also on a connection that it owns.
 
         This is the rule of the library's SQL text paths that take SQL text from the code that the library acts for
         (the DbDataProvider module, see sqlutil_check_caller_sql()); the methods of SqlUtil objects that run SQL that
         the caller gives or that give the connection (\c tryExec*(), \c getDatasource(), \c getStatement*()) decide
         the same owner rule (sqlutil_caller_owns_object_connection()) in the method itself, with the frame of their
         caller, so that the code of the library that calls them for its caller is not refused (see
-        @ref sqlutil_sandbox_connection_owner).  It reveals only whether
+        @ref sqlutil_sandbox_connection_owner), and refuse SQL text to code whose sandbox refuses it with this
+        function, through sqlutil_check_caller_sql_text().  It reveals only whether
         the calling code may give SQL text on the connection.
 
         @param owner the ID of the Program whose code owns the object that the SQL text is given to (see
@@ -9814,6 +9818,10 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.11.0
     */
     public bool sub sqlutil_caller_may_give_sql(*int owner, *Qore::SQL::AbstractDatasource ds) {
+        # code whose sandbox refuses SQL text gives none, also on a connection that it owns (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            return False;
+        }
         # the code of a tenant: where it may use the connection (qore#8977, qore#9135)
         if (sqlutil_caller_is_tenant_code()) {
             return sqlutil_caller_owns_object_connection(owner, ds);
@@ -9850,6 +9858,10 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     */
     public nothing sub sqlutil_check_caller_sql(*int owner, *Qore::SQL::AbstractDatasource ds, string what) {
         if (!sqlutil_caller_may_give_sql(owner, ds)) {
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot give %s: it is SQL text, "
+                    "which the database runs as it is (SandboxManager::setRawSqlAllowed())", what);
+            }
             if (sqlutil_caller_is_tenant_code()) {
                 throw "DB-SANDBOX-ERROR", sprintf("code of a tenant cannot give %s through an object that it was only "
                     "lent: it is SQL text, which the database runs as it is, on a connection that the tenant may not "
@@ -9859,6 +9871,77 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
                 "database runs as it is", what);
         }
     }
+
+    #! Throws \c DB-SANDBOX-ERROR if a method of the library that takes or gives SQL text may not take it from its caller (for the library)
+    /** The methods of the library that run SQL text that their caller gives (\c tryExec*(), \c doDrop()), that take
+        the source of a trigger, a check constraint, a function, a procedure or a column operator, or that give the
+        connection or a statement on it, on which any SQL runs (\c getDatasource(), \c getStatement*(),
+        \c getRowIterator*()), call it when the sandboxes of the calling code refuse it SQL text
+        (@ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()"), with their
+        immediate caller, which they read themselves: the library's own code (a structured operation of a table, a
+        schema, a mapper or a data provider, which writes its SQL itself) is not refused, and any other caller is
+        decided by sqlutil_caller_may_give_sql(), which refuses SQL text to such code (see
+        @ref sqlutil_sandbox_raw_sql_policy).  A caller that the sandboxes allow SQL text is decided by the owner rule of
+        the method itself.  The function is for the classes of the library: an application does not call it
+
+        @param owner the ID of the Program whose code owns the object
+        @param ds the connection of the object, if known
+        @param caller the immediate caller of the method (see
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), as the method got it
+        @param what what the caller gives or takes, for the error message (ex: \c "an SQL statement to execute")
+
+        @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text, and the method's immediate caller is
+        not library code
+
+        @since %SqlUtil 3.11.0
+    */
+    public nothing sub sqlutil_check_caller_sql_text(*int owner, *Qore::SQL::AbstractDatasource ds,
+            *hash<ImmediateCallerInfo> caller, string what) {
+        # the library's own code, which writes the SQL itself or acts for its caller (qore#9135)
+        if (caller && caller.library && !caller.restricted) {
+            return;
+        }
+        # the one rule of SQL text that the caller gives (qore#9135)
+        if (sqlutil_caller_may_give_sql(owner, ds)) {
+            return;
+        }
+        # code that the sandboxes allow SQL text: the owner rule of the method decides (qore#8977)
+        if (SandboxManager::isCallerRawSqlAllowed()) {
+            return;
+        }
+        sqlutil_check_caller_sql(owner, ds, what);
+    }
+
+    #! The methods of the library's table and database objects that take or give SQL text
+    /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers refuse them in their
+        \c methodGate() to code whose sandbox refuses SQL text, as the methods refuse their own callers (see
+        sqlutil_check_caller_sql_text()); the structured operations are not in the list
+
+        @since %SqlUtil 3.11.0
+    */
+    public const SqlTextMethods = {
+        "addCheckConstraint": True,
+        "addCustomCopOperator": True,
+        "addTrigger": True,
+        "addTriggerFunction": True,
+        "doDrop": True,
+        "getAddCheckConstraintSql": True,
+        "getAddTriggerSql": True,
+        "getAlignFunctionSql": True,
+        "getAlignProcedureSql": True,
+        "getDatasource": True,
+        "getRowIterator": True,
+        "getRowIteratorNoExec": True,
+        "getStatement": True,
+        "getStatementNoExec": True,
+        "getStatementNoExecWithInfo": True,
+        "getStatementWithInfo": True,
+        "makeFunction": True,
+        "makeProcedure": True,
+        "tryExec": True,
+        "tryExecArgs": True,
+        "tryExecRaw": True,
+    };
 
     # a datasource that the host lent with sqlutil_lend_datasource() (qore#8977); not public
     class SqlUtilLentDatasource {
