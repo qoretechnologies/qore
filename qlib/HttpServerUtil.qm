@@ -269,8 +269,14 @@ list<string> types = http_split_list(accept);
       a gRPC method of restricted code, or the default of the \c TemplateManager) takes the options as a parameter, or
       has no declaration to apply
     - the user information of the request URI and the query parameters that the platform consumed
-      (@ref HttpServer::HttpRequestFilterOptions::platform_query_params "platform_query_params") are removed from the
-      paths and the request URI
+      (@ref HttpServer::HttpRequestFilterOptions::platform_query_params "platform_query_params"; the authenticator of
+      the handler declares them with
+      @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()",
+      with the same rules as for its header fields: a trusted authenticator only, recorded by the handler, and a
+      declaration that cannot be read refuses the request) are removed from the request URI (\c request-uri of
+      \c header-info), the paths of the request context (\c orig_path, \c raw_path, \c masked_path, the path of
+      \c url) and the paths of the request header fields (\c path, \c method_path), on HTTP/1.x, HTTP/2 and
+      HTTP/3, also for stream requests and WebSocket upgrade requests
     - the \c Authorization field is given only to a handler that authenticates the requests of its own endpoint: it
       has no authenticator, or a @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator", and it opts in
       to receive the field
@@ -371,6 +377,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
+      "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
+      names are removed from the request that the code of a restricted %Program gets (see
+      @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
       "AbstractHttpRequestHandler::upgradeAbandoned()",
       called once for a protocol upgrade or dedicated connection that the handler answered for but that was never
@@ -3309,6 +3319,34 @@ public class AbstractAuthenticator {
     *list<string> getPlatformCredentialHeaders() {
     }
 
+    #! Returns the names of the query parameters of the request that carry credentials that the platform's
+    #! authentication reads
+    /** The code that a restricted sandbox governs gets the request without the credentials of the request (see
+        @ref httpserverutil_request_credentials); the query parameters returned here, such as an access token that a
+        client that cannot set header fields gives in the request target, are removed from the query strings of the
+        request URI (\c request-uri of the header information), of the paths of the request context (\c orig_path,
+        \c raw_path, \c masked_path and the path of \c url) and of the paths of the request header fields (\c path,
+        \c method_path), on every protocol (HTTP/1.x, HTTP/2 and HTTP/3) and for the stream requests and the
+        WebSocket upgrade requests that the handler serves for that code (see
+        @ref HttpServer::HttpRequestFilterOptions::platform_query_params "platform_query_params").  Trusted code
+        still gets them.
+
+        The names are compared without regard to case with the percent-decoded names of the parameters; empty names
+        are ignored.  The same rules as for getPlatformCredentialHeaders() apply: only the names of an authenticator
+        of trusted code are honoured, whether or not the request was authenticated; an authenticator of a class of a
+        restricted %Program declares none; the request fails closed if this method raises an exception, or it cannot
+        be decided whether the authenticator is of restricted code (\c HTTP-AUTHENTICATOR-ERROR); and a name that the
+        handler has withheld stays withheld for the handler, also after its authenticator is replaced or removed.
+        The names are not secret.
+
+        @return the names of the query parameters that carry credentials that the platform's authentication reads; by
+        default none
+
+        @since HttpServerUtil 1.6
+    */
+    *list<string> getPlatformCredentialQueryParams() {
+    }
+
     #! called to check if the connection requires authentication
     /** @return @ref True "True" if authentication is enabled, @ref False "False" if not (@ref False "False" is the
         default value returned)
@@ -4384,7 +4422,9 @@ public hashdecl HttpRequestFilterOptions {
     *softlist<string> platform_headers;
 
     #! the query parameters that the platform's authentication consumed (compared without regard to case)
-    /** Removed from the query strings of the request URI and of the paths of the request context and the headers
+    /** Removed from the query strings of the request URI and of the paths of the request context and the headers;
+        the request handler sets them from the declaration of its trusted authenticator
+        (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
     */
     *softlist<string> platform_query_params;
 
@@ -6417,8 +6457,9 @@ public class AbstractHttpRequestHandler {
 
             @warning Trusted code that attaches an authenticator to a handler after the handler was created, a handler
             that code under a sandbox restriction can reach, <b>must</b> use setAuthenticator() (or give it to the
-            constructor): assigning this member directly skips the recording of the credential header fields that
-            the authenticator declares (AbstractAuthenticator::getPlatformCredentialHeaders()).  A directly assigned
+            constructor): assigning this member directly skips the recording of the credential header fields and
+            query parameters that the authenticator declares (AbstractAuthenticator::getPlatformCredentialHeaders(),
+            AbstractAuthenticator::getPlatformCredentialQueryParams()).  A directly assigned
             authenticator is recorded only when the handler is registered with the server or serves a request, so
             restricted code that clears the member in between makes the handler forget the declaration
         */
@@ -6526,10 +6567,15 @@ public class AbstractHttpRequestHandler {
         hash<string, bool> platform_names;
         #! the keys of platform_names
         *list<string> platform_list;
+        #! the (lower-case) names of the query parameters that a trusted authenticator of the handler declared as
+        #! credentials of the platform (qore#9161): only added to, as platform_names
+        hash<string, bool> platform_query_names;
+        #! the keys of platform_query_names
+        *list<string> platform_query_list;
         #! the authenticators whose declaration could not be read: each is read again, and the request is refused until
         #! it can be, whatever the member \c auth holds then
         list<AbstractAuthenticator> platform_owed();
-        #! protects the three members above
+        #! protects the five members above
         Mutex platform_lck();
     }
 
@@ -6549,10 +6595,12 @@ public class AbstractHttpRequestHandler {
         recordPlatformDeclaration(n_auth);
     }
 
-    #! Sets the authenticator of the handler, and records the credential header fields that it declares
+    #! Sets the authenticator of the handler, and records the credential header fields and query parameters that it
+    #! declares
     /** Trusted code that attaches an authenticator to a handler after it was created uses this method instead of
         assigning the public member \c auth: the declaration of the authenticator
-        (AbstractAuthenticator::getPlatformCredentialHeaders()) is then read at once, so that restricted code that
+        (AbstractAuthenticator::getPlatformCredentialHeaders(),
+        AbstractAuthenticator::getPlatformCredentialQueryParams()) is then read at once, so that restricted code that
         assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
         an authenticator that was assigned to the member is recorded when the handler is registered with the server
         or serves a request; restricted code that assigns the member in between is not prevented from
@@ -8182,41 +8230,58 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
                 # fails closed: no key is kept
             }
         }
-        # the header fields that the authenticator of trusted code reads or sets, and that it declared before
-        # (qore#8946)
-        if (*list<string> names = platformHeaderNames(configured)) {
-            opts.platform_headers = names;
+        # the header fields and the query parameters that the authenticator of trusted code reads or sets, and that it
+        # or an authenticator of the handler before it declared (qore#8946, qore#9161)
+        hash<auto> declared = platformDeclaration(configured);
+        if (declared.headers) {
+            opts.platform_headers = declared.headers;
+        }
+        if (declared.query_params) {
+            opts.platform_query_params = declared.query_params;
         }
         return opts;
     }
 
-    #! returns the lower-case names of the header fields that the trusted authenticator declares as credentials of the
-    #! platform (AbstractAuthenticator::getPlatformCredentialHeaders()), each once (qore#8946)
+    #! returns the lower-case names of the header fields and of the query parameters that the trusted authenticator
+    #! declares as credentials of the platform, each once (qore#8946, qore#9161)
     /** The argument is not of a class type, as for getRequestFilterOptionsFor(): a deleted authenticator declares
         none.  Nothing is returned for an authenticator of a restricted %Program.  Only empty names are dropped: any
-        other name can be the name of a header field that the server delivers.
+        other name can be the name of a header field or of a query parameter that the server delivers.
 
         @param configured the authenticator of the handler, which is read once
+
+        @return a hash with the keys \c headers (AbstractAuthenticator::getPlatformCredentialHeaders()) and
+        \c query_params (AbstractAuthenticator::getPlatformCredentialQueryParams()), each with the names or no value
 
         @throw HTTP-AUTHENTICATOR-ERROR the authenticator raises an exception, or it cannot be decided whether it is
         of a restricted %Program: the request is refused (fails closed)
     */
-    private:internal static *list<string> getPlatformCredentialHeaderNames(auto configured) {
+    private:internal static hash<auto> getPlatformDeclaration(auto configured) {
         *AbstractAuthenticator authenticator = configured;
         if (!authenticator) {
-            return;
+            return {};
         }
-        # one failure path for the decision whether the authenticator is of restricted code and for its declaration
-        *list<string> declared;
+        # one failure path for the decision whether the authenticator is of restricted code and for its declarations
+        *list<string> headers;
+        *list<string> query_params;
         try {
             if (SandboxManager::isFromRestrictedProgram(authenticator)) {
-                return;
+                return {};
             }
-            declared = authenticator.getPlatformCredentialHeaders();
+            headers = authenticator.getPlatformCredentialHeaders();
+            query_params = authenticator.getPlatformCredentialQueryParams();
         } catch (hash<ExceptionInfo> ex) {
-            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("the credential header fields of the authenticator of the handler "
-                "cannot be determined (%s); the request is refused", ex.err);
+            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("the credentials of the platform that the authenticator of the "
+                "handler declares cannot be determined (%s); the request is refused", ex.err);
         }
+        return {
+            "headers": AbstractHttpRequestHandler::getDeclaredNames(headers),
+            "query_params": AbstractHttpRequestHandler::getDeclaredNames(query_params),
+        };
+    }
+
+    #! returns the declared names in lower case, each once, without empty names
+    private:internal static *list<string> getDeclaredNames(*list<string> declared) {
         hash<string, bool> seen;
         list<string> rv();
         foreach string name in (declared) {
@@ -8233,16 +8298,16 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! reads the declaration of an authenticator into the names of the handler
     /** @param configured the authenticator, which is read once
 
-        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformCredentialHeaderNames()
+        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformDeclaration()
     */
     private:internal addPlatformDeclaration(auto configured) {
-        *list<string> declared = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(configured);
-        if (!declared) {
+        hash<auto> declared = AbstractHttpRequestHandler::getPlatformDeclaration(configured);
+        if (!declared.headers && !declared.query_params) {
             return;
         }
         AutoLock al(platform_lck);
         bool changed;
-        foreach string name in (declared) {
+        foreach string name in (declared.headers) {
             if (!platform_names{name}) {
                 platform_names{name} = True;
                 changed = True;
@@ -8250,6 +8315,16 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         if (changed) {
             platform_list = keys platform_names;
+        }
+        changed = False;
+        foreach string name in (declared.query_params) {
+            if (!platform_query_names{name}) {
+                platform_query_names{name} = True;
+                changed = True;
+            }
+        }
+        if (changed) {
+            platform_query_list = keys platform_query_names;
         }
     }
 
@@ -8285,7 +8360,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! records the declaration of an authenticator given to the handler, without failing
     /** Called when an authenticator is given to the handler (the constructor and setAuthenticator()) and when the
         handler is registered with the server, before restricted code can change the member \c auth.  A declaration
-        that cannot be read is owed: the handler refuses requests until it can be read (see platformHeaderNames()).
+        that cannot be read is owed: the handler refuses requests until it can be read (see platformDeclaration()).
 
         @param configured the authenticator, which is read once
     */
@@ -8305,16 +8380,19 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! returns the names that the handler withholds as credentials of the platform: the declarations of its
-    #! authenticator and of the authenticators that it was given, which stay recorded (qore#8946)
+    #! authenticator and of the authenticators that it was given, which stay recorded (qore#8946, qore#9161)
     /** The names are only added to: restricted code that assigns or removes the member \c auth does not shrink them,
         and an authenticator whose declaration could not be read is read again until it can be, so that the request
         fails closed also after the member was changed.
 
         @param configured the authenticator of the handler, which is read once
 
-        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformCredentialHeaderNames()
+        @return a hash with the keys \c headers (the lower-case names of the header fields) and \c query_params (the
+        lower-case names of the query parameters), each with the names or no value
+
+        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformDeclaration()
     */
-    private:internal *list<string> platformHeaderNames(auto configured) {
+    private:internal hash<auto> platformDeclaration(auto configured) {
         list<AbstractAuthenticator> owed;
         {
             AutoLock al(platform_lck);
@@ -8334,7 +8412,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             }
         }
         AutoLock al(platform_lck);
-        return platform_list;
+        return {
+            "headers": platform_list,
+            "query_params": platform_query_list,
+        };
     }
 
     #! returns the credential trailer fields that the code serving a filtered request of this handler gets: those
@@ -8369,7 +8450,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! returns the trailer fields that the code serving a filtered request of this handler never gets, whatever the
     #! options of the handler keep: the credential header fields that its trusted authenticator declares (qore#8946)
     private:internal *hash<string, bool> getTrailerWithheld() {
-        *list<string> names = platformHeaderNames(requestAuthenticator());
+        *list<string> names = platformDeclaration(requestAuthenticator()).headers;
         if (!names) {
             return;
         }

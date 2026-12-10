@@ -1869,6 +1869,11 @@
     was never started, so that the handler can release what it reserved for it
     (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
 
+    @par Trusted Authenticators Name the Credential Query Parameters That Restricted Handlers Do Not Get
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"
+    names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
+    every protocol (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
