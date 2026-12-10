@@ -171,17 +171,18 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
             hash<string, hash<RestSchemaFlatFieldInfo>> flat =
                 action_set.getOperationEx(table.create_action).getFlatMap();
             foreach string name in (table.create_scope_options) {
-                if (!flat.hasKey(name)) {
-                    throw "REST-SCHEMA-RECORD-ERROR", sprintf("create scope %y is not an option of %y",
-                        name, table.create_action);
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(name) || !flat.hasKey(name)) {
+                    throw "REST-SCHEMA-RECORD-ERROR", sprintf("create scope %s is not an option of %y",
+                        DataProvider::AbstractDataProvider::getErrorName(name), table.create_action);
                 }
             }
         }
         foreach hash<auto> entry in (table.action_id_options.pairIterator()) {
             if (!inlist(entry.key, (table.get_action, table.update_action, table.delete_action))
+                    || DataProvider::AbstractDataProvider::isEncodingInvalid(entry.value)
                     || !action_set.getOperationEx(entry.key).getFlatMap().hasKey(entry.value)) {
-                throw "REST-SCHEMA-RECORD-ERROR", sprintf("invalid identity option %y for action %y",
-                    entry.value, entry.key);
+                throw "REST-SCHEMA-RECORD-ERROR", sprintf("invalid identity option %s for action %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(entry.value), entry.key);
             }
         }
         foreach string action in (table.id_list_actions) {
@@ -192,9 +193,10 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         }
         foreach hash<auto> entry in (table.write_list_options.pairIterator()) {
             if (!inlist(entry.key, (table.create_action, table.update_action))
+                    || DataProvider::AbstractDataProvider::isEncodingInvalid(entry.value)
                     || !action_set.getOperationEx(entry.key).getFlatMap().hasKey(entry.value)) {
-                throw "REST-SCHEMA-RECORD-ERROR", sprintf("invalid write list option %y for action %y",
-                    entry.value, entry.key);
+                throw "REST-SCHEMA-RECORD-ERROR", sprintf("invalid write list option %s for action %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(entry.value), entry.key);
             }
         }
         if (table.check_write_identity && !table.get_action.val()) {
@@ -266,10 +268,10 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
                 }
             }
             foreach hash<auto> i in (table.write_field_map.pairIterator()) {
-                if (!write_opts{i.value}) {
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value) || !write_opts{i.value}) {
                     throw "REST-SCHEMA-RECORD-ERROR", sprintf("the write field mapping sends record field "
-                        "%y as option %y, which neither the create nor the update action declares; known "
-                        "write options: %y", i.key, i.value, sort(keys write_opts));
+                        "%y as option %s, which neither the create nor the update action declares; known "
+                        "write options: %y", i.key, DataProvider::AbstractDataProvider::getErrorValue(i.value), sort(keys write_opts));
                 }
             }
         }
@@ -441,9 +443,9 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     #! Checks that the listing action declares an option the table sends it
     private static checkOption(hash<RestSchemaRecordTableInfo> table,
             hash<string, hash<RestSchemaFlatFieldInfo>> flat, string option, string what) {
-        if (!exists flat{option}) {
-            throw "REST-SCHEMA-RECORD-ERROR", sprintf("%s names option %y, which listing action %y does not "
-                "declare; options: %y", what, option, table.list_action, sort(keys flat));
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(option) || !exists flat{option}) {
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("%s names option %s, which listing action %y does not "
+                "declare; options: %y", what, DataProvider::AbstractDataProvider::getErrorName(option), table.list_action, sort(keys flat));
         }
     }
 
