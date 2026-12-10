@@ -7,6 +7,9 @@
 
 %modern
 
+# the child loads the modules of this tree, not those of the environment
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
 %requires DataProvider
 
 #! Supplies the same UTF-8 test values before and after the change to source literal encoding (#6816)

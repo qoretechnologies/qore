@@ -6,6 +6,9 @@
 
 %modern
 
+# the child loads the modules of this tree, not those of the environment
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
 %requires DataProvider
 
 printf("module: %s\n", get_module_hash().DataProvider.filename =~ /\.qmod$/ ? "qmod" : "source");
