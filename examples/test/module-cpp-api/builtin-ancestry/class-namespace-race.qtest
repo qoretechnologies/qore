@@ -71,11 +71,15 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         assertTrue(h.paused);
         # the root namespace waited for the reader before it was destroyed
         assertTrue(h.teardown_waited);
-        # the reader used the namespace before the root namespace took the write lock and before the teardown ended
+        # the reader continued under the read lock before the root namespace took the write lock and before the
+        # teardown ended
         assertTrue(h.used_before_write_lock);
         assertTrue(h.used_before_teardown_end);
-        # the static method was found under the lock
-        assertTrue(h.static_found);
+        # the root namespace cleared the namespace of the class before it waited for the reader, which found it gone
+        # when it continued and did not use it; a class whose Program has been deleted has no static methods to find
+        # (qore#8592), as for a lookup made after the deletion (as enteredLookupTest() of
+        # qore/classes/Program/decl-owner-lifetime/decl-owner-lifetime.qtest)
+        assertFalse(h.static_found);
         assertEq("", h.path_after);
     }
 
