@@ -1625,6 +1625,14 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
     A host that attaches a sandbox only for its resource limits, interrupts or I/O policy, and trusts the code to use
     uncontrolled APIs, allows them.
 
+    A sandbox that allows uncontrolled APIs and whose filesystem or network policy restricts the code (see
+    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies allow
+    access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class themselves, as
+    their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and their module commands are
+    refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code with the uncontrolled runtimes
+    therefore also allows the file system and the network (as in the example below), or runs the infrastructure that
+    uses them in a system-policy call.
+
     @warning allowing uncontrolled APIs trusts the code with the whole process: the runtimes that they give access to
     (Java, Python, JavaScript) reach files, processes, the network and the data of every %Program in the process
     without any sandbox seeing it; never allow them for code that is not trusted, such as the code of a tenant (see
@@ -1664,7 +1672,11 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     value (user, password, database, host, port) or an option that chooses the target.  A sandbox that denies it (the
     default) refuses such a connection when it is opened, also when trusted code opens it later
     (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
-    APIs (setUncontrolledApiPolicy()) allows raw datasources effectively, as uncontrolled APIs reach any database.
+    APIs (setUncontrolledApiPolicy()) and restricts neither the file system nor the network allows raw datasources
+    effectively, as uncontrolled APIs reach any database; one that restricts either refuses the code the uncontrolled
+    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies,
+    as it does for code that its own parse options (or those of the code that it acts for) restrict from files, the
+    network or external processes.
     When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
     See @ref sandbox_raw_datasources.
 
@@ -1696,8 +1708,10 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 }
 
 //! Returns whether code that the sandbox governs may choose the connection target of a datasource
-/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy()) or the sandbox allows
-    uncontrolled APIs; for a composition, @ref Qore::True "True" only if every member does
+/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy(); for a composition, the
+    setting of every member), or if the sandbox allows uncontrolled APIs and restricts neither the file system nor the
+    network (for a composition, every member allows them and none restricts either); see
+    @ref uncontrolled-api-restriction-classes
 
     @since %Qore 3.0
 */
@@ -4676,7 +4690,11 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 
 //! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
 /** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
-    sandbox governs the code or every governing sandbox allows them (setRawDatasourcePolicy()), and the code is not
+    sandbox governs the code, every governing sandbox allows them (setRawDatasourcePolicy()), or the code may use
+    uncontrolled APIs (isUncontrolledApiAllowed()), no governing sandbox restricts the file system or the network, and
+    neither its parse options nor those of the code that it acts for restrict files, the network or external processes
+    (see @ref uncontrolled-api-restriction-classes); the confinements of SandboxManager::callWithFilesystemRoot() do
+    not count as such a restriction, as the code inside them may still use uncontrolled APIs; and the code is not
     restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an
     early, clear error before it creates a datasource from a target that its caller gave; the check when the
     datasource connects is the boundary.

@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module whose code issues a module command for the code that calls it (qore#7832): a command that its
+# handler issues inside a policy barrier runs in this module's Program, which no sandbox governs, so only the classes of
+# the outer command's issuer refuse it; see uncontrolled-api-sandbox-classes.qtest
+
+%modern
+
+%requires uncontrolledenforce
+
+module UncontrolledApiCmdLib {
+    version = "1.0";
+    desc = "test library module that issues a module command for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "MODULES";
+}
+
+#! issues \c nested-barrier to the \c uncontrolledenforce module for its own Program
+public string sub uncontrolled_cmd_lib_nested_barrier() {
+    Program::issueModuleCmd("uncontrolledenforce", "nested-barrier");
+    return "ok";
+}

@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
+    Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
+    uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
+    \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -2186,6 +2192,12 @@
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
     @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
+    @par Module API for Runtimes That Enforce Restriction Classes
+    A module declares the restriction classes that its runtime enforces (\c qore_module_declare_enforced_domains(),
+    \c QoreClass::setEnforcedDomains(), additive in module API 2.4, \c QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT) and
+    records its callers with \c QoreCallerRestrictionSnapshot (see @ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as

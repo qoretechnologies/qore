@@ -1802,8 +1802,10 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
 */
 DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr,
         bool past_trusting = true);
-//! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
-//! qore_thread_sandbox_allows_uncontrolled_apis()
+//! returns true if every sandbox that governs the code of the thread allows raw datasources in its setting (qore#8320),
+//! or if the code may use uncontrolled APIs with no restriction class restricted by its sandboxes
+//! (qore_thread_sandbox_uncontrolled_api_state()) or by its parse options and those of the code that it acts for
+//! (qore_get_caller_restricted_domains()) (qore#7832); see qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
@@ -1822,6 +1824,18 @@ DLLLOCAL QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager*
     (SandboxManager::callWithFilesystemRoot()) are combined with its result
 */
 DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
+
+//! Returns the manager (referenced) whose raw datasource policy applies to the code, or nullptr (qore#8320, qore#7832)
+/** \a policy (referenced again) if the thread has no confinement of a call (SandboxManager::callWithFilesystemRoot()),
+    otherwise the policy of the code without the confinements, failing closed as the policy does: the file rules of a
+    confinement are not a restriction class for raw datasources (QoreSandboxManager::getRawDatasourcePolicy()), as the
+    code inside it may still use uncontrolled APIs.  Returns nullptr if no policy governs the code (with or without a
+    confinement), or if the lookup cannot allocate; the caller then applies the decision of the walk
+    (qore_thread_sandbox_allows_raw_datasources()), which leaves out the confinements too
+
+    @param policy the policy manager of the code (qore_find_thread_sandbox_policy_manager_ref()), or nullptr
+*/
+DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_raw_policy_manager_ref(QoreSandboxManager* policy) noexcept;
 
 #ifdef DEBUG
 //! Returns \a sm, or nullptr with its reference released while a debug hook drops the policy of the thread
@@ -2837,18 +2851,36 @@ private:
 */
 class RuntimeConfig;
 
+//! The effective parse options of the context that created a call reference value
+/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions().  A reference that module code creates while it
+    runs with the restrictions of a sandboxed caller runs with the domains that its module declares
+    (qore_relieve_module_declared_domains(), qore#8523): \c po has that relief, \c class_po does not.  The restriction
+    classes of an uncontrolled API are checked against \c class_po: a class that the module declares does not lift
+    the class that the caller imposes (qore#7832), also through a reference that the module hands out.
+*/
+struct QoreCallRefCreatorOptions {
+    //! the options that the functional domains of a call through the reference are checked against
+    QoreParseOptions po;
+    //! the options before the relief of \c po; the same as \c po if no relief applied
+    QoreParseOptions class_po;
+
+    DLLLOCAL bool operator==(const QoreCallRefCreatorOptions& o) const {
+        return po == o.po && class_po == o.class_po;
+    }
+};
+
 class QoreCallReferenceCallHelper {
 public:
     //! marks the next call on the thread of \a rc with the given arguments as the call of a call reference created
-    //! with \a creator_po
-    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked; the call is
+    //! with \a creator
+    /** if \a creator is nullptr (a reference that its own code calls in place), nothing is marked; the call is
         marked as one that library code makes for other code if library code calls a reference that the code of
         a library module did not create (\a creator_library; qore#9172), or if the call of such a reference runs with
         the call Program context of a library module, \a call_pgm (a function reference that builtin code made in a
         library's Program)
     */
     DLLLOCAL QoreCallReferenceCallHelper(RuntimeConfig& rc, const QoreListNode* args,
-            const QoreParseOptions* creator_po, bool creator_library,
+            const QoreCallRefCreatorOptions* creator, bool creator_library,
             const QoreProgram* call_pgm = nullptr);
     DLLLOCAL ~QoreCallReferenceCallHelper();
 
@@ -2857,7 +2889,7 @@ public:
 
 private:
     RuntimeConfig* rc = nullptr;
-    const QoreParseOptions* old_po = nullptr;
+    const QoreCallRefCreatorOptions* old_creator = nullptr;
     const QoreListNode* old_args = nullptr;
     bool old_foreign = false;
 };
@@ -2881,7 +2913,7 @@ public:
 
 private:
     RuntimeConfig& rc;
-    const QoreParseOptions* saved_po;
+    const QoreCallRefCreatorOptions* saved_creator;
     const QoreListNode* saved_args;
     const QoreListNode* args;
     bool saved_foreign;
@@ -4837,6 +4869,147 @@ DLLLOCAL const char* get_module_context_name();
 DLLLOCAL const char* qore_get_new_member_owner_module();
 DLLLOCAL const char* set_module_context_path(const char* p);
 DLLLOCAL const char* get_module_context_path();
+
+//! the declaration state of the init function of a binary module that runs on the thread (qore#7832)
+/** see qore_module_declare_enforced_domains(); a frame of its own for each module initialization, so that a module that
+    an init function loads does not see the declaration of the module that loads it
+*/
+struct QoreModuleInitEnforcementFrame {
+    //! the feature name of the module
+    const char* feature;
+    //! the declared restriction classes
+    int64 enforced = 0;
+    //! true once the module has declared
+    bool declared = false;
+    //! true once a builtin class or builtin function variant was created in the frame
+    bool created = false;
+
+    DLLLOCAL QoreModuleInitEnforcementFrame(const char* feature) : feature(feature) {
+    }
+};
+
+//! makes a module initialization frame current on the thread while a binary module's init function runs (qore#7832)
+/** The default enforced restriction classes of the builtins created in it are 0 until the module declares them
+*/
+class QoreModuleInitEnforcementHelper {
+public:
+    DLLLOCAL QoreModuleInitEnforcementHelper(QoreModuleInitEnforcementFrame& frame);
+    DLLLOCAL ~QoreModuleInitEnforcementHelper();
+
+    QoreModuleInitEnforcementHelper(const QoreModuleInitEnforcementHelper&) = delete;
+    QoreModuleInitEnforcementHelper& operator=(const QoreModuleInitEnforcementHelper&) = delete;
+
+private:
+    QoreModuleInitEnforcementFrame* old_frame;
+    int64 old_enforced;
+    const char* old_context;
+    bool active;
+};
+
+//! returns the default enforced restriction classes of a builtin class or builtin function variant created now on the
+//! thread, and records in the current module initialization frame that a builtin was created (qore#7832)
+/** 0 outside a module initialization that declared classes and outside a QoreModuleEnforcementScope, and for a
+    builtin created in another module context than the one that the initialization or the scope started in (fail
+    closed)
+
+    Not inlined: called once for each builtin variant made, from the member initializers of many constructors, and once
+    for each builtin class made (QoreClass.cpp), in module initialization, not a hot path; inlined there, its copies
+    took GCC's unit growth budget of the single compilation unit (--param inline-unit-growth) from hot inline candidates
+    (qore#7832: qore_var_rwlock_priv::unlock() into AutoVLock::del(), +5 Ir on a member write)
+*/
+DLLLOCAL QORE_INTERN_NOINLINE int64 qore_module_take_ambient_enforced_domains();
+
+//! makes \a enforced the default enforced restriction classes of the builtins created on the thread, outside any
+//! module initialization frame, for a QoreModuleEnforcementScope; \a active is false if the thread has no data
+DLLLOCAL void qore_module_enforcement_push_scope(int64 enforced, void*& old_frame, int64& old_enforced,
+        const char*& old_context, bool& active);
+//! restores what qore_module_enforcement_push_scope() replaced
+DLLLOCAL void qore_module_enforcement_pop_scope(void* old_frame, int64 old_enforced, const char* old_context);
+
+//! applies the restriction classes \a enforced to the builtins that the thread creates while the object exists, in the
+//! current module context (the core's own builtins: every class, as they run no foreign code; qore#7832)
+class QoreModuleEnforcementDefaultHelper {
+public:
+    DLLLOCAL QoreModuleEnforcementDefaultHelper(int64 enforced) {
+        qore_module_enforcement_push_scope(enforced, old_frame, old_enforced, old_context, active);
+    }
+
+    DLLLOCAL ~QoreModuleEnforcementDefaultHelper() {
+        if (active) {
+            qore_module_enforcement_pop_scope(old_frame, old_enforced, old_context);
+        }
+    }
+
+    QoreModuleEnforcementDefaultHelper(const QoreModuleEnforcementDefaultHelper&) = delete;
+    QoreModuleEnforcementDefaultHelper& operator=(const QoreModuleEnforcementDefaultHelper&) = delete;
+
+private:
+    void* old_frame;
+    int64 old_enforced;
+    const char* old_context;
+    bool active;
+};
+
+//! returns the restriction classes (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the sandboxes that govern the
+//! code running on the thread restrict (qore#7832)
+/** FILESYSTEM if a governing manager's file-system policy restricts (QoreSandboxManager::filesystemRestricts()),
+    NETWORK if its network policy does (networkRestricts()); sandboxes have no process policy.  The managers are
+    resolved as for qore_thread_sandbox_allows_uncontrolled_apis(), with the restriction of the code (a trusted
+    manager of a Program does not end the walk, qore#8947): \a policy true honours a policy barrier and a
+    system-policy capability of trusted code.  0 when no sandbox manager exists (qore#7374).  Allocates nothing
+*/
+DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_restricted_classes(bool policy);
+
+//! returns -1 if the sandboxes that govern the code running on the thread refuse uncontrolled APIs, otherwise the
+//! restriction classes that they restrict (qore#7832)
+/** One walk of the governing managers for the answers of qore_thread_sandbox_allows_uncontrolled_apis() and
+    qore_thread_sandbox_uncontrolled_api_restricted_classes(), for the per-call check of an uncontrolled API, with the
+    restriction of the code as qore_thread_sandbox_allows_uncontrolled_apis() resolves it by default: a trusted
+    manager of a Program does not end the walk, and the work that such code continues for restricted code is refused
+    them (qore#8947).  0 on a thread that %Qore does not know, as those functions answer there, and when no sandbox
+    manager exists (qore#7374).
+    Allocates nothing.  Policy checks use qore_sandbox_uncontrolled_api_state(), which applies the fail-closed rule
+    of an unresolved policy as qore_sandbox_allows_uncontrolled_apis() does
+
+    @param policy true to honour a policy barrier and a system-policy capability of trusted code
+    @param found if not nullptr, set to true if the walk visited a manager, as for
+    qore_thread_sandbox_allows_uncontrolled_apis()
+    @param past_trusting true (the default) to resolve the restriction of the code as described above; false for the
+    sandbox of the code alone, where a Program's own manager that governs alone ends the walk also if it trusts
+    uncontrolled APIs, and the work that the code continues for restricted code is not refused (the raw datasource
+    policy, an I/O policy of the code's own sandbox: qore_thread_sandbox_allows_raw_datasources())
+*/
+DLLLOCAL int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found = nullptr,
+        bool past_trusting = true);
+
+//! returns -1 if the sandboxes that govern the calling code refuse uncontrolled APIs, otherwise the restriction
+//! classes that they restrict (qore#7832)
+/** Resolved as qore_sandbox_allows_uncontrolled_apis() resolves the governing managers for \a purpose, with its
+    fail-closed rule (issue #6942): the code of a Program that a policy governs whose policy cannot be resolved is
+    refused uncontrolled APIs (-1).  Allocates nothing
+*/
+DLLLOCAL int64 qore_sandbox_uncontrolled_api_state(QoreSandboxManagerHelper::Purpose purpose);
+
+//! returns true if \a pgm is the Program of a library module that its module header trusts with uncontrolled APIs: it
+//! is trusted with the restriction classes that they reach (qore#7832)
+DLLLOCAL bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm);
+
+//! returns the restriction classes that the code of \a code_pgm is relieved of for uncontrolled APIs at run time
+//! (qore#7832)
+/** For the Program of a library module that its header trusts with uncontrolled APIs: the classes that its own Program
+    has (inherited from the code that loaded the module first) and that the restrictions that its code inherits from
+    its caller do not impose (for a sandboxed caller, whose restrictions are composed with the module's, only the
+    file-system and network classes, which module code takes from its own Program); 0 for any other Program, and for
+    code that another Program compiled (qore#7202)
+*/
+DLLLOCAL int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm);
+
+//! returns the names of the restriction classes in \a classes, for an error message (qore#7832)
+DLLLOCAL std::string qore_uncontrolled_api_class_desc(int64 classes);
+
+//! returns the note of an error message for the restriction classes \a implied_denied that refuse an uncontrolled API
+//! whose runtime does not enforce them, or an empty string if there are none (qore#7832)
+DLLLOCAL std::string qore_uncontrolled_api_denial_note(int64 implied_denied);
 
 DLLLOCAL void parse_set_try_reexport(bool tr);
 DLLLOCAL bool parse_get_try_reexport();

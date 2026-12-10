@@ -384,7 +384,8 @@ public:
         variant: against the options of the Program that the call runs in (the Program that defines a user variant,
         otherwise \a pgm), and the domains declared on a user variant against those of the code making the call, which
         is \a pgm if the call enters it first (a function that another Program defines, called in a \a pgm that is not
-        the current Program), otherwise the calling code.
+        the current Program), otherwise the calling code.  The check of a builtin variant of an uncontrolled API
+        includes the restriction classes that its runtime does not enforce (qore#7832), as that of a call does.
 
         @note Do not use this function with class methods
     */
