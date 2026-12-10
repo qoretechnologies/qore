@@ -7156,15 +7156,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         };
     }
 
-    private:internal {
-        #! The program id of the code that created the connection, for methods that return its secrets (qore#9206)
-        /** Code that a sandbox restricts, and tenants, that are not the owner are refused by
-            @ref getOAuth2Options() (see @ref Qore::SandboxManager::checkSecretAccess()).  \c transient: a deserialized
-            connection falls back to @ref getCreatorProgramId().
-        */
-        transient *int owner_pgm_id;
-    }
-
     #! creates the RestConnection connection object
     /** @param name the name of the connection
         @param description connection description
@@ -7181,7 +7172,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : HttpBasedConnection(name, description, url, attributes, AbstractRestConnection::processOptions(name, options)) {
-        owner_pgm_id = SandboxManager::getCallerProgramId();
         bindConfiguredTlsFiles(options);
         setupRest();
         captureTlsEndpointOrigins();
@@ -7206,7 +7196,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : HttpBasedConnection(config, attr) {
-        owner_pgm_id = SandboxManager::getCallerProgramId();
         bindConfiguredTlsFiles(config.opts);
         setupRest();
         captureTlsEndpointOrigins();
@@ -7388,13 +7377,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
     #! Returns the owner of the connection for subclasses that override a getter that returns secrets (qore#9206)
     /** An override of such a getter (@ref getOAuth2Options()) must check the caller itself with
-        @ref Qore::SandboxManager::checkSecretAccess() and this owner: a call to the base class's getter from the
-        override would see the override, which is library code, as its caller.
+        @ref Qore::SandboxManager::checkSecretAccess() and this owner: overrides that do not delegate to the base
+        getter bypass the base check, and when loaded as a trusted library module a delegating override is seen by the
+        base getter as library code.
 
         @return the program id of the owner of the connection, see @ref Qore::SandboxManager::checkSecretAccess()
     */
     private:hierarchy *int getSecretOwner() {
-        return owner_pgm_id ?? getCreatorProgramId();
+        return getCreatorProgramId();
     }
 
     #! Returns OAuth2 options in a standard format
@@ -7403,14 +7393,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since %RestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        SandboxManager::checkSecretAccess(owner_pgm_id ?? getCreatorProgramId(), "OAuth2 options");
+        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 options");
         return real_opts{OAuth2Options};
     }
 
     #! Processes the OAuth2 token response
-    /** @since %RestClient 2.0
+    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant and does not own the connection
+
+        @since %RestClient 2.0
     */
     hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
+        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 token response");
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
             doUpdateOptions(self, new_opts);

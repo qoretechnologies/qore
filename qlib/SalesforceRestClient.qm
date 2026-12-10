@@ -1598,8 +1598,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
         @since %SalesforceRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        # the caller of this override is the one that is checked, as the base class's getter would see this override,
-        # which is library code, as its caller (qore#9206)
+        # check the caller directly because this override does not call the base getter (qore#9206)
         SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
