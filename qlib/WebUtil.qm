@@ -2418,12 +2418,14 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     /** The server keeps a percent-encoded \c "?" of the path encoded in \c hdr.path (as \c "%3F"), so that it is
         not read as the start of a query, and a \c "%253F" of the request target decodes to \c "%3F" as well; the name
         of the resource is decoded from the path part of the raw request target (\c cx.raw_path), so that a
-        \c "%3F" names a resource with a \c "?" in its name and a \c "%253F" one with \c "%3F" (qore#9161)
+        \c "%3F" names a resource with a \c "?" in its name and a \c "%253F" one with \c "%3F" (qore#9161).  The
+        name decoded from the raw request target is given in the form of \c hdr.path, without the leading \c "/"
+        that the server removes from it, so that the URL root of the handler is found in it as in \c hdr.path
 
         @param hdr_path the path of the request (\c hdr.path)
         @param raw_path the raw request target (\c cx.raw_path), if known
 
-        @return the path of the resource, decoded, without the query of the request
+        @return the path of the resource, decoded, without the query of the request, in the form of \c hdr.path
 
         @since WebUtil 1.9
     */
@@ -2433,7 +2435,12 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
             string raw = q >= 0 ? raw_path.substr(0, q) : raw_path;
             if (raw =~ /%3f/i) {
                 try {
-                    return decode_url(raw);
+                    string name = decode_url(raw);
+                    # the server removes one leading "/" from the path of the request (hdr.path)
+                    if (name =~ /^\//) {
+                        splice name, 0, 1;
+                    }
+                    return name;
                 } catch (hash<ExceptionInfo> ex) {
                     # a target that the server refused; the path of the request is used
                 }
