@@ -69,7 +69,8 @@ MongoClient client("mongodb://user:password@localhost:27017/mydb?authSource=admi
 MongoClient client("mongodb://host1:27017,host2:27017/?replicaSet=rs0");
     @endcode
 
-    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client
+    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client; the description of an error of the parsing
+    masks the values of the URI (see @ref mongodberrors)
     @throw INVALID-ENCODING the URI is not valid text in its encoding (it is converted to UTF-8 for the driver)
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow a file named by the
     \c tlsCAFile or \c tlsCertificateKeyFile option of the URI to be read
@@ -171,12 +172,18 @@ MongoDatabase MongoClient::getDatabase(string name) {
     return new QoreObject(QC_MONGODATABASE, getProgram(), new QoreMongoDatabase(db, client->refSelf()));
 }
 
-//! Returns the connection URI string
-/** @return the MongoDB connection URI
+//! Returns the connection URI string with its credentials masked
+/** @return the MongoDB connection URI as given to the constructor, with the value of each credential replaced with
+    <tt>***</tt>: the password, the values of the \c tlsCertificateKeyFilePassword and
+    \c sslClientCertificateKeyPassword options and the value of each property of \c authMechanismProperties except
+    those that never carry secrets (the credentials of @ref mongodberrors); a property of
+    \c authMechanismProperties without a <tt>:</tt> is replaced whole.  User names, hosts and the other options are
+    given as they are.  The credentials cannot be retrieved from the client.
 
     @par Example:
     @code{.py}
-string uri = client.getUri();
+MongoClient client("mongodb://user:secret@localhost:27017/db?authSource=admin");
+string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authSource=admin"
     @endcode
 */
 *string MongoClient::getUri() [flags=CONSTANT] {

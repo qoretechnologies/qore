@@ -101,6 +101,43 @@ list<hash<auto>> docs = users.aggregate((
     MongoClient client("mongodb://host1:27017,host2:27017,host3:27017/?replicaSet=myReplicaSet");
     @endcode
 
+    @subsection mongodberrors Error Descriptions
+
+    The description of an exception for an error of the MongoDB driver gives the operation that failed, the driver's
+    error text and the error's domain and code, as in <tt>ping failed: <i>text</i> (domain 13, code 13053)</tt>.
+    The text is masked with the values of the client's connection string first, as the driver's texts can contain
+    them; each masked value is replaced with <tt>***</tt>:
+    - the credentials (the password, the values of \c tlsCertificateKeyFilePassword and its former name
+      \c sslClientCertificateKeyPassword, and the value of \c authMechanismProperties with the value of each of its
+      properties, except those that never carry secrets: \c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
+      \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE) are masked in every error text of the client
+      and of its databases, collections and cursors, as given in the connection string, percent-decoded and escaped
+      as in a JSON string, in any letter case
+    - the driver cuts a long error text to the size of its error buffer, and its structured log shortens texts to the
+      length that \c MONGODB_LOG_MAX_DOCUMENT_LENGTH gives and marks them with a final <tt>...</tt>, which can leave
+      the start of a credential at the end of the text: the end of a text of the size of the error buffer or longer,
+      and the end of a text before a final <tt>...</tt>, are masked too, whatever they are (as long as the longest
+      credential of a client, rounded up to 64 bytes), so that a text that ends with a guess cannot be used to check
+      it; a client without credentials masks no end of a text
+    - for an error in the parsing of the connection string, its other values are masked too (its scheme, its user
+      information and the values of its options), and so is each quoted part of the text that occurs in it, except an
+      option's name, as a connection string that cannot be parsed can have a credential anywhere
+    - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
+      note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
+      certificate
+
+    The driver's log messages are masked with the credentials of every client that exists, the credentials of all
+    clients at once.  This applies also to the driver's structured log, which the \c MONGODB_LOG_ALL,
+    \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
+    environment variables turn on: the module writes its entries where the driver would (\c MONGODB_LOG_PATH:
+    \c stderr, the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  The
+    first entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the
+    module's handler; it has no values of the connection string.
+
+    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string with the same
+    credentials replaced with <tt>***</tt>, where they are in it (its other parts are given as they are); the
+    credentials cannot be retrieved from a client.
+
     @section mongodbsandbox Sandboxed Code
 
     Each connection that the module makes for code that a sandbox governs is checked against the sandbox's network
