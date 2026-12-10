@@ -3859,7 +3859,7 @@ DLLLOCAL QoreListNode* split_regex_intern(QoreRegex& regex, const char* str, siz
 */
 DLLLOCAL QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size_t sl,
     const QoreEncoding* enc, bool with_separator = false, bool keep_trailing_empty = false,
-    ExceptionSink* xsink = nullptr);
+    ExceptionSink* xsink = nullptr, bool bom_stripped = false);
 DLLLOCAL QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int offset,
     ExceptionSink* xsink);
 class QoreLineTerminatorSource;

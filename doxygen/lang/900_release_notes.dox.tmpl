@@ -1821,6 +1821,12 @@
     leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
     (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
+    @par Implicit Conversion to UTF-8 Keeps a Leading U+FEFF Character
+    Implicit conversion to UTF-8 (\c +, \c sprintf(), regex matching) now keeps a leading \c U+FEFF character instead
+    of stripping it — e.g. <tt>"" + convert_encoding(chr(0xfeff) + "q", "UTF-16BE")</tt> keeps \c U+FEFF and
+    <tt>/^A/</tt> on a BOM followed by \c U+FEFF and \c "A" is @ref False — while a generic \c "UTF-16" / \c "UTF-32"
+    byte order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
+
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
     location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 used the
@@ -4041,9 +4047,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
-      \c split(), \c join(), \c strmul(), and \c + operands strip it (raising \c ENCODING-CONVERSION-ERROR for a
-      truncated code unit after a BOM or invalid generic \c + operands), BE-BOM strings compare equal to matching text,
-      and BOM-dropped or U+FEFF-led results use explicit tags (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+      \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a
+      truncated code unit after a BOM), LE-BOM parts use explicit LE tags, and BE/BOM-less parts and
+      \c convert_encoding() outputs stay generic unless they start with a BOM look-alike (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
 
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed

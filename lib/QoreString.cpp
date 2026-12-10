@@ -1438,15 +1438,68 @@ int qore_string_private::raiseGrowFailure(ExceptionSink* xsink) {
     return -1;
 }
 
+void qore_string_private::resolveGenericAfterMutationSlow(const QoreEncoding* eff_enc, bool keep_leading_bom) {
+    const QoreEncoding* enc = getEncoding();
+    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    if (!ep->isGenericUnicode()) {
+        return;
+    }
+    if (eff_enc == ep->swapped_enc) {
+        if (!keep_leading_bom || !ep->hasSwappedBom(effective_buf(), len)) {
+            encoding = eff_enc;
+        }
+        return;
+    }
+    if (!keep_leading_bom && ep->startsWithBom(effective_buf(), len)) {
+        encoding = ep->getFragmentEncoding(enc);
+    }
+}
+
+QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatGeneric(const QoreString* str,
+        ExceptionSink* xsink) {
+    // if it's not a null string
+    if (!str) {
+        return 0;
+    }
+
+    qore_encoding_private::GenericBomResolution bom;
+    if (!qore_encoding_private::resolveGenericBom(getEncoding(), effective_buf(), len, bom, xsink != nullptr, xsink)) {
+        return -1;
+    }
+    if (!str->priv->len) {
+        return 0;
+    }
+    const bool keep_leading_bom = bom.bom_len > 0;
+
+    TempEncodingHelper cstr(str, bom.eff_enc, xsink);
+    if (*xsink) {
+        return -1;
+    }
+
+    // if priv->buffer needs to be resized
+    check_char(cstr->priv->len + len + STR_CLASS_EXTRA);
+    // concatenate new string (source may be a view)
+    memcpy(ownedBuffer() + len, cstr->priv->effective_buf(), cstr->priv->len);
+    len += cstr->priv->len;
+    ownedBuffer()[len] = '\0';
+    resolveGenericAfterMutation(bom.eff_enc, keep_leading_bom);
+    return 0;
+}
+
 int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
     //printd(5, "concat() buf='%s' str='%s'\n", ownedBuffer(), str->priv->effective_buf());
+    if (getEncoding() != QCS_UTF8) {
+        return concatGeneric(str, xsink);
+    }
     // if it's not a null string
-    if (!str || !str->priv->len)
+    if (!str || !str->priv->len) {
         return 0;
+    }
 
-    TempEncodingHelper cstr(str, getEffectiveEncoding(), xsink);
-    if (*xsink)
+    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    if (*xsink) {
         return -1;
+    }
 
     // if priv->buffer needs to be resized
     check_char(cstr->priv->len + len + STR_CLASS_EXTRA);
@@ -1457,14 +1510,52 @@ int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
     return 0;
 }
 
-int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsink) {
+QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingGeneric(const QoreString* str,
+        ExceptionSink* xsink) {
     // if it's not a null string
-    if (!str || !str->priv->len)
+    if (!str) {
         return 0;
+    }
 
-    TempEncodingHelper cstr(str, getEffectiveEncoding(), xsink);
-    if (*xsink)
+    qore_encoding_private::GenericBomResolution bom;
+    if (!qore_encoding_private::resolveGenericBom(getEncoding(), effective_buf(), len, bom, xsink != nullptr, xsink)) {
         return -1;
+    }
+    if (!str->priv->len) {
+        return 0;
+    }
+    const bool keep_leading_bom = bom.bom_len > 0;
+
+    TempEncodingHelper cstr(str, bom.eff_enc, xsink);
+    if (*xsink) {
+        return -1;
+    }
+
+    // memory that cannot be allocated raises an exception and leaves the string unchanged (qore#7466)
+    if (check_char(cstr->priv->len + len + STR_CLASS_EXTRA, xsink)) {
+        return -1;
+    }
+    // concatenate new string (source may be a view)
+    memcpy(ownedBuffer() + len, cstr->priv->effective_buf(), cstr->priv->len);
+    len += cstr->priv->len;
+    ownedBuffer()[len] = '\0';
+    resolveGenericAfterMutation(bom.eff_enc, keep_leading_bom);
+    return 0;
+}
+
+int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsink) {
+    if (getEncoding() != QCS_UTF8) {
+        return concatRaisingGeneric(str, xsink);
+    }
+    // if it's not a null string
+    if (!str || !str->priv->len) {
+        return 0;
+    }
+
+    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    if (*xsink) {
+        return -1;
+    }
 
     // memory that cannot be allocated raises an exception and leaves the string unchanged (qore#7466)
     if (check_char(cstr->priv->len + len + STR_CLASS_EXTRA, xsink)) {
@@ -1545,10 +1636,11 @@ int qore_string_private::trimLeading(ExceptionSink* xsink, const intvec_t& cvec)
         i += clen;
     }
 
+    const bool keep_bom = (i == 0) && startsWithGenericBom();
     memmove(ownedBuffer(), ownedBuffer() + i, len + 1 - i);
     len -= i;
     resetOwnedAsciiPrefix();
-    resolveSwappedBomAfterMutation(eff_enc);
+    resolveGenericAfterMutation(eff_enc, keep_bom);
     return 0;
 }
 
@@ -2160,10 +2252,11 @@ void qore_string_private::splice_complex(qore_offset_t offset, ExceptionSink* xs
     }
 
     // truncate string at offset
+    const bool keep_bom = n_offset > 0 && startsWithGenericBom();
     len = n_offset;
     ownedBuffer()[len] = '\0';
     lowerOwnedAsciiPrefix(n_offset);
-    resolveSwappedBomAfterMutation(eff_enc);
+    resolveGenericAfterMutation(eff_enc, keep_bom);
 }
 
 void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num, ExceptionSink* xsink,
@@ -2256,6 +2349,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         extract->concat(ownedBuffer() + byte_offset, byte_num);
     }
 
+    const bool keep_bom = (byte_offset > 0 || byte_num == 0) && startsWithGenericBom();
     // move down entries if necessary
     if (byte_end != len)
         memmove(ownedBuffer() + byte_offset, ownedBuffer() + byte_end, sizeof(char) * (len - byte_end));
@@ -2265,7 +2359,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
-    resolveSwappedBomAfterMutation(eff_enc);
+    resolveGenericAfterMutation(eff_enc, keep_bom);
 }
 
 void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num, const QoreString* str,
@@ -2375,6 +2469,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         extract->concat(ownedBuffer() + byte_offset, byte_num);
     }
 
+    const bool keep_bom = (byte_offset > 0 || (byte_num == 0 && src_len == 0)) && startsWithGenericBom();
     // get number of entries to insert
     if (src_len > byte_num) { // make bigger
         size_t ol = len;
@@ -2397,7 +2492,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
-    resolveSwappedBomAfterMutation(eff_enc);
+    resolveGenericAfterMutation(eff_enc, keep_bom);
 }
 
 void qore_string_private::setRegexBaseOpts(QoreRegexBase& re, int opts) {
@@ -3276,13 +3371,15 @@ void QoreString::replace(size_t offset, size_t dlen, const QoreString* str, Exce
         TempEncodingHelper tmp(str, eff_enc, xsink);
         if (!tmp)
             return;
+        const bool keep_bom = offset > 0 && priv->startsWithGenericBom();
         priv->splice_simple(offset, dlen, tmp->c_str(), tmp->strlen());
-        priv->resolveSwappedBomAfterMutation(eff_enc);
+        priv->resolveGenericAfterMutation(eff_enc, keep_bom);
         return;
     }
 
+    const bool keep_bom = (offset > 0 || dlen == 0) && priv->startsWithGenericBom();
     priv->splice_simple(offset, dlen);
-    priv->resolveSwappedBomAfterMutation(eff_enc);
+    priv->resolveGenericAfterMutation(eff_enc, keep_bom);
 }
 
 void QoreString::replaceChar(size_t offset, char c) {
@@ -3555,10 +3652,11 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
         if (qore_string_private::convert_encoding_intern(priv->effective_buf(), priv->len, priv->getEncoding(), *targ, nccs, xsink))
             return 0;
 
-        // remove BOM bytes (invisible non-breaking space) at the beginning of a string when converting to UTF-8
-        if (nccs == QCS_UTF8 && targ->priv->len >= 3 && (unsigned char)targ->priv->ownedBuffer()[0] == 0xef && (unsigned char)targ->priv->ownedBuffer()[1] == 0xbb && (unsigned char)targ->priv->ownedBuffer()[2] == 0xbf) {
-            printd(5, "QoreString::convertEncoding() found BOM, removing\n");
-            targ->priv->splice_simple(0, 3);
+        // generic BOMs are already stripped by convert_encoding_intern(); any U+FEFF in targ is a literal character,
+        // matching QoreStringNode::convertEncoding(); tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE
+        if (nccs != QCS_UTF8 && targ->priv->len) {
+            targ->priv->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
+                nccs, nullptr, 0, targ->c_str(), targ->priv->len, false);
         }
     }
 

@@ -41212,6 +41212,45 @@ static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
         UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
             "QoreStringValueHelper: UTF-16 without a BOM is not converted");
     }
+
+    // M8: QoreString::convertEncoding() tags generic UTF-16/UTF-32 BOM look-alikes with explicit BE and preserves
+    // literal U+FEFF on conversion to UTF-8 (qore#9024 fu5)
+    const QoreEncoding* utf32be = QEM.findCreate("UTF-32BE");
+    {
+        QoreString src_feff("\xef\xbb\xbfq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u16(src_feff.convertEncoding(QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && is(u16, "\xfe\xff\x00\x71", 4, QCS_UTF16BE),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-16 promotes to UTF-16BE");
+        std::unique_ptr<QoreString> back(u16->convertEncoding(QCS_UTF8, &xsink));
+        UT_ASSERT(c, !xsink && is(back, "\xef\xbb\xbfq", 4, QCS_UTF8),
+            "QoreString::convertEncoding: UTF-16BE U+FEFFq back to UTF-8 preserves U+FEFF");
+        std::unique_ptr<QoreString> u32(src_feff.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32, "\x00\x00\xfe\xff\x00\x00\x00\x71", 8, utf32be),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-32 promotes to UTF-32BE");
+        QoreString src_fffe("\xef\xbf\xbeq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u32_fffe(src_fffe.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32_fffe, "\x00\x00\xff\xfe\x00\x00\x00\x71", 8, utf32),
+            "QoreString::convertEncoding: UTF-8 U+FFFEq to UTF-32 keeps generic UTF-32");
+    }
+
+    // M9: QoreStringNode::createAndConvertEncoding() / QoreStringNode(str, from, to, xsink) look-alike tagging
+    {
+        SimpleRefHolder<QoreStringNode> n16(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16 && n16->getEncoding() == QCS_UTF16BE && n16->size() == 4
+            && !memcmp(n16->c_str(), "\xfe\xff\x00\x71", 4),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-16 promotes to UTF-16BE");
+        SimpleRefHolder<QoreStringNode> n32(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, utf32, &xsink));
+        UT_ASSERT(c, !xsink && n32 && n32->getEncoding() == utf32be && n32->size() == 8
+            && !memcmp(n32->c_str(), "\x00\x00\xfe\xff\x00\x00\x00\x71", 8),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-32 promotes to UTF-32BE");
+        SimpleRefHolder<QoreStringNode> n16_plain(
+            QoreStringNode::createAndConvertEncoding("q", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16_plain && n16_plain->getEncoding() == QCS_UTF16 && n16_plain->size() == 2
+            && !memcmp(n16_plain->c_str(), "\x00\x71", 2),
+            "QoreStringNode::createAndConvertEncoding: plain q to UTF-16 keeps generic UTF-16");
+    }
     xsink.clear();
 }
 
