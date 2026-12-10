@@ -179,16 +179,8 @@ AbstractDatabase db("pgsql:user/pass@db%host");
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
-            # a method of a driver that takes SQL text, for code whose sandbox refuses SQL text: the driver's method
-            # sees this method, which is the code of another library module, as its caller, so the check is made here;
-            # a method that SqlUtil defines refuses the caller of this method itself, as calls within a module are not
-            # frames (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                *string what = sqlutil_method_sql_text(meth, argv);
-                if (what) {
-                    sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(), what);
-                }
-            }
+            # no method of a driver's database object takes SQL text that it runs (see DriverSqlTextMethods); the
+            # methods that SqlUtil defines refuse the caller of this method themselves (qore#9135)
         }
         return call_object_method_args(db, meth, argv);
     }

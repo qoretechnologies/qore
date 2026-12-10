@@ -2316,17 +2316,6 @@ InboundTableMapperIterator i(input, mapper);
     } # SqlStatementOutboundMapper
 
     #! provides an outbound data mapper to a raw SQL statement
-    # refuses the SQL text of a raw SQL mapper of code whose sandbox refuses SQL text (qore#9135): the immediate caller
-    # of the public method, which it reads itself, if the sandboxes of the calling code refuse SQL text; returns sql
-    string sub tablemapper_check_caller_sql(Qore::SQL::AbstractDatasource ds, string sql,
-            *hash<ImmediateCallerInfo> caller) {
-        if (!SandboxManager::isCallerRawSqlAllowed()) {
-            SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller,
-                "an SQL statement of a mapper");
-        }
-        return sql;
-    }
-
     public class RawSqlStatementOutboundMapper inherits AbstractSqlStatementOutboundMapper {
         private {
             AbstractDatasource m_ds;
@@ -2385,8 +2374,9 @@ printf("%Y\n", m.getDataRows());
          */
         constructor(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> sqlargs, hash<auto> mapv, *hash<auto> opts)
             : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds,
-                "select": tablemapper_check_caller_sql(ds, sql, SandboxManager::isCallerRawSqlAllowed()
-                    ? NOTHING : SandboxManager::getImmediateCaller()), "bind": sqlargs))  {
+                "select": sql, "bind": sqlargs))  {
+            # the SQL text of code whose sandbox refuses SQL text is refused by getStaticInputRecord(), which the
+            # constructor calls for the same caller (qore#9135)
         }
 
 
@@ -2450,7 +2440,8 @@ printf("%Y\n", m.getDataRows());
         static *hash<string, AbstractDataField> getStaticInputRecord(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> args, *hash<auto> input) {
             # the SQL text of code whose sandbox refuses SQL text (qore#9135)
             if (!SandboxManager::isCallerRawSqlAllowed()) {
-                tablemapper_check_caller_sql(ds, sql, SandboxManager::getImmediateCaller());
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds,
+                    SandboxManager::getImmediateCaller(), "an SQL statement of a mapper");
             }
             # AbstractSQLStatement::describe() implicitly starts a transaction,
             # and we have to ensure that no transaction is started here if one is not already in progress

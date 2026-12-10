@@ -108,16 +108,16 @@ string sub dpb_check() {
 
 # migrations whose second step gives SQL text: the result of the call, and whether their first step, a structured
 # one, was applied (the migrations are refused before any step runs)
-string sub migrations_atomic(AbstractDatasource ds, string suffix) {
+string sub migrations_atomic(AbstractDatasource ds, int id) {
     on_exit ds.rollback();
-    string col = \"x_\" + suffix;
     string rv = e(sub () {
         (new MigrationExecutor(ds)).executeMigrations(({\"version\": \"1.1\", \"pre_align\": (
-            {\"id\": \"s1\", \"action\": \"add_column\", \"table\": \"t_data\", \"column\": col, \"type\": {\"type\": \"int\"}},
+            {\"id\": \"s1\", \"action\": \"insert\", \"table\": \"t_data\", \"row\": {\"id\": id}},
             {\"id\": \"s2\", \"action\": \"sql\", \"statements\": (Sql,), \"depends_on\": (\"s1\",)},
         )},), \"1.0\", \"1.1\", \"pre_align\");
     });
-    return rv + \":\" + ((new Table(ds, \"t_data\")).getTable().describe().hasKey(col) ? \"applied\" : \"none\");
+    return rv + \":\" + ((new Table(ds, \"t_data\")).getTable().selectRow({\"where\": {\"id\": id}}) ? \"applied\"
+        : \"none\");
 }
 
 # a schema with a table and a function, aligned in the caller's transaction: the result of the call, and whether
@@ -674,7 +674,7 @@ hash<string, string> sub lent(hash<auto> o) {
             }
             # migrations and an alignment in the caller's transaction are refused before any of their steps runs
             if (!k.raw_sql) {
-                assertEq("DB-SANDBOX-ERROR:none", p.callFunction("migrations_atomic", tds, sprintf("m%d", ++seq)),
+                assertEq("DB-SANDBOX-ERROR:none", p.callFunction("migrations_atomic", tds, 100000 + ++seq),
                     k.label + ": MigrationExecutor::executeMigrations() refused before its first step");
                 assertEq("DB-SANDBOX-ERROR:none", p.callFunction("align_atomic", tds, sprintf("a%d", ++seq)),
                     k.label + ": DataSchema::alignWithInfoInTransaction() refused before it starts");

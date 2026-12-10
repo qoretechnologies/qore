@@ -9981,8 +9981,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     }
 
     #! Returns what SQL text a call of a method of a driver's table or database object gives, if any (for the library)
-    /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers call it in their
-        \c methodGate() for code whose sandbox refuses SQL text: a method of DriverSqlTextMethods, which a driver
+    /** The @ref SqlUtil::Table "Table" wrapper calls it in its \c methodGate() for code whose sandbox refuses SQL
+        text: a method of DriverSqlTextMethods, which a driver
         defines and which sees the wrapper as its caller.  The methods that %SqlUtil defines refuse the caller of the
         wrapper themselves, as calls within a module are not frames of
         @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"
@@ -10073,9 +10073,9 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     }
 
     #! The methods of the drivers' table and database objects that take SQL text from their caller and that %SqlUtil does not define
-    /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers refuse them in their
-        \c methodGate() to code whose sandbox refuses SQL text (see sqlutil_method_sql_text()): the method of a
-        driver sees the wrapper, the code of another library module, as its caller
+    /** The @ref SqlUtil::Table "Table" wrapper refuses them in its \c methodGate() to code whose sandbox refuses
+        SQL text (see sqlutil_method_sql_text()): the method of a driver sees the wrapper, the code of another library
+        module, as its caller; a driver's database object has no such method
 
         @since %SqlUtil 3.11.0
     */
