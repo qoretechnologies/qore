@@ -253,6 +253,8 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         addTestCase("getUri() gives no credential", \getUriTest());
         addTestCase("a client of an ambiguous URI gives no text of the driver", \ambiguousUriTest());
         addTestCase("driver versions are compared by their numbers", \versionTest());
+        addTestCase("getUri() raises MEMORY-ALLOCATION-ERROR when its memory cannot be allocated",
+            \getUriAllocFailureTest());
         set_return_value(main());
     }
 
@@ -794,6 +796,8 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 ("mongodb://127.0.0.1:27017/",),
             # a user name with an escaped ':' (1.x) can hold the password: it is replaced
             sprintf("mongodb://u\\:%s@127.0.0.1/", pw): ("@127.0.0.1:27017/",),
+            # an option name that is percent-encoded is not a name that the module knows: the option is not given
+            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFile%%50assword=%s", key): ("tls=false",),
             "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
                 "CANONICALIZE_HOST_NAME:true": ("mongodb://u@127.0.0.1:27017/", "authmechanism=GSSAPI",
                 "SERVICE_NAME:svc", "CANONICALIZE_HOST_NAME:true"),
@@ -887,6 +891,41 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             }
             assertGt(0, entries, "the driver wrote no structured log entry");
         }
+    }
+
+    #! the masked copy of the URI cannot be allocated: the call raises MEMORY-ALLOCATION-ERROR (qore#7466), which the
+    #! code catches, gives no part of the URI and leaves the client usable; the process does not end
+    getUriAllocFailureTest() {
+%ifdef HAVE_LIBRARY_DEBUGGING
+        string pw = sentinel + "p";
+        string key = sentinel + "k";
+        string uri = sprintf("mongodb://user:%s@127.0.0.1:27017/db?tls=false&tlsCertificateKeyFilePassword=%s", pw,
+            key);
+        MongoClient client(uri);
+        on_exit delete client;
+        # the masked URI that the client gives when its memory can be allocated
+        string masked = client.getUri();
+        assertFalse(leaks(masked), "getUri() gives a part of the sentinel");
+        *string rv;
+        *hash<ExceptionInfo> ex;
+        # the first allocation of a string's or a list's storage that follows in this thread fails: that of the masked
+        # copy of the URI
+        dbg_fail_allocation(1, 1);
+        try {
+            rv = client.getUri();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        # disarmed whatever the result: a failure that no allocation has met stays armed
+        dbg_fail_allocation(0, 0);
+        assertEq(NOTHING, rv, "no URI is returned");
+        assertEq("MEMORY-ALLOCATION-ERROR", ex.err);
+        assertFalse(leaks(sprintf("%s: %s: %y", ex.err, ex.desc, ex.arg)), "the exception gives a part of the sentinel");
+        # the client is still usable
+        assertEq(masked, client.getUri());
+%else
+        testSkip("dbg_fail_allocation() needs a library with debugging");
+%endif
     }
 
     objectErrorTest() {
