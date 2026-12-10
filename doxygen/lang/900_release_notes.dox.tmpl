@@ -92,8 +92,9 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
-    creates no table, database or description object of its own class and changes only copies of a table's
-    description (see @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+    creates no object of its own subclass of a library class that runs SQL and changes only copies of a table's
+    description (see @ref sandbox_raw_sql;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and

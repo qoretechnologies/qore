@@ -116,6 +116,16 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
     }
 
     constructor(hash<VectorStoreConfig> config) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's: refused to code whose sandbox
+        # refuses SQL text, as SqlUtil's sqlutil_check_sql_object_class() does (this module does not load SqlUtil;
+        # qore#9135)
+        if (SandboxManager::isFromSandboxedProgram(self) && !SandboxManager::isCallerRawSqlAllowed()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot create an object of class "
+                "%y, which code that a sandbox governs declares: the library runs the SQL that the methods of its "
+                "objects write as its own (SandboxManager::setRawSqlAllowed()); create an object of a class of the "
+                "library",
+                self.className());
+        }
         self.config = config;
 
         if (!config.collection.val()) {

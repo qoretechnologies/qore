@@ -616,9 +616,16 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     object of a subclass of their classes that sandboxed code declares, it gets copies of the description objects of
     a table (from @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" and the other methods that give
     them), so that what it changes in them or adds to them is never part of the description that the library writes
-    the SQL of the table from, and it restores no table or database object from serialized data.  The library's classes that are created over a table or a database object that
-    their caller gives (in @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil and
-    @ref DbDataProvider) follow one rule:
+    the SQL of the table from, and it restores no table or database object from serialized data.  Nor does it create
+    an object of a subclass that sandboxed code declares of the other classes of the library that run SQL: the schemas
+    and the migration executor of the Schema module (a schema's public \c logpf(), for example, which the alignment
+    calls, would get the SQL callback of the alignment), the mappers and iterators of the TableMapper module, the
+    data providers, iterators and bulk interfaces of the DbDataProvider module, the bulk operations of the BulkSqlUtil
+    module and the PostgreSQL vector store of the QoreRagUtils module: their constructors call
+    sqlutil_check_sql_object_class(), which a trusted module of its own whose classes run SQL calls as well (see
+    @ref sandbox_raw_sql).  The rule is checked when the object is created.  The library's classes that are created
+    over a table or a database object that their caller gives (in @ref sqlutilintro "SqlUtil", @ref TableMapper,
+    @ref BulkSqlUtil and @ref DbDataProvider) follow one rule:
     - the member that holds the table or the database object, and every member that holds a statement, an iterator or
       a database object that the class makes from it, is \c private:internal: a subclass neither reads a statement of
       the connection nor puts a lent object in place of one of its own after the library has decided what the object
@@ -640,8 +647,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - the methods and members whose SQL the library writes into the statements that it builds and runs as library
       code are final or \c private:internal (qore#9135), and the description objects of a table, which its SQL is
       written from, reach a subclass only through final methods that check its caller as
-      @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" does: \c getSqlName() of every driver table class, the custom
-      column operators of a table (which only
+      @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" does: \c getSqlName() of every driver table
+      class, the custom column operators of a table (which only
       @ref SqlUtil::AbstractTable::addCustomCopOperator() "AbstractTable::addCustomCopOperator()" adds, after its
       check of SQL text), the statement, arguments, connection and \c initOptions() of
       @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper", and the WHERE and identifier
@@ -10069,15 +10076,27 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         return exists get_thread_data(SqlUtilDescriptionCopyKey);
     }
 
-    # refuses code whose sandbox refuses SQL text an object of a class that sandboxed code declares and that inherits a
-    # class of the library whose objects the library writes into its SQL (a column, an index, a constraint, a
-    # sequence, a view, a function, a trigger, or a container of them): the methods of such a subclass write the SQL
-    # that the library runs as its own (qore#9135)
-    nothing sub sqlutil_check_sql_object_class(object obj) {
+    #! Refuses code whose sandbox refuses SQL text an object of a class that sandboxed code declares (for the library)
+    /** The constructors of the library's classes whose objects write or run SQL (the table, database and description
+        classes of this module, and the classes of other library modules that run SQL, such as the schemas of the
+        Schema module, the mappers of the TableMapper module, the data providers of the DbDataProvider module and the
+        bulk operations of the BulkSqlUtil module) call it first: the methods of a subclass that the code declares
+        would write the SQL that the library runs as its own, which the core does not refuse in the code of a library
+        module (see @ref sqlutil_sandbox_subclasses)
+
+        @param obj the object being constructed (\c self)
+
+        @throw DB-SANDBOX-ERROR the class of @p obj was declared by code that a sandbox governs, and the sandbox of the
+        calling code refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()")
+
+        @since SqlUtil 3.11.0
+    */
+    public nothing sub sqlutil_check_sql_object_class(object obj) {
         if (SandboxManager::isFromSandboxedProgram(obj) && !SandboxManager::isCallerRawSqlAllowed()) {
             throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot create an object of class %y, "
-                "which code that a sandbox governs declares: the library writes the SQL of its objects into the SQL "
-                "that it runs (SandboxManager::setRawSqlAllowed()); create an object of a class of the library",
+                "which code that a sandbox governs declares: the library runs the SQL that the methods of its objects "
+                "write as its own (SandboxManager::setRawSqlAllowed()); create an object of a class of the library",
                 obj.className());
         }
     }

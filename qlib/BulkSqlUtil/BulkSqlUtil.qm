@@ -118,6 +118,10 @@ module BulkSqlUtil {
     @section bulksqlutil_relnotes Release Notes
 
     @subsection bulksqlutil_v1_6 BulkSqlUtil v1.6
+    - code whose sandbox refuses SQL text creates no object of a subclass of
+      @ref BulkSqlUtil::AbstractBulkOperation "AbstractBulkOperation" that sandboxed code declares
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the table of @ref BulkSqlUtil::AbstractBulkOperation "AbstractBulkOperation" and the statement of
       @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" are \c private:internal (subclasses read the table
       with @ref BulkSqlUtil::AbstractBulkOperation::getTable() "getTable()", which is final), so that a subclass that

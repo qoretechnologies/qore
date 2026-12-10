@@ -194,6 +194,8 @@ public class MigrationExecutor {
             *code<nothing(string)> log,
             *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
                 ddl_callback) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         ds = n_ds;
         access_level = SchemaAccessCheck::checkAccessLevel(al);
         verbose = v;

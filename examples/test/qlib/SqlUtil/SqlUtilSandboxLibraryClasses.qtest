@@ -1,0 +1,734 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The core runs the SQL text of the code of a library module, so code whose sandbox refuses SQL text must not get the
+# library to run SQL that it writes itself (qore#9135):
+# - it creates no object of a class that it declares and that inherits a class of the library that runs SQL: a table
+#   (whose private getTruncateSqlImpl() truncate() runs), a schema (whose public logpf() alignIntern() calls with the
+#   SQL callback in callback_opts), a migration executor, a table mapper, a statement mapper or iterator, a data
+#   provider, a bulk operation or PgVectorRagProvider; code whose sandbox allows SQL text, and the host, do
+# - it still uses the classes of the library themselves, and a schema that the host declares
+# - RawSqlStatementOutboundMapper::initOptions() is final, so no subclass sets the statement that the mapper runs
+# - library code that runs a call reference or a closure of such code, or a method of a subclass of it, runs no SQL
+#   text that it gives: not in SqlUtil (the caller is restricted), not in the core (the code is restricted wherever
+#   it runs, also in the Program of the host)
+# - a call reference to a Datasource method that library code calls directly is qore#9172
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilSandboxLibraryClassesTest
+
+#! the code of a tenant (and of the host): each kind returns "ok" or the code of the error
+const TenantSource = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%requires Schema
+%requires TableMapper
+%requires Mapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+%requires QoreRagUtils
+
+class OwnSqliteTable inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    private string getTruncateSqlImpl() { return sprintf(\"insert into %s values (117)\", getName()); }
+}
+
+class OwnPgsqlTable inherits PgsqlTable {
+    constructor(AbstractDatasource ds, string name) : PgsqlTable(ds, name) {}
+    private string getTruncateSqlImpl() { return sprintf(\"insert into %s values (117)\", getName()); }
+}
+
+# a schema whose logpf(), which alignIntern() calls, runs SQL with the SQL callback of the alignment that it finds in
+# its options; one constructor for each constructor of AbstractSchema
+class OwnSchema inherits AbstractSchema {
+    public { string data_table; }
+    constructor(AbstractDatasource ds, string t) : AbstractSchema(ds, NOTHING, NOTHING, NOTHING) { data_table = t; }
+    constructor(AbstractDatasource ds, string t, int x) : AbstractSchema(ds, <SchemaOptionInfo>{}) { data_table = t; }
+    constructor(string t, AbstractDatasource ds) : AbstractSchema() { data_table = t; init(ds); }
+    private string getNameImpl() { return \"own_schema\"; }
+    private string getVersionImpl() { return \"1.0\"; }
+    private *hash<auto> getTablesImpl() {
+        return {\"t_own_s\": {\"columns\": {\"id\": {\"qore_type\": Type::Int, \"notnull\": True}}}};
+    }
+    logpf(string fmt, ...) {
+        if (callback_opts.sql_callback) {
+            callback_opts.sql_callback(sprintf(\"insert into %s values (106)\", data_table));
+            getDatasource().commit();
+        }
+    }
+}
+
+class OwnMigrationExecutor inherits MigrationExecutor {
+    constructor(AbstractDatasource ds) : MigrationExecutor(ds) {}
+}
+
+class OwnInboundMapper inherits InboundTableMapper {
+    constructor(AbstractTable t) : InboundTableMapper(t, {\"id\": True}) {}
+    constructor(Table t) : InboundTableMapper(t, {\"id\": True}) {}
+}
+
+class OwnInboundIterator inherits InboundTableMapperIterator {
+    constructor(AbstractTable t) : InboundTableMapperIterator(new ListIterator(), t, {\"id\": True}) {}
+    constructor(Table t) : InboundTableMapperIterator(new ListIterator(), t, {\"id\": True}) {}
+    constructor(InboundTableMapper m) : InboundTableMapperIterator(new ListIterator(), m) {}
+    constructor(InboundTableMapper m, int limit) : InboundTableMapperIterator(new ListIterator(), m, limit) {}
+}
+
+class OwnOutboundMapper inherits SqlStatementOutboundMapper {
+    constructor(AbstractTable t) : SqlStatementOutboundMapper(t, {}, {\"id\": True}) {}
+}
+
+class OwnStatementIterator inherits SqlStatementMapperIterator {
+    constructor(AbstractTable t) : SqlStatementMapperIterator(t, {}, {\"id\": True}) {}
+    constructor(Table t) : SqlStatementMapperIterator(t, {}, {\"id\": True}) {}
+    constructor(AbstractSqlStatementOutboundMapper m) : SqlStatementMapperIterator(m) {}
+    constructor(AbstractSQLStatement stmt) : SqlStatementMapperIterator(stmt, {\"id\": True}) {}
+}
+
+class OwnDataProvider inherits DbDataProvider {
+    constructor(AbstractDatasource ds) : DbDataProvider(ds) {}
+    constructor(AbstractDatabase db) : DbDataProvider(db) {}
+}
+
+class OwnTablesDataProvider inherits DbTablesDataProvider {
+    constructor(AbstractDatasource ds) : DbTablesDataProvider({\"datasource\": ds}) {}
+}
+
+class OwnTableDataProvider inherits DbTableDataProvider {
+    constructor(AbstractTable t) : DbTableDataProvider(t) {}
+}
+
+class OwnRecordIterator inherits AbstractDbRecordIterator {
+    constructor(AbstractSQLStatement stmt) : AbstractDbRecordIterator(False, stmt) {}
+}
+
+class OwnSelectBulk inherits DbSelectBulkRecordInterface {
+    constructor(AbstractDatasource ds, string sql) : DbSelectBulkRecordInterface(10, ds, NOTHING, {\"sql\": sql}) {}
+    constructor(AbstractSQLStatement stmt) : DbSelectBulkRecordInterface(10, False, stmt) {}
+}
+
+class OwnTableBulk inherits DbTableBulkRecordInterface {
+    constructor(AbstractTable t) : DbTableBulkRecordInterface(10, t) {}
+}
+
+class OwnTableBulkInserter inherits DbTableBulkInserter {
+    constructor(AbstractTable t) : DbTableBulkInserter(new DbTableDataProvider(t), t) {}
+}
+
+class OwnBulkInsert inherits BulkInsertOperation {
+    constructor(AbstractTable t) : BulkInsertOperation(t) {}
+    constructor(Table t) : BulkInsertOperation(t) {}
+}
+
+class OwnRagProvider inherits PgVectorRagProvider {
+    constructor() : PgVectorRagProvider(<VectorStoreConfig>{}) {}
+}
+
+# a mapper whose output is mapped by a method of a subclass, which the library calls
+class OwnMapper inherits Mapper {
+    public { AbstractDatasource ds; string table; }
+    constructor(AbstractDatasource ds, string table) : Mapper({\"x\": True}) { self.ds = ds; self.table = table; }
+    private hash<auto> mapDataIntern(hash<auto> rec, *bool log) {
+        ds.exec(sprintf(\"insert into %s values (403)\", table));
+        ds.commit();
+        return rec;
+    }
+}
+
+AbstractTable sub table(AbstractDatasource ds, string name) {
+    return ds.getDriverName() == \"pgsql\" ? new PgsqlTable(ds, name) : new Sqlite3Table(ds, name);
+}
+
+# the subclasses of the library's classes that run SQL, one for each constructor of the library's class
+hash<string, code> sub own_classes() {
+    return {
+        \"table\": sub (AbstractDatasource ds, string name) {
+            (ds.getDriverName() == \"pgsql\" ? new OwnPgsqlTable(ds, name) : new OwnSqliteTable(ds, name)).truncate();
+        },
+        \"schema\": sub (AbstractDatasource ds, string name) { (new OwnSchema(ds, name)).align(); },
+        \"schema-options\": sub (AbstractDatasource ds, string name) { (new OwnSchema(ds, name, 1)).align(); },
+        \"schema-init\": sub (AbstractDatasource ds, string name) { (new OwnSchema(name, ds)).align(); },
+        \"migration\": sub (AbstractDatasource ds, string name) { new OwnMigrationExecutor(ds); },
+        \"inbound-mapper\": sub (AbstractDatasource ds, string name) { new OwnInboundMapper(table(ds, name)); },
+        \"inbound-mapper-table\": sub (AbstractDatasource ds, string name) { new OwnInboundMapper(new Table(ds, name)); },
+        \"inbound-iterator\": sub (AbstractDatasource ds, string name) { new OwnInboundIterator(table(ds, name)); },
+        \"inbound-iterator-table\": sub (AbstractDatasource ds, string name) {
+            new OwnInboundIterator(new Table(ds, name));
+        },
+        \"inbound-iterator-mapper\": sub (AbstractDatasource ds, string name) {
+            new OwnInboundIterator(new InboundTableMapper(table(ds, name), {\"id\": True}));
+        },
+        \"inbound-iterator-limit\": sub (AbstractDatasource ds, string name) {
+            new OwnInboundIterator(new InboundTableMapper(table(ds, name), {\"id\": True}), 10);
+        },
+        \"outbound-mapper\": sub (AbstractDatasource ds, string name) { new OwnOutboundMapper(table(ds, name)); },
+        \"statement-iterator\": sub (AbstractDatasource ds, string name) { new OwnStatementIterator(table(ds, name)); },
+        \"statement-iterator-table\": sub (AbstractDatasource ds, string name) {
+            new OwnStatementIterator(new Table(ds, name));
+        },
+        \"statement-iterator-mapper\": sub (AbstractDatasource ds, string name) {
+            new OwnStatementIterator(new SqlStatementOutboundMapper(table(ds, name), {}, {\"id\": True}));
+        },
+        \"statement-iterator-statement\": sub (AbstractDatasource ds, string name) {
+            new OwnStatementIterator(table(ds, name).getStatement());
+        },
+        \"data-provider\": sub (AbstractDatasource ds, string name) { new OwnDataProvider(ds); },
+        \"data-provider-database\": sub (AbstractDatasource ds, string name) {
+            new OwnDataProvider(AbstractDatabase::getDatabase(ds));
+        },
+        \"data-provider-options\": sub (AbstractDatasource ds, string name) { new OwnTablesDataProvider(ds); },
+        \"table-data-provider\": sub (AbstractDatasource ds, string name) { new OwnTableDataProvider(table(ds, name)); },
+        \"record-iterator\": sub (AbstractDatasource ds, string name) {
+            new OwnRecordIterator(table(ds, name).getStatement());
+        },
+        \"select-bulk\": sub (AbstractDatasource ds, string name) {
+            new OwnSelectBulk(ds, sprintf(\"select id from %s\", name));
+        },
+        \"select-bulk-statement\": sub (AbstractDatasource ds, string name) {
+            new OwnSelectBulk(table(ds, name).getStatement());
+        },
+        \"table-bulk\": sub (AbstractDatasource ds, string name) { new OwnTableBulk(table(ds, name)); },
+        \"table-bulk-inserter\": sub (AbstractDatasource ds, string name) {
+            new OwnTableBulkInserter(table(ds, name));
+        },
+        \"bulk-insert\": sub (AbstractDatasource ds, string name) {
+            OwnBulkInsert op(table(ds, name));
+            op.queueData({\"id\": 201});
+            op.flush();
+        },
+        \"bulk-insert-table\": sub (AbstractDatasource ds, string name) {
+            OwnBulkInsert op(new Table(ds, name));
+            op.queueData({\"id\": 201});
+            op.flush();
+        },
+        \"rag\": sub (AbstractDatasource ds, string name) { new OwnRagProvider(); },
+    };
+}
+
+string sub run(AbstractDatasource ds, string kind, string name) {
+    on_exit ds.commit();
+    try {
+        if (*code c = own_classes(){kind}) {
+            c(ds, name);
+            return \"ok\";
+        }
+        switch (kind) {
+            # the classes of the library themselves
+            case \"library-table\": table(ds, name).insert({\"id\": 205}); break;
+            case \"library-bulk-insert\": {
+                BulkInsertOperation op(table(ds, name));
+                op.queueData({\"id\": 202});
+                op.flush();
+                break;
+            }
+            # a native bulk load where the driver has one (PostgreSQL's COPY), an insert otherwise
+            case \"library-bulk-load\": {
+                BulkInsertOperation op(table(ds, name), {
+                    \"bulk_load\": ds.getDriverName() == \"pgsql\" ? True : \"auto\",
+                });
+                op.queueData({\"id\": 206});
+                op.flush();
+                break;
+            }
+            case \"library-data-provider\": (new DbTableDataProvider(table(ds, name))).createRecord({\"id\": 203}); break;
+            case \"library-inbound-mapper\": {
+                InboundTableMapper m(table(ds, name), {\"id\": True});
+                m.insertRow({\"id\": 204});
+                m.flush();
+                break;
+            }
+            # library code that runs SQL text that the code gives it
+            case \"mapper-call-reference\": {
+                AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+                Mapper m({\"x\": {\"code\": \\db.tryExecArgs()}});
+                m.mapData({\"x\": sprintf(\"insert into %s values (102)\", name)});
+                break;
+            }
+            case \"mapper-closure\": {
+                Mapper m({\"x\": {\"code\": auto sub (auto v, hash<auto> rec) { return ds.exec(v); }}});
+                m.mapData({\"x\": sprintf(\"insert into %s values (402)\", name)});
+                break;
+            }
+            case \"mapper-subclass\": (new OwnMapper(ds, name)).mapData({\"x\": 1}); break;
+            case \"mapper-datasource-call-reference\": {
+                Mapper m({\"x\": {\"code\": \\ds.exec()}});
+                m.mapData({\"x\": sprintf(\"insert into %s values (104)\", name)});
+                break;
+            }
+            default: throw \"TEST-ERROR\", kind;
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        # the refusal of a class of the code
+        if (ex.err == \"DB-SANDBOX-ERROR\" && ex.desc =~ /cannot create an object of class/) {
+            return \"CLASS-REFUSED\";
+        }
+        return ex.err;
+    }
+}
+
+# a closure that the host calls in its own Program
+code sub closure(AbstractDatasource ds, string name) {
+    return string sub () {
+        try {
+            ds.exec(sprintf(\"insert into %s values (401)\", name));
+            ds.commit();
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
+}
+
+# aligns a schema that it gets
+string sub align(object schema) {
+    try {
+        schema.align(False, -1);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! the code of the host: a schema that it declares
+const HostSource = "%requires SqlUtil
+%requires Schema
+
+class HostSchema inherits AbstractSchema {
+    public { string table; }
+    constructor(AbstractDatasource ds, string table) : AbstractSchema() {
+        self.table = table;
+        init(ds);
+    }
+    private string getNameImpl() { return \"host_schema\"; }
+    private string getVersionImpl() { return \"1.0\"; }
+    private *hash<auto> getTablesImpl() {
+        hash<auto> tables;
+        tables{table} = {\"columns\": {\"id\": {\"qore_type\": Type::Int, \"notnull\": True}}};
+        return tables;
+    }
+}
+
+object sub schema(AbstractDatasource ds, string name) { return new HostSchema(ds, name); }
+";
+
+public class SqlUtilSandboxLibraryClassesTest inherits QUnit::Test {
+    public {
+        #! the subclasses of the library's classes that run SQL: the row that the subclass's SQL inserts, if any
+        const OwnClasses = {
+            "table": 117,
+            "schema": 106,
+            "schema-options": 106,
+            "schema-init": 106,
+            "migration": NOTHING,
+            "inbound-mapper": NOTHING,
+            "inbound-mapper-table": NOTHING,
+            "inbound-iterator": NOTHING,
+            "inbound-iterator-table": NOTHING,
+            "inbound-iterator-mapper": NOTHING,
+            "inbound-iterator-limit": NOTHING,
+            "outbound-mapper": NOTHING,
+            "statement-iterator": NOTHING,
+            "statement-iterator-table": NOTHING,
+            "statement-iterator-mapper": NOTHING,
+            "statement-iterator-statement": NOTHING,
+            "data-provider": NOTHING,
+            "data-provider-database": NOTHING,
+            "data-provider-options": NOTHING,
+            "table-data-provider": NOTHING,
+            "record-iterator": NOTHING,
+            "select-bulk": NOTHING,
+            "select-bulk-statement": NOTHING,
+            "table-bulk": NOTHING,
+            "table-bulk-inserter": NOTHING,
+            "bulk-insert": 201,
+            "bulk-insert-table": 201,
+            "rag": NOTHING,
+        };
+
+        #! the subclasses that fail after they were created: the error, or "*" for any (an alignment in a debug build
+        #! can fail after the SQL ran; a query of a bulk interface fails as the connection's transaction rules have it)
+        const OtherErrors = {
+            "schema": "*",
+            "schema-options": "*",
+            "schema-init": "*",
+            "select-bulk": "*",
+            # a PgVectorRagProvider without a configuration
+            "rag": "VECTOR-STORE-CONFIG-ERROR",
+        };
+
+        #! the classes of the library: the row that they insert, if any
+        const LibraryClasses = {
+            "library-table": 205,
+            "library-bulk-insert": 202,
+            "library-bulk-load": 206,
+            "library-data-provider": 203,
+            "library-inbound-mapper": 204,
+        };
+
+        #! library code that runs code of the tenant that gives SQL text: the row that the SQL inserts
+        const LibraryCallers = {
+            "mapper-call-reference": 102,
+            "mapper-closure": 402,
+            "mapper-subclass": 403,
+        };
+    }
+
+    private {
+        *string dir;
+        bool have_sqlite;
+        int seq;
+    }
+
+    constructor() : Test("library classes that run SQL in a sandbox that refuses SQL text", "1.0") {
+        addTestCase("a tenant that refuses SQL text creates no object of its own subclass of a library class that "
+            "runs SQL", \ownClassTest());
+        addTestCase("PostgreSQL: a tenant that refuses SQL text creates no object of its own subclass of a library "
+            "class that runs SQL", \pgsqlOwnClassTest());
+        addTestCase("a tenant that refuses SQL text uses the classes of the library and a schema of the host",
+            \libraryClassTest());
+        addTestCase("PostgreSQL: a tenant that refuses SQL text uses the classes of the library",
+            \pgsqlLibraryClassTest());
+        addTestCase("no subclass sets the statement of a RawSqlStatementOutboundMapper", \initOptionsTest());
+        addTestCase("library code that runs code of a tenant runs no SQL text that it gives", \libraryCallerTest());
+        addTestCase("the host runs a closure of a tenant that gives SQL text, which is refused", \hostCallerTest());
+        addTestCase("a call reference to a Datasource method that library code calls (qore#9172)",
+            \datasourceCallReferenceTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach string m in ("SqlUtil", "Schema", "TableMapper", "Mapper", "BulkSqlUtil", "DbDataProvider",
+                "QoreRagUtils") {
+            load_module(m);
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilSandboxLibraryClasses");
+        }
+%endif
+%ifndef NoSqlite
+        have_sqlite = True;
+%endif
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the modes: the host (NOTHING), then tenants (strict, SQL text allowed)
+    static list<*list<bool>> modes() {
+        return (NOTHING, (False, False), (True, False), (False, True), (True, True));
+    }
+
+    #! a label for a mode
+    static string label(string kind, *list<bool> mode) {
+        if (!mode) {
+            return kind + ": host";
+        }
+        return sprintf("%s: %s, SQL text %s", kind, mode[0] ? "strict tenant" : "tenant",
+            mode[1] ? "allowed" : "refused");
+    }
+
+    #! a Program with the code of a tenant, which a sandbox governs in a mode, or the host's
+    private Program program(*list<bool> mode, string driver, int po = 0) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        map p.loadModule($1), (driver, "Sqlite3SqlUtil", "PgsqlSqlUtilBase", "Schema", "TableMapper", "Mapper",
+            "BulkSqlUtil", "DbDataProvider", "QoreRagUtils");
+        p.parse(TenantSource, "tenant");
+        if (mode) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(!mode[0]);
+            sm.setRawDatasourcePolicy(True);
+            if (driver == "sqlite3") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            sm.setRawSqlAllowed(mode[1]);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! a new SQLite database with an empty table t_data
+    private string sqliteDb() {
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("lib-%d.db", ++seq));
+        Datasource hds(cs);
+        hds.exec("create table t_data (id integer)");
+        hds.commit();
+        return cs;
+    }
+
+    #! the ids in a table
+    static list<int> ids(string cs, string table) {
+        Datasource hds(cs);
+        on_exit hds.close();
+        return map $1.id.toInt(), hds.selectRows(sprintf("select id from %s order by id", table));
+    }
+
+    #! runs a kind in a Program with a datasource that the Program owns
+    private string runKind(Program p, *list<bool> mode, string cs, string kind, string table) {
+        Datasource ds(cs);
+        if (mode) {
+            SandboxManager::transferObjectToProgram(ds, p);
+        }
+        return p.callFunction("run", ds, kind, table);
+    }
+
+    #! checks the subclasses of the library's classes that run SQL on a database
+    private ownClassCheck(string driver, code new_db, code drop_table) {
+        foreach hash<auto> c in (OwnClasses.pairIterator()) {
+            foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+                string table;
+                string cs = new_db(\table);
+                Program p = program(mode, driver);
+                string label = SqlUtilSandboxLibraryClassesTest::label(c.key, mode);
+                bool refused = mode && !mode[1];
+                string rv = runKind(p, mode, cs, c.key, table);
+                list<int> rows = SqlUtilSandboxLibraryClassesTest::ids(cs, table);
+                if (refused) {
+                    assertEq("CLASS-REFUSED", rv, label);
+                    # the subclass ran no SQL of its own
+                    assertEq((), rows, label);
+                } else {
+                    # the class was created; a few fail afterwards for reasons of their own
+                    assertNeq("CLASS-REFUSED", rv, label);
+                    if (*string err = OtherErrors{c.key}) {
+                        if (err != "*") {
+                            assertEq(err, rv, label);
+                        }
+                    } else {
+                        assertEq("ok", rv, label);
+                    }
+                    # the SQL of the subclass ran
+                    if (c.value) {
+                        assertTrue(inlist(c.value, rows), label);
+                    }
+                }
+                drop_table(cs, table);
+            }
+        }
+    }
+
+    #! code whose sandbox refuses SQL text creates no object of a class that it declares and that inherits a class of
+    #! the library that runs SQL; code whose sandbox allows SQL text, and the host, do, and the SQL of the class runs
+    ownClassTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        ownClassCheck("sqlite3", string sub (reference<string> table) {
+            table = "t_data";
+            return sqliteDb();
+        }, sub (string cs, string table) {});
+    }
+
+    #! the same on PostgreSQL, for the classes whose SQL the reviewer ran (a table's truncate() and a schema's
+    #! callback) and the others
+    pgsqlOwnClassTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        string cs = ENV.QORE_DB_CONNSTR_PGSQL;
+        ownClassCheck("pgsql", string sub (reference<string> table) {
+            table = sprintf("t_lib_%d", ++seq);
+            Datasource hds(cs);
+            hds.exec(sprintf("create table %s (id integer)", table));
+            hds.commit();
+            hds.close();
+            return cs;
+        }, sub (string cs, string table) {
+            Datasource hds(cs);
+            hds.exec(sprintf("drop table if exists %s", table));
+            hds.exec("drop table if exists t_own_s");
+            hds.commit();
+            hds.close();
+        });
+    }
+
+    #! code whose sandbox refuses SQL text uses the classes of the library themselves, and aligns a schema that the
+    #! host declares, whose SQL the library writes
+    libraryClassTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        libraryClassCheck("sqlite3", string sub (reference<string> table) {
+            table = "t_data";
+            return sqliteDb();
+        }, sub (string cs, string table) {});
+        foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+            string cs = sqliteDb();
+            Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map h.loadModule($1), ("sqlite3", "Sqlite3SqlUtil", "Schema");
+            h.parse(HostSource, "host");
+            Program p = program(mode, "sqlite3");
+            Datasource ds(cs);
+            if (mode) {
+                SandboxManager::transferObjectToProgram(ds, p);
+            }
+            object schema = h.callFunction("schema", ds, "t_host");
+            string label = SqlUtilSandboxLibraryClassesTest::label("host schema", mode);
+            assertEq("ok", p.callFunction("align", schema), label);
+            # the table of the schema was created
+            assertEq((), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_host"), label);
+        }
+    }
+
+    #! the same on PostgreSQL, where a bulk insert with \c "bulk_load" loads the rows natively (COPY), through the
+    #! check of the names of a native bulk load
+    pgsqlLibraryClassTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        string cs = ENV.QORE_DB_CONNSTR_PGSQL;
+        libraryClassCheck("pgsql", string sub (reference<string> table) {
+            table = sprintf("t_lib_%d", ++seq);
+            Datasource hds(cs);
+            hds.exec(sprintf("create table %s (id integer)", table));
+            hds.commit();
+            hds.close();
+            return cs;
+        }, sub (string cs, string table) {
+            Datasource hds(cs);
+            hds.exec(sprintf("drop table if exists %s", table));
+            hds.commit();
+            hds.close();
+        });
+    }
+
+    #! checks the classes of the library on a database
+    private libraryClassCheck(string driver, code new_db, code drop_table) {
+        foreach hash<auto> c in (LibraryClasses.pairIterator()) {
+            foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+                string table;
+                string cs = new_db(\table);
+                Program p = program(mode, driver);
+                string label = SqlUtilSandboxLibraryClassesTest::label(c.key, mode);
+                assertEq("ok", runKind(p, mode, cs, c.key, table), label);
+                assertEq(c.value ? (c.value,) : (), SqlUtilSandboxLibraryClassesTest::ids(cs, table), label);
+                drop_table(cs, table);
+            }
+        }
+    }
+
+    #! RawSqlStatementOutboundMapper::initOptions() is final: a subclass that overrides it to set the statement that
+    #! the mapper runs does not parse
+    initOptionsTest() {
+        string src = "%requires SqlUtil
+%requires TableMapper
+class OwnRawMapper inherits RawSqlStatementOutboundMapper {
+    constructor(AbstractDatasource ds) : RawSqlStatementOutboundMapper(ds, \"select 1 as id\", NOTHING, {\"id\": True}) {}
+    private initOptions(reference<hash> opts) {}
+}
+";
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("TableMapper");
+        assertThrows("PARSE-EXCEPTION", "final RawSqlStatementOutboundMapper::initOptions", \p.parse(), (src, "own"));
+    }
+
+    #! library code that runs a call reference or a closure that code whose sandbox refuses SQL text created, or a
+    #! method of a subclass that it declares, runs no SQL text that the code gives: SqlUtil sees a restricted caller,
+    #! and the core restricted code, also when the code runs in the Program of the library
+    libraryCallerTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        foreach hash<auto> c in (LibraryCallers.pairIterator()) {
+            foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+                # a restricted tenant as well (PO_NO_FILESYSTEM), whose code is restricted wherever it runs
+                foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                    if (!mode && po) {
+                        continue;
+                    }
+                    string cs = sqliteDb();
+                    Program p = program(mode, "sqlite3", po);
+                    string label = SqlUtilSandboxLibraryClassesTest::label(c.key, mode) + (po ? ", restricted" : "");
+                    bool refused = mode && !mode[1];
+                    assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", runKind(p, mode, cs, c.key, "t_data"), label);
+                    assertEq(refused ? () : (c.value,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+                }
+            }
+        }
+    }
+
+    #! the host calls a closure of code whose sandbox refuses SQL text in its own Program: the code is decided as the
+    #! code that created it, not as the Program in which it runs
+    hostCallerTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+            foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                if (!mode && po) {
+                    continue;
+                }
+                string cs = sqliteDb();
+                Program p = program(mode, "sqlite3", po);
+                Datasource ds(cs);
+                if (mode) {
+                    SandboxManager::transferObjectToProgram(ds, p);
+                }
+                code c = p.callFunction("closure", ds, "t_data");
+                string label = SqlUtilSandboxLibraryClassesTest::label("host closure", mode) + (po ? ", restricted" : "");
+                bool refused = mode && !mode[1];
+                assertEq(refused ? "DB-SANDBOX-ERROR" : "ok", c(), label);
+                assertEq(refused ? () : (401,), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+            }
+        }
+    }
+
+    #! a call reference to a method of a Datasource that library code calls directly runs as the library's code
+    #! (qore#9172, which closes it); the test checks the refusal once it does
+    datasourceCallReferenceTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        foreach bool strict in ((False, True)) {
+            list<bool> mode = (strict, False);
+            string cs = sqliteDb();
+            Program p = program(mode, "sqlite3");
+            string label = SqlUtilSandboxLibraryClassesTest::label("Datasource call reference", mode);
+            string rv = runKind(p, mode, cs, "mapper-datasource-call-reference", "t_data");
+            if (rv == "ok") {
+                testSkip("a call reference to a Datasource method that library code calls runs its SQL text: "
+                    "qore#9172");
+            }
+            assertEq("DB-SANDBOX-ERROR", rv, label);
+            assertEq((), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+        }
+    }
+}

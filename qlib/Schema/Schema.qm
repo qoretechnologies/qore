@@ -1037,6 +1037,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
 
     @section schema_v1_9_0 Schema Module v1.9.0
+    - code whose sandbox refuses SQL text creates no object of a subclass of
+      @ref Schema::AbstractSchema "AbstractSchema" or @ref Schema::MigrationExecutor "MigrationExecutor" that
+      sandboxed code declares (\c DB-SANDBOX-ERROR), as their methods run in the library's SQL paths
+      (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - a data schema column written with the \c type shorthand can be a
       @ref sqlutil_identity_columns "portable identity column" with \c identity, \c identity_start,
       \c identity_increment and \c identity_generation; invalid combinations are reported at the key's path

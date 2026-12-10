@@ -82,16 +82,22 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! creates the object
     constructor(AbstractDatasource ds, *hash<auto> opts, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         db = AbstractDatabase::getDatabase(ds, opts);
     }
 
     #! creates the object
     constructor(AbstractDatabase db, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.db = db;
     }
 
     #! Creates the object from constructor options
     constructor(hash<auto> options, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         AbstractDatasource ds;
         if (copts.datasource instanceof AbstractDatasource) {
@@ -104,6 +110,8 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Creates the object with the given logger
     constructor(*LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
     }
 
     #! Returns @ref True if the data provider supports transaction management

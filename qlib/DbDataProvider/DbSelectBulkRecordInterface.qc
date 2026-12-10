@@ -47,6 +47,8 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     constructor(int block_size, AbstractDatasource ds, *hash<auto> where_cond, hash<auto> select_options)
             : AbstractDataProviderBulkRecordInterface(block_size, select_options.requires_result,
                 select_options.max_records, select_options.limit) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         if (where_cond) {
             throw "DBSELECT-BULK-ERROR", sprintf("where_cond must be empty for %s; value provided: %y",
                 self.className(), where_cond);
@@ -80,6 +82,8 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     constructor(int block_size, bool release_transaction, AbstractSQLStatement stmt, *bool requires_result,
             *int max_records, *int limit)
             : AbstractDataProviderBulkRecordInterface(block_size, requires_result, max_records, limit) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.release_transaction = release_transaction;
         self.stmt = stmt;
     }

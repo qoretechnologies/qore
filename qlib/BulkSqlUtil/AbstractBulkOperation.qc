@@ -172,6 +172,8 @@ on_error ds.rollback();
               is registered (default: @ref True "True"); see @ref bulk_bounded_streams
         */
         constructor(string name, SqlUtil::Table target, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             opname = name;
             table = target.getTable();
             init(opts);
@@ -191,6 +193,8 @@ on_error ds.rollback();
               is registered (default: @ref True "True"); see @ref bulk_bounded_streams
         */
         constructor(string name, SqlUtil::AbstractTable target, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             opname = name;
             table = target;
             init(opts);

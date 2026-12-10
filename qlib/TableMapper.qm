@@ -219,6 +219,9 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_3_1 TableMapper v1.3.1
+    - code whose sandbox refuses SQL text creates no object of a subclass of the module's table and statement
+      mappers and their iterators that sandboxed code declares (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the statement, arguments and connection of
       @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" are \c private:internal and its
       \c initOptions() is final, so that a subclass does not replace the statement that the constructor checked (see
@@ -446,6 +449,8 @@ InboundTableMapper mapper(table, DbMapper);
             @see setRowCode()
         */
         constructor(SqlUtil::Table target, hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             table = target.getTable();
             init(mapv, opts);
         }
@@ -485,6 +490,8 @@ InboundTableMapper mapper(table, DbMapper);
             @see setRowCode()
         */
         constructor(SqlUtil::AbstractTable target, hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             table = target;
             init(mapv, opts);
         }
@@ -1480,6 +1487,8 @@ InboundIdentityTableMapper mapper(table, DbMapper);
             @since %TableMapper 1.1.1
          */
         constructor(Qore::AbstractIterator i, InboundTableMapper mapper) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = mapper;
         }
 
@@ -1513,6 +1522,8 @@ InboundTableMapperIterator i(input, table, DbMapper);
             have to be commited explicitly externally
         */
         constructor(Qore::AbstractIterator i, SqlUtil::Table target, hash<auto> mapv, *hash<auto> opts, int commit_limit = 0) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = new TableMapper::InboundTableMapper(target, mapv, opts);
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1547,6 +1558,8 @@ InboundTableMapperIterator i(input, table, DbMapper);
             have to be commited explicitly externally
         */
         constructor(Qore::AbstractIterator i, SqlUtil::AbstractTable target, hash<auto> mapv, *hash<auto> opts, int commit_limit = 0) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = new TableMapper::InboundTableMapper(target, mapv, opts);
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1576,6 +1589,8 @@ InboundTableMapperIterator i(input, mapper);
             @param commit_limit row count before a commit is made; if <= 0 then no commits are made by this object, otherwise a commit is made for each \a commit_limit rows processed by this object, commits are made in calls to @ref next()
         */
         constructor(Qore::AbstractIterator i, TableMapper::InboundTableMapper mapv, int commit_limit) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = mapv;
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1773,6 +1788,8 @@ InboundTableMapperIterator i(input, mapper);
          */
         constructor(TableMapper::AbstractSqlStatementOutboundMapper mapper)
             : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(mapper.getStatement())) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             m_mapper = mapper;
         }
 
@@ -1786,6 +1803,8 @@ InboundTableMapperIterator i(input, mapper);
          */
         constructor(SqlUtil::AbstractTable table, hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
             : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(table.getStatement(sh))) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1799,6 +1818,8 @@ InboundTableMapperIterator i(input, mapper);
          */
         constructor(SqlUtil::Table table, hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
             : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(table.getStatement(sh))) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1809,6 +1830,8 @@ InboundTableMapperIterator i(input, mapper);
         */
         constructor(Qore::SQL::AbstractSQLStatement stmt, hash<auto> mapv, *hash<auto> opts)
             : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(stmt)) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1974,6 +1997,8 @@ InboundTableMapperIterator i(input, mapper);
             @throw MAP-ERROR invalid select_block size; must be >= 1 if present
         */
         constructor(hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             if (opts.table instanceof SqlUtil::AbstractSqlUtilBase) {
                 SqlUtil::AbstractSqlUtilBase t = cast<SqlUtil::AbstractSqlUtilBase>(opts.table);
                 conn_owner = t.getDatasourceOwner();
@@ -2387,7 +2412,6 @@ printf("%Y\n", m.getDataRows());
             # the SQL text of code whose sandbox refuses SQL text is refused by getStaticInputRecord(), which the
             # constructor calls for the same caller (qore#9135)
         }
-
 
         private:internal {
             # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)

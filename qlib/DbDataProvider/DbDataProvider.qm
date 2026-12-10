@@ -543,6 +543,10 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
+    - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
+      providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object
       of @ref DbDataProvider::DbDataProviderBase "DbDataProviderBase" (subclasses use \c getDatabaseObject() and
       \c setDatabaseObject()), and the tables of @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider",
