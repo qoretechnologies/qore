@@ -107,6 +107,28 @@ class HttpConnectionTlsClientOptionsTest inherits QUnit::Test {
             on_exit mgr.closeAll();
             assertEq(200, mgr.request(s.mtls_url, "GET", "/").status_code);
         }
+        # a location that cannot be read is named by its option, not by its path (qore#9124)
+        foreach hash<auto> i in ({"opt": "ssl_cert_path", "opts": {"ssl_cert_path": s.pki.dir + "/missing.pem"}},
+                {"opt": "ssl_key_path", "opts": {"ssl_cert_data": s.client_cert,
+                    "ssl_key_path": s.pki.dir + "/missing.key"}},
+                {"opt": "ssl_cert_path", "opts": {"ssl_cert_path": s.pki.dir + "/missing.der", "ssl_cert_der": True}},
+                {"opt": "ssl_key_path", "opts": {"ssl_cert_data": s.client_cert,
+                    "ssl_key_path": "file://" + s.pki.dir + "/missing.key"}}) {
+            string what = sprintf("%y", i.opts);
+            bool read = False;
+            try {
+                HttpConnection::getAsyncTlsManagerOptions(i.opts);
+                read = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+                assertEq("FILE-OPEN2-ERROR", ex.err, what);
+                assertRegex(i.opt, ex.desc, what);
+                assertRegex("No such file or directory", ex.desc, what);
+                assertEq(-1, text.find(s.pki.dir), what + ": the path is not given: " + text);
+                assertEq(-1, text.find("missing"), what + ": the file name is not given: " + text);
+            }
+            assertFalse(read, what);
+        }
         # the data precedes the path, as with HTTPClient
         hash<auto> rv = HttpConnection::getAsyncTlsManagerOptions({"ssl_cert_data": s.client_cert,
             "ssl_cert_path": s.pki.dir + "/missing.pem"});

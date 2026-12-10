@@ -969,7 +969,7 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
     private static *SSLCertificate getAsyncSslCertificate(*hash<auto> opts) {
         *data cert_data = opts.ssl_cert_data;
         if (!exists cert_data && opts.ssl_cert_path.val()) {
-            cert_data = HttpConnection::getAsyncSslFileData(opts.ssl_cert_path, opts.ssl_cert_der);
+            cert_data = HttpConnection::getAsyncSslFileData("ssl_cert_path", opts.ssl_cert_path, opts.ssl_cert_der);
         }
         return exists cert_data ? new SSLCertificate(cert_data) : NOTHING;
     }
@@ -978,17 +978,32 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
     private static *SSLPrivateKey getAsyncSslPrivateKey(*hash<auto> opts) {
         *data key_data = opts.ssl_key_data;
         if (!exists key_data && opts.ssl_key_path.val()) {
-            key_data = HttpConnection::getAsyncSslFileData(opts.ssl_key_path, opts.ssl_key_der);
+            key_data = HttpConnection::getAsyncSslFileData("ssl_key_path", opts.ssl_key_path, opts.ssl_key_der);
         }
         return exists key_data ? new SSLPrivateKey(key_data, opts.ssl_key_password) : NOTHING;
     }
 
     #! Loads data through FileLocationHandler without introducing a static module dependency
-    private static data getAsyncSslFileData(string location, *bool binary) {
+    /** @param opt the name of the option that gives the location
+        @param location the location
+        @param binary @ref True to read binary data
+
+        @return the data read
+
+        @throw an error of the read: its code is that of the read, and its message names the option and the cause, but
+        not the location, which is a path of the system that runs the client (qore#9124)
+    */
+    private static data getAsyncSslFileData(string opt, string location, *bool binary) {
         load_module("FileLocationHandler");
         Class c = Class::forName("FileLocationHandler");
         StaticMethod m = c.getStaticMethod(binary ? "getBinaryFileFromLocation" : "getTextFileFromLocation");
-        return m.call(location);
+        try {
+            return m.call(location);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cause is given by the error number of a system error, and by the error code otherwise
+            throw ex.err, sprintf("the location of the %y option cannot be read: %s", opt,
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
     }
 
     #! Rejects Kerberos/SPNEGO authentication for raw HTTPClient paths
