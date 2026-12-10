@@ -147,7 +147,8 @@ public class JotformFormsDataProvider inherits JotformDataProviderBase {
         int pageSize = DefaultPageSize;
         int totalLimit = search_options.limit ?? 0;
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y totalLimit=%d", params, totalLimit));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y totalLimit=%d", http_mask_value(params),
+            totalLimit));
 
         return new JotformRecordIterator(rest, "/user/forms", params, pageSize,
             recordType.getFields(), totalLimit);

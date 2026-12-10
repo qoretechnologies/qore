@@ -118,7 +118,7 @@ public class MailgunDomainsDataProvider inherits MailgunDataProviderBase {
             params.limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet(ApiV3 + "/domains", params);
         list<hash<auto>> records = response.items ?? ();

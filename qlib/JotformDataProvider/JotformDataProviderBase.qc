@@ -161,7 +161,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -194,7 +194,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -463,7 +463,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             }
         }
 
-        @debug(log(LoggerLevel::DEBUG, "transformSubmissionData: result: %y", result));
+        @debug(log(LoggerLevel::DEBUG, "transformSubmissionData: result: %y", http_mask_value(result)));
         return result;
     }
 
@@ -482,7 +482,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPostFormEncoded(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with body: %y", path, http_mask_value(body)));
 
         # Build form-encoded body string manually
         # IMPORTANT: JotForm requires literal brackets [ ] in submission keys
@@ -501,7 +501,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             encoded_body = parts.join("&");
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %s", encoded_body));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %s", http_mask_value(encoded_body)));
 
         # Set Content-Type header and send as raw text
         hash<auto> headers = {

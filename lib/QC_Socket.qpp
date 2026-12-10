@@ -3877,7 +3877,8 @@ AbstractPollOperation<auto> Socket::startPollSendTo(
         decode if necessary
     - info: a hash of other information:
       - \c headers-raw: the raw headers read without any case conversions or other processing
-      - \c request-uri: (only set when parsing a request header) gives the request URI in an HTTP request
+      - \c request-uri: (only set when parsing a request header) gives the request line of an HTTP request (ex:
+        \c "GET /path?a=1 HTTP/1.1")
       - \c response-uri: (only set when parsing a response header) gives the response URI in an HTTP response
       - \c body-content-type: this is the  \c "Content-Type" header without any charset declaration
       - \c charset: if there is a charset declaration in the \c "Content-Type" header, the value is returned in this
@@ -6162,7 +6163,8 @@ hash<auto> ans = sock.readHTTPHeader(10s);
     @param timeout_ms The timeout in milliseconds (1/1000 second). If no timeout or if a negative timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection.  If a timeout occurs, a \c "SOCKET-TIMEOUT" exception is raised. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
     @param info An optional reference to an lvalue that can accept a hash that will be used as an output variable with one of the following two keys:
     - \c headers-raw: the raw headers read without any case conversions or other processing
-    - \c request-uri: (only set when parsing a request header) gives the request URI in an HTTP request
+    - \c request-uri: (only set when parsing a request header) gives the request line of an HTTP request (ex:
+      \c "GET /path?a=1 HTTP/1.1")
     - \c response-uri: (only set when parsing a response header) gives the response URI in an HTTP response
     - \c body-content-type: this is the  \c "Content-Type" header without any charset declaration
     - \c charset: if there is a charset declaration in the \c "Content-Type" header, the value is returned in this key; a quoted-string value is unquoted

@@ -533,6 +533,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
         if (!l) {
             return nullptr;
         }
+        // the conversion tags each field by the rule of every part of a string (qore#9024, qore#8762)
         return convert_list_encoding(*l, enc, xsink);
     }
 
@@ -1461,6 +1462,9 @@ string substr = substr(str, -10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, xsink);
@@ -1487,6 +1491,9 @@ string substr = substr(str, 10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start, softint len) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, len, xsink);
@@ -1809,6 +1816,9 @@ list<string> t = split("/", "a/b/", False, True); # returns ("a", "b", "")
     a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated code unit after a leading BOM
 
     @note equivalent to <string>::split(string, bool, bool)
+
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since %Qore 3.0 added the \c keep_trailing_empty parameter
  */
@@ -2637,11 +2647,11 @@ chomp(\str);
 nothing chomp() [flags=RUNTIME_NOOP] {
 }
 
-//! Removes byte characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2649,19 +2659,21 @@ nothing chomp() [flags=RUNTIME_NOOP] {
     @code{.py}
 string tstr = trim(str);
     @endcode
+
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trim(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the start and end of a reference to an lvalue containing a string and returns string after processing (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a reference to an lvalue containing a string and returns the string after processing (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
 
-    @param str a reference to an lvalue continaing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2669,6 +2681,8 @@ string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
     @code{.py}
 trim(\str);
     @endcode
+
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 *string trim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2736,11 +2750,11 @@ ltrim(\str);
    return rv->trimLeading(xsink, chars) ? QoreValue() : rv->refSelf();
 }
 
-//! Removes byte characters from the end of a string and returns the new string
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a string and returns the new string
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2750,20 +2764,20 @@ string tstr = rtrim(str);
 # returns string " ABC"
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trimTrailing(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the end of a reference to an lvalue containing a string and returns string after processing
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a reference to an lvalue containing a string and returns the string after processing
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
-    This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
+    This variant accepts variable references, in which case it will modify the string in place and also return the modified string. If an \c INVALID-ENCODING exception is raised while decoding trailing characters, the referenced string is left unchanged.
 
     @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2772,7 +2786,7 @@ string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 rtrim(\str);
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
  */
 *string rtrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);

@@ -305,6 +305,39 @@ struct qore_encoding_private {
         return target_enc;
     }
 
+    //! returns the encoding of a part of text in \a enc: the one rule of every operation that makes a part of a
+    //! string (qore#9024, qore#8762)
+    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"; see @ref generic_unicode_string_parts):
+        - if the source text starts with the swapped (little-endian) byte order mark, a non-empty part that does not
+          keep the mark at its start is tagged \c swapped_enc (ex: \c "UTF-16LE"), so that little-endian bytes are
+          never left without a mark under the generic encoding;
+        - otherwise, a part that does not start at the start of the text (\a at_start false) and whose first bytes
+          are those of a byte order mark (\c U+FEFF or \c U+FFFE) is tagged getFragmentEncoding(\a enc) (ex:
+          \c "UTF-16BE"), so that the character is not read as a byte order mark;
+        - any other part keeps the generic encoding.
+
+        Any other encoding is returned unchanged.
+
+        @param enc the encoding of the source text
+        @param src the source text, which the part is taken from
+        @param src_len the length of the source text in bytes
+        @param part the bytes of the part, in the byte order of the source text (a slice of \a src, or text made from
+        it, such as its reversed characters)
+        @param part_len the length of the part in bytes
+        @param at_start true if the part starts at the start of the source text (with its byte order mark, if any)
+    */
+    DLLLOCAL const QoreEncoding* getPartEncoding(const QoreEncoding* enc, const char* src, size_t src_len,
+            const char* part, size_t part_len, bool at_start) const {
+        assert(get(*enc) == this);
+        if (!part_len || !isGenericUnicode()) {
+            return enc;
+        }
+        if (hasSwappedBom(src, src_len)) {
+            return (!at_start || part_len < swapped_bom.size()) ? swapped_enc : enc;
+        }
+        return (!at_start && startsWithBom(part, part_len)) ? getFragmentEncoding(enc) : enc;
+    }
+
     //! sets the character functions and widths of the encoding
     DLLLOCAL void setCharFunctions(const form_functions& f);
 
@@ -383,26 +416,6 @@ struct qore_encoding_private {
         }
         assert(target_enc);
         return hasSwappedBom(p, len) ? swapped_enc : target_enc;
-    }
-
-    //! returns the canonical encoding tag for a part derived from a generic Unicode source
-    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
-        - if \a part_len is 0, returns \a enc;
-        - if the source (\a src, \a src_len) starts with a swapped (little-endian) BOM and the part does not
-          preserve it at byte 0 (\c !at_start or \c part_len < swapped_bom.size()), returns \c swapped_enc;
-        - otherwise, if the part is not at the start of the source (\c !at_start) and its leading bytes match a
-          BOM look-alike (\c startsWithBom(part, part_len)), returns \c getFragmentEncoding(enc);
-        - ordinary parts (including parts of a BE-BOM source) keep \a enc.
-    */
-    DLLLOCAL const QoreEncoding* getPartEncoding(const QoreEncoding* enc, const char* src, size_t src_len,
-            const char* part, size_t part_len, bool at_start) const {
-        if (!part_len || !isGenericUnicode()) {
-            return enc;
-        }
-        if (hasSwappedBom(src, src_len)) {
-            return (!at_start || part_len < swapped_bom.size()) ? swapped_enc : enc;
-        }
-        return (!at_start && startsWithBom(part, part_len)) ? getFragmentEncoding(enc) : enc;
     }
 
     //! Result of resolving a leading BOM in a generic Unicode encoding (UTF-16/UTF-32)

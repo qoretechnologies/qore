@@ -15,6 +15,8 @@
 public class UriQueryTest inherits QUnit::Test {
     constructor() : Test ("UriQueryTest", "1.0") {
         addTestCase ("Tests for uri query functionality", \testUriQuery());
+        addTestCase ("the parameters of a query string", \testUriQueryParams());
+        addTestCase ("the work is linear in the size of the query", \testLinear());
         set_return_value(main());
     }
 
@@ -37,8 +39,16 @@ public class UriQueryTest inherits QUnit::Test {
             parse_uri_query("path?a%26b=1&flag%3Dkey"));
         assertEq(("method": "path", "params": ("category": "Compliance ", " Audit": True, "limit": "100")),
             parse_uri_query("path?category=Compliance & Audit&limit=100"));
-        assertEq(("method": "path", "params": ("x": "a", "b&y": "z")),
+        # "&" and ";" both separate parameters, also mixed in one query (qore#9161)
+        assertEq(("method": "path", "params": ("x": "a", "b": True, "y": "z")),
             parse_uri_query("path?x=a;b&y=z"));
+        assertEq(("method": "path", "params": ("x": "1", "token": "s", "y": "2")),
+            parse_uri_query("path?x=1&token=s;y=2"));
+        assertEq(("method": "path", "params": ("k": ("1", "2", "3"))), parse_uri_query("path?k=1;k=2&k=3"));
+        assertEq(("method": "path", "params": ("k": "1")), parse_uri_query("path?;;k=1&&"));
+        # the name is the text before the first "=" (2.x read "token" from "=token=x")
+        assertEq(("method": "path", "params": ("": "token=x", "keep": "1")), parse_uri_query("path?=token=x&keep=1"));
+        assertEq(("method": "path", "params": ("": "x")), parse_uri_query("path?=x"));
 
         assertEq("path?k=1;k=2", make_uri_query(parse_uri_query("path?k=1;k=2")));
         assertEq("path?k=1;k=2", make_uri_query(parse_uri_query("path?k=1&k=2")));
@@ -59,5 +69,64 @@ public class UriQueryTest inherits QUnit::Test {
         assertThrows("URI-QUERY-ERROR", "contains a NUL character", \parse_uri_query(), "path?x=1;a%00b");
         assertThrows("URI-QUERY-ERROR", "contains a NUL character", \parse_uri_query(), "path?x=1&a\x00b=2");
         assertEq(("method": "path", "params": ("k": "a\x00b")), parse_uri_query("path?k=a%00b"));
+    }
+
+    testUriQueryParams() {
+        assertEq((), parse_uri_query_params(""));
+        assertEq((), parse_uri_query_params("&;&"));
+        list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c;;d%3Be=%26");
+        assertEq(("a=1", "b=x%20y", "c", "d%3Be=%26"), (map $1.raw, l));
+        assertEq(("", "&", ";", ";"), (map $1.separator, l));
+        assertEq(("a", "b", "c", "d;e"), (map $1.name, l));
+        assertEq(("1", "x y", NOTHING, "&"), (map $1.value, l));
+        # an empty value is a value; the name is the text before the first "=", also when it is empty
+        l = parse_uri_query_params("a=&=b&=token=x");
+        assertEq(("a", "", ""), (map $1.name, l));
+        assertEq(("", "b", "token=x"), (map $1.value, l));
+        # the value has every "=" after the first one
+        assertEq("x=y", parse_uri_query_params("a=x=y")[0].value);
+        # a name or a value that cannot be decoded raises the error of decode_url()
+        # a value with a line break and an "=", an empty value and a parameter without one
+        assertEq(("method": "p", "params": ("a": "x\ny=z", "b": "", "c": True)), parse_uri_query("p?a=x\ny=z&b=;c"));
+        # a "#" is data: a query string has no fragment (qore#9161)
+        assertEq(("method": "p", "params": ("keep": "1#", "token": "S")), parse_uri_query("p?keep=1#&token=S"));
+        l = parse_uri_query_params("#&a=1;#b=2");
+        assertEq(("#", "a", "#b"), (map $1.name, l));
+        assertEq(("", "&", ";"), (map $1.separator, l));
+        assertThrows("URL-ENCODING-ERROR", \parse_uri_query_params(), "a=%ff");
+        assertThrows("URL-ENCODING-ERROR", \parse_uri_query_params(), "%ff=1");
+    }
+
+    #! the work is linear in the size of the query (qore#9161): the parameters of a query that is 4 times larger,
+    #! also with characters that are encoded in more than one byte, take less than 8 times as long (a linear
+    #! tokenizer: about 4 times; a quadratic one: about 16 times); each time is the least of several runs, and the
+    #! sizes are large enough that a quadratic tokenizer would take far longer
+    testLinear() {
+        hash<string, int> units = {
+            "k=v&": 1,
+            "kä=vää;": 1,
+            "ääääää&k=v;": 2,
+        };
+        foreach hash<auto> i in (units.pairIterator()) {
+            string unit = i.key;
+            string small = strmul(unit, 2000);
+            string large = strmul(unit, 8000);
+            assertEq(2000 * i.value, parse_uri_query_params(small).size(), unit);
+            float ratio = leastTime(\parse_uri_query_params(), large) / leastTime(\parse_uri_query_params(), small);
+            assertTrue(ratio < 8.0, sprintf("parse_uri_query_params() %y: ratio %.2f", unit, ratio));
+            ratio = leastTime(\parse_uri_query(), "p?" + large) / leastTime(\parse_uri_query(), "p?" + small);
+            assertTrue(ratio < 8.0, sprintf("parse_uri_query() %y: ratio %.2f", unit, ratio));
+        }
+    }
+
+    #! returns the least time of the call with the argument of 5 runs in microseconds (at least 1)
+    static float leastTime(code c, string arg) {
+        int least = MAXINT;
+        for (int i = 0; i < 5; ++i) {
+            int start = clock_getmicros();
+            c(arg);
+            least = min(least, clock_getmicros() - start);
+        }
+        return max(least, 1).toFloat();
     }
 }

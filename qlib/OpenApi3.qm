@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.5
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.5.1
+%requires(reexport) DataProvider >= 3.14
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -1184,8 +1184,9 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         utc_dates = remove opts.utc_dates;
         query_date_format = remove opts.query_date_format;
         if (opts) {
-            throw "OPENAPI3-OPTION-ERROR", sprintf("unknown options in OpenApi3Schema constructor: %y; known "
-                "options: %y", keys opts, keys OpenApi3Options);
+            # an option key that is not valid in its encoding cannot be written (qore#9006)
+            throw "OPENAPI3-OPTION-ERROR", sprintf("unknown options in OpenApi3Schema constructor: %s; known "
+                "options: %y", DataProvider::AbstractDataProvider::getErrorNames(keys opts), keys OpenApi3Options);
         }
 
         string obj_type = "OpenApi";

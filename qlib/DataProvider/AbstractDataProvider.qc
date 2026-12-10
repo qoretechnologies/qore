@@ -6542,9 +6542,13 @@ if (provider.supportsRequestObservation()) {
     */
     static private hash<DataProviderExpressionInfo> getExpression(int role, string exp,
             *hash<string, hash<DataProviderExpressionInfo>> expmap) {
-        *hash<DataProviderExpressionInfo> expinfo = expmap{exp} ?? expmap{OperatorAliasMap{exp}};
+        # a name that is not valid in its encoding is no expression, and cannot be looked up (a UTF-16 name raises
+        # ENCODING-CONVERSION-ERROR as a hash key) nor written (qore#9006)
+        *hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::isEncodingInvalid(exp)
+            ? NOTHING : (expmap{exp} ?? expmap{OperatorAliasMap{exp}});
         if (!expinfo) {
-            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("There is no operation %y", exp);
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("There is no operation %s",
+                AbstractDataProvider::getErrorName(exp));
         }
         if (!(expinfo.role & role)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is invalid in role %y; valid "
@@ -7348,7 +7352,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 hash<DataProviderExpression> nested = cast<hash<DataProviderExpression>>(arg);
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
-                    if (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}}) {
+                    if (!AbstractDataProvider::isEncodingInvalid(nested.exp)
+                        && (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}})) {
                         AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, fields);
                     } else {
                         AbstractDataProvider::verifyGenericExpressionTree(nested, fields);
@@ -7578,6 +7583,11 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
     #! Verifies one expression for generic evaluation, without its nested expressions, and returns its definition
     private static *hash<DataProviderExpressionInfo> verifyGenericExpressionNode(hash<DataProviderExpression> exp) {
+        # a name that is not valid in its encoding is no expression, and cannot be looked up nor written (qore#9006)
+        if (AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %s is unknown",
+                AbstractDataProvider::getErrorName(exp.exp));
+        }
         *hash<auto> impl;
         if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
             impl = custom_map{exp.exp};
@@ -7639,7 +7649,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             hash<DataProviderExpression> exp) {
         if (exp.args.lsize() > expinfo.args.size() && !expinfo.varargs) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("Value provided for expression %y has too many values "
-                "(%d); only max %d are accepted (%y)", expinfo.name, exp.args.lsize(), expinfo.args.size(), exp.args);
+                "(%d); only max %d are accepted (%s)", expinfo.name, exp.args.lsize(), expinfo.args.size(),
+                AbstractDataProvider::getErrorValue(exp.args));
         }
         map AbstractDataProvider::verifyExpressionArgValue(role, caps, expinfo, exp.args, $#), expinfo.args;
         if (exp.args.lsize() > expinfo.args.size()) {
@@ -7826,6 +7837,26 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (*string text = AbstractDataProvider::getValueText(value)) {
             return sprintf("%s %s", what, text);
         }
+        return AbstractDataProvider::getInvalidValueDesc(value);
+    }
+
+    #! Returns a value for an error message, as \c "%y" writes it, or a description of a value that cannot be written
+    /** Like getErrorValueDesc() without the word before the value, for a message that has its own
+
+        @param value the value
+
+        @return the value written with \c "%y" (ex: <tt>"x"</tt>), or, if the value is or holds a string that is not
+        valid in its encoding, <tt>a string that is not valid in its encoding</tt>, or for example <tt>a list that
+        holds a string that is not valid in its encoding</tt>
+
+        @since DataProvider 3.14
+    */
+    static string getErrorValue(auto value) {
+        return AbstractDataProvider::getValueText(value) ?? AbstractDataProvider::getInvalidValueDesc(value);
+    }
+
+    #! Returns the description of a value that cannot be written as valid text
+    private static string getInvalidValueDesc(auto value) {
         return value.typeCode() == NT_STRING
             ? "a string that is not valid in its encoding"
             : sprintf("%s %s that holds a string that is not valid in its encoding",
@@ -7856,7 +7887,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         an option value can be a credential; the sanitizer of the C++ library, which escapes the invalid bytes and cuts
         the text for a log, does not apply.  Invalid UTF-8 does not raise when it is compared with a string in the same
         encoding, so a value that holds invalid UTF-8 equal byte for byte to an allowed value in UTF-8 is that
-        allowed value; compared with a string in another encoding it raises, and is not allowed.
+        allowed value.  Compared with a string in another encoding, a bare invalid string is not equal to it
+        without raising, but inside a list or a hash the comparison raises \c ENCODING-CONVERSION-ERROR, which makes
+        it not allowed as well.
 
         @param value the value to compare
         @param allowed the allowed value

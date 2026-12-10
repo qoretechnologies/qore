@@ -23464,7 +23464,8 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
         if (!str) {
             return QoreValue();
         }
-        SimpleRefHolder<QoreStringNode> v(new QoreStringNode(str->getEncoding()));
+        // the removed characters are written in the byte order of the string (qore#8762)
+        SimpleRefHolder<QoreStringNode> v(new QoreStringNode(qore_string_private::get(*str)->getEffectiveEncoding()));
         // a string that is not valid in its encoding has no character count to resolve the indexes against
         // (qore#6595)
         int64 clen = qore_string_private::getCheckedLength(*str, is_delete ? "<delete operator>"
@@ -23474,6 +23475,8 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
         }
         size_t len = static_cast<size_t>(clen);
         std::set<int64_t, std::greater<int64_t>> iset;
+        // set if the first character taken is the first character of the string (qore#8762)
+        bool at_start = false;
         for (size_t sel_i = 0; sel_i < last_step.slice_values.size(); ++sel_i) {
             const QoreValue& operand = last_step.slice_values[sel_i];
             bool had_error = false;
@@ -23483,6 +23486,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                     ind += static_cast<int64_t>(len);
                 }
                 if (ind >= 0 && ind < (int64_t)len) {
+                    if (!v->size() && !ind) {
+                        at_start = true;
+                    }
                     iset.insert(ind);
                     int cp = str->getUnicodePoint(ind, xsink);
                     if (*xsink) {
@@ -23503,6 +23509,8 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
             }
             if (had_error) break;
         }
+        // the removed characters are a part of the string, tagged before the string changes (qore#8762)
+        qore_string_private::get(*str)->setTakenPartEncoding(*qore_string_private::get(*v), at_start);
         // Collapse the string by splicing removed characters — isolate from any
         // prior exception so partial removals still land.
         {

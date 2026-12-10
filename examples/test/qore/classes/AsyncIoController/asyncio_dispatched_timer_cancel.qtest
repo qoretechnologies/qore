@@ -13,6 +13,8 @@
 %requires Logger
 %requires FsUtil
 %requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires WebSocketClient
 %requires AioCancelBgLib
 %requires ../../../TestInterpreter.qm
 
@@ -63,6 +65,141 @@ class TimerTarget {
 
     int armTimer(string owner) {
         return AsyncIoController::addTimer(now_us(), sub () { self.onTimer(); }, owner);
+    }
+}
+
+class StubHcioConn inherits HttpClientIo::HttpClientConnection {
+    constructor() : HttpClientConnection({"host": "127.0.0.1", "port": 1, "scheme": "https"}, 1s, NOTHING, 1,
+            NOTHING) {
+    }
+
+    string getProtocol() {
+        return "stub";
+    }
+
+    HttpClientIo::HttpClientPollOperation getPollOperation() {
+        throw "UNSUPPORTED", "stub connection has no poll operation";
+    }
+
+    Socket getSocket() {
+        throw "UNSUPPORTED", "stub connection has no socket";
+    }
+
+    int submitRequestImpl(string method, string path, *hash<auto> headers, *data body, Promise promise) {
+        throw "UNSUPPORTED", "stub connection cannot submit requests";
+    }
+
+    int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers, *data body, Promise promise,
+            EventNotifier notifier) {
+        throw "UNSUPPORTED", "stub connection cannot submit requests";
+    }
+
+    cancelRequestImpl(int stream_id) {
+    }
+
+    closeImpl(*timeout close_timeout) {
+    }
+}
+
+class StubHcioStream inherits HttpClientIo::HttpClientStreamHandle {
+    constructor(HttpClientIo::HttpClientConnection conn) : HttpClientStreamHandle(conn, 1s) {
+    }
+
+    *int getStreamId() {
+        return 1;
+    }
+
+    private hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "UNSUPPORTED", "stub stream cannot submit requests";
+    }
+
+    private hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "UNSUPPORTED", "stub stream cannot submit requests";
+    }
+}
+
+class DummyDeletedTarget {
+    public {
+        int val = 1;
+    }
+
+    int getVal() {
+        return val;
+    }
+}
+
+class ThrowingHttp2SseStream inherits Http2SseStream {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Socket s, Counter done, bool raise_other_oad) : Http2SseStream(s, 1, NOTHING, True) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    private bool markStreamClosed() {
+        if (!armed) {
+            return Http2SseStream::markStreamClosed();
+        }
+        armed = False;
+        on_exit done.dec();
+        if (raise_other_oad) {
+            DummyDeletedTarget d();
+            DummyDeletedTarget d2 = d;
+            delete d;
+            d2.getVal();
+        }
+        throw "PROBE-H2-HEARTBEAT-ERROR", "post-entry Http2SseStream heartbeat failure";
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return Http2SseStream::heartbeatCallback(cb, gen);
+    }
+}
+
+class ThrowingHttp3SseStream inherits Http3SseStream {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Socket s, Counter done, bool raise_other_oad) : Http3SseStream(s, 1, 1, NOTHING, True) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    private bool markStreamClosed() {
+        if (!armed) {
+            return Http3SseStream::markStreamClosed();
+        }
+        armed = False;
+        on_exit done.dec();
+        if (raise_other_oad) {
+            DummyDeletedTarget d();
+            DummyDeletedTarget d2 = d;
+            delete d;
+            d2.getVal();
+        }
+        throw "PROBE-H3-HEARTBEAT-ERROR", "post-entry Http3SseStream heartbeat failure";
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return Http3SseStream::heartbeatCallback(cb, gen);
+    }
+}
+
+class ProbeWebSocketClientHcioPollOp inherits WebSocketClientHcioPollOp {
+    constructor(HttpClientIo::HttpClientStreamHandle stream, *Queue frame_queue)
+            : WebSocketClientHcioPollOp(stream, NOTHING, NOTHING, NOTHING, NOTHING, frame_queue) {
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return WebSocketClientHcioPollOp::heartbeatCallback(cb, gen);
     }
 }
 
@@ -213,6 +350,8 @@ main();
             \testOffIoThreadEnqueueDiscardLeavesNoEntry());
         addTestCase("dispatchAsync() exception catch claims timer and leaves no cancellable entry",
             \testDispatchAsyncThrowClaimsTimer());
+        addTestCase("dbg_async_io_fail_next_timer_dispatch() skips I/O-thread timers and fires only off I/O thread",
+            \testFailNextTimerDispatchSkipsIoThread());
         addTestCase("non-code timer without timer callback leaves no cancellable entry",
             \testNoCallbackNonCodeTimerLeavesNoEntry());
         addTestCase("module for_app and work-generation checks enforced on dispatched timers",
@@ -223,6 +362,8 @@ main();
             \testOwnerShutdownDrainClaimsQueuedTimer());
         addTestCase("markProgramShuttingDown() drain claims queued timers",
             \testProgramShutdownDrainClaimsQueuedTimer());
+        addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient preserve pre-entry non-OAD and post-entry "
+            "heartbeat exceptions", \testHeartbeatCallbackExceptionPreservation());
 %ifdef QoreDebug
         addTestCase("worker-popped timer cancelled before claim never runs",
             \testWorkerDispatchedTimerCancelledBeforeInvoke());
@@ -230,6 +371,8 @@ main();
             \testOwnerShutdownDiscardInWorkerLeavesNoEntry());
         addTestCase("non-code timer callback cancelled after dispatch never runs",
             \testNonCodeTimerCallbackCancelledAfterDispatch());
+        addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient tolerate delete in claim-to-invoke window",
+            \testHeartbeatDeleteAfterClaimNoError());
 %endif
         set_return_value(main());
     }
@@ -597,6 +740,59 @@ main();
         int ctrl_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("after-inj"); }, owner);
         assertEq("after-inj", ran_q.get(HangGuard), "subsequent timer dispatched normally after one-shot fault");
         assertFalse(AsyncIoController::cancelTimer(ctrl_id), "cancelTimer() is False after control timer ran");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Armed dbg_async_io_fail_next_timer_dispatch() must NOT fire (abort) on an I/O-thread timer dispatch and must
+    #! remain armed for the next off-I/O-thread timer dispatch
+    testFailNextTimerDispatchSkipsIoThread() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer dispatch fault-injection hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("dispatch-throw-io-safe");
+        bool held = False;
+        bool released = False;
+        on_exit {
+            try {
+                call_function("dbg_async_io_fail_next_timer_dispatch", False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (held && !released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        # Arm the fault hook while a live timer fires directly on the I/O thread (Pass 2 of ioThread()).
+        # Before the S1 fix, the I/O thread took the hook and threw uncaught std::bad_alloc (SIGABRT, rc 134).
+        call_function("dbg_async_io_fail_next_timer_dispatch", True);
+        int io_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("io-ran"); }, owner);
+        assertEq("io-ran", ran_q.get(HangGuard),
+            "I/O-thread timer dispatched and ran without triggering the off-I/O fault hook");
+        assertFalse(AsyncIoController::cancelTimer(io_id), "I/O-thread timer completed cleanly");
+
+        # The armed one-shot flag must NOT have been consumed by the I/O thread: releasing a held timer off the
+        # I/O thread must still throw MEMORY-ALLOCATION-ERROR and claim its timer entry
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        held = True;
+        int held_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("held-should-not-run"); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: held timer fired on I/O thread");
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        *string err;
+        try {
+            released = True;
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", err,
+            "off-I/O-thread timer dispatch consumed the still-armed fault hook");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "faulted held timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(held_id),
+            "dispatchAsync() catch claimed the faulted held timer");
         assertEq((), logger.takeErrors(), "no callback errors");
     }
 
@@ -998,5 +1194,241 @@ auto sub cancel_bg(int id) {
         assertFalse(AsyncIoController::cancelTimer(id_keep), "cancelTimer() returns False after non-code timer ran");
         assertEq((), logger.takeErrors(), "no callback errors");
     }
+
+    #! Residual claim-to-invoke window: worker claimed the heartbeat timer (cancelTimer() returns False) and is parked
+    #! at timer-after-claim before callback->invoke() when the stream/client is deleted (qore#8925)
+    testHeartbeatDeleteAfterClaimNoError() {
+        # 1. Http2SseStream deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            Socket s();
+            *Http2SseStream stream = new Http2SseStream(s, 1, NOTHING, True);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (stream) {
+                    stream.close();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            stream.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed Http2SseStream heartbeat timer and parked before invoke");
+            stream.close();
+            delete stream;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "Http2SseStream heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+
+        # 2. Http3SseStream deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            Socket s();
+            *Http3SseStream stream = new Http3SseStream(s, 1, 1, NOTHING, True);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (stream) {
+                    stream.close();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            stream.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed Http3SseStream heartbeat timer and parked before invoke");
+            stream.close();
+            delete stream;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "Http3SseStream heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+
+        # 3. WebSocketClientHcioPollOp deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *WebSocketClientHcioPollOp ws = new WebSocketClientHcioPollOp(hstream, NOTHING, NOTHING, NOTHING,
+                NOTHING, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp heartbeat timer and parked before invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+    }
 %endif
+
+    #! Negative controls: heartbeatCallback() wrappers must NOT swallow:
+    #! - pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered == False, kills removing ex.err != "OBJECT-ALREADY-DELETED")
+    #! - post-entry custom exceptions or post-entry OBJECT-ALREADY-DELETED (entered == True, kills removing entered ||)
+    testHeartbeatCallbackExceptionPreservation() {
+        # 0. Pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered remains False) on all 3 wrappers
+        assertThrows("PROBE-H2-PRE-ENTRY", sub () {
+            code<nothing()> fn = ThrowingHttp2SseStream::wrapHeartbeatCallback(sub (int gen, reference<bool> entered) {
+                throw "PROBE-H2-PRE-ENTRY", "pre-entry non-OAD on Http2SseStream";
+            }, 1);
+            fn();
+        });
+        assertThrows("PROBE-H3-PRE-ENTRY", sub () {
+            code<nothing()> fn = ThrowingHttp3SseStream::wrapHeartbeatCallback(sub (int gen, reference<bool> entered) {
+                throw "PROBE-H3-PRE-ENTRY", "pre-entry non-OAD on Http3SseStream";
+            }, 1);
+            fn();
+        });
+        assertThrows("PROBE-WS-PRE-ENTRY", sub () {
+            code<nothing()> fn = ProbeWebSocketClientHcioPollOp::wrapHeartbeatCallback(
+                sub (int gen, reference<bool> entered) {
+                    throw "PROBE-WS-PRE-ENTRY", "pre-entry non-OAD on WebSocketClientHcioPollOp";
+                }, 1);
+            fn();
+        });
+
+        # 1a. Http2SseStream post-entry custom exception
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp2SseStream stream(s, done, False);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard), "premise: Http2SseStream handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http2SseStream custom error, got: %y", errs));
+            assertRegex("PROBE-H2-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 1b. Http2SseStream post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp2SseStream stream(s, done, True);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: Http2SseStream handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http2SseStream post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 2a. Http3SseStream post-entry custom exception
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp3SseStream stream(s, done, False);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard), "premise: Http3SseStream handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http3SseStream custom error, got: %y", errs));
+            assertRegex("PROBE-H3-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 2b. Http3SseStream post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp3SseStream stream(s, done, True);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: Http3SseStream handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http3SseStream post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3a. WebSocketClientHcioPollOp post-entry custom exception (via on_poll_complete after ping send error)
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-HEARTBEAT-ERROR", "post-entry WebSocketClient heartbeat failure";
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient custom error, got: %y", errs));
+            assertRegex("PROBE-WS-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 3b. WebSocketClientHcioPollOp post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+    }
 }

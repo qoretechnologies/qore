@@ -31779,7 +31779,8 @@ static QoreValue f_dbg_async_io_fail_next_timer_hold(const QoreListNode* params,
     return QoreValue();
 }
 
-//! Debug-only: makes the next timer dispatch in QoreCallDispatcher::dispatchAsync() throw std::bad_alloc (qore#8925)
+//! Debug-only: makes the next off-I/O-thread timer dispatch in QoreCallDispatcher::dispatchAsync() throw
+//! std::bad_alloc (qore#8925); I/O-thread timer dispatches skip this hook so unrelated timers do not abort
 static QoreValue f_dbg_async_io_fail_next_timer_dispatch(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     AsyncIoControllerPriv::dbgFailNextTimerDispatch(get_param_value(params, 0).getAsBool());
@@ -41276,6 +41277,30 @@ static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
         UT_ASSERT(c, !xsink && n16_plain && n16_plain->getEncoding() == QCS_UTF16 && n16_plain->size() == 2
             && !memcmp(n16_plain->c_str(), "\x00\x71", 2),
             "QoreStringNode::createAndConvertEncoding: plain q to UTF-16 keeps generic UTF-16");
+    }
+
+    // M10: getPartEncoding() tags a part at the start of a generic string with a little-endian BOM that is shorter
+    // than the BOM (bytes of its first character) with the explicit little-endian encoding, as the part has no BOM to
+    // give its byte order; a part that holds the whole BOM stays generic (qore#9024 fu7)
+    {
+        const QoreEncoding* utf32le = QEM.findCreate("UTF-32LE");
+        const qore_encoding_private* ep16 = qore_encoding_private::get(*QCS_UTF16);
+        const char le16[] = "\xff\xfe\x41\x00";
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16, 1, true) == QCS_UTF16LE,
+            "getPartEncoding: 1 byte at the start of an LE-BOM UTF-16 string is UTF-16LE");
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16, 2, true) == QCS_UTF16,
+            "getPartEncoding: the whole LE BOM at the start of a UTF-16 string stays UTF-16");
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16 + 2, 2, false) == QCS_UTF16LE,
+            "getPartEncoding: a part after the LE BOM of a UTF-16 string is UTF-16LE");
+        const char be16[] = "\xfe\xff\x00\x41";
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, be16, 4, be16, 1, true) == QCS_UTF16,
+            "getPartEncoding: 1 byte at the start of a BE-BOM UTF-16 string stays UTF-16");
+        const qore_encoding_private* ep32 = qore_encoding_private::get(*utf32);
+        const char le32[] = "\xff\xfe\x00\x00\x41\x00\x00\x00";
+        UT_ASSERT(c, ep32->getPartEncoding(utf32, le32, 8, le32, 2, true) == utf32le,
+            "getPartEncoding: 2 bytes at the start of an LE-BOM UTF-32 string are UTF-32LE");
+        UT_ASSERT(c, ep32->getPartEncoding(utf32, le32, 8, le32, 4, true) == utf32,
+            "getPartEncoding: the whole LE BOM at the start of a UTF-32 string stays UTF-32");
     }
     xsink.clear();
 }
@@ -51333,6 +51358,7 @@ DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = d
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
 std::atomic<bool> qore_dbg_timer_before_call_hold_armed{false};
+std::atomic<bool> qore_dbg_timer_after_claim_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
@@ -51351,6 +51377,8 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::TimerBeforeCall) {
             qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::TimerAfterClaim) {
+            qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -51535,7 +51563,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     release Counter of 0, it only reports it; with another, it holds the I/O thread with no lock held, as described
     below; qore#8527, qore#8819);
     \c "timer-before-call": a callback worker popped a fired timer work item and is about to check owner/program
-    shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925)
+    shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
+    \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
+    true) and is about to invoke its callback (worker thread, no lock held; qore#8925)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
@@ -51647,6 +51677,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
     } else if (!strcmp(name->c_str(), "timer-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall);
+    } else if (!strcmp(name->c_str(), "timer-after-claim")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::TimerAfterClaim);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
@@ -51706,6 +51738,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall)) {
         qore_dbg_timer_before_call_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerAfterClaim)) {
+        qore_dbg_timer_after_claim_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -51915,6 +51949,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     }
     qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }
@@ -55198,6 +55233,101 @@ static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, Ru
     size_t pos = q_find_last_path_sep_windows(**path);
     return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
 }
+
+namespace {
+//! State for waiting on QoreVarInfo::evalInit() phase 2 (a thread contending on an in-progress static var init)
+struct QoreDbgStaticVarInitPhase2Wait {
+    std::mutex m;
+    std::condition_variable cv;
+    const void* target_var = nullptr;
+    bool armed = false;
+    bool reached = false;
+    bool cancelled = false;
+};
+
+// never destroyed: process teardown may still observe static init hooks (qore#8458)
+static QoreNeverDestroyed<QoreDbgStaticVarInitPhase2Wait> static_var_init_phase2_wait_storage;
+QoreDbgStaticVarInitPhase2Wait& static_var_init_phase2_wait = static_var_init_phase2_wait_storage.value;
+
+static void dbg_static_var_init_phase2_hook(const void* var, int phase) {
+    if (phase != 2) {
+        return;
+    }
+    std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+    if (static_var_init_phase2_wait.armed && static_var_init_phase2_wait.target_var == var
+        && !static_var_init_phase2_wait.reached) {
+        static_var_init_phase2_wait.reached = true;
+        static_var_init_phase2_wait.cv.notify_all();
+    }
+}
+}
+
+//! Debug-only: arms a deterministic wait for phase 2 of QoreVarInfo::evalInit() on a specific class static variable
+/** Phase 2 fires after a contending thread has read init_runs and failed init_gate.tryEnter(), immediately before
+    blocking on init_gate.enter() (qore#7880, qore#8138, qore#9112).  DEBUG builds only.
+*/
+static QoreValue f_dbg_static_var_init_arm_wait(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreStringValueHelper class_name(get_param_value(params, 1));
+    QoreStringValueHelper var_name(get_param_value(params, 2));
+    const QoreClass* qc = pgm->findClass(class_name->c_str(), xsink);
+    if (*xsink || !qc) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-STATIC-VAR-INIT-ERROR", "class '%s' not found", class_name->c_str());
+        }
+        return QoreValue();
+    }
+    const void* target = qore_class_private::get(*qc)->vars.find(var_name->c_str());
+    if (!target) {
+        xsink->raiseException("DBG-STATIC-VAR-INIT-ERROR", "static variable '%s::%s' not found",
+            class_name->c_str(), var_name->c_str());
+        return QoreValue();
+    }
+    {
+        std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+        static_var_init_phase2_wait.target_var = target;
+        static_var_init_phase2_wait.armed = true;
+        static_var_init_phase2_wait.reached = false;
+        static_var_init_phase2_wait.cancelled = false;
+    }
+    qore_static_var_init_hook.store(&dbg_static_var_init_phase2_hook, std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: disarms the static variable init phase-2 wait and wakes any waiter; DEBUG builds only
+static QoreValue f_dbg_static_var_init_disarm_wait(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    void (*expected)(const void*, int) = &dbg_static_var_init_phase2_hook;
+    qore_static_var_init_hook.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+        static_var_init_phase2_wait.target_var = nullptr;
+        static_var_init_phase2_wait.armed = false;
+        static_var_init_phase2_wait.cancelled = true;
+    }
+    static_var_init_phase2_wait.cv.notify_all();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to timeout_ms for phase 2 of the armed static variable init; returns True if reached; DEBUG only
+static QoreValue f_dbg_static_var_init_wait_phase2(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    std::unique_lock<std::mutex> ul(static_var_init_phase2_wait.m);
+    auto pred = [] {
+        return static_var_init_phase2_wait.reached || static_var_init_phase2_wait.cancelled
+            || !static_var_init_phase2_wait.armed;
+    };
+    if (timeout_ms <= 0) {
+        static_var_init_phase2_wait.cv.wait(ul, pred);
+    } else {
+        static_var_init_phase2_wait.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms), pred);
+    }
+    return static_var_init_phase2_wait.reached;
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -57143,6 +57273,13 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_static_var_init_arm_wait", f_dbg_static_var_init_arm_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "class_name", stringTypeInfo, QORE_PARAM_NO_ARG, "var_name");
+    qns.addBuiltinVariant("dbg_static_var_init_disarm_wait", f_dbg_static_var_init_disarm_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_static_var_init_wait_phase2", f_dbg_static_var_init_wait_phase2, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
 #endif
 }
 

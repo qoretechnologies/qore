@@ -227,6 +227,15 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     private:internal string getAuthorizerIdentity(hash<auto> cx, hash<auto> hdr) {
         if (AbstractHttpRequestHandler::objectIsRestricted(authorizer)) {
             hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, hdr);
+            # the query parameters that handleRequest() parsed are parsed again from the filtered path, without the
+            # query parameters that carry the credentials of the platform (qore#9161)
+            if (filtered.cx.url.hasKey("params")) {
+                *string fpath = filtered.cx.url.path;
+                int qpos = fpath ? fpath.find("?") : -1;
+                filtered.cx.url.params = qpos >= 0
+                    ? OneRecordServerHandler::parseQueryParams(substr(fpath, qpos + 1))
+                    : NOTHING;
+            }
             return authorizer.getIdentity(filtered.cx, filtered.hdr);
         }
         return authorizer.getIdentity(cx, hdr);
@@ -235,6 +244,23 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     # ========================================================================
     # Request Dispatch
     # ========================================================================
+
+    #! returns the parameters of a query string as handleRequest() gives them in \c cx.url.params
+    /** The parameters are those of @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of
+        the request filter (qore#9161): a parameter without a value is @ref True, of a parameter given more than
+        once the last value is given, and a parameter whose name has a NUL character, which cannot be a key, is not
+        given
+    */
+    private:internal static *hash<auto> parseQueryParams(string query_string) {
+        *hash<auto> query_params;
+        foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(query_string)) {
+            if (param.name.contains(chr(0))) {
+                continue;
+            }
+            query_params{param.name} = param.value ?? True;
+        }
+        return query_params;
+    }
 
     #! Handles an incoming HTTP request
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -257,15 +283,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         if (qpos >= 0) {
             string query_string = substr(path, qpos + 1);
             path = substr(path, 0, qpos);
-            list<string> parts = query_string.split("&");
-            foreach string part in (parts) {
-                int epos = part.find("=");
-                if (epos >= 0) {
-                    query_params{substr(part, 0, epos)} = substr(part, epos + 1);
-                } else {
-                    query_params{part} = True;
-                }
-            }
+            query_params += OneRecordServerHandler::parseQueryParams(query_string);
             cx.url.params = query_params;
         }
 
