@@ -410,6 +410,30 @@ public:
     //! Gets the current default policy
     DLLEXPORT bool getDefaultPolicy() const;
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @param allow if true, a bind is allowed unless a denied range or a denied port denies it (the allowed IP
+        ranges, which describe destinations, do not apply to it); if false, every bind is denied
+
+        Until it is set, the policy for binds of a manager at the enforcement level @ref QSEL_TENANT_ISOLATION is deny,
+        and that of a manager at @ref QSEL_CODE_SAFETY follows the rules of connections (see checkBind()).  A wildcard
+        bind (\c 0.0.0.0 or <tt>::</tt>) is refused when the rules hold a denied range, unless the bind policy has been
+        set to allow explicitly.
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setBindDefaultPolicy(bool allow);
+
+    //! Returns the bind default policy that was set, or the default policy for connections if none was set
+    /** @note a manager of the enforcement level @ref QSEL_TENANT_ISOLATION denies binds when none was set; see
+        QoreSandboxManager::getNetworkBindDefaultPolicy() for the effective value
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getBindDefaultPolicy() const;
+
+    //! Returns true if the bind default policy was set
+    DLLEXPORT bool isBindDefaultPolicySet() const;
+
     //! Returns @ref true if the manager restricts network access
     /** @return @ref true if the default policy denies access, or if there are allowed IP ranges, denied IP ranges
         (blockPrivateNetworks() and blockLocalhost() add denied ranges), or allowed port rules; @ref false otherwise.
@@ -490,6 +514,32 @@ public:
     */
     DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len,
                              int proto, ExceptionSink* xsink);
+
+    //! What a bind is for, which decides the bind policy that applies to it (qore#9158)
+    enum BindKind {
+        //! a listener, at an enforcement level where a bind policy that was not set follows the rules of connections
+        BK_LISTENER = 0,
+        //! a listener, at the enforcement level @ref QSEL_TENANT_ISOLATION: a bind policy that was not set denies
+        BK_LISTENER_TENANT = 1,
+        //! the local socket of an outgoing connection that the library binds to a system-assigned port (the UDP socket
+        //! of a QUIC client): neither the bind policy nor the wildcard rule applies, as the socket accepts no
+        //! connection; denied ranges, ports and the rules of connections still do
+        BK_CLIENT = 2,
+    };
+
+    //! Checks if binding a local address is allowed, for a given kind of bind
+    /** @param addr The address to bind
+        @param len Length of the address structure
+        @param proto Protocol (QSEC_NET_TCP, QSEC_NET_UDP, QSEC_NET_UNIX)
+        @param kind what the bind is for
+        @param xsink Exception sink for error reporting
+
+        @return true if the bind is allowed, false if denied (exception raised)
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len, int proto, BindKind kind,
+                             ExceptionSink* xsink);
 
     //! Checks if a host name can be allowed before it is resolved
     /** @param hostname The hostname to check
@@ -1017,6 +1067,30 @@ public:
     DLLEXPORT bool checkNetworkBind(const struct sockaddr* addr, socklen_t len,
                                      int proto, ExceptionSink* xsink);
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @see QoreNetworkSecurityManager::setBindDefaultPolicy()
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setNetworkBindDefaultPolicy(bool allow);
+
+    //! Checks if the library may bind the local socket of an outgoing connection to a system-assigned port
+    /** @see QoreNetworkSecurityManager::BK_CLIENT
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool checkNetworkClientBind(const struct sockaddr* addr, socklen_t len, int proto,
+                                          ExceptionSink* xsink);
+
+    //! Returns the effective default policy for binds
+    /** the value that was set; otherwise @ref false at the enforcement level @ref QSEL_TENANT_ISOLATION, and the
+        default policy for connections at @ref QSEL_CODE_SAFETY; for a composition, @ref true only if every member
+        allows
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getNetworkBindDefaultPolicy() const;
+
     //! Returns @ref true if the sandbox restricts network access
     /** @return the result of QoreNetworkSecurityManager::isRestricting(); the OR over the members for a composition
         of sandbox managers
@@ -1074,7 +1148,7 @@ public:
 
         Lockdown mode:
         - No filesystem access (empty allow list)
-        - No network access (empty allow list)
+        - No network access (empty allow list), and no binds
         - Wall time limit per call: 5000ms
         - CPU time limit per call: 1000ms
         - Stack size limit per call: 1MB
@@ -1088,7 +1162,7 @@ public:
 
         Web-safe mode:
         - No filesystem access
-        - Network allowed but private networks blocked
+        - Network allowed but private networks blocked, and no binds
         - Wall time limit per call: 30000ms
         - CPU time limit per call: 10000ms
         - Stack size limit per call: 2MB

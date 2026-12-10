@@ -2587,6 +2587,7 @@ sub proxied_get(string url, string proxy) {
         # also as an IPv4-mapped IPv6 address or a name; connections to it stay denied
         SandboxManager local();
         local.setNetworkDefaultPolicy(True);
+        local.setNetworkBindDefaultPolicy(True);
         local.blockLocalhost();
         Program lp = sandboxedProgram(local, NetworkPolicyCode, "bind-local");
         assertEq("127.0.0.1", lp.callFunction("bind_inet", "127.0.0.1", 0).address,
@@ -2613,6 +2614,7 @@ sub proxied_get(string url, string proxy) {
         }
         SandboxManager private_nets();
         private_nets.setNetworkDefaultPolicy(True);
+        private_nets.setNetworkBindDefaultPolicy(True);
         private_nets.blockPrivateNetworks();
         Program pnp = sandboxedProgram(private_nets, NetworkPolicyCode, "bind-private");
         assertEq("127.0.0.1", pnp.callFunction("bind_inet", "127.0.0.1", 0).address,
@@ -2627,6 +2629,7 @@ sub proxied_get(string url, string proxy) {
         # a denied range still denies a bind to any other address in it, such as the wildcard address
         SandboxManager no_wildcard();
         no_wildcard.setNetworkDefaultPolicy(True);
+        no_wildcard.setNetworkBindDefaultPolicy(True);
         no_wildcard.addNetworkDeniedIPRange("0.0.0.0/32");
         Program nwp = sandboxedProgram(no_wildcard, NetworkPolicyCode, "bind-denied-other");
         assertThrows("NETWORK-ACCESS-DENIED", "0.0.0.0", \nwp.callFunction(), ("bind_inet", "0.0.0.0", 0, AF_INET),
@@ -2640,12 +2643,15 @@ sub proxied_get(string url, string proxy) {
         # the default policy and allowed ranges still apply to loopback binds (see "default deny" above)
 
         # an allowed range must contain the address bound; the IPv4 wildcard is bound if only it is allowed
+        # (at the code safety level, where a bind policy that was not set follows the rules of connections)
         SandboxManager ranges();
+        ranges.setEnforcementLevel(QSEL_CODE_SAFETY);
         ranges.addNetworkAllowedIPRange("127.0.0.0/8");
         Program rp = sandboxedProgram(ranges, NetworkPolicyCode, "bind-ranges");
         assertEq("127.0.0.1", rp.callFunction("bind_inet", "127.0.0.1", 0).address);
         assertThrows("NETWORK-ACCESS-DENIED", "not in allowed list", \rp.callFunction(), ("bind_inet", NOTHING, 0));
         SandboxManager v4any();
+        v4any.setEnforcementLevel(QSEL_CODE_SAFETY);
         v4any.addNetworkAllowedIPRange("0.0.0.0/0");
         Program v4p = sandboxedProgram(v4any, NetworkPolicyCode, "bind-v4any");
         hash<auto> info = v4p.callFunction("bind_inet", NOTHING, 0);
@@ -2655,6 +2661,7 @@ sub proxied_get(string url, string proxy) {
         # a specific port must be allowed; a system-assigned port is not restricted
         SandboxManager ports();
         ports.setNetworkDefaultPolicy(True);
+        ports.setNetworkBindDefaultPolicy(True);
         ports.addNetworkAllowedPort(443, QSEC_NET_TCP);
         Program pp = sandboxedProgram(ports, NetworkPolicyCode, "bind-ports");
         assertThrows("NETWORK-ACCESS-DENIED", "port 8123", \pp.callFunction(), ("bind_inet", "127.0.0.1", 8123));
@@ -2713,6 +2720,7 @@ code<*hash<ExceptionInfo>(string)> sub get_binder(string name) {
         # a sandbox that denies the IPv4 wildcard address, which can always be bound without a sandbox
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.addNetworkDeniedIPRange("0.0.0.0/32");
         sm.blockLocalhost();
         Program sp = sandboxedProgram(sm, "
@@ -2786,6 +2794,7 @@ sub bind_unix(string path) {
         # network access without filesystem access
         SandboxManager net_only();
         net_only.setNetworkDefaultPolicy(True);
+        net_only.setNetworkBindDefaultPolicy(True);
         Program np = sandboxedProgram(net_only, code, "unix-net-only");
         assertThrows("FILESYSTEM-ACCESS-DENIED", \np.callFunction(), ("connect_unix", path));
         assertThrows("FILESYSTEM-ACCESS-DENIED", \np.callFunction(), ("bind_unix", tmp.path + "/denied.sock"));
@@ -2794,6 +2803,7 @@ sub bind_unix(string path) {
         # filesystem access to the socket files allows them
         SandboxManager both();
         both.setNetworkDefaultPolicy(True);
+        both.setNetworkBindDefaultPolicy(True);
         both.addFilesystemAllowedPath(tmp.path, QSEC_ALL);
         Program bp = sandboxedProgram(both, code, "unix-both");
         bp.callFunction("connect_unix", path);
@@ -2856,6 +2866,7 @@ sub bind_unix(string path) {
 
         SandboxManager local();
         local.setNetworkDefaultPolicy(True);
+        local.setNetworkBindDefaultPolicy(True);
         local.blockLocalhost();
         Program lp = sandboxedProgram(local, NetworkPolicyCode, "datagram-local");
         assertThrows("NETWORK-ACCESS-DENIED", "127.0.0.1", \lp.callFunction(), ("send_datagram", "127.0.0.1", port));
@@ -2864,6 +2875,7 @@ sub bind_unix(string path) {
 
         SandboxManager allow();
         allow.setNetworkDefaultPolicy(True);
+        allow.setNetworkBindDefaultPolicy(True);
         Program ap = sandboxedProgram(allow, NetworkPolicyCode, "datagram-allow");
         ap.callFunction("send_datagram", "127.0.0.1", port);
         AbstractPollOperation recv = receiver.startPollRecvFrom();
@@ -2884,6 +2896,7 @@ sub bind_unix(string path) {
     testNetworkQuicConnectPolicy() {
         SandboxManager local();
         local.setNetworkDefaultPolicy(True);
+        local.setNetworkBindDefaultPolicy(True);
         local.blockLocalhost();
         Program lp = sandboxedProgram(local, NetworkPolicyCode, "quic-local");
         assertThrows("NETWORK-ACCESS-DENIED", "127.0.0.1", \lp.callFunction(), ("quic_connect", "127.0.0.1", 443));

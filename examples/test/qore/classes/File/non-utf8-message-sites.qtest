@@ -431,6 +431,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setFilesystemSandboxRoot(dir);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("sub c(string n) { Socket s(); s.connectUNIX(n); }", "sock");
@@ -464,6 +465,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setFilesystemSandboxRoot(sdir.path);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("sub b(string n) { Socket s(); s.bindUNIX(n); }", "bind");
@@ -605,6 +607,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setFilesystemSandboxRoot(dir);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("sub s(string d) { Socket s(); s.setSslCaLocations(NOTHING, d); }", "ssl-ca");

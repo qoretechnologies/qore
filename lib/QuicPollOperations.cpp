@@ -1471,7 +1471,7 @@ int SocketQuicClientPollOperation::bindUnboundLocked(int family, ExceptionSink* 
     // port of their own; with it, concurrent clients can be bound to the same ephemeral port on Linux, which makes
     // server replies ambiguous
     if (qore_socket_bind_family_sockaddr_direct(sock->priv->socket, family,
-            reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM, 0, *sandbox_manager_, xsink)) {
+            reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM, 0, *sandbox_manager_, xsink, true)) {
         if (!*xsink) {
             qore_socket_error_intern(errno, xsink, "SOCKET-BIND-ERROR",
                 "error binding the UDP socket of the QUIC connection", nullptr, host.c_str(), service.c_str(),

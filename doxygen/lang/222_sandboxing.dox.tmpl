@@ -3635,7 +3635,39 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# if allowed IP ranges are configured, an address in one of them is allowed and any other address is denied
     -# otherwise the default policy decides
 
-    A bind is decided by the same rules without host names, except that a system-assigned port (port \c 0) is
+    A bind (and so a listener) has a default policy of its own, separate from the one of connections
+    (@ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()"), and is
+    decided in this order:
+    -# a bind policy of deny denies every bind
+    -# a manager at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" (the default level)
+       that has not set the bind policy denies every bind, also when it allows connections by default; a listener for
+       such code is created by trusted code, which is not governed by the manager.  A manager at
+       @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" that has not set it follows the rules of connections below.
+       A manager made by @ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+       @ref Qore::SandboxManager::createWebSafe() "createWebSafe()" denies binds
+    -# an address in a denied IP range is denied, as for connections, except a loopback address (see below)
+    -# a wildcard address (\c 0.0.0.0, <tt>::</tt> or the IPv4-mapped \c 0.0.0.0) binds every interface, which the
+       manager cannot list, so it is denied when the manager holds any denied IP range (also those of
+       @ref Qore::SandboxManager::blockPrivateNetworks() "blockPrivateNetworks()"), unless the bind policy was set to
+       allow
+    -# a port outside the allowed ports for the protocol is denied
+    -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
+    -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
+
+    The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
+    enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with
+    its own policy and level, so a bind is allowed only if all of them allow it.  Raising the enforcement level of a
+    manager that has not set the policy denies binds from then on.  Code that a manager governs at
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" cannot allow binds, on its own manager, on a copy or on a
+    manager that it creates (@ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"
+    only loosens from the trusted side).
+
+    The library's own internal sockets are not binds of the governed code and are not checked: the local-address bind of
+    the c-ares resolver sockets (configured by trusted code, never by the governed code), and the sockets that a bind
+    that was allowed reserves for itself on macOS (to keep a port free of other address families), which bind an
+    address that the checked bind allowed.
+
+    Of the rules of connections, a bind is decided like this: a system-assigned port (port \c 0) is
     not restricted by allowed ports, and denied IP ranges do not deny a bind to a loopback address (\c 127.0.0.0/8
     or <tt>::1</tt>, also as an IPv4-mapped address, but not in another form that embeds it): a socket bound there can
     only be reached from the local host, which
@@ -3645,7 +3677,8 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     other address in them, such as a private interface address; allowed ports, allowed IP ranges and the default
     policy apply to loopback binds as to any other bind.  A bind on all interfaces uses the wildcard address, which an allowed IP range
     only allows if it contains the wildcard address itself (for example \c 0.0.0.0/0 or <tt>::/0</tt>); with the default
-    deny policy and no allowed IP ranges, no socket can be bound.
+    deny policy and no allowed IP ranges, no socket can be bound.  An explicit bind policy of allow replaces these
+    allowed-range and default rules.
 
     A UNIX domain socket is a file: in addition to the network policy, connecting to one requires read and write
     access to the socket file and binding one requires create and write access under the

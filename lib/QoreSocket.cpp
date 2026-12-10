@@ -17690,9 +17690,12 @@ QoreHashNode* SocketSetupPollOperation::continueBindInet(ExceptionSink* xsink) {
 }
 
 static int qore_socket_bind_check_sandbox(QoreSandboxManager* sandbox_manager, const struct sockaddr* addr,
-        int size, int socktype, ExceptionSink* xsink) {
-    if (sandbox_manager && !sandbox_manager->checkNetworkBind(addr, size,
-            qore_socket_sandbox_proto(addr->sa_family, socktype), xsink)) {
+        int size, int socktype, ExceptionSink* xsink, bool client = false) {
+    if (sandbox_manager && !(client
+            ? sandbox_manager->checkNetworkClientBind(addr, size, qore_socket_sandbox_proto(addr->sa_family, socktype),
+                xsink)
+            : sandbox_manager->checkNetworkBind(addr, size, qore_socket_sandbox_proto(addr->sa_family, socktype),
+                xsink))) {
         qore_socket_set_sandbox_denied_error();
         return -1;
     }
@@ -17701,7 +17704,8 @@ static int qore_socket_bind_check_sandbox(QoreSandboxManager* sandbox_manager, c
 
 int qore_socket_bind_descriptor_checked(int fd, const struct sockaddr* addr, int size, int sock_type,
         QoreSandboxManager* sandbox_manager, ExceptionSink* xsink) {
-    if (qore_socket_bind_check_sandbox(sandbox_manager, addr, size, q_get_sock_type(sock_type), xsink)) {
+    // only the QUIC client's own socket is bound here: the bind of an outgoing connection (qore#9158)
+    if (qore_socket_bind_check_sandbox(sandbox_manager, addr, size, q_get_sock_type(sock_type), xsink, true)) {
         return -1;
     }
     if (qore_socket_bind_unshadowed(fd, addr, size, q_get_sock_type(sock_type), sandbox_manager, xsink)
@@ -17751,7 +17755,8 @@ static int qore_socket_bind_sockaddr_direct(QoreSocket* s, const struct sockaddr
 }
 
 int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const struct sockaddr* addr,
-        int size, int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink) {
+        int size, int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink,
+        bool client) {
     qore_socket_private* priv = qore_socket_private::get(*s);
 
     family = q_get_af(family);
@@ -17769,7 +17774,7 @@ int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const str
     }
 #endif
 
-    if (qore_socket_bind_check_sandbox(sandbox_manager, addr, size, sock_type, xsink)) {
+    if (qore_socket_bind_check_sandbox(sandbox_manager, addr, size, sock_type, xsink, client)) {
         return -1;
     }
 

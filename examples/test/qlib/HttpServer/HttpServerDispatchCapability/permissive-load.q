@@ -13,6 +13,7 @@ SandboxManager sm();
 if (ARGV[0] == "permissive") {
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     sm.setUncontrolledApiPolicy(True);
 } else {
     # the module files, and the listener and the client of the server
@@ -20,6 +21,7 @@ if (ARGV[0] == "permissive") {
         sm.addFilesystemAllowedPath(dir, QSEC_READ);
     }
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
 }
 Program p(PO_NO_CHILD_PO_RESTRICTIONS);
 p.setSandboxManager(sm);

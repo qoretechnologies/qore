@@ -9358,11 +9358,13 @@ static bool ut_net_connect_allowed(QoreNetworkSecurityManager& net, const char* 
 }
 
 //! Returns true if the network policy allows binding the given TCP address
-static bool ut_net_bind_allowed(QoreNetworkSecurityManager& net, int family, const char* addr, int port) {
+static bool ut_net_bind_allowed(QoreNetworkSecurityManager& net, int family, const char* addr, int port,
+        bool unset_denies = false) {
     struct sockaddr_storage ss;
     socklen_t len = ut_net_addr(ss, family, addr, port);
     ExceptionSink xsink;
-    bool rv = net.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_TCP, &xsink);
+    bool rv = net.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_TCP,
+        unset_denies ? QoreNetworkSecurityManager::BK_LISTENER_TENANT : QoreNetworkSecurityManager::BK_LISTENER, &xsink);
     xsink.clear();
     return rv;
 }
@@ -9412,6 +9414,83 @@ static void ut_network_security_rules(UnitTestCounters& c) {
         UT_ASSERT(c, !b, "a port that is not allowed fails the pre-check");
     }
     {
+        // the default policy for binds, separate from the one for connections (qore#9158)
+        QoreNetworkSecurityManager net;
+        net.setDefaultPolicy(true);
+        UT_ASSERT(c, !net.isBindDefaultPolicySet(), "the bind policy is not set at first");
+        UT_ASSERT(c, net.getBindDefaultPolicy(), "an unset bind policy reads as the connect policy");
+        bool b = ut_net_bind_allowed(net, AF_INET, "127.0.0.1", 0);
+        UT_ASSERT(c, b, "an unset bind policy follows the connect policy without the tenant isolation level");
+        b = ut_net_bind_allowed(net, AF_INET, "127.0.0.1", 0, true);
+        UT_ASSERT(c, !b, "an unset bind policy denies at the tenant isolation level");
+        net.setBindDefaultPolicy(false);
+        UT_ASSERT(c, net.isBindDefaultPolicySet() && !net.getBindDefaultPolicy(), "the bind policy is set to deny");
+        b = ut_net_bind_allowed(net, AF_INET, "127.0.0.1", 0);
+        UT_ASSERT(c, !b, "a bind policy of deny denies although connections are allowed");
+        net.setBindDefaultPolicy(true);
+        b = ut_net_bind_allowed(net, AF_INET, "127.0.0.1", 0, true);
+        UT_ASSERT(c, b, "a bind policy of allow allows at the tenant isolation level");
+        // a wildcard bind beside a denied range
+        net.addDeniedIPRange("10.0.0.0/8", &xsink);
+        b = ut_net_bind_allowed(net, AF_INET, "0.0.0.0", 0, true);
+        UT_ASSERT(c, b, "a wildcard bind is allowed beside a denied range if binds are allowed explicitly");
+        QoreNetworkSecurityManager net2;
+        net2.setDefaultPolicy(true);
+        net2.addDeniedIPRange("10.0.0.0/8", &xsink);
+        for (const char* wild : {"0.0.0.0"}) {
+            b = ut_net_bind_allowed(net2, AF_INET, wild, 0);
+            UT_ASSERT(c, !b, "a wildcard bind is refused beside a denied range");
+        }
+        b = ut_net_bind_allowed(net2, AF_INET6, "::", 0);
+        UT_ASSERT(c, !b, "the IPv6 wildcard bind is refused beside a denied range");
+        b = ut_net_bind_allowed(net2, AF_INET6, "::ffff:0.0.0.0", 0);
+        UT_ASSERT(c, !b, "the IPv4-mapped wildcard bind is refused beside a denied range");
+        b = ut_net_bind_allowed(net2, AF_INET, "127.0.0.1", 0);
+        UT_ASSERT(c, b, "a loopback bind is allowed beside a denied range");
+        QoreNetworkSecurityManager net3;
+        net3.setDefaultPolicy(true);
+        b = ut_net_bind_allowed(net3, AF_INET, "0.0.0.0", 0);
+        UT_ASSERT(c, b, "a wildcard bind is allowed with no denied range");
+        net3.blockPrivateNetworks();
+        b = ut_net_bind_allowed(net3, AF_INET6, "::", 0);
+        UT_ASSERT(c, !b, "the IPv6 wildcard bind is refused when private networks are blocked");
+        // the local socket of an outgoing connection (the UDP socket of a QUIC client) is not a listener: neither the
+        // bind policy nor the wildcard rule applies to it, while a denied range still does
+        {
+            QoreNetworkSecurityManager cl;
+            cl.setDefaultPolicy(true);
+            cl.setBindDefaultPolicy(false);
+            cl.blockPrivateNetworks();
+            struct sockaddr_storage ss;
+            socklen_t len = ut_net_addr(ss, AF_INET, "0.0.0.0", 0);
+            ExceptionSink cxsink;
+            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
+                QoreNetworkSecurityManager::BK_CLIENT, &cxsink);
+            UT_ASSERT(c, b, "the socket of an outgoing connection is bound although binds are denied");
+            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
+                QoreNetworkSecurityManager::BK_LISTENER, &cxsink);
+            cxsink.clear();
+            UT_ASSERT(c, !b, "a listener is refused where binds are denied");
+            len = ut_net_addr(ss, AF_INET, "10.1.2.3", 0);
+            b = cl.checkBind(reinterpret_cast<const struct sockaddr*>(&ss), len, QSEC_NET_UDP,
+                QoreNetworkSecurityManager::BK_CLIENT, &cxsink);
+            cxsink.clear();
+            UT_ASSERT(c, !b, "a denied range still denies the bind of an outgoing connection");
+        }
+        // a composition: every member decides
+        QoreSandboxManager* sm = new QoreSandboxManager;
+        sm->network().setDefaultPolicy(true);
+        UT_ASSERT(c, !sm->getNetworkBindDefaultPolicy(), "a new manager denies binds by default");
+        sm->setNetworkBindDefaultPolicy(true);
+        UT_ASSERT(c, sm->getNetworkBindDefaultPolicy(), "a manager with the bind policy allow allows binds");
+        QoreSandboxManager* cp = sm->copy();
+        UT_ASSERT(c, cp->getNetworkBindDefaultPolicy(), "a copy keeps the bind policy");
+        cp->setNetworkBindDefaultPolicy(false);
+        UT_ASSERT(c, sm->getNetworkBindDefaultPolicy(), "a change of the copy does not change the original");
+        cp->deref(&xsink);
+        sm->deref(&xsink);
+    }
+    {
         // address forms that the system connects to a blocked address
         QoreNetworkSecurityManager net;
         net.setDefaultPolicy(true);
@@ -9427,7 +9506,7 @@ static void ut_network_security_rules(UnitTestCounters& c) {
 
         // binds: a wildcard address is not the loopback address
         b = ut_net_bind_allowed(net, AF_INET, "0.0.0.0", 0);
-        UT_ASSERT(c, b, "a bind on all interfaces is allowed by the default allow policy");
+        UT_ASSERT(c, !b, "a bind on all interfaces is refused beside a denied range");
         // binds: a loopback address can only be reached from the local host, so a denied range does not deny it
         b = ut_net_bind_allowed(net, AF_INET6, "::ffff:127.0.0.1", 0);
         UT_ASSERT(c, b, "a bind to an IPv4-mapped loopback address in a denied range is allowed");
@@ -40414,6 +40493,7 @@ private:
         std::string allowed_dir = allowed.socketPath().substr(0, allowed.socketPath().size() - 2);
         QoreSandboxManager* sm = new QoreSandboxManager;
         sm->network().setDefaultPolicy(true);
+        sm->network().setBindDefaultPolicy(true);
         sm->filesystem().setDefaultPolicy(false);
         UT_ASSERT_EQ(c, 0, sm->filesystem().addAllowedPath(allowed_dir.c_str(), QSEC_ALL, &xsink),
             "sockaddr bind: the allowed directory is set");
@@ -40455,6 +40535,7 @@ private:
         ExceptionSink xsink;
         QoreSandboxManager* sm = new QoreSandboxManager;
         sm->network().setDefaultPolicy(true);
+        sm->network().setBindDefaultPolicy(true);
         sm->filesystem().setDefaultPolicy(false);
         for (QoreSandboxManager* m : {(QoreSandboxManager*)nullptr, sm}) {
             QoreSocket s;
@@ -40483,6 +40564,7 @@ private:
         ExceptionSink xsink;
         QoreSandboxManager* sm = new QoreSandboxManager;
         sm->network().setDefaultPolicy(true);
+        sm->network().setBindDefaultPolicy(true);
         sm->filesystem().setDefaultPolicy(false);
         QoreSocket s;
         int rc = qore_socket_bind_family_sockaddr_direct(&s, AF_UNIX, reinterpret_cast<struct sockaddr*>(&a),

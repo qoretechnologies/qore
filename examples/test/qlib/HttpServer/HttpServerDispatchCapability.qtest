@@ -483,6 +483,7 @@ string sub claim() {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         Program permissive(TenantOpts);
         permissive.setSandboxManager(sm);

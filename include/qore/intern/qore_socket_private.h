@@ -269,12 +269,14 @@ private:
     @param protocol the protocol of the socket
     @param sandbox_manager the sandbox manager whose network policy governs the bind, if any
     @param xsink raises \c NETWORK-ACCESS-DENIED if the policy denies the bind
+    @param client true for the local socket of an outgoing connection (the UDP socket of a QUIC client), which the
+    bind policy of a sandbox does not govern (see QoreNetworkSecurityManager::BK_CLIENT)
 
     @return 0 for success, -1 for error; a failed bind closes the socket and leaves its error number in errno without
     raising an exception
 */
 DLLLOCAL int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const struct sockaddr* addr, int size,
-    int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
+    int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink, bool client = false);
 
 //! Binds an open socket descriptor to a numeric address, with the network policy check of any bind
 /** The descriptor variant of qore_socket_bind_family_sockaddr_direct() for a descriptor that no socket owns yet, such
