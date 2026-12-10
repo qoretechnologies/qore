@@ -61,10 +61,10 @@ public namespace ConnectionProvider {
       "HTTPClient::isCredentialHeader()"); a name that is not a non-empty string or that contains a control character
       is rejected when the connection is created
     - \c "ssl_ca_file": a file with the CA certificates in PEM format that the server's certificate is verified
-      against instead of the default CA certificates of the system (since %ConnectionProvider 3.1)
+      against instead of the default CA certificates of the system (since %ConnectionProvider 3.2)
     - \c "ssl_ca_path": a directory with CA certificates in PEM format named by the hash of their subject names that
       the server's certificate is verified against instead of the default CA certificates of the system (since
-      %ConnectionProvider 3.1)
+      %ConnectionProvider 3.2)
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
@@ -75,7 +75,7 @@ public namespace ConnectionProvider {
       (since %ConnectionProvider 3.1; see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
     - \c "ssl_trust_store": an @ref Qore::SSLTrustStore "SSLTrustStore" object that the server's certificate is
       verified against instead of \c "ssl_ca_file", \c "ssl_ca_path" and the default CA certificates of the system;
-      it implies \c "ssl_verify_cert" unless that option is @ref False "False" (since %ConnectionProvider 3.1)
+      it implies \c "ssl_verify_cert" unless that option is @ref False "False" (since %ConnectionProvider 3.2)
     - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
       @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
       (see set_global_tls_verify_mode()), which verifies the server by default; the \c ssl_verify_cert option of a

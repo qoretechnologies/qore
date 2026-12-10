@@ -50,6 +50,7 @@ class RestConnectionCaFileCheckTest inherits QUnit::Test {
         addTestCase("the PEM labels that OpenSSL loads are accepted", \pemLabels());
         addTestCase("a file larger than 8 MiB is refused", \largeFile());
         addTestCase("a file that a file-system policy denies is not read", \deniedFile());
+        addTestCase("a file is not read for restricted code", \restrictedCode());
         set_return_value(main());
     }
 
@@ -258,5 +259,26 @@ class RestConnectionCaFileCheckTest inherits QUnit::Test {
         string key = s.client_key_file;
         object c = p.callFunction("make", s.url, key);
         assertTrue(c instanceof AbstractConnection);
+    }
+
+    restrictedCode() {
+        checkPki();
+        # code that a sandbox restricts (one that refuses uncontrolled APIs): the CA file is not read for it when the
+        # connection is created, also when its file-system policy allows the file, which is then left to the
+        # handshake (qore#9124); here a key file, which is refused when trusted code creates the connection
+        string key = s.client_key_file;
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(path: dirname(key), access_modes: QSEC_READ);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.parse("auto sub make(string url, string file) { return new RestConnection(\"ca\", \"\", url, {}, "
+            "{\"ssl_ca_file\": file}); }", "tenant");
+        object c = p.callFunction("make", s.url, key);
+        assertTrue(c instanceof AbstractConnection);
+        # the premise: trusted code reading the same file refuses it
+        assertThrows("CONNECTION-OPTION-ERROR", "private key", sub () {
+            new RestConnection("ca", "", s.url, {}, {"ssl_ca_file": key});
+        });
     }
 }
