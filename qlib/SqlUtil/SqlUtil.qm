@@ -391,7 +391,10 @@ module SqlUtil {
       tables of its connection by name, but no function, procedure or other stored code of the borrower
 
     Such code still uses the data of a lent table (selects, inserts, updates, deletes, upserts, bulk operations) and
-    the methods that take no SQL text.  Another table is not named in the SQL of a lent table for it either: a foreign
+    the methods that take no SQL text.  The modules that read the description objects of a table for their caller (the
+    mappers of \c TableMapper, the bulk searches of \c DbDataProvider, the reversed tables of \c SchemaReverse, the
+    populated columns of a \c DataSchema) work for it as well: they are library code, which acts for its caller, and
+    give it the data that they make of the description, never its objects.  Another table is not named in the SQL of a lent table for it either: a foreign
     constraint (\c getAddForeignConstraintSql()) names only a table that it could get from the name (see
     @ref sqlutil_sandbox_table_names).
 
