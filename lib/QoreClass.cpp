@@ -7609,8 +7609,8 @@ MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& nam
 }
 
 template <bool Lexical>
-QORE_INTERN_ALWAYS_INLINE int BCAList::execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy,
-        const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const {
+QORE_INTERN_ALWAYS_INLINE const BCANode* BCAList::execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy,
+        BCEAList* bceal, ExceptionSink* xsink) const {
     for (auto& i : *this) {
         int err;
         if constexpr (Lexical) {
@@ -7618,28 +7618,13 @@ QORE_INTERN_ALWAYS_INLINE int BCAList::execBaseClassConstructorArgsImpl(LexicalS
         } else {
             err = bceal->add(i->classid, i->getArgs(), i->getVariant(), i->loc, xsink);
         }
+        // a builtin constructor of the object has given the class arguments already (qore#8874)
         if (err) [[unlikely]] {
-            if (err > 0) {
-                // a builtin constructor of the object has given the class arguments already (qore#8874)
-                const QoreClass* bc = thisclass.getClass(i->classid);
-                xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of "
-                    "class '%s' in the base class argument list of a constructor of class '%s': a builtin constructor "
-                    "of the object has given it arguments (QoreObject::execBaseClassConstructors())",
-                    bc ? bc->getName() : "<unknown>", thisclass.getName());
-            }
-            return -1;
+            assert(err > 0);
+            return i;
         }
     }
-    return 0;
-}
-
-int BCAList::execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const {
-    return execBaseClassConstructorArgsImpl<false>({}, thisclass, bceal, xsink);
-}
-
-int BCAList::execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
-        ExceptionSink* xsink) const {
-    return execBaseClassConstructorArgsImpl<true>(policy, thisclass, bceal, xsink);
+    return nullptr;
 }
 
 QoreProgram* QoreClass::getProgram() const {
@@ -8275,12 +8260,20 @@ void QoreClass::setReleasePrivateDataAfterDestructors() {
 }
 
 int QoreClass::setConstructorRunsBaseClassConstructors() {
-    // only for a builtin class, before it is published: the flag is read without a lock by the threads that construct
-    // objects of the class
-    assert(priv->sys);
-    assert(!priv->builtin_finalized);
-    if (!priv->sys || priv->builtin_finalized) {
+    // only for a class of a module, before it is published (the flag is read without a lock by the threads that
+    // construct objects of the class) and before its constructors are added: addConstructor() makes the variants of a
+    // class with the flag (BuiltinConstructorRunningBaseClassesValueVariant), so that the constructors of other
+    // classes test no flag (qore#8874); a class that is not builtin yet must not be a %Qore class: one that has been
+    // committed or that is in a namespace (being parsed)
+    bool refused = priv->builtin_finalized || priv->constructor
+        || (!priv->sys && (priv->committed || priv->hasNamespace()));
+    assert(!refused);
+    if (refused) {
         return -1;
+    }
+    // the class is a builtin class now, as when a builtin member is added
+    if (!priv->sys) {
+        priv->sys = priv->committed = true;
     }
     priv->ctor_runs_bcl = true;
     return 0;
@@ -15250,14 +15243,21 @@ void QoreClass::addConstructor(q_constructor_t m, ClassAccess access, int64 n_fl
         qore_process_params(num_params, typeList, defaultArgList, nameList, args);
         va_end(args);
     }
-    priv->addBuiltinConstructor(new BuiltinConstructorValueVariant(m, access, n_flags, n_domain, typeList,
-        defaultArgList, nameList));
+    // the variant of a class with the flag runs the constructors of its base classes in the constructor (qore#8874)
+    priv->addBuiltinConstructor(priv->ctor_runs_bcl
+        ? new BuiltinConstructorRunningBaseClassesValueVariant(m, access, n_flags, n_domain, typeList, defaultArgList,
+            nameList)
+        : new BuiltinConstructorValueVariant(m, access, n_flags, n_domain, typeList, defaultArgList, nameList));
 }
 
 void QoreClass::addConstructor(const void* ptr, q_external_constructor_t m, ClassAccess access, int64 n_flags,
         int64 n_domain, const type_vec_t& typeList, const arg_vec_t& defaultArgList, const name_vec_t& nameList) {
-    priv->addBuiltinConstructor(new BuiltinExternalConstructorValueVariant(ptr, m, access, n_flags, n_domain,
-        typeList, defaultArgList, nameList));
+    // see addConstructor(q_constructor_t, ...)
+    priv->addBuiltinConstructor(priv->ctor_runs_bcl
+        ? new BuiltinExternalConstructorRunningBaseClassesValueVariant(ptr, m, access, n_flags, n_domain, typeList,
+            defaultArgList, nameList)
+        : new BuiltinExternalConstructorValueVariant(ptr, m, access, n_flags, n_domain, typeList, defaultArgList,
+            nameList));
 }
 
 void QoreClass::addAbstractMethod(const char *n_name, ClassAccess access, int64 n_flags,
@@ -18534,7 +18534,7 @@ int QoreBaseClassConstructionFrame::exec(QoreObject* self, const QoreClass* base
 
     @return true if the construction succeeded
 */
-static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_check_base_class_construction(
+static bool qore_check_base_class_construction(
         const QoreBaseClassConstructionFrame& frame, const QoreClass& thisclass, ExceptionSink* xsink) {
     if (qore_constructor_has_event(xsink)) {
         return false;
@@ -18555,10 +18555,9 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_check_base_class_construc
     return true;
 }
 
-// a cold function with plain arguments (the variants below call it before they set up the code context of the call,
-// which it sets up itself): the path of a constructor without the flag only tests the flag, and keeps nothing in stack
-// slots for it (qore#8874)
-QORE_INTERN_NOINLINE QORE_INTERN_COLD bool BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors(
+// the variant of a class with the flag runs every call here (BuiltinConstructorRunningBaseClassesValueVariant), so that
+// the constructors of other classes test nothing (qore#8874)
+bool BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors(
         const QoreClass& thisclass, QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal,
         RuntimeConfig& rc, bool lexical, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
@@ -18569,8 +18568,7 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD bool BuiltinConstructorValueVariant::evalC
 }
 
 // see BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors()
-QORE_INTERN_NOINLINE QORE_INTERN_COLD bool
-BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass,
+bool BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass,
         QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
         ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
@@ -18579,20 +18577,35 @@ BuiltinExternalConstructorValueVariant::evalConstructorRunningBaseClassConstruct
     return qore_check_base_class_construction(frame, thisclass, xsink);
 }
 
-//! returns true if the builtin constructor of the class runs the constructors of its base classes itself (qore#8874)
-/** Also for a class without base classes, whose constructor makes the call, which runs nothing
-*/
-static QORE_INTERN_ALWAYS_INLINE bool qore_constructor_runs_base_class_constructors(const QoreClass& thisclass) {
-    return qore_class_private::get(thisclass)->ctor_runs_bcl;
+bool BuiltinConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass, QoreObject* self,
+        CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+        ceh.getRuntimeConfig(), false, xsink);
+}
+
+bool BuiltinConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
+        QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+        ceh.getRuntimeConfig(), true, xsink);
+}
+
+bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalConstructor(const QoreClass& thisclass,
+        QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+        ceh.getRuntimeConfig(), false, xsink);
+}
+
+bool BuiltinExternalConstructorRunningBaseClassesValueVariant::evalLexicalConstructor(const QoreClass& thisclass,
+        QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+    return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
+        ceh.getRuntimeConfig(), true, xsink);
 }
 
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
-            ceh.getRuntimeConfig(), Lexical, xsink);
-    }
+    // a class with the flag has BuiltinConstructorRunningBaseClassesValueVariant variants (qore#8874)
+    assert(!qore_class_private::get(thisclass)->ctor_runs_bcl);
 
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
@@ -18623,10 +18636,9 @@ const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectB
 
 bool BuiltinConstructorValueVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self,
         BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const {
-    // as evalConstructorImpl(), which runs the constructor with the arguments of the call: there are none
-    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return evalConstructorRunningBaseClassConstructors(thisclass, self, nullptr, bcl, bceal, rc, false, xsink);
-    }
+    // as evalConstructorImpl(), which runs the constructor with the arguments of the call: there are none; a class with
+    // the flag has BuiltinConstructorRunningBaseClassesValueVariant variants, which are not called here (qore#8874)
+    assert(!qore_class_private::get(thisclass)->ctor_runs_bcl);
 
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
@@ -18645,10 +18657,8 @@ bool BuiltinConstructorValueVariant::evalConstructor(LexicalSemanticPolicy polic
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool BuiltinExternalConstructorValueVariant::evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
-    if (qore_constructor_runs_base_class_constructors(thisclass)) [[unlikely]] {
-        return evalConstructorRunningBaseClassConstructors(thisclass, self, ceh.getArgs(), bcl, bceal,
-            ceh.getRuntimeConfig(), Lexical, xsink);
-    }
+    // a class with the flag has BuiltinExternalConstructorRunningBaseClassesValueVariant variants (qore#8874)
+    assert(!qore_class_private::get(thisclass)->ctor_runs_bcl);
 
     CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
 
@@ -18669,20 +18679,34 @@ bool BuiltinExternalConstructorValueVariant::evalConstructor(LexicalSemanticPoli
     return evalConstructorImpl<true>(policy, thisclass, self, ceh, bcl, bceal, xsink);
 }
 
+//! raises the error of a base class argument list that gives arguments to the constructor of a class that a builtin
+//! constructor of the object has given arguments already (QoreObject::execBaseClassConstructors(), qore#8874)
+/** A cold function: the class of the constructor is passed only here, so that the list is executed with the same
+    arguments as before
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_raise_base_class_arguments_given(const QoreClass& thisclass,
+        const BCANode& node, ExceptionSink* xsink) {
+    const QoreClass* bc = thisclass.getClass(node.classid);
+    xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class '%s' in "
+        "the base class argument list of a constructor of class '%s': a builtin constructor of the object has given it "
+        "arguments (QoreObject::execBaseClassConstructors())", bc ? bc->getName() : "<unknown>", thisclass.getName());
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, RuntimeConfig& rc,
         QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     if (bcl) {
         const BCAList* bcal = getBaseClassArgumentList();
         if (bcal) {
-            if constexpr (Lexical) bcal->execBaseClassConstructorArgs({}, thisclass, bceal, xsink);
-            else bcal->execBaseClassConstructorArgs(thisclass, bceal, xsink);
-            if (*xsink) {
+            // the inline forms are called, as the constructor wrappers are inlined only when the compiler chooses to
+            // (qore#8874: the cost of a construction)
+            const BCANode* given_node = bcal->execBaseClassConstructorArgsImpl<Lexical>({}, bceal, xsink);
+            if (given_node) [[unlikely]] {
+                qore_raise_base_class_arguments_given(thisclass, *given_node, xsink);
                 return -1;
             }
         }
-        if constexpr (Lexical) bcl->execConstructors({}, self, bceal, rc, xsink);
-        else bcl->execConstructors(self, bceal, rc, xsink);
+        bcl->execConstructorsImpl<Lexical>({}, self, bceal, rc, xsink);
         if (*xsink) {
             return -1;
         }

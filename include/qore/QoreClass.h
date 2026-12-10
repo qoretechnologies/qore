@@ -783,14 +783,15 @@ public:
         construction fails (the object is released without running any destructor), so that no object is left whose
         base classes were not constructed.
 
-        @return 0 if the flag was set, -1 if it was refused: the class is not a builtin class (a class created with
-        <tt>new QoreClass()</tt> is a builtin class when a builtin member, such as a constructor, has been added to
-        it: call this after adding its constructors), or it has been published already
-        (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()); a debug build asserts in either case
+        @return 0 if the flag was set, -1 if it was refused: a constructor has been added to the class already (call
+        this before adding its constructors, which are made for a class with the flag), the class has been published
+        already (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()), or it is a %Qore class (a
+        class of a Program); a debug build asserts in each case; a class created with <tt>new QoreClass()</tt> is a
+        builtin class afterwards, as when a builtin member is added to it
 
         @note
-        - call it when the class is created, before it is published, as for the other properties of a class; copies
-          of the class (in other Programs) keep the flag
+        - call it when the class is created, before its constructors are added and before it is published; copies of
+          the class (in other Programs) keep the flag
         - the flag applies to the builtin constructors of the class only: if the class has no constructor, the
           constructors of its base classes run as for any class without a constructor; the constructors of a %Qore
           subclass of the class are not affected, and the base class argument list of such a constructor can give
@@ -804,10 +805,10 @@ public:
 // the class is created by the module, before it is published
 QoreClass* cls = new QoreClass("Child");
 cls->addBaseClass(base_cls);
+// before the constructors are added
+cls->setConstructorRunsBaseClassConstructors();
 cls->addConstructor(child_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, 1, autoTypeInfo, QORE_PARAM_NO_ARG,
     "arg");
-// after a builtin member (here the constructor) has been added: the class is a builtin class then
-cls->setConstructorRunsBaseClassConstructors();
 
 // the constructor gives its first argument to the constructor of the base class
 static void child_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {

@@ -29,6 +29,13 @@
       call (\c "skip": BASE-CLASS-CONSTRUCTOR-ERROR), then logs <tt>Lone(mode)</tt>
     - \c NoCtor: a subclass of \c Root with the flag and without a constructor (its static method \c flags() is
       the one of \c Root)
+    - \c Soft: a class whose constructor <tt>Soft(softbool b)</tt> logs <tt>Soft(True)</tt> or <tt>Soft(False)</tt>:
+      the conversion of the argument follows the lexical semantic policy of the call (\c "abc" is \c False with
+      %strict-bool-eval)
+    - \c SoftDirect and \c SoftExt: classes with the flag and \c Soft as their base class, of the q_constructor_t
+      form and of the external form; their constructors <tt>SoftDirect()</tt> and <tt>SoftExt()</tt> make the call
+      without arguments (so \c Soft gets the arguments of a base class argument list of a %Qore subclass), then log
+      <tt>SoftDirect()</tt> or <tt>SoftExt()</tt>
 
     The static methods of \c Root:
     - \c takeLog(): returns the log and clears it
@@ -36,6 +43,11 @@
     - \c execOn(object o): calls QoreObject::execBaseClassConstructors() for \c o outside of its construction
     - \c lateFlag(): calls QoreClass::setConstructorRunsBaseClassConstructors() for the published class \c Root and
       returns its result (a debug build asserts)
+    - \c lateOrder(): creates a class, adds a constructor to it, then calls
+      QoreClass::setConstructorRunsBaseClassConstructors() for it and returns its result (a debug build asserts); the
+      class is deleted
+    - \c flagOn(object o): calls QoreClass::setConstructorRunsBaseClassConstructors() for the class of \c o (a %Qore
+      class) and returns its result (a debug build asserts)
     - \c flags(): the result of QoreClass::constructorRunsBaseClassConstructors() for \c Root and \c Child
     - \c constructOnUser(object o, bool root_first = False): creates a builtin class with the flag whose base class
       is the class of \c o (a Qore subclass of \c Root; with \c root_first, \c Root is its first base class and the
@@ -84,6 +96,7 @@ QoreClass* child_cls = nullptr;
 QoreClass* plain_cls = nullptr;
 QoreClass* other_cls = nullptr;
 QoreClass* mid_cls = nullptr;
+QoreClass* soft_cls = nullptr;
 
 //! the number of private data objects that exist
 std::atomic<int64> live_count{0};
@@ -333,6 +346,28 @@ void simple_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfi
     log_event("Simple()");
 }
 
+//! Soft(softbool b): logs the argument as converted for the call
+void soft_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    log_event(std::string("Soft(") + (HARD_QORE_VALUE_BOOL(args, 0) ? "True" : "False") + ")");
+}
+
+//! SoftDirect(): the q_constructor_t form: makes the call without arguments
+void soft_direct_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (self->execBaseClassConstructors(nullptr, nullptr, xsink)) {
+        return;
+    }
+    log_event("SoftDirect()");
+}
+
+//! SoftExt(): the external form: makes the call without arguments
+void soft_ext_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (self->execBaseClassConstructors(nullptr, nullptr, xsink)) {
+        return;
+    }
+    log_event("SoftExt()");
+}
+
 //! Far(int i): gives the indirect base class Root the argument i
 void far_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
         RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -443,6 +478,32 @@ QoreValue probe_late_flag(const QoreMethod& method, const void* ptr, const QoreL
     return static_cast<int64>(root_cls->setConstructorRunsBaseClassConstructors());
 }
 
+//! Root::lateOrder(): QoreClass::setConstructorRunsBaseClassConstructors() for a class with a constructor
+QoreValue probe_late_order(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreClassHolder holder(new QoreClass("LateOrder", "::BaseCtorProbeLate::LateOrder"));
+    QoreClass* late = holder;
+    late->addBaseClass(root_cls);
+    late->addConstructor(nullptr, mid_constructor);
+    int64 rc_flag = late->setConstructorRunsBaseClassConstructors();
+    if (late->constructorRunsBaseClassConstructors()) {
+        xsink->raiseException("BASECTORPROBE-ERROR", "the flag of LateOrder was set");
+    }
+    return rc_flag;
+}
+
+//! Root::flagOn(object o): QoreClass::setConstructorRunsBaseClassConstructors() for the class of \a o
+QoreValue probe_flag_on(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(obj, QoreObject, args, 0);
+    QoreClass* qc = const_cast<QoreClass*>(obj->getClass());
+    int64 rc_flag = qc->setConstructorRunsBaseClassConstructors();
+    if (qc->constructorRunsBaseClassConstructors()) {
+        xsink->raiseException("BASECTORPROBE-ERROR", "the flag of %s was set", qc->getName());
+    }
+    return rc_flag;
+}
+
 //! Root::flags(): QoreClass::constructorRunsBaseClassConstructors() for Root and Child
 QoreValue probe_flags(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -467,11 +528,11 @@ QoreValue probe_construct_on_user(const QoreMethod& method, const void* ptr, con
         on_user->addBaseClass(root_cls);
     }
     on_user->addBaseClass(user_cls);
-    on_user->addConstructor(nullptr, on_user_constructor);
     if (on_user->setConstructorRunsBaseClassConstructors()) {
         xsink->raiseException("BASECTORPROBE-ERROR", "the flag of OnUser was refused");
         return QoreValue();
     }
+    on_user->addConstructor(nullptr, on_user_constructor);
     tmp_ns.addSystemClass(holder.release());
     ReferenceHolder<QoreObject> o(on_user->execConstructor(nullptr, xsink), xsink);
     return QoreValue();
@@ -480,6 +541,16 @@ QoreValue probe_construct_on_user(const QoreMethod& method, const void* ptr, con
 //! returns a new class of the module named \a name
 QoreClass* make_class(const char* name) {
     return new QoreClass(name, (std::string("::Qore::BaseCtorProbe::") + name).c_str());
+}
+
+//! sets the flag of a class before its constructors are added; returns -1 with an exception if it was refused
+int set_flag(QoreClass* qc, ExceptionSink& xsink) {
+    int rc = qc->setConstructorRunsBaseClassConstructors();
+    assert(!rc);
+    if (rc) {
+        xsink.raiseException("BASECTORPROBE-ERROR", "the flag of %s was refused", qc->getName());
+    }
+    return rc;
 }
 
 void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -494,6 +565,10 @@ void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     root->addStaticMethod(nullptr, "execOn", probe_exec_on, Public, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
         {objectTypeInfo}, {QoreValue()}, {"o"});
     root->addStaticMethod(nullptr, "lateFlag", probe_late_flag, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    root->addStaticMethod(nullptr, "lateOrder", probe_late_order, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo);
+    root->addStaticMethod(nullptr, "flagOn", probe_flag_on, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo,
+        {objectTypeInfo}, {QoreValue()}, {"o"});
     root->addStaticMethod(nullptr, "flags", probe_flags, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     root->addStaticMethod(nullptr, "constructOnUser", probe_construct_on_user, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         nothingTypeInfo, {objectTypeInfo, boolTypeInfo}, {QoreValue(), QoreValue(false)}, {"o", "root_first"});
@@ -520,15 +595,13 @@ void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     QoreClass* child = child_holder;
     child->addBaseClass(root);
     child->addBaseClass(plain_cls);
+    // before the constructors are added
+    if (set_flag(child, xsink)) {
+        return;
+    }
     child->addConstructor(nullptr, child_constructor);
     child->addConstructor(nullptr, child_constructor, Public, QCF_USES_EXTRA_ARGS, QDOM_DEFAULT, {stringTypeInfo},
         {QoreValue()}, {"mode"});
-    int rc = child->setConstructorRunsBaseClassConstructors();
-    assert(!rc);
-    if (rc) {
-        xsink.raiseException("BASECTORPROBE-ERROR", "the flag of Child was refused");
-        return;
-    }
     child_cls = child;
     ProbeNs.addSystemClass(child_holder.release());
 
@@ -536,41 +609,78 @@ void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     QoreClassHolder direct_holder(make_class("Direct"));
     QoreClass* direct = direct_holder;
     direct->addBaseClass(root);
+    if (set_flag(direct, xsink)) {
+        return;
+    }
     direct->addConstructor(direct_constructor);
     QoreClassHolder simple_holder(make_class("Simple"));
     QoreClass* simple = simple_holder;
     simple->addBaseClass(root);
+    if (set_flag(simple, xsink)) {
+        return;
+    }
     simple->addConstructor(simple_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, 1, bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "i");
     QoreClassHolder far_holder(make_class("Far"));
     QoreClass* far = far_holder;
     far->addBaseClass(mid_cls);
+    if (set_flag(far, xsink)) {
+        return;
+    }
     far->addConstructor(nullptr, far_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, {bigIntTypeInfo},
         {QoreValue()}, {"i"});
     QoreClassHolder child2_holder(make_class("Child2"));
     QoreClass* child2 = child2_holder;
     child2->addBaseClass(child_cls);
+    if (set_flag(child2, xsink)) {
+        return;
+    }
     child2->addConstructor(nullptr, child2_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, {stringTypeInfo},
         {QoreValue()}, {"mode"});
     QoreClassHolder virt_holder(make_class("VirtChild"));
     QoreClass* virt = virt_holder;
     virt->addBuiltinVirtualBaseClass(root);
+    if (set_flag(virt, xsink)) {
+        return;
+    }
     virt->addConstructor(nullptr, virt_child_constructor);
     QoreClassHolder lone_holder(make_class("Lone"));
     QoreClass* lone = lone_holder;
+    if (set_flag(lone, xsink)) {
+        return;
+    }
     lone->addConstructor(nullptr, lone_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, {stringTypeInfo},
         {QoreValue()}, {"mode"});
     QoreClassHolder no_ctor_holder(make_class("NoCtor"));
     QoreClass* no_ctor = no_ctor_holder;
     no_ctor->addBaseClass(root);
-    // a builtin member makes it a builtin class (the flag is refused for other classes); it has no constructor
-    no_ctor->addStaticMethod(nullptr, "flags", probe_flags, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
-    for (QoreClass* qc : {direct, simple, far, child2, virt, lone, no_ctor}) {
-        if (qc->setConstructorRunsBaseClassConstructors()) {
-            xsink.raiseException("BASECTORPROBE-ERROR", "the flag of %s was refused", qc->getName());
-            return;
-        }
+    // the flag makes it a builtin class; it has no constructor
+    if (set_flag(no_ctor, xsink)) {
+        return;
     }
+    no_ctor->addStaticMethod(nullptr, "flags", probe_flags, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+
+    // the lexical semantic policy of a base class argument list for a base class that the constructor gives no
+    // arguments to
+    QoreClassHolder soft_holder(make_class("Soft"));
+    soft_cls = soft_holder;
+    soft_cls->addConstructor(soft_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, 1, softBoolTypeInfo,
+        QORE_PARAM_NO_ARG, "b");
+    ProbeNs.addSystemClass(soft_holder.release());
+    QoreClassHolder soft_direct_holder(make_class("SoftDirect"));
+    QoreClass* soft_direct = soft_direct_holder;
+    soft_direct->addBaseClass(soft_cls);
+    if (set_flag(soft_direct, xsink)) {
+        return;
+    }
+    soft_direct->addConstructor(soft_direct_constructor);
+    QoreClassHolder soft_ext_holder(make_class("SoftExt"));
+    QoreClass* soft_ext = soft_ext_holder;
+    soft_ext->addBaseClass(soft_cls);
+    if (set_flag(soft_ext, xsink)) {
+        return;
+    }
+    soft_ext->addConstructor(nullptr, soft_ext_constructor);
     ProbeNs.addSystemClass(direct_holder.release());
     ProbeNs.addSystemClass(simple_holder.release());
     ProbeNs.addSystemClass(far_holder.release());
@@ -578,6 +688,8 @@ void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     ProbeNs.addSystemClass(virt_holder.release());
     ProbeNs.addSystemClass(lone_holder.release());
     ProbeNs.addSystemClass(no_ctor_holder.release());
+    ProbeNs.addSystemClass(soft_direct_holder.release());
+    ProbeNs.addSystemClass(soft_ext_holder.release());
 }
 
 void basectorprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

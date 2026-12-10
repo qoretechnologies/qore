@@ -90,6 +90,18 @@ class QTwo inherits BaseCtorProbe::Child2, BaseCtorProbe::Child {
     }
 }
 
+# the base class argument list gives Soft, which the builtin constructors give no arguments to, a string that the
+# lexical semantic policy of the list converts
+class QSoftDirect inherits BaseCtorProbe::SoftDirect, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft("abc"), BaseCtorProbe::SoftDirect() {
+    }
+}
+
+class QSoftExt inherits BaseCtorProbe::SoftExt, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft("abc"), BaseCtorProbe::SoftExt() {
+    }
+}
+
 class BaseCtorArgsTest inherits QUnit::Test {
     public {
         static list<string> events = ();
@@ -121,6 +133,9 @@ class BaseCtorArgsTest inherits QUnit::Test {
         addTestCase("a class imported with Program::importClass()", \importClassTest());
         addTestCase("a builtin class with a Qore base class", \userBaseTest());
         addTestCase("a Program with a lexical semantic policy", \lexicalTest());
+        addTestCase("the lexical semantic policy of a base class argument list", \lexicalPolicyTest());
+        addTestCase("the flag set after a constructor is refused", \lateOrderTest());
+        addTestCase("the flag of a Qore class is refused", \flagOnTest());
         addTestCase("a class with the flag without base classes", \noBaseClassesTest());
         addTestCase("a class with the flag without a constructor", \noConstructorTest());
         addTestCase("negative: a call in another thread", \otherThreadTest());
@@ -439,6 +454,75 @@ string sub skip() {
             BaseCtorProbe::Root::takeLog());
         assertEq("BASE-CLASS-CONSTRUCTOR-ERROR", p.callFunction("skip"));
         assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    lexicalPolicyTest() {
+        # the default policy: "abc" is True
+        {
+            QSoftDirect d();
+            assertEq(("Soft(True)", "SoftDirect()"), BaseCtorProbe::Root::takeLog());
+            QSoftExt e();
+            assertEq(("Soft(True)", "SoftExt()"), BaseCtorProbe::Root::takeLog());
+        }
+        # %strict-bool-eval: the arguments that the base class argument list gives Soft are converted with its policy
+        # also when the constructor of the class with the flag constructs Soft (in both forms of the constructor)
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_STRICT_BOOLEAN_EVAL);
+        p.loadModule("basectorprobe");
+        p.parse("class QSoftDirect inherits BaseCtorProbe::SoftDirect, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft(\"abc\"), BaseCtorProbe::SoftDirect() {
+    }
+}
+class QSoftExt inherits BaseCtorProbe::SoftExt, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft(\"abc\"), BaseCtorProbe::SoftExt() {
+    }
+}
+list<string> sub t() {
+    QSoftDirect d();
+    QSoftExt e();
+    return BaseCtorProbe::Root::takeLog();
+}", "lexical-policy");
+        assertEq(("Soft(False)", "SoftDirect()", "Soft(False)", "SoftExt()"), p.callFunction("t"));
+    }
+
+    #! runs code that calls QoreClass::setConstructorRunsBaseClassConstructors() so that it is refused, in a child
+    #! process: a debug build asserts, a release build returns -1
+    private string runRefusedFlag(string code) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return backquote(sprintf("ulimit -c 0; LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -ne "
+            "'%%requires basectorprobe\n%s' 2>&1; echo \"exit=$?\"", libqore_dir, libqore_dir, qore_bin, code));
+    }
+
+    lateOrderTest() {
+        # the variants of a class with the flag are made when its constructors are added: the flag is refused once a
+        # constructor has been added
+        string out = runRefusedFlag("printf(\"rc=%d\\n\", BaseCtorProbe::Root::lateOrder()); "
+            "BaseCtorProbe::Child c(\"args\", 1); printf(\"log=%y\\n\", BaseCtorProbe::Root::takeLog());");
+        if (out =~ /Assertion/) {
+            # a debug build
+            assertRegex("setConstructorRunsBaseClassConstructors", out);
+            assertNRegex("exit=0\\s*$", out);
+        } else {
+            # a release build: the flag is refused and not set (lateOrder() raises an error if it is set), and the
+            # other classes are unchanged
+            assertRegex("rc=-1", out);
+            assertRegex("log=\\[\"Root\\(1\\)\", \"Child\\(args\\)\"\\]", out);
+            assertRegex("exit=0\\s*$", out);
+        }
+    }
+
+    flagOnTest() {
+        # a Qore class (one of a Program) is refused
+        string out = runRefusedFlag("class Q {} printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(new Q()));");
+        if (out =~ /Assertion/) {
+            # a debug build
+            assertRegex("setConstructorRunsBaseClassConstructors", out);
+            assertNRegex("exit=0\\s*$", out);
+        } else {
+            # a release build: the flag is refused and not set (flagOn() raises an error if it is set)
+            assertRegex("rc=-1", out);
+            assertRegex("exit=0\\s*$", out);
+        }
     }
 
     noBaseClassesTest() {

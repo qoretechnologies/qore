@@ -689,7 +689,7 @@ protected:
 
     //! as above, with the runtime configuration of the call
     template <bool Lexical>
-    DLLLOCAL int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, RuntimeConfig& rc, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, RuntimeConfig& rc, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
 public:
     DLLLOCAL ConstructorMethodVariant(ClassAccess n_access, int64 n_flags, bool n_is_user = false) : MethodVariantBase(n_access, false, n_flags, n_is_user) {
@@ -1182,15 +1182,37 @@ public:
     DLLLOCAL bool evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, BCList* bcl,
             BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
-private:
+protected:
     //! runs the constructor of a class that runs the constructors of its base classes itself (qore#8874)
-    /** A cold function, so that the other constructors only test the flag
+    /** For BuiltinConstructorRunningBaseClassesValueVariant, the variant of such a class
 
         @return true if the construction succeeded
     */
     DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
             const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
             ExceptionSink* xsink) const;
+};
+
+//! the variant of a builtin constructor of a class that runs the constructors of its base classes itself (qore#8874)
+/** QoreClass::addConstructor() makes it in place of BuiltinConstructorValueVariant for a class with the flag
+    (QoreClass::setConstructorRunsBaseClassConstructors(), which is refused once the class has a constructor), so that
+    the constructors of other classes test no flag: every call runs evalConstructorRunningBaseClassConstructors(), and
+    none is made without a CodeEvaluationHelper (getDirectBuiltinConstructor() returns nullptr)
+*/
+class BuiltinConstructorRunningBaseClassesValueVariant : public BuiltinConstructorValueVariant {
+public:
+    using BuiltinConstructorValueVariant::BuiltinConstructorValueVariant;
+
+    DLLLOCAL bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    //! the constructor of the class runs the constructors of its base classes: never called directly
+    DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override {
+        return nullptr;
+    }
 };
 
 class BuiltinExternalConstructorValueVariant : public BuiltinConstructorVariantBase {
@@ -1217,11 +1239,23 @@ public:
     template <bool Lexical>
     DLLLOCAL bool evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
-private:
+protected:
     //! see BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors() (qore#8874)
     DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
             const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
             ExceptionSink* xsink) const;
+};
+
+//! see BuiltinConstructorRunningBaseClassesValueVariant (qore#8874)
+class BuiltinExternalConstructorRunningBaseClassesValueVariant : public BuiltinExternalConstructorValueVariant {
+public:
+    using BuiltinExternalConstructorValueVariant::BuiltinExternalConstructorValueVariant;
+
+    DLLLOCAL bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 };
 
 class BuiltinDestructorVariantBase : public DestructorMethodVariant, public BuiltinFunctionVariantBase {
@@ -3358,15 +3392,17 @@ public:
         return false;
     }
 
-   // returns 0 for no errors, -1 for exception raised
-    DLLLOCAL int execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const;
+    //! saves the arguments of the list for the constructors of the base classes of the object
+    /** called by the constructor prelude (ConstructorMethodVariant::constructorPreludeImpl())
 
-    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
-            ExceptionSink* xsink) const;
-
+        @return nullptr, or the node of a class that a builtin constructor of the object has given arguments already
+        (QoreObject::execBaseClassConstructors(), qore#8874): the arguments of the list from that node on are not saved,
+        and the caller raises the error with the name of its class (qore_raise_base_class_arguments_given()), so that
+        the path of a list without the error passes no more than the list
+    */
     template <bool Lexical>
-    DLLLOCAL int execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass,
-            BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const BCANode* execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal,
+            ExceptionSink* xsink) const;
 };
 
 typedef std::pair<QoreClass*, bool> class_virt_pair_t;
@@ -3913,7 +3949,7 @@ public:
     DLLLOCAL void execConstructors(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     template <bool Lexical>
-    DLLLOCAL void execConstructorsImpl(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void execConstructorsImpl(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL bool runtimeIsPrivateMember(const char* str, bool toplevel) const;
 
@@ -4853,8 +4889,9 @@ public:
     */
     std::atomic<bool> release_private_data_after_dtors{false};
     //! the builtin constructors of the class run the constructors of its base classes themselves
-    /** (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874): set only before the class is published, so
-        a plain flag, which is read without a lock by the threads that construct objects of the published class
+    /** (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874): set only before the constructors of the
+        class are added (QoreClass::addConstructor() chooses the constructor variants of a class with the flag) and
+        before the class is published, so a plain flag, which is read without a lock
     */
     bool ctor_runs_bcl = false;
     //! does the class have code affecting the signature to be processed?
