@@ -5080,6 +5080,20 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             where l.log_owner=own and l.master=src;
         return id_;
     end;
+    -- The preflight needs COMMENT ANY TABLE for another owner's table only for the comments and the log that the
+    -- table has when the plan starts; comments added, or a log dropped, since then need it where the plan comments
+    -- (ORA-41900 otherwise), so it is checked again in each statement's own step: before each comment is copied, so
+    -- that a comment added at any point before its copy is covered, and before the log is created.
+    procedure check_comment_priv is
+        n pls_integer;
+    begin
+        if own <> sys_context('USERENV','SESSION_USER') then
+            select count(*) into n from session_privs where privilege='COMMENT ANY TABLE';
+            if n=0 then
+                raise_application_error(-20015,'Missing privileges for DBMS_REDEFINITION: COMMENT ANY TABLE');
+            end if;
+        end if;
+    end;
 begin
     %s
     for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
@@ -5112,12 +5126,15 @@ begin
     execute immediate ddl;
     created_interim := true;
     execute immediate %s;
+    -- the comments are copied to the interim table; the privilege is checked for each comment that the copy reads
     for r in (select comments from all_tab_comments where owner=own and table_name=src and comments is not null) loop
+        check_comment_priv;
         execute immediate 'comment on table ' || %s || ' is ' || chr(39)
             || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
     for r in (select column_name,comments from all_col_comments where owner=own and table_name=src
               and comments is not null) loop
+        check_comment_priv;
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
@@ -5127,6 +5144,8 @@ begin
     -- nothing of another session's is touched.
     select count(*) into had_mvlog from all_mview_logs where log_owner=own and master=src;
     if had_mvlog=0 then
+        -- Oracle comments on the MLOG$ table of the log
+        check_comment_priv;
         execute immediate 'create materialized view log on ' || sys.dbms_assert.enquote_name(own,false) || '.'
             || sys.dbms_assert.enquote_name(src,false)
             || case when mode_=sys.dbms_redefinition.cons_use_rowid then ' with rowid' else ' with primary key' end;
