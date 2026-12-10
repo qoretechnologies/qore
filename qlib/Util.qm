@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.1";
+    version = "3.0";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,8 +114,7 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
-    @section util_3_1 Util 3.1
-    Security behaviour changes: a module that depends on them requires <tt>Util >= 3.1</tt>.
+    @section util_3_0 Util 3.0
     - @ref Util::substitute_env_vars() "substitute_env_vars()" and the variables of the \c file:// URLs of
       @ref Util::get_file_from_url() "get_file_from_url()" expand every variable to an empty string for code
       restricted from external information, which does not read the host's environment (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>)
@@ -123,8 +122,6 @@ module Util {
       @ref Util::normalize_dir() "normalize_dir()", @ref Util::get_relative_path() "get_relative_path()",
       \c TerminalColor::isColorDisabled() and the others) give code restricted from external information none of
       it, also when the module was preloaded into its @ref Qore::Program "Program" (<a href="https://github.com/qoretechnologies/qore/issues/7586">issue 7586</a>)
-
-    @section util_3_0 Util 3.0
     - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
       as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
       does not have raises \c INVALID-MEMBER and the error that is handled is lost
