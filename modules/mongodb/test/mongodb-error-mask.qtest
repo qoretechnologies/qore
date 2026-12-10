@@ -248,6 +248,8 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         addTestCase("the driver's structured log gives no credential", \structuredLogTest());
         addTestCase("a credential that contains another client's is masked whole in log messages",
             \nestedCredentialLogTest());
+        addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
+        addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
         set_return_value(main());
     }
 
@@ -524,6 +526,60 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         assertTrue(out =~ /endSessions/, "the driver logged no failure");
         assertFalse(hasPart(out, b), "a log message has a part of the outer credential");
         assertFalse(leaks(out), "a log message has a part of the sentinel");
+    }
+
+    #! the structured log gives replies as JSON text, in which a quote and a backslash of a credential are escaped
+    jsonEscapedLogTest() {
+        string key = sentinel + "q";
+        # the key password ends with a quote and a backslash (%22 and %5C in the URI)
+        string raw = key + "\"\\z";
+        ErrorMongoServer server("");
+        on_exit server.stop();
+        # the commands succeed, and their replies give the credential in a note
+        server.setNote(raw);
+        string uri = sprintf("mongodb://127.0.0.1:%d/?%s&tls=false&tlsCertificateKeyFilePassword=%s%%22%%5Cz",
+            server.getPort(), Timeouts, key);
+        string out = runChild(PingCode, {"MASK_TEST_URI": uri, "MONGODB_LOG_COMMAND": "debug"});
+        assertTrue(out =~ /Command succeeded/, "the reply of a command is not logged");
+        assertFalse(out =~ /PING-FAILED/, "the ping failed");
+        # the reply's note is the escaped credential, masked whole: the text after it is the end of the JSON string
+        # (the reply is JSON text in a string of the entry's JSON, so its quotes are escaped)
+        assertTrue(out =~ /\\"note\\" : \\"\*\*\*\\"/, "the note of the reply is not logged masked");
+        assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
+    }
+
+    #! the values of the authMechanismProperties properties that never carry secrets are given in log messages, which
+    #! are masked with the credentials of every client
+    publicPropertyLogTest() {
+        string key = sentinel + "k";
+        string svc = "pubsvc" + (rand() % 1000000);
+        string realm = "pubrealm" + (rand() % 1000000);
+        string token = sentinel + "t";
+        # the server's text has the session token of the other client too, which its mask replaces
+        ErrorMongoServer server(serverText((key, token)) + sprintf(" service %s realm %s", svc, realm));
+        on_exit server.stop();
+        # a GSSAPI client with public properties and a MONGODB-AWS client with a session token exist (they never
+        # connect) while the driver logs the failure of the end of the sessions of a client of the server
+        string code = "MongoClient gss(ENV.MASK_TEST_GSS);\n"
+            "MongoClient aws(ENV.MASK_TEST_AWS);\n"
+            "MongoClient client(ENV.MASK_TEST_URI);\n"
+            "try { client.ping(); } catch (hash<ExceptionInfo> ex) { stdout.printf(\"PING-FAILED\\n\"); }\n"
+            "delete client;\n"
+            "delete aws;\n"
+            "delete gss;\n";
+        string out = runChild(code, {
+            "MASK_TEST_URI": keyUri(server, key),
+            "MASK_TEST_GSS": sprintf("mongodb://u@127.0.0.1:1/?authMechanism=GSSAPI&authMechanismProperties="
+                "SERVICE_NAME:%s,SERVICE_REALM:%s,CANONICALIZE_HOST_NAME:true", svc, realm),
+            "MASK_TEST_AWS": sprintf("mongodb://127.0.0.1:1/?authMechanism=MONGODB-AWS&authMechanismProperties="
+                "AWS_SESSION_TOKEN:%s", token),
+        });
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(leaks(out), "a log message has a part of the sentinel");
+        # the server's text gives the public values, which no client's mask replaces
+        assertTrue(out =~ /service pubsvc[0-9]+ realm pubrealm[0-9]+/, "a public property value is masked");
+        assertTrue(out.find(svc) >= 0 && out.find(realm) >= 0, "the public property values are not in the log");
     }
 
     objectErrorTest() {
