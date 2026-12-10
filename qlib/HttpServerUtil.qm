@@ -282,7 +282,9 @@ list<string> types = http_split_list(accept);
       first \c "?" (the server keeps a percent-encoded \c "?" of the path encoded in the decoded paths); a query
       that cannot be decoded is removed as a whole, and a \c "#" is data (a request target has no fragment; the
       server refuses one with a \c "#").  \c masked_path, which is decoded as a whole, is not parsed: if parameters
-      are removed, its query is made again from the filtered raw query, with its values masked as by default.  The
+      are removed, its query is made again from the filtered raw query, with its values masked as the server's
+      query log masking selects (\c query_log_mask: its mode and its added names; see
+      @ref httpserverutil_query_log_masking).  The
       parameters that a trusted handler parses from the query or the body
       (such as the arguments and the \c body of a REST class, the named parameters of an RPC method (also from the
       message body), the parameters of a GraphQL
@@ -4948,7 +4950,7 @@ public class AbstractStreamRequest {
         }
         if (rv.masked_path.typeCode() == NT_STRING) {
             rv.masked_path = AbstractStreamRequest::removeMaskedPathCredentials(rv.masked_path, query_params,
-                \withheld, raw_target);
+                \withheld, raw_target, cx.query_log_mask);
         }
         if (rv.url.typeCode() == NT_HASH) {
             hash<auto> url = rv.url;
@@ -5189,12 +5191,13 @@ public class AbstractStreamRequest {
     #! removes the user information and the given query parameters from \c masked_path, which is decoded as a whole
     /** A path decoded as a whole is not parsed: a percent-encoded separator or \c "#" of a value that is kept is a
         character of the decoded query.  If parameters are removed from the query of the raw target, the query of
-        the path is made again from the filtered raw query, with its values masked as by default
-        (@ref HttpQueryLogMasking::NameMasked) and decoded as a whole; otherwise the path is kept as the server made
-        it (qore#9161)
+        the path is made again from the filtered raw query, with its values masked as the server's masking in the
+        \c query_log_mask key of the request context selects (its mode and its added names; without one, as by
+        default: @ref HttpQueryLogMasking::NameMasked; a masking that cannot be read masks every value) and decoded
+        as a whole; otherwise the path is kept as the server made it (qore#9161)
     */
     private:internal static string removeMaskedPathCredentials(string masked, *HttpQueryParamFilter query_params,
-            reference<hash<string, bool>> withheld, *string raw_target) {
+            reference<hash<string, bool>> withheld, *string raw_target, auto query_log_mask) {
         int rq = raw_target ? raw_target.find("?") : -1;
         if (!query_params || rq < 0) {
             # no parameter to remove, or no query in the target: only the user information of an absolute URI
@@ -5220,7 +5223,7 @@ public class AbstractStreamRequest {
             }
         }
         if (query.val()) {
-            query = mask_sensitive_url_query_values(query);
+            query = AbstractStreamRequest::maskQuery(query, query_log_mask);
             try {
                 query = decode_url(query);
             } catch () {
@@ -5228,6 +5231,28 @@ public class AbstractStreamRequest {
             }
         }
         return AbstractStreamRequest::removeUriCredentials(path, NOTHING, \withheld) + query;
+    }
+
+    #! returns a query (with its \c "?") with its values masked as the masking of a request context selects
+    /** @param query the query, with its \c "?"
+        @param query_log_mask the \c query_log_mask key of the request context: the server's masking
+
+        @return the query masked with the mode and the added names of the masking; without a masking, as by default
+        (@ref HttpQueryLogMasking::NameMasked); a masking that cannot be read masks every value (as
+        AbstractHttpRequestHandler::maskQueryArgs() does)
+    */
+    private:internal static string maskQuery(string query, auto query_log_mask) {
+        if (!exists query_log_mask) {
+            return mask_sensitive_url_query_values(query);
+        }
+        try {
+            hash<auto> mask = query_log_mask;
+            return mask_sensitive_url_query_values_intern(query,
+                exists mask.mode ? http_query_log_masking_from_context(mask.mode) : HttpQueryLogMasking::NameMasked,
+                http_query_log_mask_context_names(mask));
+        } catch () {
+            return mask_sensitive_url_query_values(query, HttpQueryLogMasking::MaskAll);
+        }
     }
 
     #! returns the offset of the "?" before the query in a URI or path where the raw request target has it, or -1

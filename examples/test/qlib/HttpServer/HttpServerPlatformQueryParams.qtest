@@ -205,6 +205,24 @@ AbstractHttpRequestHandler sub handler(*AbstractAuthenticator auth) {
     return new TenantHandler(auth);
 }
 
+# a handler of the tenant that reports the masked path of the request context, which handler code logs
+class TenantMaskedPathHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json({'masked_path': cx.masked_path}),
+        };
+    }
+}
+
+AbstractHttpRequestHandler sub masked_path_handler(*AbstractAuthenticator auth) {
+    return new TenantMaskedPathHandler(auth);
+}
+
 AbstractHttpRequestHandler sub stream_handler(*AbstractAuthenticator auth) {
     return new TenantStreamHandler(auth);
 }
@@ -534,6 +552,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("the body of a request for a REST class of the tenant", \restBodyTest());
         addTestCase("a percent-encoded number sign in a value that is kept", \encodedNumberSignTest());
         addTestCase("a REST subclass of the tenant", \restSubClassTest());
+        addTestCase("the masked path with the query log masking of the server", \maskedPathMaskingTest());
         addTestCase("a URI header field with a query that cannot be decoded", \undecodableUriFieldTest());
         addTestCase("the parameters of an RPC call in the message body", \rpcBodyTest(), "json");
         addTestCase("the parameters of a YAML-RPC call in the message body", \rpcBodyTest(), "yaml");
@@ -558,8 +577,10 @@ l50Xb2GWQesIt9k5jF5IOw==
         available
     */
     private *hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<auto> extra_headers,
-            string query = Query, *string target, string method = "GET", *string req_body, bool chunked = False) {
-        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            string query = Query, *string target, string method = "GET", *string req_body, bool chunked = False,
+            *hash<auto> server_opts) {
+        HttpServer server(cast<hash<HttpServerOptionInfo>>({"logger": new Logger("server", LoggerLevel::getLevelError())}
+            + server_opts));
         on_exit server.stop();
         server.setHandler("probe", "^probe", NOTHING, h);
         hash<auto> headers = Headers + extra_headers;
@@ -1264,6 +1285,67 @@ l50Xb2GWQesIt9k5jF5IOw==
         cx.masked_path = "<masked by the server>";
         opts.platform_query_params = "zq";
         assertEq("/probe?q=C#&token=<masked>", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path);
+    }
+
+    #! the masked path that the filter makes again when it removes a declared parameter has its query values masked
+    #! as the server's query log masking selects (its mode and its added names), as the masked path of the server
+    #! has them: the same masked path as for the request without the parameter (qore#9161)
+    maskedPathMaskingTest() {
+        Program t = tenantProgram();
+        code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("token",)); };
+        string kept = "keep=KEEPV&session=SESSV&tenant_ref=TREF";
+        list<hash<auto>> modes = (
+            {},
+            {"request_query_log_masking": "mask-all"},
+            {"request_query_log_mask_names": ("tenant_ref",)},
+            {"request_query_log_masking": "full"},
+            {"request_query_log_masking": "mask-all", "request_query_log_mask_names": ("tenant_ref",)},
+        );
+        foreach hash<auto> opts in (modes) {
+            # the masked path that the server makes for the request without the declared parameter
+            HttpQueryLogMask mask(opts.request_query_log_masking
+                ? cast<enum<HttpQueryLogMasking>>(opts.request_query_log_masking) : HttpQueryLogMasking::NameMasked,
+                opts.request_query_log_mask_names);
+            string expected = decode_url(mask.maskTarget("/probe?" + kept));
+            foreach string proto in (Protocols) {
+                # without a declaration, the server's masked path; with one, the masked path made again
+                *hash<auto> plain = call(t.callFunction("masked_path_handler", NOTHING), proto, NOTHING, kept,
+                    NOTHING, "GET", NOTHING, False, opts);
+                if (!plain) {
+                    continue;
+                }
+                assertEq(expected, plain.body.masked_path, sprintf("server: %y: %s", opts, proto));
+                *hash<auto> rv = call(t.callFunction("masked_path_handler", zq()), proto, NOTHING,
+                    kept + "&token=SECRETQA", NOTHING, "GET", NOTHING, False, opts);
+                assertEq(200, rv.code, sprintf("filtered: %y: %s", opts, proto));
+                assertEq(expected, rv.body.masked_path, sprintf("filtered: %y: %s", opts, proto));
+            }
+        }
+        # the filter alone: the masking of the request context; a masking that cannot be read masks every value
+        hash<auto!> cx = {
+            "raw_path": "/probe?q=V&zq=S&tenant_ref=T",
+            "masked_path": "/probe?q=V&zq=S&tenant_ref=T",
+        };
+        hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{"platform_query_params": "zq"};
+        hash<string, string> cases = {
+            "mask-all": "/probe?q=<masked>&tenant_ref=<masked>",
+            "name-masked": "/probe?q=V&tenant_ref=T",
+            "full": "/probe?q=V&tenant_ref=T",
+            "not-a-mode": "/probe?q=<masked>&tenant_ref=<masked>",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            cx.query_log_mask = {"mode": i.key, "names": ()};
+            assertEq(i.value, AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path, i.key);
+        }
+        cx.query_log_mask = {"mode": "name-masked", "names": ("tenant_ref",)};
+        assertEq("/probe?q=V&tenant_ref=<masked>", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
+            "added name");
+        cx.query_log_mask = {"mode": "name-masked", "names": {"a": 1}};
+        assertEq("/probe?q=<masked>&tenant_ref=<masked>",
+            AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path, "a masking that cannot be read");
+        remove cx.query_log_mask;
+        assertEq("/probe?q=V&tenant_ref=T", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
+            "no masking: by default");
     }
 
     restSubClassTest() {
