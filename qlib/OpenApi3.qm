@@ -1176,6 +1176,10 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! discriminator mappings are resolved (qore#6947)
         bool load_complete = False;
 
+        #! the schema objects with a discriminator mapping that the build of the document has not yet resolved
+        #! (qore#6947); empty once the document is built
+        transient list<SchemaObject> unresolved_mappings = ();
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -1508,28 +1512,26 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         enableOpaqueTypeCaches();
     }
 
-    #! Resolves the discriminator mappings of every schema object of the document (qore#6947)
+    #! Resolves the discriminator mappings of every schema object of the document that has one (qore#6947)
     /** A mapping that cannot be resolved is left to the validation that needs it, which raises the error, as before;
-        resolving a mapping can create schema objects (an external reference), whose own mappings are then resolved
-        too
+        resolving a mapping can create schema objects (an external reference), which register their own mappings
+        (addUnresolvedMapping()) and are resolved in turn
     */
     private:internal resolveDiscriminatorMappings() {
-        # schema name -> variant key -> True
-        hash<string, hash<string, bool>> done = {};
-        while (True) {
-            list<SchemaObject> todo = ();
-            foreach hash<auto> name in (so_map.pairIterator()) {
-                foreach hash<auto> variant in (name.value.pairIterator()) {
-                    if (!done{name.key}{variant.key}) {
-                        done{name.key}{variant.key} = True;
-                        push todo, variant.value;
-                    }
-                }
-            }
-            if (!todo) {
-                break;
-            }
-            map $1.resolveDiscriminatorMappings(), todo;
+        on_exit unresolved_mappings = ();
+        for (int i = 0; i < unresolved_mappings.size(); ++i) {
+            unresolved_mappings[i].resolveDiscriminatorMappings();
+        }
+    }
+
+    #! Registers a schema object of the document that declares a discriminator mapping, while the document is built
+    /** The build of the document resolves its mappings when every schema object is parsed (qore#6947); a schema object
+        created later, in a type build, resolves its mappings when a validation needs them, so the call does nothing
+        then
+    */
+    addUnresolvedMapping(SchemaObject so) {
+        if (!load_complete) {
+            push unresolved_mappings, so;
         }
     }
 
@@ -6622,6 +6624,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                 }
                 discriminatorMapping = oh.discriminator.mapping;
+                # the build of the document resolves the mapping (qore#6947)
+                openapi3.addUnresolvedMapping(self);
             }
             # NOTE: OpenAPI 3.x says the discriminator property SHOULD be in the "required" list, not MUST, so no
             # exception is thrown here if it's missing; the Swagger 2.0 string form below requires it (MUST)
