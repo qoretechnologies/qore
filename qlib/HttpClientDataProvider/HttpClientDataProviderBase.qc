@@ -178,8 +178,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     */
     constructor(HttpClientIo::HttpClientConnectionManager mgr, string url, *hash<auto> options) {
         if (*hash<auto> unknown = options - (keys RequestOptions)) {
-            throw "CONSTRUCTOR-ERROR", sprintf("unsupported request option(s) %y; supported options: %y",
-                keys unknown, keys RequestOptions);
+            throw "CONSTRUCTOR-ERROR", sprintf("unsupported request option(s) %s; supported options: %y",
+                AbstractDataProvider::getErrorNames(keys unknown), keys RequestOptions);
         }
         setup(mgr, url, options);
     }
