@@ -11,7 +11,10 @@
 - a frame over its budget and a function with no frame fail the check, frames within budget pass it, a build made
   with another compiler or major version, build type, flags or target (C library) is skipped unless --force is
   given, and a build directory without the configuration that QORE_STACK_USAGE_REPORT writes, or without .su files,
-  is an input error.
+  is an input error;
+- a function with records but no function in the symbol tables that were read fails as NO-SYMBOL, and one whose code
+  is not disassembled as NO-CODE; with --strict-calibration, only a build of a compiler and major version without
+  budgets is skipped, and any other mismatch fails as MISCALIBRATED.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -215,6 +218,19 @@ class RepositoryBudgetsTest(unittest.TestCase):
                 self.assertGreaterEqual(budget - frames[func], 32, func)
                 self.assertLess(budget, frames[func] + 528, func)
 
+    def test_ci_jobs(self):
+        # test-macos skips only an Apple clang major version without budgets (77, shown as skipped) and fails on any
+        # other mismatch; build-perf keeps skipping a build its budgets are not calibrated for (exit status 0)
+        docker = ROOT / "examples" / "test" / "docker_test"
+        for script, strict in (("test-macos.sh", True), ("build-perf.sh", False)):
+            text = re.sub(r"\\\n\s*", " ", (docker / script).read_text())
+            calls = [line for line in text.splitlines() if "check-stack-usage.py" in line
+                and not line.lstrip().startswith("#")]
+            self.assertEqual(1, len(calls), script)
+            self.assertEqual(strict, "--strict-calibration" in calls[0], calls[0])
+            self.assertEqual(strict, "--skip-exit-code 77" in calls[0], calls[0])
+            self.assertEqual(strict, calls[0].lstrip().startswith("qore_ci_suite_skippable "), calls[0])
+
     def test_budget_file_parses(self):
         settings, budgets = csu.parse_budgets(BUDGETS.read_text(), str(BUDGETS))
         self.assertEqual("GNU", settings["compiler"])
@@ -302,13 +318,16 @@ class ParseTest(unittest.TestCase):
             ([csu.Symbol("K::f[abi:cxx11](int) [clone .part.0] [clone .constprop.0]")],
                 "K::f[abi:cxx11](int) [clone .part.0] [clone .constprop.0]"),
             ([csu.Symbol("K::f(int) [clone .part.0] [clone .cold]"), csu.Symbol("K::f(int) [clone .cold]")], None),
-            ([csu.Symbol("K::g(int) [clone .part.0]"), csu.Symbol("XK::f(int) [clone .part.0]")], None),
+            ([csu.Symbol("K::g(int) [clone .part.0]"), csu.Symbol("XK::f(int) [clone .part.0]"),
+                csu.Symbol("K::f(int)")], None),
             ([csu.Symbol("K::f(int) [clone .constprop.0] [clone .isra.0]")], None),
         )
         for symbols, split in cases:
             with build_dir(su) as d:
                 b = write_budgets(d, "100 K::f\n")
-                with unittest.mock.patch.object(csu, "object_symbols", return_value=symbols):
+                # the symbols are not in an object file: their code is a stand-in (see NoCodeOrSymbolTest)
+                with unittest.mock.patch.object(csu, "object_symbols", return_value=symbols), \
+                        unittest.mock.patch.object(csu, "disassemble", return_value=[("ret", "", None)]):
                     rc, out, _ = run(["--budgets", b, str(d)], allow_no_symbols=False)
             if split:
                 self.assertEqual(1, rc, out)
@@ -892,6 +911,18 @@ class ObjectCodeTest(unittest.TestCase):
             for func in ("A::a", "other"):
                 self.assertIsNone(results[func][5], (flags, results[func]))
 
+    def test_symbol_table_without_functions_fails(self):
+        # elf_symbols() returning no function (a symbol table that is not understood) fails every budgeted function
+        # that has records, instead of passing it unexamined; so does code that is not disassembled
+        results = self.check(DYNAMIC_CPP, ["fixed"])
+        self.assertIsNone(results["fixed"][5], results["fixed"])
+        with unittest.mock.patch.object(csu, "elf_symbols", return_value=[]):
+            results = self.check(DYNAMIC_CPP, ["fixed"])
+        self.assertEqual("NO-SYMBOL", results["fixed"][5][0] if results["fixed"][5] else None, results["fixed"])
+        with unittest.mock.patch.object(csu, "parse_disassembly", return_value=[]):
+            results = self.check(DYNAMIC_CPP, ["fixed"])
+        self.assertEqual("NO-CODE", results["fixed"][5][0] if results["fixed"][5] else None, results["fixed"])
+
     def test_dynamic(self):
         results = self.check(DYNAMIC_CPP, ["vla", "dyn_alloca", "fixed"])
         for func in ("vla", "dyn_alloca"):
@@ -1242,6 +1273,76 @@ class ObjectFormatTest(unittest.TestCase):
             csu.parse_su_line("/s/a.cpp:3:5:int A::f(int)\t64\tstatic"))
 
 
+class NoCodeOrSymbolTest(unittest.TestCase):
+    """A budgeted function with frame records but no function in the symbol tables that were read fails as NO-SYMBOL,
+    and one whose code is not disassembled as NO-CODE (issue #8725): otherwise the checks of its code (SPLIT, FOLDED,
+    OVERLOAD-CALL) pass without examining any, as they did when the symbol table of an object file was not understood
+    (the mutant of macho_symbols() that returns no function passed the check of libqore)"""
+
+    FORMATS = {
+        "Mach-O": (MACHO_SU, MACHO_SYMBOLS, MACHO_HEADERS, MACHO_DISASSEMBLY, MACHO_SYMBOLS_MANGLED, "macho_symbols"),
+        "ELF": (ELF_SU, ELF_SYMBOLS, "", ELF_DISASSEMBLY, None, "elf_symbols"),
+    }
+
+    def check(self, su, symbols, headers, disassembly, mangled_symbols=None):
+        """Returns the results of K::f, K::g and fw (see ObjectFormatTest.check())"""
+        return ObjectFormatTest.check(self, su, symbols, headers, disassembly, mangled_symbols)[0]
+
+    def test_no_function_in_the_symbol_tables(self):
+        for label, (su, symbols, headers, disassembly, mangled, reader) in self.FORMATS.items():
+            # a symbol table that is read but gives no function (the reviewer's mutant)
+            with unittest.mock.patch.object(csu, reader, return_value=[]):
+                results = self.check(su, symbols, headers, disassembly, mangled)
+            for func in ("K::f", "K::g", "fw"):
+                problem = results[func][5]
+                self.assertEqual("NO-SYMBOL", problem[0] if problem else None, "%s: %s" % (label, results[func]))
+                self.assertIn("%s has frame records but no function in the symbol tables" % func, problem[1])
+            # a symbol table of another form, whose functions are not recognized (no "F" flag)
+            results = self.check(su, symbols.replace("     F ", "       "), headers, disassembly,
+                mangled.replace("     F ", "       ") if mangled else None)
+            self.assertEqual(["NO-SYMBOL"] * 3, [results[f][5][0] if results[f][5] else None
+                for f in ("K::f", "K::g", "fw")], label)
+
+    def test_no_code(self):
+        # K::g(double) disassembles to nothing (another form of the disassembly, an empty function)
+        for label, (su, symbols, headers, disassembly, mangled, _) in self.FORMATS.items():
+            empty = dict(disassembly)
+            empty[0x160] = ""
+            results = self.check(su, symbols, headers, empty, mangled)
+            problem = results["K::g"][5]
+            self.assertEqual("NO-CODE", problem[0] if problem else None, "%s: %s" % (label, results["K::g"]))
+            self.assertIn("the code of K::g (K::g(double) in ", problem[1])
+            # the other functions keep their results
+            self.assertEqual("OVERLOAD-CALL", results["K::f"][5][0], label)
+            self.assertEqual("FOLDED", results["fw"][5][0], label)
+
+    def test_check_fails(self):
+        # through the command line: the function that passes with its symbols fails without them; without the object
+        # file, --allow-no-symbols checks the records only, as before
+        for label, (su, symbols, headers, disassembly, mangled, reader) in self.FORMATS.items():
+            macho = label == "Mach-O"
+            with build_dir(su, compiler="AppleClang" if macho else "GNU", version="21.0.0" if macho else "15.2.0",
+                    target="arm64-apple-darwin27.2.0" if macho else "x86_64-linux-gnu") as d:
+                b = write_budgets(d, "1000 K::g\n", CalibrationTest.SETTINGS % "21.0.0" if macho else
+                    "@compiler GNU\n@build-type Release\n@compiler-version 15.2.0\n@target x86_64-linux-gnu\n")
+                su_path = Path(d) / "CMakeFiles" / "libqore.dir" / "lib" / "single-compilation-unit.cpp.su"
+                fake = fake_objdump(symbols, headers, disassembly, mangled)
+                rc, out, err = run(["--budgets", b, str(d)])
+                self.assertEqual(0, rc, out + err)
+                self.assertIn("note: the symbol tables", out)
+                su_path.with_suffix(".o").write_bytes(b"")
+                with unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake), \
+                        unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/tool"):
+                    rc, out, err = run(["--budgets", b, str(d)], allow_no_symbols=False)
+                    self.assertEqual(0, rc, out + err)
+                    self.assertIn("OK       K::g", out)
+                    with unittest.mock.patch.object(csu, reader, return_value=[]):
+                        rc, out, err = run(["--budgets", b, str(d)], allow_no_symbols=False)
+                    self.assertEqual(1, rc, out + err)
+                    self.assertRegex(out, r"NO-SYMBOL K::g +budget  1000 B: K::g has frame records but no function")
+                    self.assertIn("without symbol or code", out)
+
+
 @unittest.skipUnless(*MACHO_TOOLCHAIN)
 class MachOObjectCodeTest(unittest.TestCase):
     """Functions compiled with Apple clang -O3 for macOS (Mach-O, llvm-objdump): the check finds their frames by
@@ -1279,6 +1380,18 @@ class MachOObjectCodeTest(unittest.TestCase):
         self.assertEqual("FOLDED", results["fw"][5][0] if results["fw"][5] else None, results["fw"])
         self.assertIn("h(int, int)", results["fw"][5][1])
         self.assertIsNone(results["other"][5], results["other"])
+
+    def test_symbol_table_without_functions_fails(self):
+        # the reviewer's mutant on real object code: macho_symbols() returning no function fails every budgeted
+        # function that has records, instead of passing it unexamined
+        source = "extern int h(int, int);\nint fw(int x, int y) { return h(x, y); }\n" \
+            "int other(int x, int y) { return h(x, y) + 1; }\n"
+        results, _ = self.check(source, ["fw", "other"])
+        self.assertIsNone(results["other"][5], results["other"])
+        with unittest.mock.patch.object(csu, "macho_symbols", return_value=[]):
+            results, _ = self.check(source, ["fw", "other"])
+        for func in ("fw", "other"):
+            self.assertEqual("NO-SYMBOL", results[func][5][0] if results[func][5] else None, results[func])
 
     def test_internal_names(self):
         # functions of an anonymous namespace and static functions, demangled from Clang's records
@@ -1335,8 +1448,9 @@ class CalibrationTest(unittest.TestCase):
                 rc, out, err = run(["--budgets", budgets, str(d)])
             # skipped, with the reason, and the frames of this compiler
             self.assertEqual(0, rc, out + err)
-            self.assertIn("stack usage: SKIPPED: the budgets are not calibrated for this build: the budgets are for "
-                "AppleClang 21 (21.0.0), the build's compiler is AppleClang 17.0.0.17000013", out)
+            self.assertIn("stack usage: SKIPPED: UNCALIBRATED-COMPILER: no budgets for this build's compiler and major "
+                "version: the budgets are for AppleClang 21 (21.0.0), the build's compiler is AppleClang "
+                "17.0.0.17000013", out)
             self.assertIn("--make-budgets <this log> > tools/stack-usage-budgets-arm64-apple-darwin-clang17.txt", out)
             self.assertIn("stack-usage-frame: @compiler-version 17.0.0.17000013\n", out)
             self.assertIn("stack-usage-frame: @target arm64-apple-darwin\n", out)
@@ -1404,6 +1518,130 @@ class CalibrationTest(unittest.TestCase):
                     csu.main(["--skip-exit-code", bad, "."])
         for good in ("0", "3", "77", "255"):
             self.assertEqual(int(good), csu.skip_exit_code(good))
+
+    # the settings of a budget file of Apple clang 21 with every setting that the frames of a build give
+    FULL_SETTINGS = ("@compiler AppleClang\n@compiler-version 21.0.0.21000401\n@build-type Release\n"
+        "@build-type-flags -O3 -DNDEBUG\n@cxx-flags -fno-strict-aliasing -std=c++20\n@hardening __SSP__=1\n@ipo 0\n"
+        "@target arm64-apple-darwin\n")
+    # the build that they are calibrated for (build_dir()'s arguments)
+    CALIBRATED = {"compiler": "AppleClang", "version": "21.0.0.21000401", "target": "arm64-apple-darwin27.2.0",
+        "hardening": "__SSP__=1"}
+
+    def test_strict_calibration_fails_a_miscalibrated_build(self):
+        # with --strict-calibration, a Release build of the budgets' compiler and major version that differs from them
+        # in anything else fails as MISCALIBRATED, with its frames; without it, it is skipped as before
+        cases = (({"cxx_flags": "-fno-strict-aliasing -std=c++20 -fno-omit-frame-pointer"}, "cxx-flags"),
+            ({"build_type_flags": "-O2 -DNDEBUG"}, "build-type-flags"),
+            ({"hardening": "__SSP__=1 _FORTIFY_SOURCE=2"}, "hardening"),
+            ({"ipo": "1"}, "link-time optimization"),
+            ({"target": "x86_64-apple-darwin27.2.0"}, "target x86_64-apple-darwin27.2.0"),
+            ({"single_unit": "0"}, "not built as a single compilation unit"),
+            # another minor version of the same major version, with other flags
+            ({"version": "21.1.0", "ipo": "1"}, "link-time optimization"))
+        for change, text in cases:
+            with build_dir(CLANG_SU, **dict(self.CALIBRATED, **change)) as d:
+                budgets = write_budgets(d, "600 UserVariantBase::eval\n", self.FULL_SETTINGS)
+                rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", str(d)])
+                self.assertEqual(77, rc, out + err)
+                self.assertIn("SKIPPED: the budgets are not calibrated for this build: ", out)
+                self.assertIn("--strict-calibration to fail", out)
+                rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", "--strict-calibration", str(d)])
+                self.assertEqual(1, rc, "%s: %s" % (change, out + err))
+                self.assertIn("stack usage: FAILED: MISCALIBRATED: the budgets of this build's compiler and major "
+                    "version are not calibrated for this build: ", out)
+                self.assertIn(text, out)
+                self.assertNotIn("SKIPPED", out)
+                # the frames, for a budget file if the change is intended
+                self.assertIn("stack-usage-frame: 512 UserVariantBase::eval\n", out)
+                # without the object files, which the frames need, it fails all the same
+                rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", "--strict-calibration", str(d)],
+                    allow_no_symbols=False)
+                self.assertEqual(1, rc, out + err)
+                self.assertIn("FAILED: MISCALIBRATED", out)
+                self.assertIn("the frames of this build are not printed", out)
+                # --force checks the budgets
+                rc, out, err = run(["--budgets", budgets, "--strict-calibration", "--force", str(d)])
+                self.assertEqual(0, rc, out + err)
+                self.assertIn("OK: 1 function(s) within budget", out)
+        # the calibrated build passes
+        with build_dir(CLANG_SU, **self.CALIBRATED) as d:
+            budgets = write_budgets(d, "600 UserVariantBase::eval\n", self.FULL_SETTINGS)
+            rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", "--strict-calibration", str(d)])
+            self.assertEqual(0, rc, out + err)
+            self.assertIn("OK: 1 function(s) within budget", out)
+
+    def test_strict_calibration_skips_a_compiler_without_budgets(self):
+        # a compiler and major version without budgets, and a build that is not a Release build, are skipped also with
+        # --strict-calibration, as no budget file is for them
+        for change, text in (({"version": "17.0.0.17000013"}, "UNCALIBRATED-COMPILER: no budgets for this build's "
+                "compiler and major version: the budgets are for AppleClang 21 (21.0.0.21000401), the build's "
+                "compiler is AppleClang 17.0.0.17000013"),
+                ({"version": "17.0.0.17000013", "cxx_flags": "-fno-omit-frame-pointer"}, "UNCALIBRATED-COMPILER"),
+                ({"compiler": "Clang"}, "UNCALIBRATED-COMPILER: no budgets for this build's compiler and major "
+                "version: compiler Clang, budgets for AppleClang"),
+                ({"build_type": "Debug"}, "SKIPPED: not a Release build")):
+            with build_dir(CLANG_SU, **dict(self.CALIBRATED, **change)) as d:
+                budgets = write_budgets(d, "600 UserVariantBase::eval\n", self.FULL_SETTINGS)
+                rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", "--strict-calibration", str(d)])
+                self.assertEqual(77, rc, "%s: %s" % (change, out + err))
+                self.assertIn(text, out)
+                self.assertNotIn("MISCALIBRATED", out)
+
+    def test_repository_budgets_of_apple_clang_are_strict(self):
+        # the reviewer's run with the budget file of the repository, chosen by the build's target and compiler: the
+        # calibrated build passes, one with -fno-omit-frame-pointer fails, one of Apple clang 17 (no budget file yet)
+        # is skipped
+        path = ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang21.txt"
+        settings, budgets = csu.parse_budgets(path.read_text(), str(path))
+        su = "".join("/src/lib/x.cpp:%d:%s\t%d\tstatic\n" % (i, func, budget - 16)
+            for i, (func, budget, _) in enumerate(budgets, 1))
+        build = {"compiler": settings["compiler"], "version": settings["compiler-version"],
+            "target": settings["target"] + "27.2.0", "build_type_flags": settings["build-type-flags"],
+            "cxx_flags": settings["cxx-flags"], "hardening": settings["hardening"], "ipo": settings["ipo"]}
+        for change, rc_expected, text in (({}, 0, "OK: %d function(s) within budget" % len(budgets)),
+                ({"cxx_flags": settings["cxx-flags"] + " -fno-omit-frame-pointer"}, 1, "FAILED: MISCALIBRATED"),
+                ({"version": "17.0.0.17000013"}, 77, "SKIPPED: UNCALIBRATED-COMPILER")):
+            with build_dir(su, **dict(build, **change)) as d:
+                rc, out, err = run(["--skip-exit-code", "77", "--strict-calibration", str(d)])
+                self.assertEqual(rc_expected, rc, "%s: %s" % (change, out + err))
+                self.assertIn(text, out)
+
+    def test_made_budgets_of_a_new_compiler_pass_strictly(self):
+        # the bootstrap of a new compiler major version (Apple clang 17): its build is skipped with its frames, the
+        # budget file that --make-budgets makes from the log is chosen for it and passes under --strict-calibration,
+        # and a later change of its flags fails
+        su = "/src/lib/x.cpp:1:_Z1fi\t400\tstatic\n/src/lib/x.cpp:2:_Z1gi\t1000\tstatic\n"
+        build = dict(self.CALIBRATED, version="17.0.0.17000013", target="arm64-apple-darwin24.6.0")
+        with tempfile.TemporaryDirectory() as tools, build_dir(su, **build) as d, \
+                unittest.mock.patch.object(csu, "DEFAULT_BUDGETS", Path(tools) / "stack-usage-budgets.txt"), \
+                unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake_objdump("", "", {})), \
+                unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/c++filt"), \
+                unittest.mock.patch.dict(MANGLED, {"_Z1fi": "f(int)", "_Z1gi": "g(int)"}):
+            (Path(tools) / "stack-usage-budgets-arm64-apple-darwin-clang21.txt").write_text(
+                self.FULL_SETTINGS + "100 f\n100 g\n")
+            argv = ["--skip-exit-code", "77", "--strict-calibration", str(d)]
+            rc, out, err = run(argv)
+            self.assertEqual(77, rc, out + err)
+            self.assertIn("SKIPPED: UNCALIBRATED-COMPILER", out)
+            made = Path(tools) / "stack-usage-budgets-arm64-apple-darwin-clang17.txt"
+            made_text = csu.make_budgets(out)
+            made.write_text(made_text)
+            self.assertEqual(made, csu.select_budgets(build["target"], compiler="AppleClang", version=build["version"]))
+            rc, out, err = run(argv)
+            self.assertEqual(0, rc, out + err)
+            self.assertIn("stack usage: OK: 2 function(s) within budget", out)
+        with tempfile.TemporaryDirectory() as tools, \
+                build_dir(su, **dict(build, cxx_flags="-fno-strict-aliasing -std=c++20 -fno-omit-frame-pointer")) \
+                as d, unittest.mock.patch.object(csu, "DEFAULT_BUDGETS", Path(tools) / "stack-usage-budgets.txt"), \
+                unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake_objdump("", "", {})), \
+                unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/c++filt"), \
+                unittest.mock.patch.dict(MANGLED, {"_Z1fi": "f(int)", "_Z1gi": "g(int)"}):
+            (Path(tools) / made.name).write_text(made_text)
+            self.assertIn("@cxx-flags -fno-strict-aliasing -std=c++20\n", made_text)
+            rc, out, err = run(["--skip-exit-code", "77", "--strict-calibration", str(d)])
+            self.assertEqual(1, rc, out + err)
+            self.assertIn("FAILED: MISCALIBRATED", out)
+            self.assertIn(made.name, out)
 
     def test_make_budgets_duplicate_blocks(self):
         block = ("stack-usage-frame: @compiler AppleClang\nstack-usage-frame: @build-type Release\n"

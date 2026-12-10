@@ -17,7 +17,7 @@
 #                                   runs a suite as qore_ci_suite does, for which the exit status 77 (the skip status of
 #                                   automake's test harness) means that it was skipped: the summary shows it as skipped,
 #                                   not as passed or failed, and it does not fail the job (ex: tools/check-stack-usage.py
-#                                   --skip-exit-code 77 for a build that its budgets are not calibrated for).  Skipping
+#                                   --skip-exit-code 77 for a build of a compiler that has no budgets yet).  Skipping
 #                                   is opt-in: for any other suite, 77 is a failure (run_tests.sh exits with the number
 #                                   of failed tests, which can be 77).
 #
