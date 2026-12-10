@@ -208,6 +208,8 @@ class PublicationBuildLockTest inherits QUnit::Test {
         static Program sb;
         #! an object that the restricted Program created: a value that holds it cannot be published
         static object sb_obj;
+        #! a Program that a sandbox governs, whose reads of the catalog the catalog worker runs
+        static Program gov;
         #! the output-type callback of an operation that no registration reached, held here so that no callback that
         #! is registered captures it (a closure's captured values are published with the action that holds it)
         static *code unregistered_cb;
@@ -219,6 +221,30 @@ class PublicationBuildLockTest inherits QUnit::Test {
         sb.setSandboxManager(sb_sm);
         sb.parse("%modern\nclass SbObj {}\nobject sub mk() { return new SbObj(); }\n", "pbl-sandbox");
         sb_obj = sb.callFunction("mk");
+        SandboxManager gov_sm();
+        gov_sm.setFilesystemDefaultPolicy(True);
+        gov_sm.setNetworkDefaultPolicy(True);
+        gov_sm.setUncontrolledApiPolicy(True);
+        gov = new Program(PO_NEW_STYLE);
+        gov.setSandboxManager(gov_sm);
+        gov.parse("
+%modern
+%requires DataProvider
+# reads one action of the app, or all of its actions without one
+hash<auto> sub rd(string app, *string action) {
+    try {
+        if (exists action) {
+            DataProviderActionCatalog::getAppActionEx(app, action);
+        } else {
+            DataProviderActionCatalog::getActions(app);
+        }
+        return {\"value\": \"ok\"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+}
+", "pbl-governed-reader");
+        gov.run();
         addTestCase("every REST schema class publishes with its type build lock held", \schemaClassesTest());
         addTestCase("a type build holding the schema while the batch walks it", \busyTest());
         addTestCase("a type build holding the schema while the batch walks committed response types",
@@ -266,6 +292,16 @@ class PublicationBuildLockTest inherits QUnit::Test {
             \pendingAppTest());
         addTestCase("the listeners of a registration run after the owner's lock is released",
             \registerListenerTest());
+        addTestCase("a governed read of a committed response type in a type build of the schema is refused",
+            \governedCommittedInBuildTest());
+        addTestCase("a governed read of a pending response type in a type build of the schema is refused",
+            \governedPendingInBuildTest());
+        addTestCase("a governed read of several pending actions in a type build of the schema is refused",
+            \governedSeveralInBuildTest());
+        addTestCase("a governed read of a deferred registration in a type build of the schema is refused",
+            \governedLazyInBuildTest());
+        addTestCase("a read in a type build of an app that another thread initializes is refused",
+            \initInBuildTest());
         set_return_value(main());
     }
 
@@ -796,6 +832,163 @@ class PublicationBuildLockTest inherits QUnit::Test {
             assertFalse(call.held, "the listener runs without the schema's type build lock");
             assertEq("built", call.other, "a type build of the schema in another thread ran while the listener waited");
         }
+    }
+
+    governedCommittedInBuildTest() {
+        governedInBuildTest("committed");
+    }
+
+    governedPendingInBuildTest() {
+        governedInBuildTest("pending");
+    }
+
+    governedSeveralInBuildTest() {
+        governedInBuildTest("several");
+    }
+
+    #! A governed reader in a type build of the schema is refused instead of waiting for the catalog worker, whose
+    #! publication of the output types waits for the schema's lock that the reader holds (qore#6947)
+    /** In the code before the fix, the reader waits for the worker for ever, and every later governed read with it:
+        the row cancels the reader when its read has not ended by the deadline, which ends the wait
+    */
+    governedInBuildTest(string kind) {
+        hash<auto> fixture = registerRestApp("PblGov" + kind[0].upr() + kind.substr(1));
+        OpenApi3Schema schema = fixture.schema;
+        *string action = (kind == "several") ? NOTHING : "get-node";
+        if (kind == "committed") {
+            fixture.set.getOperationEx("get-node").getResponseType();
+            assertFalse(fixture.set.getOperationEx("get-node").isResponseTypePending(), "the premise: committed");
+        } else {
+            assertTrue(fixture.set.getOperationEx("get-node").isResponseTypePending(), "the premise: pending");
+            assertTrue(fixture.set.getOperationEx("list-nodes").isResponseTypePending(), "the premise: pending");
+        }
+        Queue out();
+        background PublicationBuildLockTest::readInBuild(out, schema, hash<auto> sub () {
+            return PublicationBuildLockTest::gov.callFunction("rd", fixture.app, action);
+        });
+        hash<auto> r = PublicationBuildLockTest::waitReadInBuild(out);
+        assertFalse(r.waited, "the read in the type build did not wait for the catalog worker");
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", r.result.err, "the read in the type build is refused");
+        assertEq("built", r.result.build, "the type build ended");
+        # the same read outside the build is served by the worker, which no earlier read blocks
+        assertEq({"value": "ok"}, PublicationBuildLockTest::gov.callFunction("rd", fixture.app, action));
+        AbstractDataProviderType type = DataProviderActionCatalog::getAppActionEx(fixture.app, "get-node").output_type;
+        assertTrue(type === fixture.set.getOperationEx("get-node").getResponseType(),
+            "the output type is the committed type");
+    }
+
+    #! A governed reader in a type build of the schema is refused instead of waiting for the catalog worker, which
+    #! runs the app's deferred registration with the schema's lock that the reader holds (qore#6947)
+    /** Without the refusal, the reader waits for the worker for ever: the row cancels the reader when its read has
+        not ended by the deadline, which ends the wait
+    */
+    governedLazyInBuildTest() {
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest);
+        string app = registerApp("PblGovLazy");
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProviderActionCatalog::registerActions(set.getActionInfoList(app));
+        });
+        list<hash<auto>> walks = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string a, object owner) {
+            push walks, {"app": a, "owner": owner};
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        Queue out();
+        background PublicationBuildLockTest::readInBuild(out, schema, hash<auto> sub () {
+            return PublicationBuildLockTest::gov.callFunction("rd", app);
+        });
+        hash<auto> r = PublicationBuildLockTest::waitReadInBuild(out);
+        assertFalse(r.waited, "the read in the type build did not wait for the catalog worker");
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", r.result.err, "the read in the type build is refused");
+        assertEq("built", r.result.build, "the type build ended");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? (), "the registration stays pending");
+        # the same read outside the build is served by the worker, which registers with the schema's lock
+        assertEq({"value": "ok"}, PublicationBuildLockTest::gov.callFunction("rd", app));
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+        assertEq(1, walks.size(), "the worker registered the set's actions with the schema's lock");
+        assertTrue(walks[0].owner == schema, "the owner is the schema");
+    }
+
+    #! A reader in a type build of the schema is refused instead of waiting for another thread that initializes the
+    #! app, whose registration waits for the schema's lock that the reader holds (qore#6947)
+    /** Without the refusal, the reader waits for the initialization, which waits for the reader's lock when it
+        registers the set's actions: the row cancels the reader when its read has not ended by the deadline
+    */
+    initInBuildTest() {
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest);
+        string app = registerApp("PblInitInBuild");
+        Counter entered(1);
+        Counter go(1);
+        on_exit PublicationBuildLockTest::release(go);
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            entered.dec();
+            go.waitForZero();
+            DataProviderActionCatalog::registerActions(set.getActionInfoList(app));
+        });
+        list<hash<auto>> walks = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string a, object owner) {
+            push walks, {"app": a, "owner": owner};
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        # another thread initializes the app, and waits in its registration
+        Queue init_done();
+        background sub () {
+            try {
+                DataProviderActionCatalog::getActions(app);
+                init_done.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                init_done.push(ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(Deadline), "the premise: the other thread initializes the app");
+        Queue out();
+        background PublicationBuildLockTest::readInBuild(out, schema, hash<auto> sub () {
+            try {
+                DataProviderActionCatalog::getActions(app);
+                return {"value": "ok"};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"err": ex.err};
+            }
+        });
+        hash<auto> r = PublicationBuildLockTest::waitReadInBuild(out);
+        go.dec();
+        assertFalse(r.waited, "the read in the type build did not wait for the other thread");
+        assertEq("SHARED-INIT-CYCLE", r.result.err, "the read in the type build is refused");
+        assertEq("built", r.result.build, "the type build ended");
+        assertEq("ok", init_done.get(Deadline), "the initialization ended");
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+        assertEq(1, walks.size(), "the initialization registered the set's actions with the schema's lock");
+        assertTrue(walks[0].owner == schema, "the owner is the schema");
+    }
+
+    #! Runs a read in a type build of the schema; pushes the thread's ID, then the read's result and the build's end
+    private static readInBuild(Queue out, OpenApi3Schema schema, code read) {
+        out.push({"tid": gettid()});
+        hash<auto> result;
+        try {
+            result = schema.runTypeBuild(read);
+            result.build = "built";
+        } catch (hash<ExceptionInfo> ex) {
+            result = {"err": ex.err, "build": ex.err};
+        }
+        out.push(result);
+    }
+
+    #! Waits for the read of readInBuild(); a read that has not ended by the deadline waits for a thread that waits
+    #! for it: its thread is cancelled, which ends its wait, so that a regression fails the row and does not hang it
+    private static hash<auto> waitReadInBuild(Queue out) {
+        int tid = out.get(Deadline).tid;
+        try {
+            return {"waited": False, "result": out.get(Deadline)};
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        cancel_thread(tid);
+        return {"waited": True, "result": out.get(Deadline)};
     }
 
     #! Returns a definition of an action with no output type and nothing that reaches a schema

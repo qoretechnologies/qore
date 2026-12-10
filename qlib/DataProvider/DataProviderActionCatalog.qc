@@ -1388,6 +1388,10 @@ AbstractDataProviderType output_type = action.output_type;
     At the pool limit, readers queue for an existing worker.  The same \c DATA-PROVIDER-LAZY-INIT-ERROR applies when a
     sandboxed or restricted first reader requests an unresolved deferred output type (\c get_output_type) while loading
     a module or from a context that cannot wait on a catalog worker; the callback stays pending for a later reader.
+    A sandboxed or restricted reader in a type build of a REST schema (DataProvider::holdsSchemaLock()) is refused
+    with it as well whenever it would wait for the worker, which can need the lock of that schema; a reader that no
+    sandbox governs in such a type build is refused with \c SHARED-INIT-CYCLE when another thread initializes the
+    application, whose registration can need the lock too.
     When an application's objects are being published outside the catalog mutex, concurrent writers for that
     application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
     owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
@@ -6994,7 +6998,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (DataProviderActionCatalog::isGoverned() || (Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
                     || SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
                     || !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
-                if (get_module_context_path() || lck.lockOwner() || DataProviderActionCatalog::isLazyWorker()) {
+                # a thread that holds the lock of a schema object cannot wait for the worker, whose batch takes the
+                # lock of the schema (see runOnWorker())
+                if (get_module_context_path() || lck.lockOwner() || DataProviderActionCatalog::isLazyWorker()
+                        || DataProvider::holdsSchemaLock()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", "cannot wait for output types from this catalog context";
                 }
                 DataProviderActionCatalog::checkFork();
@@ -7958,11 +7965,22 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** An interrupt or limit of the reader ends its wait, and leaves nothing behind; the worker runs the job to its
         end, so that the registration it runs ends for every reader
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started
+        A reader that holds the lock of a schema object (in a type build of a REST schema, see
+        DataProvider::holdsSchemaLock()) is refused: the worker can need that lock, for the publication of the output
+        types or the actions that the job registers, and would wait for the reader, which waits for the worker, and
+        every later job would wait behind it (qore#6947)
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started, or this thread holds
+        the lock of a schema object
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
     */
     private:internal static auto runOnWorker(hash<auto> job) {
+        if (DataProvider::holdsSchemaLock()) {
+            throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized for code that a sandbox governs "
+                "in a type build of a schema: the catalog worker can need the lock of the schema, which this thread "
+                "holds", DataProviderActionCatalog::describeJob(job));
+        }
         string tkey = gettid().toString();
         string id;
         {
@@ -8514,8 +8532,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         - if the wait would close a cycle: the other thread waits, directly or through others, for an app that
           this thread initializes
 
+        A thread that holds the lock of a schema object (in a type build of a REST schema, see
+        DataProvider::holdsSchemaLock()) does not wait for another thread's initialization either, and is refused
+        with \c SHARED-INIT-CYCLE, which a deferred registration that raises it leaves for the next reader: the
+        initialization registers actions with the lock of their schema (see @ref dataprovider_registration_owner)
+        and would wait for this thread (qore#6947)
+
         An exception, as when the thread is interrupted while it waits, leaves the initialization to the thread
         running it, and this thread owns nothing
+
+        @throw SHARED-INIT-CYCLE another thread initializes the app, and this thread holds the lock of a schema object
     */
     private:internal static *Counter enterInit(string app, int what) {
         int tid = gettid();
@@ -8533,6 +8559,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 if (owner.tid == tid || get_module_context_path()
                         || DataProviderActionCatalog::initWaitCycle(app, tid)) {
                     return;
+                }
+                if (DataProvider::holdsSchemaLock()) {
+                    throw "SHARED-INIT-CYCLE", sprintf("application %y cannot be read in a type build of a schema "
+                        "while another thread initializes it: the initialization can need the lock of the schema, "
+                        "which this thread holds", app);
                 }
                 init_waits{tkey} = app;
 %ifdef QoreDebug

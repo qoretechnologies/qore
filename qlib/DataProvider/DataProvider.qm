@@ -2032,6 +2032,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProvider::noteRegistrationOwner() "noteRegistrationOwner()"), which every deferred
       initialization runs in (see @ref dataprovider_registration_owner;
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a catalog read in a type build of a REST schema that would wait for the catalog worker or for another thread's
+      initialization of the application, either of which can need the lock of that schema, is refused with
+      \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
+      @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section dataprovider_v3_19 DataProvider v3.19
     - the tenant build modules of @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
