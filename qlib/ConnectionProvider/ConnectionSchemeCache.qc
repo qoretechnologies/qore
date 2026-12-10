@@ -684,11 +684,10 @@ public class ConnectionSchemeCache {
         that the initialization makes itself does not end the run (see changeEndsRun()).  If the initialization
         returned and another thread replaced it with a new pending initialization, the scheme is looked up again,
         once, so that the new initialization is run (or waited for) in its place; a further replacement is left pending
-        for the next lookup.  A new pending initialization
-        that the initialization's own thread registered (an initialization that registers itself again to retry
-        later, for example) is not run by the same lookup: the lookup returns unresolved, and the next lookup runs
-        it.  So a lookup runs at most two initializations of the scheme, and an initialization that always registers
-        itself again cannot keep a lookup running.
+        for the next lookup.  A new pending initialization that the initialization's own thread registered (an
+        initialization that registers itself again to retry later, for example) is not run by the same lookup: the
+        lookup returns unresolved, and the next lookup runs it.  So a lookup runs at most two initializations of the
+        scheme, and an initialization that always registers itself again cannot keep a lookup running.
 
         A lookup of a scheme whose initialization another thread runs waits for it to end, unless it cannot wait
         without the risk of a deadlock: when the lock of the registry is held by its caller (\a may_unlock is
@@ -712,7 +711,9 @@ public class ConnectionSchemeCache {
         Taking the lock of the registry again, after the initialization or after the wait, can raise an exception
         (\c THREAD-DEADLOCK, when it closes a cycle of two threads with another lock): the exception is raised to the
         caller, the registry is not changed without the lock, and the run of the initialization is ended by the next
-        thread that finds it (see liveRun()), with the scheme left pending, as after a run for a sandboxed caller.
+        thread that finds it (see liveRun()); the pending initialization is not consumed, as after a run for a
+        sandboxed caller, so a scheme that the initialization did not register stays pending, and one that it
+        registered stays registered.
 
         The initializations that fail for a sandbox are not bounded: each lookup of the sandbox runs the host's
         initialization again, under the sandbox's own limits and policies.  A bound would let a sandbox use it up and

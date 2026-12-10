@@ -1023,7 +1023,8 @@ auto sub run_bg(string what, string scheme) {
         });
         SandboxManager sm();
         if (how == "wall time limit") {
-            sm.setWallTimeLimit(1500);
+            # long enough for the lookup to reach the initialization on a loaded machine or under valgrind
+            sm.setWallTimeLimit(5000);
         }
         Program sp = makeProgram("default", sm);
         int rev = ConnectionSchemeCache::getRegistryRevision();
@@ -1371,16 +1372,6 @@ auto sub run_bg(string what, string scheme) {
         checkRegistered("rollback under lock", scheme);
     }
 
-    #! returns the next value of the queue, or fails the row and returns @ref NOTHING if none comes in time
-    /** Every wait of a row for another thread is bounded, so that a broken registry fails the row instead of hanging
-        the test
-
-        @param q the queue
-        @param what for the failure
-        @param timeout the bound: @ref LookupTimeout for a lookup, which can be a trusted getLoadAll() that tries to
-        load the modules of all schemes of SchemeMap again, and @ref ChangeTimeout for a change of the registry, which
-        does not wait for anything when the registry works
-    */
     #! makes a change of the registry on a thread of its own, as the host does while an initialization runs, so that a
     #! registry that makes the change wait for the initialization fails the row instead of blocking it; returns True
     #! if the change was made within @ref ChangeTimeout
@@ -1402,6 +1393,16 @@ auto sub run_bg(string what, string scheme) {
         return changed == "done";
     }
 
+    #! returns the next value of the queue, or fails the row and returns @ref NOTHING if none comes in time
+    /** Every wait of a row for another thread is bounded, so that a broken registry fails the row instead of hanging
+        the test
+
+        @param q the queue
+        @param what for the failure
+        @param timeout the bound: @ref LookupTimeout for a lookup, which can be a trusted getLoadAll() that tries to
+        load the modules of all schemes of SchemeMap again, and @ref ChangeTimeout for a change of the registry, which
+        does not wait for anything when the registry works
+    */
     private auto getBounded(Queue q, string what, timeout timeout = LookupTimeout) {
         try {
             return q.get(timeout);
