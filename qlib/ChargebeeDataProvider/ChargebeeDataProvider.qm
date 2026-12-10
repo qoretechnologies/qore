@@ -32,6 +32,8 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) ChargebeeRestClient
+# masks the request and response data in debug output
+%requires HttpServerUtil
 %requires json
 
 module ChargebeeDataProvider {

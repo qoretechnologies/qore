@@ -32,6 +32,8 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) ShippoRestClient
+# masks the request and response data in debug output
+%requires HttpServerUtil
 %requires json
 
 module ShippoDataProvider {

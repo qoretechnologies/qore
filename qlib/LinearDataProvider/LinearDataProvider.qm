@@ -32,6 +32,8 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) LinearRestClient
+# masks the request and response data in debug output
+%requires HttpServerUtil
 
 module LinearDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

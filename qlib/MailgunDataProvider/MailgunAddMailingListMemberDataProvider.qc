@@ -151,12 +151,12 @@ public class MailgunAddMailingListMemberDataProvider inherits MailgunDataProvide
         }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: adding member to list %s with body: %y",
-            list_address, body));
+            list_address, http_mask_value(body)));
 
         string path = sprintf("%s/lists/%s/members", ApiV3, list_address);
         hash<auto> response = doPostFormEncoded(path, body);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
 
         # Return the member data from response
         return response.member ?? response;

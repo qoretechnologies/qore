@@ -152,7 +152,7 @@ public class Cin7CoreFindSaleFulfilmentDataProvider inherits Cin7CoreDataProvide
             params.Limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/SaleFulfilment", params);
         list<hash<auto>> records = response.FulfilmentList ?? ();

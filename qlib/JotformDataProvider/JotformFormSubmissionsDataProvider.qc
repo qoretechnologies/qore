@@ -179,7 +179,7 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         int totalLimit = search_options.limit ?? 0;
 
         @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: formID=%y params=%y totalLimit=%d",
-            form_id, params, totalLimit));
+            form_id, http_mask_value(params), totalLimit));
 
         return new JotformRecordIterator(rest, sprintf("/form/%s/submissions", form_id), params, pageSize,
             recordType.getFields(), totalLimit);
@@ -209,12 +209,12 @@ public class JotformFormSubmissionsDataProvider inherits JotformDataProviderBase
         # Transform to JotForm's expected format: submission[qid_subfield] = value
         hash<auto> transformed_data = transformSubmissionData(rec.submission, form_id);
 
-        @debug(log(LoggerLevel::DEBUG, "createRecordImpl: transformed data: %y", transformed_data));
+        @debug(log(LoggerLevel::DEBUG, "createRecordImpl: transformed data: %y", http_mask_value(transformed_data)));
 
         # JotForm requires form-encoded POST for submissions, not JSON
         hash<auto> response = doPostFormEncoded(sprintf("/form/%s/submissions", form_id), transformed_data);
 
-        @debug(log(LoggerLevel::DEBUG, "createRecordImpl: created submission, response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "createRecordImpl: created submission, response=%y", http_mask_value(response)));
 
         # Response contains the new submission ID - extract it
         *string submission_id;

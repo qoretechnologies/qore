@@ -119,7 +119,7 @@ public class Cin7CoreSaleAttachmentsDataProvider inherits Cin7CoreDataProviderBa
             params.Limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/SaleAttachment", params);
         list<hash<auto>> records = response.AttachmentList ?? ();
