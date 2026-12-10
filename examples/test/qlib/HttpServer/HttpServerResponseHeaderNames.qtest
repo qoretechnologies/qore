@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# a response header name of a handler that is empty, not an ASCII HTTP token or a pseudo-header field name is handled
+# the same way on GET as on HEAD over HTTP/1.1: GET responses are sent with Socket::sendHTTPResponse() and HEAD
+# responses with the 3.0 response operations, which refuse such a name alike, so the name never reaches the client
+# on either (qore#9138)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerResponseHeaderNamesTest
+
+#! returns a response with the header named by the request's x-kind header
+class NamesHandler inherits AbstractHttpRequestHandler {
+    public {
+        const Names = {
+            "token": "X-Token",
+            "space": "X SECRET",
+            "trailing-space": "Host ",
+            "colon": "X-SECRET: v",
+            "non-ascii": "X-éSECRET",
+            "empty": "",
+            "pseudo": ":status",
+        };
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string name = Names{hdr."x-kind"};
+        return <HttpResponseInfo>{"code": 200, "hdr": {"X-Ok": "1", name: "SECRETVALUE"}, "body": "body"};
+    }
+}
+
+class HttpServerResponseHeaderNamesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("HttpServerResponseHeaderNamesTest", "1.0") {
+        addTestCase("a handler's response header name is handled alike on GET and HEAD", \namesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("response-header-names-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("names", "/names", NOTHING, new NamesHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! sends one request on a connection of its own and returns everything received until the server closes it
+    private string exchange(string method, string kind) {
+        Socket s();
+        s.connectINET("127.0.0.1", port, 10s);
+        on_exit s.close();
+        s.send(sprintf("%s /names HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Kind: %s\r\nConnection: close\r\n\r\n", method,
+            kind));
+        string rv = "";
+        while (True) {
+            *string str;
+            try {
+                str = s.recv(-1, 10s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the server closed the connection or reset it
+                break;
+            }
+            if (!str.size()) {
+                break;
+            }
+            rv += str;
+        }
+        return rv;
+    }
+
+    #! the status line, or "nothing" if no response was received
+    private static string outcome(string wire) {
+        *string line = (wire =~ x/^([^\r\n]*)\r\n/)[0];
+        return line ?? "nothing";
+    }
+
+    namesTest() {
+        # a token name is sent on both
+        string get = exchange("GET", "token");
+        string head = exchange("HEAD", "token");
+        assertEq("HTTP/1.1 200 OK", outcome(get), "GET token");
+        assertEq("HTTP/1.1 200 OK", outcome(head), "HEAD token");
+        assertRegex("\r\nX-Token: SECRETVALUE\r\n", get, "GET token");
+        assertRegex("\r\nX-Token: SECRETVALUE\r\n", head, "HEAD token");
+        foreach string kind in (keys NamesHandler::Names) {
+            if (kind == "token") {
+                continue;
+            }
+            get = exchange("GET", kind);
+            head = exchange("HEAD", kind);
+            # the same outcome on both, and not a 200 response with the field
+            assertEq(outcome(get), outcome(head), kind + ": the same outcome on GET and HEAD");
+            assertNeq("HTTP/1.1 200 OK", outcome(get), kind + ": GET is not answered with the handler's response");
+            foreach list<string> l in ((("GET", get), ("HEAD", head))) {
+                assertEq(-1, l[1].find("SECRET"), sprintf("%s %s: neither the name nor the value is sent", l[0],
+                    kind));
+            }
+        }
+    }
+}
