@@ -238,6 +238,32 @@ class FetchTest(unittest.TestCase):
         self.assertEqual([], data["ubuntu-arm64-clang-debug"])
         self.assertEqual(["lib/QoreLib.cpp", "include/qore/intern/QoreLibIntern.h"],
                          [w["file"] for w in data["macos-release"]])
+
+    def test_failed_macos_without_artifact_and_precompile_trace_in_summary(self):
+        # Mutant M12: test-macos failed with no artifact and a trace ending before compile must appear in the
+        # missing-failed-log summary
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}],
+                     {(6, "trace"): "section_start:1:step_script\n=== Installing Rust toolchain ===\n"
+                                    "curl: (22) error\nsection_end:2:step_script\n"
+                                    "ERROR: Job failed: exit status 1\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("job failed before the compiler log was available", out)
+        self.assertIn("missing build log(s) from failed build job(s): macos-release (test-macos)", out)
+
+    def test_failed_linux_build_with_log_still_reports_warnings(self):
+        # A failed Linux build that produced build.log with warnings still reports them and exits WARNINGS_FOUND
+        api = GitLab([{"id": 1, "name": "build-ubuntu-amd64", "status": "failed"}],
+                     {(1, "build/build.log"): SAMPLE_LOG})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("ubuntu-amd64-debug", out)
+        self.assertIn("-Wattributes", out)
+        self.assertIn("-Wformat-security", out)
         self.assertEqual(["include/qore/intern/QoreHttp1ClientConnection.h"],
                          [w["file"] for w in data["ubuntu-amd64-non-scu-debug"]])
         self.assertEqual([("lib/QuicPollOperations.cpp", 648, "-Wunused-variable")],
@@ -397,6 +423,32 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(["lib/QoreLib.cpp", "include/qore/intern/QoreLibIntern.h"],
                          [w["file"] for w in data["macos-release"]])
 
+    def test_failed_macos_without_artifact_and_precompile_trace_in_summary(self):
+        # Mutant M12: test-macos failed with no artifact and a trace ending before compile must appear in the
+        # missing-failed-log summary
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}],
+                     {(6, "trace"): "section_start:1:step_script\n=== Installing Rust toolchain ===\n"
+                                    "curl: (22) error\nsection_end:2:step_script\n"
+                                    "ERROR: Job failed: exit status 1\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("job failed before the compiler log was available", out)
+        self.assertIn("missing build log(s) from failed build job(s): macos-release (test-macos)", out)
+
+    def test_failed_linux_build_with_log_still_reports_warnings(self):
+        # A failed Linux build that produced build.log with warnings still reports them and exits WARNINGS_FOUND
+        api = GitLab([{"id": 1, "name": "build-ubuntu-amd64", "status": "failed"}],
+                     {(1, "build/build.log"): SAMPLE_LOG})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("ubuntu-amd64-debug", out)
+        self.assertIn("-Wattributes", out)
+        self.assertIn("-Wformat-security", out)
+
 
 class CiConfigTest(unittest.TestCase):
     def test_builds_keep_their_logs(self):
@@ -514,6 +566,69 @@ class CiConfigTest(unittest.TestCase):
             job_body = re.search(rf"^{re.escape(job)}:\n(?P<body>(?:(?: .*)?\n)+)", text, re.M).group("body")
             self.assertRegex(job_body, r"(?m)^\s+artifacts:\n\s+when: always\b",
                              f"{job} must set artifacts: when: always so build logs are uploaded on failure")
+        # If resolve-qore-test-base-images fails, check-build-warnings skips cleanly when the image var is unset.
+        self.assertIn('if [ -z "${QORE_TEST_BASE_UBUNTU_AMD64_IMAGE:-}" ]', body)
+
+    def test_build_scripts_delete_objects_on_failure_and_keep_logs(self):
+        """SF1: both build.sh and build-perf.sh must delete *.o on failure so artifacts:when:always stays under the
+        artifact size limit while preserving build.log (and compile-memory.txt for build.sh)."""
+        import stat
+
+        for script_name in ("build.sh", "build-perf.sh"):
+            with self.subTest(script=script_name):
+                script_src = (ROOT / "examples" / "test" / "docker_test" / script_name).read_text(encoding="utf-8")
+                with tempfile.TemporaryDirectory() as td:
+                    td_path = Path(td)
+                    src_dir = td_path / "src"
+                    docker_dir = src_dir / "test" / "docker_test"
+                    bin_dir = td_path / "bin"
+                    docker_dir.mkdir(parents=True)
+                    bin_dir.mkdir(parents=True)
+
+                    def write_exec(path, content):
+                        path.write_text(content, encoding="utf-8")
+                        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+                    script_path = docker_dir / script_name
+                    write_exec(script_path, script_src)
+                    write_exec(docker_dir / "github-auth.sh", "#!/bin/sh\n:\n")
+                    write_exec(docker_dir / "print-ci-provenance.sh", "#!/bin/sh\nexit 0\n")
+                    write_exec(docker_dir / "ci-build-deps.sh", "qore_ci_install_build_deps() { :; }\n")
+                    write_exec(docker_dir / "ci-compiler.sh", "qore_ci_use_compiler() { :; }\n")
+                    write_exec(docker_dir / "qmod-cache.sh",
+                               "qore_qmod_cache_setup() { :; }\nqore_qmod_cache_finish() { :; }\n")
+                    write_exec(docker_dir / "ci-build-log.sh",
+                               'qore_ci_build_logged() { log="$1"; shift; "$@" > "$log" 2>&1; }\n')
+                    write_exec(docker_dir / "ci-compile-memory.py",
+                               'import sys\nif len(sys.argv) >= 4 and sys.argv[1] == "report":\n'
+                               '    open(sys.argv[3], "w").write("peak: 1 MiB\\n")\n')
+                    write_exec(docker_dir / "perf-build-targets.py", 'print("qore")\n')
+                    write_exec(src_dir / "run_tests.sh", "#!/bin/sh\necho examples/test/perf.qtest\n")
+                    write_exec(bin_dir / "pkg-config", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "tree-sitter", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "protoc", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "qore", "#!/bin/sh\necho /usr/lib/qore-modules\n")
+                    write_exec(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "make",
+                               "#!/bin/sh\nmkdir -p CMakeFiles/libqore.dir\n"
+                               "echo obj > CMakeFiles/libqore.dir/foo.cpp.o\n"
+                               "echo 'lib/Foo.cpp:1:1: warning: test [-Wtest]'\n"
+                               "exit 2\n")
+
+                    env = os.environ.copy()
+                    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+                    env["QORE_SRC_DIR"] = str(src_dir)
+                    env["INSTALL_PREFIX"] = "/usr"
+                    res = subprocess.run(["sh", str(script_path)], env=env, capture_output=True, text=True)
+                    self.assertNotEqual(0, res.returncode, f"{script_name} should fail when make fails")
+                    obj_file = src_dir / "build" / "CMakeFiles" / "libqore.dir" / "foo.cpp.o"
+                    build_log = src_dir / "build" / "build.log"
+                    self.assertFalse(obj_file.exists(), f"{script_name} left *.o behind on failure")
+                    self.assertTrue(build_log.exists(), f"{script_name} lost build.log on failure")
+                    self.assertIn("warning: test", build_log.read_text(encoding="utf-8"))
+                    if script_name == "build.sh":
+                        self.assertTrue((src_dir / "build" / "compile-memory.txt").exists(),
+                                        "build.sh lost compile-memory.txt on failure")
 
 
 if __name__ == "__main__":

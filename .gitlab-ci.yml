@@ -331,6 +331,7 @@ check-build-warnings:
   services: []
   before_script: []
   script:
+    - if [ -z "${QORE_TEST_BASE_UBUNTU_AMD64_IMAGE:-}" ]; then echo "resolve-qore-test-base-images did not provide an image; skipping check-build-warnings"; exit 0; fi
     - . test/docker_test/tree-tested-skip.sh
     - python3 test/docker_test/check-build-warnings.py --fetch --report build-warnings.txt
   allow_failure:
