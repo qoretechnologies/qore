@@ -1820,6 +1820,9 @@ public:
     //! the helper of the outermost call that could not be recorded for lack of memory, or nullptr: while it runs,
     //! qore_get_builtin_call_site_program() fails closed in this thread (the helper's destructor clears it)
     const QoreSandboxProvenanceHelper* call_site_lost = nullptr;
+    //! the innermost frame of a call that library code made for a call reference that the code of a library module did
+    //! not create, or nullptr (qore#9172; see qore_enter_foreign_call_reference_frame())
+    const QoreStackLocation* foreign_call_ref_frame = nullptr;
 
     // issue #4285: sandbox policy barrier depth; when non-zero, POLICY resolution
     // (filesystem/network) does not walk out to enclosing caller Programs, so trusted
@@ -12181,6 +12184,18 @@ bool qore_caller_of_builtin_caller_is_library_code() {
         || !qore_program_is_library_module(method_call->getProgram())) {
         return false;
     }
+    // a method call that starts the stack of its thread (the code of a call_async(), a thread pool task, a timer or a
+    // callback of the async I/O controller) has no call site on the thread: its frame records the Program that the
+    // thread entered for it, which is the Program of the method's object for a method call reference, not code that
+    // called the method, so no library code acts for anyone in it (qore#9172)
+    if (!method_call->getNext()) {
+        return false;
+    }
+    // nor a call that library code made for a call reference that other code created (a callback that the borrower
+    // gave it): that code called the method (qore#9172)
+    if (method_call == td->foreign_call_ref_frame) {
+        return false;
+    }
     // not code that restricted code created and that runs here, nor a class that restricted code declared
     // (qore#7202): such code is restricted wherever its code runs
     if (qore_foreign_calling_code_program() || qore_calling_class_is_restricted()) {
@@ -13115,6 +13130,28 @@ void QoreCallerProgramScope::reset() {
 
 bool qore_program_is_library_module(const QoreProgram* pgm) {
     return pgm && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
+}
+
+const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    const QoreStackLocation* prev = td->foreign_call_ref_frame;
+    td->foreign_call_ref_frame = frame;
+    return prev;
+}
+
+void qore_leave_foreign_call_reference_frame(const QoreStackLocation* prev) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    td->foreign_call_ref_frame = prev;
+}
+
+bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm) {
+    if (!td || !qore_program_is_library_module(pgm)) {
+        return false;
+    }
+    const QoreStackLocation* frame = td->current_stack_location.load(std::memory_order_relaxed);
+    return frame && frame->getCallType() == CT_USER;
 }
 
 //! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
@@ -19197,7 +19234,7 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, Q
 }
 
 QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, const QoreListNode* args,
-        const QoreParseOptions* creator_po) {
+        const QoreParseOptions* creator_po, bool creator_library, const QoreProgram* call_pgm) {
     if (!creator_po) {
         return;
     }
@@ -19205,8 +19242,14 @@ QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, co
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(n_rc);
     old_po = i.call_ref_po;
     old_args = i.call_ref_args;
+    old_foreign = i.call_ref_foreign;
     i.call_ref_po = creator_po;
     i.call_ref_args = args;
+    // library code that calls a reference that other code created, or a call of a reference that other code created
+    // that runs with the call Program context of a library (a function reference that builtin code made in the
+    // library's Program) (qore#9172)
+    i.call_ref_foreign = !creator_library && (qore_program_is_library_module(rc_get_current_program(n_rc))
+        || (call_pgm && qore_program_is_library_module(call_pgm)));
 }
 
 QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
@@ -19214,6 +19257,7 @@ QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
         RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(*rc);
         i.call_ref_po = old_po;
         i.call_ref_args = old_args;
+        i.call_ref_foreign = old_foreign;
     }
 }
 
@@ -19222,14 +19266,17 @@ QoreCallReferenceArgEvalHelper::QoreCallReferenceArgEvalHelper(RuntimeConfig& rc
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
     saved_po = i.call_ref_po;
     saved_args = i.call_ref_args;
+    saved_foreign = i.call_ref_foreign;
     i.call_ref_po = nullptr;
     i.call_ref_args = nullptr;
+    i.call_ref_foreign = false;
 }
 
 QoreCallReferenceArgEvalHelper::~QoreCallReferenceArgEvalHelper() {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
     i.call_ref_po = saved_po;
     i.call_ref_args = saved_args;
+    i.call_ref_foreign = saved_foreign;
 }
 
 void QoreCallReferenceArgEvalHelper::evaluated(const QoreListNode* evaluated_args) {

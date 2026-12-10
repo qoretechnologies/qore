@@ -1538,7 +1538,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1569,7 +1569,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1599,7 +1599,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1629,7 +1629,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1652,7 +1652,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
     // arguments deleted: the error of the method's code is raised by the caller once the variant is known
     assert(self && !self->isValid());
     setCallName(func);
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1689,7 +1689,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1723,7 +1723,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1758,7 +1758,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1835,6 +1835,9 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         qore_report_flag_violation(dbg_variant, xsink, name);
     }
 #endif
+    if (restore_foreign_call_ref_frame) [[unlikely]] {
+        qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
+    }
     if (restore_stack) {
         if (ct == CT_BUILTIN) {
             update_runtime_stack_location(stack_loc, old_runtime_loc);
@@ -2422,6 +2425,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, frame_pgm);
+        // the frame of a call that library code made for a call reference that other code created (qore#9172)
+        if (call_ref_foreign) [[unlikely]] {
+            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+            restore_foreign_call_ref_frame = true;
+        }
     }
     restore_stack = true;
 }
