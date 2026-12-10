@@ -42,6 +42,7 @@ class OtherOriginOptOutTest inherits QUnit::Test {
     constructor() : QUnit::Test("other origin opt-out", "1.0") {
         addTestCase("an opt-out does not reach another origin", \optOut());
         addTestCase("another origin is verified with the client's CA file", \caFile());
+        addTestCase("an opt-out does not reach another origin in the tolerant process-wide mode", \tolerantMode());
         set_return_value(main());
     }
 
@@ -83,6 +84,29 @@ class OtherOriginOptOutTest inherits QUnit::Test {
 
     optOut() {
         checkPki();
+        checkOptOuts();
+    }
+
+    #! the other origin is verified also when the process-wide mode does not verify servers: the client's opt-out
+    #! turns verification on for it (qore#9124)
+    tolerantMode() {
+        checkPki();
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        on_exit set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        # premise: a client without a verification setting follows the process-wide mode, also for another origin
+        {
+            RestClientIo::RestClientIo client({"url": own.url});
+            on_exit client.close();
+            RestClientIo::RestClientIo c2 = second(client, other.url);
+            on_exit c2.close();
+            assertEq(True, c2.restGet("/").body.ok, "another origin of a client without a verification setting in the "
+                "tolerant mode");
+        }
+        checkOptOuts();
+    }
+
+    #! checks that the opt-outs apply to the client's own origin and not to another origin
+    private checkOptOuts() {
         foreach hash<auto> optout in (optOuts()) {
             string what = sprintf("%y", optout);
             RestClientIo::RestClientIo client({"url": own.url} + optout);
@@ -99,7 +123,7 @@ class OtherOriginOptOutTest inherits QUnit::Test {
                 c2.restGet("/");
                 reached = True;
             } catch (hash<ExceptionInfo> ex) {
-                assertRegex("(?i)certificate|verif", ex.desc, what + ": another origin is verified");
+                assertRegex("certificate verify failed", ex.desc, what + ": another origin is verified");
             }
             assertFalse(reached, what + ": another origin is reached without verification");
         }
