@@ -26,7 +26,7 @@
 public namespace DataProvider {
 #! Thread-local deferred publication batch collector used by DataProviderActionCatalog::resolveOutputTypes()
 thread_local *list<hash<auto>> _dp_pub_batch;
-#! Thread-local count of the schema locks that the thread holds; see DataProvider::enterSchemaLock()
+#! Thread-local count of the schema locks that the thread holds; see PublishedSchemaObject::runWithSchemaLock()
 thread_local *int _dp_schema_locks;
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
@@ -138,6 +138,34 @@ public class PublishedSchemaObject inherits Qore::Serializable {
     */
     auto runPublication(code publish) {
         return publish();
+    }
+
+    #! Runs code with the calling thread recorded as holding a lock that excludes the writers of a schema object
+    /** A subclass calls it with such a lock held (such as the type build lock of a REST schema, see
+        runPublication()), and runs in \a code what it does with the lock.  A catalog resolution of output types in
+        a thread that holds such a lock does not collect a publication batch (see
+        @ref DataProvider::deferPublishedObject() "DataProvider::deferPublishedObject()"): the batch would take the
+        lock of another schema object with this one held, and two threads that take two such locks in opposite
+        orders would wait for each other.  The record is the calling thread's own and ends when \a code returns or
+        raises an exception, so no code can end a record that another call made (see
+        @ref DataProvider::holdsSchemaLock() "DataProvider::holdsSchemaLock()").
+
+        @param code the code to run; called with no arguments
+
+        @return the value that \a code returns
+
+        @since DataProvider 3.14
+    */
+    private static auto runWithSchemaLock(code code) {
+        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
+        on_exit {
+            if (_dp_schema_locks > 1) {
+                --_dp_schema_locks;
+            } else {
+                remove _dp_schema_locks;
+            }
+        }
+        return code();
     }
 }
 
@@ -1295,33 +1323,12 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         return False;
     }
 
-    #! Records that the calling thread holds a lock that excludes the writers of a published schema object
-    /** A schema module calls it when its thread takes such a lock (such as the type build lock of a REST schema, see
-        @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()"), and
-        exitSchemaLock() when it releases it.  A catalog resolution of output types in a thread that holds such a lock
-        does not collect a publication batch (see deferPublishedObject()): the batch would take the lock of another
-        schema object with this one held, and two threads that take two such locks in opposite orders would wait for
-        each other.  The count is the calling thread's own.
+    #! Returns @ref True if the calling thread holds a lock recorded by PublishedSchemaObject::runWithSchemaLock()
+    /** A schema module records its lock only through that method, whose record ends with its call, so code that a
+        sandbox governs cannot change the record of a thread: it can add a record for a call of its own (in which the
+        catalog then collects no batch, which only costs time), and end none
 
         @since DataProvider 3.14
-    */
-    static enterSchemaLock() {
-        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
-    }
-
-    #! Records that the calling thread released a lock recorded with enterSchemaLock()
-    /** @since DataProvider 3.14
-    */
-    static exitSchemaLock() {
-        if (_dp_schema_locks > 1) {
-            --_dp_schema_locks;
-        } else {
-            remove _dp_schema_locks;
-        }
-    }
-
-    #! Returns @ref True if the calling thread holds a lock recorded with enterSchemaLock()
-    /** @since DataProvider 3.14
     */
     static bool holdsSchemaLock() {
         return _dp_schema_locks > 0;

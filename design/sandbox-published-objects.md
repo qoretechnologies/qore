@@ -251,8 +251,13 @@ raised would stop a change halfway (`registerAction()` lost an action that way: 
 and the action not stored).  So a change made under the lock that removes or replaces such a value passes it to
 `DataProviderActionCatalog::keepUntilUnlocked()`, which keeps it in a thread-local list (`Priv::_catalog_released`);
 the section that releases the lock (the `DataProviderCatalogLock` guard, or `unlockCatalog()`) releases the list after
-it has released the lock and delivered its changes, also when the delivery raises an exception.  Only a thread that
-holds the lock keeps values (`keepUntilUnlocked()` asserts it).  A section entered with the lock already held leaves
+it has released the lock and delivered its changes, also when the delivery raises an exception.  The section of a
+group of a publication batch (`publishBatchGroup()`, which runs in the owner's `runPublication()`) leaves the delivery
+and the list to `runOutsideOwnerLock()`, which runs them after `runPublication()` has returned or raised an
+exception, so that no catalog change listener and no destructor of a kept value runs with the owner's type build
+lock held (a listener that waited for a type build of the schema in another thread would wait for the publishing
+thread).  Only a thread that holds the lock keeps values (`keepUntilUnlocked()` asserts it).
+A section entered with the lock already held leaves
 the values to the section that holds it.  An exception that such a destructor raises is raised to the caller of the
 section, with the change made.  A section that releases the lock in its middle and takes it again
 (`waitForPublication()` around its wait, `publishAppsForCatalog()` around its walk) keeps its values in the list
@@ -287,7 +292,10 @@ results of each app in one walk:
   when the operation is shared and registered) and returns `False` with no batch, in a nested resolution without a
   batch of its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then
   publishes the value itself. A resolution in a thread that holds an owner lock (`DataProvider::holdsSchemaLock()`:
-  a thread-local count that `runTypeBuild()` and `runPublication()` keep) collects no batch.
+  a thread-local count that `runTypeBuild()` and `runPublication()` keep through the private
+  `PublishedSchemaObject::runWithSchemaLock()`, whose record ends with its call, so that code a sandbox governs can
+  add a record for a call of its own, which only makes its resolutions collect no batch, and end none) collects no
+  batch.
 - the build lock across the publication (`publishAppBatch()`): the values of an app are published in groups, one walk
   each: first those of the actions whose deferred values name no owner, then one group per owner (an action goes with
   the owner of its first deferred value). A group with an owner is walked in
@@ -309,7 +317,8 @@ results of each app in one walk:
   holds.
 - the wait for the build lock: a type build of the schema in another thread (an action run that builds a type of the
   schema, a reader of another app) waits while a group's walk and commits run, which the walk bounds limit (the
-  first read of the Exa, Github, Stripe and MistralAi sets, 348 actions, held it 25 to 293 ms in a Release build). It
+  first read of the Exa, Github, Stripe and MistralAi sets, 348 actions, held it 25 to 293 ms in a Release build on
+  one host; the hold grows with the load of the host and the size of the values). It
   is a wait at the first read: a resolution publishes the pending actions of an app in one batch, in which each
   schema's group holds its lock once. A later batch takes the lock again only for the actions still pending then:
   actions registered later (a lazily loaded module, a new `registerActions()`), actions that a callback registered

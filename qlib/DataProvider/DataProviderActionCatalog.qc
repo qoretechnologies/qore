@@ -1414,13 +1414,23 @@ AbstractDataProviderType output_type = action.output_type;
 class DataProviderCatalogLock {
     private {
         Mutex lck;
-        code after_unlock;
+        *code after_unlock;
     }
 
     constructor(Mutex lck, code after_unlock) {
         lck.lock();
         self.lck = lck;
         self.after_unlock = after_unlock;
+    }
+
+    #! Holds the catalog lock for a scope and leaves the delivery and the kept values to the caller
+    /** For a section that runs in a lock that other threads wait for (a group of a publication batch, which runs
+        with its owner's lock held): the caller delivers the changes and releases the values kept in the section
+        after it has released that lock too (see DataProviderActionCatalog::runOutsideOwnerLock())
+    */
+    constructor(Mutex lck) {
+        lck.lock();
+        self.lck = lck;
     }
 
     #! Releases the lock, then delivers, then releases the values kept while the lock was held
@@ -1430,6 +1440,9 @@ class DataProviderCatalogLock {
     */
     destructor() {
         lck.unlock();
+        if (!after_unlock) {
+            return;
+        }
         on_exit remove Priv::_catalog_released;
         call_function(after_unlock);
     }
@@ -1474,9 +1487,11 @@ public class DataProviderCatalogChangeListener {
         caused the call; see @ref DataProviderActionCatalog::getCatalogRevision()
 
         @note
-        - called on the thread that changed the catalog, after it released the catalog lock, so the listener may
-          read the catalog; it must return quickly and must not wait for another thread that may be changing the
-          catalog
+        - called on the thread that changed the catalog, after it released the catalog lock and the lock of any
+          schema whose values it published (see @ref DataProvider::PublishedSchemaObject::runPublication()
+          "PublishedSchemaObject::runPublication()"), so the listener may read the catalog and wait for a type build
+          of a schema in another thread; it must return quickly and must not wait for another thread that may be
+          changing the catalog
         - calls for successive changes can run concurrently on different threads, and their revisions can arrive
           out of order; one call can stand for several changes
         - an exception raised here is retained by the catalog
@@ -2612,7 +2627,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         an object that the value holds would run the code of its class while lck is held, in the middle of a change:
         there it could not use the catalog (lck is not recursive), and an exception that it raised would stop the
         change halfway.  The section that releases lck (a DataProviderCatalogLock, or unlockCatalog()) releases the
-        kept values after it has released lck and delivered its changes.
+        kept values after it has released lck and delivered its changes; the section of a group of a publication
+        batch leaves them, and the delivery, to runOutsideOwnerLock(), which runs them after the owner's lock too.
 
         Only a thread that holds lck keeps values: a value kept without it would stay until the thread's next section
         ends.  A section that releases lck in its middle and takes it again (waitForPublication() and
@@ -6983,9 +6999,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     }
                 }
 %endif
-                groups[g].owner.runPublication(walk);
+                DataProviderActionCatalog::runOutsideOwnerLock(groups[g].owner, walk);
             } else {
-                walk();
+                DataProviderActionCatalog::runOutsideOwnerLock(NOTHING, walk);
             }
             if (state.refused) {
                 break;
@@ -7015,15 +7031,41 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return state.failures;
     }
 
+    #! Runs a group of an app batch with its owner's lock, then delivers its changes and releases its kept values
+    /** The group's section (see publishBatchGroup()) leaves them to this function, which runs them after
+        DataProvider::PublishedSchemaObject::runPublication() has returned or raised an exception, so that no catalog
+        change listener and no destructor of a kept value runs with the owner's lock held; the values are released
+        also when the delivery or the publication raised an exception
+
+        @param owner the group's owner, if any
+        @param walk the group's publication
+    */
+    private:internal static runOutsideOwnerLock(*PublishedSchemaObject owner, code walk) {
+        on_exit {
+            # the values kept are released after the delivery, also if it raised an exception, as a section does
+            on_exit remove Priv::_catalog_released;
+            DataProviderActionCatalog::deliverCatalogChanges();
+        }
+        if (exists owner) {
+            owner.runPublication(walk);
+        } else {
+            walk();
+        }
+    }
+
     #! Publishes one group of an app batch (see publishAppBatch()); lck is not held, the group's owner lock is
     /** The output types of the app are stored by the walk of the last group, or by the walk that is refused, and the
-        commits of the group run after lck is released, with the owner lock still held
+        commits of the group run after lck is released, with the owner lock still held; the changes are delivered and
+        the values kept in the section are released after the owner lock (see runOutsideOwnerLock())
     */
     private:internal static publishBatchGroup(string app, DataProviderBatchState state, list<int> idxs,
             list<int> group_idxs, bool last) {
         list<code> commits = ();
         {
-            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            # the changes are delivered and the values kept in the section released by runOutsideOwnerLock(), after
+            # the owner's lock is released: a listener or a destructor that waited for a type build of the owner in
+            # another thread would wait for this thread (qore#6947)
+            DataProviderCatalogLock al(lck);
             DataProviderActionCatalog::waitForPublication(app);
             list<auto> values = ();
             foreach int idx in (group_idxs) {

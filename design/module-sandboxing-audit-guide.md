@@ -805,7 +805,10 @@ included, counts toward the value bound of the walk (`QoreDetachedValueCheck::Ma
 its node bound (`MaxNodes`, 1M).  `MaxSteps` (16M values, scalars included) is an absolute bound of the work of a
 walk, independent of the limits of the calling code's sandbox; the walk's checkpoint, every 4096 values, applies it
 together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs nothing per
-value.  16M is 16 times the largest walk of a real graph, the eager action set of a large REST schema (1,000,667
+value.  The bound therefore has the granularity of the checkpoint: a walk that ends fewer than 4096 values past it,
+before its next checkpoint, passes (up to 16,004,095 values), and so does the lower bound that a debug build's test
+hook sets; an error that says that a walk visited more than 16000000 values is true of every walk that it stops.
+16M is 16 times the largest walk of a real graph, the eager action set of a large REST schema (1,000,667
 values, of which 118,340 graph nodes).  A walk that follows a reference to the storage that it designates (a host
 publication's check and the marking walk, qore#9043) counts each hop of a chain of references as a value too, so the
 chains, at most 256 hops each, are bounded with the values.  The walks and their bounds:

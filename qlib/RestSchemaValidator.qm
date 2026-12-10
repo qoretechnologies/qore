@@ -4232,8 +4232,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             on_exit build_lock.unlock();
             # a catalog resolution in the build collects no publication batch, which would take the lock of another
             # schema with this one held (see runPublication())
-            DataProvider::enterSchemaLock();
-            on_exit DataProvider::exitSchemaLock();
+            return runWithSchemaLock(auto sub () { return runLockedTypeBuild(build); });
+        }
+
+        #! Runs a type build that is not nested in another of this schema; the type build lock is held
+        private:internal auto runLockedTypeBuild(code build) {
             # A caller that cannot publish may use a published schema to build a private type. Its nested
             # cache writes are temporary, including placeholders needed to resolve recursive types during the build.
             bool private_build = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self)
@@ -4346,9 +4349,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             Mutex build_lock = type_build_lock;
             build_lock.lock();
             on_exit build_lock.unlock();
-            DataProvider::enterSchemaLock();
-            on_exit DataProvider::exitSchemaLock();
-            return publish();
+            return runWithSchemaLock(publish);
         }
 
         #! Returns the number of the type build that the calling thread is running, or 0 if it runs none

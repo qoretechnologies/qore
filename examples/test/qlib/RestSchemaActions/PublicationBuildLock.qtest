@@ -69,6 +69,49 @@ class RecordingOwner inherits PublishedSchemaObject {
     }
 }
 
+#! A catalog change listener that runs a type build of a schema in another thread and waits for it
+class BuildWaitListener inherits DataProviderCatalogChangeListener {
+    private {
+        OpenApi3Schema schema;
+        #! one entry per call: whether the calling thread held the schema's type build lock, and the other thread's
+        #! result
+        list<hash<auto>> calls = ();
+        Mutex m();
+    }
+
+    constructor(OpenApi3Schema schema) {
+        self.schema = schema;
+    }
+
+    catalogChanged(int revision) {
+        bool held = schema.isTypeBuildActive();
+        Queue q();
+        background sub () {
+            try {
+                schema.runTypeBuild(sub () {});
+                q.push("built");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        string other;
+        try {
+            # a type build of another thread waits for the lock that this thread held: it runs at once if the lock
+            # is not held, and never before the publication ends if it is
+            other = q.get(PublicationBuildLockTest::ListenerWait);
+        } catch (hash<ExceptionInfo> ex) {
+            other = ex.err;
+        }
+        AutoLock al(m);
+        calls += {"held": held, "other": other};
+    }
+
+    list<hash<auto>> getCalls() {
+        AutoLock al(m);
+        return calls;
+    }
+}
+
 #! The batch publication of deferred response types holds the schema's type build lock (qore#6947)
 /** The catalog publishes the response types that the operations of a lazy RestSchemaActionSet defer in one walk per
     schema with the schema's type build lock held, so that a type build of another thread, which writes the caches of
@@ -81,6 +124,10 @@ class PublicationBuildLockTest inherits QUnit::Test {
     public {
         #! the most to wait for a thread, in milliseconds; a missing event fails the test instead of hanging it
         const Deadline = 30000;
+
+        #! how long a listener waits for a type build of another thread; the build runs at once when the lock is
+        #! free, so the wait ends at once on a correct publication, and only a failure waits this long
+        const ListenerWait = 5000;
 
         #! the actions of the set, both with a response type that is built on first use
         const Manifest = (
@@ -122,6 +169,10 @@ class PublicationBuildLockTest inherits QUnit::Test {
         addTestCase("a type build that uses the catalog while the publication waits for it", \catalogInBuildTest());
         addTestCase("one owner lock at a time, and the commits under their own owner", \ownerTest());
         addTestCase("a refused walk of one owner commits nothing of the app", \refusedGroupTest());
+        addTestCase("a refused walk of an owner before the last stores the app and runs no later walk",
+            \refusedFirstGroupTest());
+        addTestCase("the listeners run after the owner's lock is released", \listenerOutsideLockTest());
+        addTestCase("sandboxed code cannot change a thread's record of its schema locks", \schemaLockRecordTest());
         addTestCase("a resolution in a type build of another schema collects no batch", \nestedBuildTest());
         set_return_value(main());
     }
@@ -493,6 +544,70 @@ class PublicationBuildLockTest inherits QUnit::Test {
         assertEq(("x:begin", "x:end", "y:begin", "y:end"), r.events, "no commit runs after a refused walk");
         map assertEq("o" + $1, DataProviderActionCatalog::getAppActionEx(app, "o" + $1).output_type.getName()),
             (1, 2);
+    }
+
+    refusedFirstGroupTest() {
+        RecordingOwner::take();
+        RecordingOwner x("x");
+        RecordingOwner y("y");
+        string app = registerApp("PblRefusedFirst");
+        # y's group comes first (named first, by o1), and its deferred value cannot be published; x's group is last
+        registerDeferringAction(app, "o1", y, NOTHING, True);
+        registerDeferringAction(app, "o2", x);
+        if (!PublicationBuildLockTest::hasOwnerParameter()) {
+            testSkip("DataProvider::deferPublishedObject() takes no owner");
+        }
+        assertEq(("o1", "o2"), sort(map $1.action, DataProviderActionCatalog::getActions(app, False)));
+        hash<auto> r = RecordingOwner::take();
+        # the refused walk stores the app's output types one at a time; x's walk does not run, and nothing commits
+        assertEq(("y:begin", "y:end"), r.events, "no later walk and no commit runs after a refused walk");
+        map assertEq("o" + $1, DataProviderActionCatalog::getAppActionEx(app, "o" + $1).output_type.getName(),
+            "the output type of o" + $1 + " is stored"), (1, 2);
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)),
+            "the output types published one at a time record no failure");
+    }
+
+    listenerOutsideLockTest() {
+        hash<auto> fixture = registerRestApp("PblListener");
+        OpenApi3Schema schema = fixture.schema;
+        BuildWaitListener listener(schema);
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        # the resolution publishes the set's response types in a group of the schema, with its type build lock held,
+        # and stores them, which changes the catalog
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActions(fixture.app,
+            False)));
+        assertFalse(schema.isTypeBuildActive(), "the publication released the schema's lock");
+        list<hash<auto>> calls = listener.getCalls();
+        assertTrue(calls.size() > 0, "the listener was told of the change");
+        foreach hash<auto> call in (calls) {
+            assertFalse(call.held, "the listener runs without the schema's type build lock");
+            assertEq("built", call.other, "a type build of the schema in another thread ran while the listener waited");
+        }
+    }
+
+    schemaLockRecordTest() {
+        # the record changes only with a call of PublishedSchemaObject::runWithSchemaLock(), which a subclass makes;
+        # sandboxed code can call neither that method nor any that ends a record
+        SandboxManager sm();
+        foreach string call in (("DataProvider::enterSchemaLock()", "DataProvider::exitSchemaLock()",
+                "PublishedSchemaObject::runWithSchemaLock(sub () {})")) {
+            assertThrows("PARSE-EXCEPTION", sub () {
+                Program p(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                p.parse("sub t() { " + call + "; }", "pbl-lock-record");
+                p.callFunction("t");
+            }, NOTHING, "sandboxed code cannot call " + call);
+        }
+        # the record ends with the call that made it, also when the code raises an exception
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        assertTrue(schema.runPublication(bool sub () { return PublicationBuildLockTest::holdsSchemaLock(); }),
+            "the publication records the lock");
+        assertThrows("PBL-TEST-ERROR", \schema.runPublication(), (sub () { throw "PBL-TEST-ERROR"; },));
+        assertFalse(PublicationBuildLockTest::holdsSchemaLock(), "the record ended with the exception");
+        assertTrue(schema.runTypeBuild(bool sub () { return PublicationBuildLockTest::holdsSchemaLock(); }),
+            "a type build records the lock");
+        assertFalse(PublicationBuildLockTest::holdsSchemaLock(), "the record ended with the type build");
     }
 
     nestedBuildTest() {
