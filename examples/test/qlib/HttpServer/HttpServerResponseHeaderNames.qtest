@@ -38,16 +38,25 @@ class NamesHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         string name = Names{hdr."x-kind"};
         if (hdr."x-streamed") {
-            # a body streamed with chunked transfer encoding, which HttpServerUtil::http_send_streamed_response()
-            # sends with Socket::sendHTTPResponseWithCallback(), or with a Content-Length, which it sends with
-            # Socket::sendHTTPResponseHeader()
+            # a body given by a send callback, streamed with chunked transfer encoding, which
+            # HttpServerUtil::http_send_streamed_response() sends with Socket::sendHTTPResponseWithCallback(), or
+            # with a Content-Length, which it sends with Socket::sendHTTPResponseHeader()
             hash<auto> rh = {"X-Ok": "1", name: "SECRETVALUE"};
             if (hdr."x-streamed" == "chunked") {
                 rh."Transfer-Encoding" = "chunked";
             } else {
                 rh."Content-Length" = "4";
             }
-            return <HttpResponseInfo>{"code": 200, "hdr": rh, "body": new BinaryInputStream(binary("body"))};
+            # a send callback is sent with http_send_streamed_response() (an InputStream body is sent with the 3.0
+            # poll operations, which refuse such a name already)
+            bool sent;
+            return <HttpResponseInfo>{"code": 200, "hdr": rh, "send_callback": *data sub () {
+                if (sent) {
+                    return;
+                }
+                sent = True;
+                return binary("body");
+            }};
         }
         setPersistent(True);
         return <HttpResponseInfo>{"code": 200, "hdr": {"X-Ok": "1", name: "SECRETVALUE"}, "body": "body"};
