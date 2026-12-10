@@ -30,6 +30,7 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
         addTestCase("a metadata read that fails for sandboxed code is not kept", \sandboxedFailedReadTest());
         addTestCase("the size limit of the canonical index file is read at load", \sizeLimitTest());
         addTestCase("the canonical index file switch is read at load", \canonicalSwitchTest());
+        addTestCase("whether an index directory is configured", \hasDirTest());
         set_return_value(main());
     }
 
@@ -130,6 +131,18 @@ class ProviderIndexUtilRestrictedReadNotKeptTest inherits QUnit::Test {
             }, run(tmp.path, ("write-canonical",), set ? {"QORE_PROVIDER_INDEX_CANONICAL_YAML": "1"} : {}),
                 sprintf("set: %y", set));
         }
+    }
+
+    #! whether an index directory is configured is the host's information; the DataProvider module's lookups for
+    #! code restricted from it still know it
+    hasDirTest() {
+        TmpDir tmp("pidx-has-dir-");
+        run(tmp.path, ("publish", "routing-canonical"));
+        assertEq({
+            "host has dir": "True",
+            "sandboxed has dir": "\"INVALID-FUNCTION-ACCESS\"",
+            "sandboxed lookup": "\"CONTEXT-ERROR\"",
+        }, run(tmp.path, ("has-dir",)));
     }
 
     #! runs the worker with the index directory; returns its results

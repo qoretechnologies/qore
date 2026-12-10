@@ -18,6 +18,8 @@
 #   the environment variable is changed
 # - write-canonical: whether a published index has the canonical index file, before and after the environment
 #   variable is changed
+# - has-dir: whether an index directory is configured, for the host and for sandboxed code restricted from external
+#   information, and the error of a DataProvider lookup of an unknown app for that code
 
 %modern
 %no-child-restrictions
@@ -145,6 +147,37 @@ bool sub factory_info() { return ProviderIndexUtil::hasIndexedFactoryInfo(); }
         printf("sandboxed error: %y\n", error_code(p.callFunction("read_error")));
         printf("host: %y\n", host_desc());
         printf("host error: %y\n", error_code(call_static_method("ProviderIndexUtil", "getIndexReadError")));
+        break;
+    }
+
+    case "has-dir": {
+        printf("host has dir: %y\n", call_static_method("ProviderIndexUtil", "hasConfiguredIndexDir"));
+        Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+        p.loadModule("DataProvider");
+        p.parse("%modern
+auto sub has_dir() {
+    try {
+        return ProviderIndexUtil::hasConfiguredIndexDir();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the error of a lookup of an unknown app, which the module makes knowing whether an index is configured
+auto sub lookup() {
+    try {
+        DpqlActionSession session();
+        session.handleAction(\"dpql-set-context\", {\"provider\": \"@QoreTestNoSuchApp/ping\"});
+        return \"found\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + (ex.desc =~ /without a configured provider index/ ? \" (no index)\" : \"\");
+    }
+}
+", "sandboxed");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        printf("sandboxed has dir: %y\n", p.callFunction("has_dir"));
+        printf("sandboxed lookup: %y\n", p.callFunction("lookup"));
         break;
     }
 

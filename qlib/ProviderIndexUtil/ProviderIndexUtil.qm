@@ -116,6 +116,8 @@ if (!info.reloaded) {
     read itself, so the module does not give it to such code, also when other library code calls it for such code:
     - @ref ProviderIndexUtil::ProviderIndexUtil::tryGetIndexDir() "tryGetIndexDir()",
       @ref ProviderIndexUtil::ProviderIndexUtil::getWritableIndexDir() "getWritableIndexDir()",
+      @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir() "hasConfiguredIndexDir()" (except for the
+      code of the \c DataProvider module),
       @ref ProviderIndexUtil::ProviderIndexUtil::getMaxCanonicalIndexSize() "getMaxCanonicalIndexSize()", and
       @ref ProviderIndexUtil::ProviderIndexUtil::getIndexPath() "getIndexPath()" and
       @ref ProviderIndexUtil::ProviderIndexUtil::dumpIndexYaml() "dumpIndexYaml()" without a directory raise
@@ -300,6 +302,9 @@ if (inspection.diagnostics.truncated) {
       variables are read when the module is loaded, and a read of the published index that fails for code that a
       sandbox governs is not kept for the process (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue
       9153</a>)
+    - @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir() "hasConfiguredIndexDir()" raises
+      \c INVALID-FUNCTION-ACCESS for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section providerindexutil_v1_3 ProviderIndexUtil v1.3
     - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",

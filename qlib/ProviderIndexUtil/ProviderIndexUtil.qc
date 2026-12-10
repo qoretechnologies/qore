@@ -4971,7 +4971,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     */
     static private:internal *hash<DataProviderRoutingIndexInfo> readValidRoutingIndex(*reference<*string> sha256) {
         # skip silently when the index env var is not configured, as in readIndex()
-        if (!hasConfiguredIndexDir()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             return;
         }
         string routing_path;
@@ -5098,7 +5098,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     static private:internal *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex(*reference<bool> failed) {
         # a missing canonical index file is the normal state of an index published without one; it must not clear
         # an error reading the metadata cache
-        if (!hasConfiguredIndexDir()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             return;
         }
         int failures = read_failures;
@@ -5825,7 +5825,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         # Skip silently when the index env var is not configured — this is
         # the default in tests and non-Qorus deployments, not an error.
         # Check the env directly to avoid tryGetIndexDir()'s WARN log.
-        if (!hasConfiguredIndexDir()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             return;
         }
         *string path;
@@ -6034,12 +6034,26 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
     #! Returns @ref True if a provider index directory is configured for the process
     /** Reflects the exact same configuration read by @ref ProviderIndexUtil (startup @ref ProviderIndexEnvVar or a
-        directory configured via @ref setEnvironmentVariable()); returns only a boolean and does not reveal the
-        directory path, so it is safe for sandboxed and \c PO_NO_EXTERNAL_INFO callers (qore#8930).
+        directory configured via @ref setEnvironmentVariable()), without the directory path (qore#8930).
+
+        Whether the environment configures the index is information about the host, which code restricted from
+        external information may not read (see @ref providerindexutil_external_info); the \c DataProvider module's
+        code, which decides with it how to look up apps and actions for any caller, is told
+
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information, and is not the code of
+        the \c DataProvider module
 
         @since %ProviderIndexUtil 1.2
     */
     static bool hasConfiguredIndexDir() {
+        if (!SandboxManager::isImmediateCallerModule("DataProvider")) {
+            ProviderIndexUtil::checkExternalInfo("hasConfiguredIndexDir");
+        }
+        return configured_index_dir.val();
+    }
+
+    #! Returns @ref True if a provider index directory is configured for the process, for the module's own code
+    private:internal static bool hasConfiguredIndexDirIntern() {
         return configured_index_dir.val();
     }
 
@@ -6047,7 +6061,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     /** Decided from the configuration alone, without any file system access
     */
     private:internal static *string getConfiguredIndexDir() {
-        if (!ProviderIndexUtil::hasConfiguredIndexDir()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             return;
         }
         string dir = configured_index_dir;
@@ -6275,7 +6289,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         or get (see setGlobalLogger()), or to stderr without one
     */
     static private:internal *string tryGetIndexDirIntern(*bool throw_exception, *bool for_write) {
-        if (!ProviderIndexUtil::hasConfiguredIndexDir()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             string err = sprintf("Environment variable %y is not set; provider index APIs cannot be used",
                 ProviderIndexEnvVar);
             if (throw_exception) {
