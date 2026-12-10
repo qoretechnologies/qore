@@ -1082,8 +1082,10 @@ authenticate();
       host code that such code calls decides itself; code that several sandboxes govern may give SQL text only if
       every one of them allows it, and a child %Program of such code is governed by its sandbox as well
     - only code that no sandbox governs allows SQL text for a sandbox: sandboxed code cannot allow it for the sandbox
-      that governs it, for a copy of it or for a composition (\c SANDBOX-ACCESS-ERROR), and \c copy() and
-      @ref Qore::SandboxManager::getConfiguration() "getConfiguration()" carry the setting
+      that governs it, for another sandbox or for a composition (\c SANDBOX-ACCESS-ERROR); a copy that it makes of
+      its sandbox is its own, but a child %Program that such a copy governs is governed by the code's sandbox as well,
+      so it still gives no SQL text.  \c copy() and @ref Qore::SandboxManager::getConfiguration() "getConfiguration()"
+      carry the setting
 
     Until a sandbox refuses SQL text, the check costs a single atomic read per statement.
 
