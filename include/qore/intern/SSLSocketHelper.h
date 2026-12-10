@@ -40,6 +40,8 @@
 #include <vector>
 
 struct qore_socket_private;
+struct QoreTlsExporterArgs;
+class BinaryNode;
 
 //! Sets the host name or IP address that the certificate of the peer must be valid for (qore#3808)
 /** As SSL_set1_host(), which OpenSSL 4.0 deprecates for SSL_set1_dnsname() and SSL_set1_ipaddr() (qore#8464):
@@ -273,6 +275,13 @@ public:
     DLLLOCAL const char* getCipherVersion() const;
     DLLLOCAL X509* getPeerCertificate() const;
     DLLLOCAL long verifyPeerCertificate() const;
+
+    //! Returns the exporter value of the connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
+    /** @return the value, or nullptr if it cannot be returned (TLS-EXPORTER-ERROR raised); see
+        qore_tls_export_keying_material()
+    */
+    DLLLOCAL BinaryNode* exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+            ExceptionSink* xsink) const;
 
     //! The return value of setVerifyMode() when the host that the certificate must be valid for cannot be set
     static constexpr int VERIFY_HOST_ERROR = -2;

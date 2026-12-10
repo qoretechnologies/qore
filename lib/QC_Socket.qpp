@@ -44,6 +44,7 @@
 #include "qore/intern/QC_HttpFastRoutes.h"
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
 
@@ -6929,6 +6930,58 @@ bool Socket::getHttpFieldsAtTopLevel() [guard=none; flags=CONSTANT] {
     return qore_socket_object_private(s).getSSLCipherVersionString(xsink);
 }
 
+//! Returns an exporter value of the TLS connection (RFC 5705, RFC 8446 section 7.5)
+/** @par Example:
+    @code{.py}
+# the tls-exporter channel binding of RFC 9266
+binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
+    @endcode
+
+    An exporter value is a secret that both ends of the TLS connection derive from it and from the label and
+    context given; no one else can derive it.  An application binds its own authentication to the connection with
+    it: for example, a signature or token that covers the value cannot be replayed over another connection
+    (<a href="https://www.rfc-editor.org/rfc/rfc9266">RFC 9266</a> \c "tls-exporter" channel binding: label
+    \c "EXPORTER-Channel-Binding", 32 bytes, no context).
+
+    Both ends of a connection get the same value for the same arguments, and different arguments give unrelated
+    values.
+
+    @param label the label of the value: an application defines its own; from 1 to 249 printable ASCII characters
+    (0x20 - 0x7e); the labels that TLS uses to derive its own keys (\c "client finished",
+    \c "server finished", \c "master secret", \c "extended master secret" and \c "key expansion"), labels
+    that begin with one of them and labels that are the beginning of one of them are refused, in any case
+    @param length the length of the value in bytes, from 1 to 1024
+    @param ctx an optional context of at most 65535 bytes that the value is also derived from; with TLS 1.3,
+    no context and an empty context give the same value (RFC 8446 section 7.5), with TLS 1.2 they give different
+    values (RFC 5705 section 4)
+
+    @return the exporter value, \a length bytes long
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    @throw TLS-EXPORTER-ERROR the socket has no TLS connection, its handshake is not complete, or it uses TLS 1.2
+    or earlier without the extended master secret (RFC 7627), with which its exporter values would not identify
+    the connection; or OpenSSL could not derive the value
+    @throw SOCKET-SERVER-OWNED-ERROR the object is the connection socket of a server (see setServerOwned()) and
+    the caller is restricted code; restricted code reads the value of its request's connection with the handler
+    socket that it is given (see
+    @ref HttpServer::Http1HandlerSocket::getTlsExporter() "Http1HandlerSocket::getTlsExporter()")
+
+    @note
+    - For an HTTP/3 (QUIC) connection, use @ref getQuicTlsExporter()
+    - An HTTP/2 connection carries many requests: its value identifies the connection, not a request
+
+    @see @ref getQuicTlsExporter()
+
+    @since %Qore 3.0
+*/
+binary Socket::getTlsExporter(string label, int length, *binary ctx) [flags=RET_VALUE_ONLY] {
+    QoreTlsExporterArgs exp_args;
+    if (exp_args.set("Socket::getTlsExporter", label, length, ctx, xsink)) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(s).getTlsExporter(std::move(exp_args), xsink);
+}
+
 //! Returns @ref True if the connection is a secure TLS/SSL connection
 /** @par Example:
     @code{.py}
@@ -10302,6 +10355,51 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
         return QoreValue();
     }
     return s->getQuicSSLCipherVersion(session_id, xsink);
+}
+
+//! Returns an exporter value of the TLS connection of a QUIC session (RFC 5705, RFC 8446 section 7.5, RFC 9001)
+/** @par Example:
+    @code{.py}
+# the tls-exporter channel binding of RFC 9266
+binary cb = sock.getQuicTlsExporter(session_id, "EXPORTER-Channel-Binding", 32);
+    @endcode
+
+    The value of a QUIC session, as @ref getTlsExporter() gives it for a TLS connection; QUIC uses TLS 1.3, with
+    which no context and an empty context give the same value.
+
+    @param session_id the QUIC session ID
+    @param label the label of the value, as for @ref getTlsExporter()
+    @param length the length of the value in bytes, from 1 to 1024
+    @param ctx an optional context of at most 65535 bytes
+
+    @return the exporter value, \a length bytes long
+
+    @throw QUIC-ERROR if the session_id is invalid (<= 0)
+    @throw QUIC-SESSION-ERROR if no QUIC session with the given ID is active
+    @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    @throw TLS-EXPORTER-ERROR the handshake of the session is not complete, or OpenSSL could not derive the value
+    @throw SOCKET-SERVER-OWNED-ERROR the object is a socket of a server (see setServerOwned()) and the caller is
+    restricted code;
+    restricted code reads the value of its request's session with the handler socket that it is given (see
+    @ref HttpServer::Http3HandlerSocket::getTlsExporter() "Http3HandlerSocket::getTlsExporter()")
+
+    @note A QUIC session carries many requests: its value identifies the session, not a request
+
+    @see @ref getTlsExporter()
+
+    @since %Qore 3.0
+*/
+binary Socket::getQuicTlsExporter(int session_id, string label, int length, *binary ctx) [flags=RET_VALUE_ONLY] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0",
+            static_cast<long long>(session_id));
+        return QoreValue();
+    }
+    QoreTlsExporterArgs exp_args;
+    if (exp_args.set("Socket::getQuicTlsExporter", label, length, ctx, xsink)) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(s).getQuicTlsExporter(session_id, std::move(exp_args), xsink);
 }
 
 //! Creates a poll operation for sending an HTTP/3 streaming response via InputStream

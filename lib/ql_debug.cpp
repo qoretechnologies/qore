@@ -52325,6 +52325,199 @@ static QoreValue f_dbg_tls_answer_and_reset(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+//! The TLS server peer of dbg_tls_exporter_peer(), made with OpenSSL directly (qore#9152)
+/** The peer accepts one connection, completes the handshake, derives its own exporter value with the arguments given,
+    and reads until the client ends the connection.
+*/
+struct DbgTlsExporterPeer {
+    int listen_fd = -1;
+    int port = 0;
+    SSL_CTX* ctx = nullptr;
+    std::thread thr;
+    //! set once accept() returned
+    std::atomic<bool> accepted{false};
+
+    //! the arguments of the peer's own value
+    std::string label;
+    size_t length = 0;
+    bool use_context = false;
+    std::string context;
+
+    // the results; read only after the peer thread is joined
+    bool handshake = false;
+    std::string version;
+    int extms = -1;
+    bool exported = false;
+    std::string value;
+    std::string error;
+
+    //! Creates the listener and the TLS context; returns 0 on success
+    int start(int max_version, bool no_ems) {
+        EVP_PKEY* key = ut_tls_make_key();
+        X509* cert = key ? ut_tls_make_cert(key) : nullptr;
+        ctx = SSL_CTX_new(TLS_server_method());
+        bool ok = ctx && cert && SSL_CTX_use_certificate(ctx, cert) == 1 && SSL_CTX_use_PrivateKey(ctx, key) == 1;
+        if (cert) {
+            X509_free(cert);
+        }
+        if (key) {
+            EVP_PKEY_free(key);
+        }
+        if (!ok) {
+            return -1;
+        }
+        SSL_CTX_set_num_tickets(ctx, 0);
+        if (max_version && SSL_CTX_set_max_proto_version(ctx, max_version) != 1) {
+            return -1;
+        }
+        if (no_ems) {
+            SSL_CTX_set_options(ctx, SSL_OP_NO_EXTENDED_MASTER_SECRET);
+        }
+
+        listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (listen_fd < 0) {
+            return -1;
+        }
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t alen = sizeof(addr);
+        if (::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0
+                || getsockname(listen_fd, reinterpret_cast<sockaddr*>(&addr), &alen) < 0
+                || listen(listen_fd, 1) < 0) {
+            return -1;
+        }
+        port = ntohs(addr.sin_port);
+
+        thr = std::thread([this]() {
+            int cfd = accept(listen_fd, nullptr, nullptr);
+            accepted.store(true, std::memory_order_release);
+            if (cfd < 0) {
+                return;
+            }
+            SSL* ssl = SSL_new(ctx);
+            SSL_set_fd(ssl, cfd);
+            if (SSL_accept(ssl) == 1) {
+                handshake = true;
+                version = SSL_get_version(ssl);
+                extms = SSL_get_extms_support(ssl);
+                value.resize(length);
+                if (SSL_export_keying_material(ssl, reinterpret_cast<unsigned char*>(&value[0]), length,
+                        label.c_str(), label.size(), reinterpret_cast<const unsigned char*>(context.data()),
+                        context.size(), use_context ? 1 : 0) == 1) {
+                    exported = true;
+                } else {
+                    char buf[256];
+                    ERR_error_string_n(ERR_get_error(), buf, sizeof(buf));
+                    error = buf;
+                    value.clear();
+                }
+                char rbuf[4096];
+                while (SSL_read(ssl, rbuf, sizeof(rbuf)) > 0) {
+                }
+            }
+            SSL_free(ssl);
+            ERR_clear_error();
+            ::close(cfd);
+        });
+        return 0;
+    }
+
+    //! Waits for the peer thread; a connection is made and closed if the peer did not accept one
+    void finish() {
+        if (thr.joinable()) {
+            if (!accepted.load(std::memory_order_acquire)) {
+                ut_connect_loopback_and_close(port);
+            }
+            thr.join();
+        }
+    }
+
+    ~DbgTlsExporterPeer() {
+        finish();
+        if (listen_fd >= 0) {
+            ::close(listen_fd);
+        }
+        if (ctx) {
+            SSL_CTX_free(ctx);
+        }
+    }
+};
+
+//! Debug-only: runs \a connect against a TLS server peer that gives its own exporter value (qore#9152)
+/** Starts a TLS server peer made with OpenSSL directly on \c 127.0.0.1, calls \a connect with its port, and returns
+    when the peer has ended the connection that \a connect made (\a connect must close it) or found that none was
+    made.  The peer derives its exporter value with \a label, \a length and \a context once its handshake is complete,
+    so \a connect compares it with the value of its own end of the connection.
+
+    @param max_version the highest TLS version that the peer accepts (\c 0x303 = TLS 1.2, \c 0x304 = TLS 1.3), or 0
+    for the default
+    @param no_ems @ref True to refuse the extended master secret (RFC 7627) with TLS 1.2
+    @param label the label of the peer's value
+    @param length the length of the peer's value
+    @param context the context of the peer's value, if any
+    @param connect called with the peer's port; its return value is returned in \c "client"
+
+    @return a hash: \c "client": the return value of \a connect; \c "handshake": @ref True if the peer's handshake was
+    completed; \c "version": the TLS version of the connection; \c "ems": @ref True if the connection uses the extended
+    master secret; \c "peer": the peer's value, if it was derived; \c "peer_error": OpenSSL's error if it was not
+
+    @throw DBG-TLS-EXPORTER-PEER-ERROR the peer could not be started
+*/
+static QoreValue f_dbg_tls_exporter_peer(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int max_version = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    bool no_ems = get_param_value(params, 1).getAsBool();
+    // the label can be an inline short string (#7038)
+    QoreStringValueHelper label(get_param_value(params, 2));
+    int64 length = get_param_value(params, 3).getAsBigInt();
+    const BinaryNode* context = get_param_value(params, 4).get<const BinaryNode>();
+    const ResolvedCallReferenceNode* connect = get_param_value(params, 5).get<const ResolvedCallReferenceNode>();
+    if (length < 1 || length > 1024) {
+        xsink->raiseException("DBG-TLS-EXPORTER-PEER-ERROR", "invalid length %lld", static_cast<long long>(length));
+        return QoreValue();
+    }
+
+    std::unique_ptr<DbgTlsExporterPeer> peer(new DbgTlsExporterPeer);
+    peer->label.assign(label->c_str(), label->size());
+    peer->length = static_cast<size_t>(length);
+    if (context) {
+        peer->use_context = true;
+        peer->context.assign(static_cast<const char*>(context->getPtr()), context->size());
+    }
+    if (peer->start(max_version, no_ems)) {
+        ERR_clear_error();
+        xsink->raiseException("DBG-TLS-EXPORTER-PEER-ERROR", "the TLS peer could not be started");
+        return QoreValue();
+    }
+
+    ValueHolder client(xsink);
+    {
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+        args->push(static_cast<int64>(peer->port), xsink);
+        client = connect->execValue(*args, xsink);
+    }
+    peer->finish();
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("client", client.release(), xsink);
+    h->setKeyValue("handshake", peer->handshake, xsink);
+    if (peer->handshake) {
+        h->setKeyValue("version", new QoreStringNode(peer->version), xsink);
+        h->setKeyValue("ems", peer->extms == 1, xsink);
+    }
+    if (peer->exported) {
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(peer->value.data(), peer->value.size());
+        h->setKeyValue("peer", b.release(), xsink);
+    } else if (!peer->error.empty()) {
+        h->setKeyValue("peer_error", new QoreStringNode(peer->error), xsink);
+    }
+    return h.release();
+}
+
 //! returns what the HTTP/1 client send-failure hooks recorded for the connection they followed, and disarms them
 /** @return a hash with the keys \c recoveries (the number of times the response was read after a failed send) and
     \c error (the code of the first error the poll operation published, if any)
@@ -56744,6 +56937,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tls_answer_and_reset", f_dbg_tls_answer_and_reset, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "peer", dataTypeInfo, QORE_PARAM_NO_ARG,
         "answer", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_tls_exporter_peer", f_dbg_tls_exporter_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoHashTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_version", boolTypeInfo, QORE_PARAM_NO_ARG,
+        "no_ems", stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo, QORE_PARAM_NO_ARG, "length",
+        binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx", codeTypeInfo, QORE_PARAM_NO_ARG, "connect");
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,

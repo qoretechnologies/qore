@@ -72,6 +72,7 @@ class QoreEventNotifier;
 class QoreQueueRoomListener;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
+struct QoreTlsExporterArgs;
 
 //! QUIC stream state (parallel to Http2StreamState)
 enum class QuicStreamState {
@@ -1341,6 +1342,13 @@ public:
     //! Get the negotiated TLS cipher version for this QUIC session
     /** @return the OpenSSL cipher version, or an empty string if no TLS cipher is available */
     DLLLOCAL std::string getCipherVersion() const;
+
+    //! Returns an exporter value of the session's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
+    /** @return the value, or nullptr if it cannot be returned (TLS-EXPORTER-ERROR raised); see
+        qore_tls_export_keying_material()
+    */
+    DLLLOCAL BinaryNode* exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+            ExceptionSink* xsink) const;
 
     //! Get unique session ID (assigned at creation)
     DLLLOCAL int64_t getSessionId() const { return session_id_; }
